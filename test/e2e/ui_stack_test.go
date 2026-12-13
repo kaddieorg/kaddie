@@ -82,6 +82,8 @@ func installUIStack(t *testing.T) *uiStack {
 	st.agentStack = installAgentStack(t, stackOption{
 		helm: append([]string{
 			"--set", "ui.enabled=true",
+			// The UI tests reach kaddie-ui over HTTPS with kaddie-ui-tls.
+			"--set", "ui.tls.terminateAt=pod",
 			"--set", "ui.replicas=1",
 			"--set", "sessions.quotas.human.startsPerHour=1000",
 			"--set", "ui.imagePullPolicy=Never",

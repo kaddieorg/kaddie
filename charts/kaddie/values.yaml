@@ -297,16 +297,17 @@ ui:
 
   tls:
     # Where the browser's TLS connection ends.
+    #   ingress: (default) kaddie-ui serves plain HTTP on 8443 and the ingress
+    #            controller terminates TLS. The hop from the controller to the
+    #            pod carries each user's ID token unencrypted on the cluster
+    #            network, so anyone who can read pod traffic can act as that
+    #            user. Keep it only when that network encrypts pod traffic
+    #            itself, for example a service mesh with mTLS.
     #   pod:     kaddie-ui serves HTTPS with the Secret kaddie-ui-tls, which
     #            tls.mode: certManager issues from the chart's CA and
     #            tls.mode: existing expects from the deployer. The ingress
     #            controller re-encrypts to it.
-    #   ingress: kaddie-ui serves plain HTTP on 8443 and the ingress controller
-    #            terminates TLS. The hop from the controller to the pod then
-    #            carries each user's ID token unencrypted on the cluster
-    #            network. Choose it only when that network encrypts pod
-    #            traffic itself, for example a service mesh with mTLS.
-    terminateAt: pod
+    terminateAt: ingress
 
   ingress:
     enabled: false

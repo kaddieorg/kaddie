@@ -25,6 +25,12 @@ var uiArgs = []string{
 
 func withUI(extra ...string) []string { return append(append([]string{}, uiArgs...), extra...) }
 
+// withPodTLS renders kaddie-ui serving HTTPS itself, as the samples show.
+// The default, ui.tls.terminateAt: ingress, serves plain HTTP.
+func withPodTLS(extra ...string) []string {
+	return withUI(append([]string{"--set", "ui.tls.terminateAt=pod"}, extra...)...)
+}
+
 func uiDeployment(t *testing.T, args ...string) *unstructured.Unstructured {
 	t.Helper()
 	d := find(render(t, chartDir, args...), "Deployment", "kaddie-ui")
@@ -53,7 +59,7 @@ func TestUI_DefaultRenderHasNoUIObjects(t *testing.T) {
 
 func TestUI_DeploymentMatchesTheSample(t *testing.T) {
 	gitopsModes(t, func(t *testing.T, _ bool, args []string) {
-		d := uiDeployment(t, withUI(args...)...)
+		d := uiDeployment(t, withPodTLS(args...)...)
 		if r := nestedInt(d.Object, "spec", "replicas"); r != 2 {
 			t.Errorf("replicas = %d, want 2", r)
 		}
@@ -254,7 +260,7 @@ tls:
   keyFile: /var/run/secrets/kaddie/tls/tls.key
 `
 	var got, wantMap map[string]any
-	if err := yaml.Unmarshal([]byte(uiConfigText(t, uiArgs...)), &got); err != nil {
+	if err := yaml.Unmarshal([]byte(uiConfigText(t, withPodTLS()...)), &got); err != nil {
 		t.Fatal(err)
 	}
 	if err := yaml.Unmarshal([]byte(want), &wantMap); err != nil {
@@ -270,9 +276,9 @@ func TestUI_ConfigPathsAreTheMountedOnes(t *testing.T) {
 		name string
 		args []string
 	}{
-		{"pod", uiArgs},
-		{"ingress", withUI("--set", "ui.tls.terminateAt=ingress")},
-		{"existing", withUI("--set", "tls.mode=existing")},
+		{"pod", withPodTLS()},
+		{"ingress", uiArgs},
+		{"existing", withPodTLS("--set", "tls.mode=existing")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := loadUIConfig(t, tc.args...)
@@ -330,7 +336,7 @@ func TestUI_ConfigValuesFlowThrough(t *testing.T) {
 }
 
 func TestUI_ServiceMatchesTheSample(t *testing.T) {
-	svc := find(render(t, chartDir, uiArgs...), "Service", "kaddie-ui")
+	svc := find(render(t, chartDir, withPodTLS()...), "Service", "kaddie-ui")
 	if svc == nil {
 		t.Fatal("no kaddie-ui Service")
 	}
@@ -347,8 +353,8 @@ func TestUI_ServiceMatchesTheSample(t *testing.T) {
 	}
 }
 
-func TestUI_IngressTerminatingPodServesPlainHTTP(t *testing.T) {
-	args := withUI("--set", "ui.tls.terminateAt=ingress", "--set", "ui.ingress.enabled=true", "--set", "ui.ingress.host=kaddie.example.com")
+func TestUI_ByDefaultTheIngressTerminatesTLSAndThePodServesPlainHTTP(t *testing.T) {
+	args := withUI("--set", "ui.ingress.enabled=true", "--set", "ui.ingress.host=kaddie.example.com")
 	objs := render(t, chartDir, args...)
 
 	svc := find(objs, "Service", "kaddie-ui")
@@ -376,7 +382,7 @@ func TestUI_IngressTerminatingPodServesPlainHTTP(t *testing.T) {
 }
 
 func TestUITLS_UIServingCertificate(t *testing.T) {
-	cert := find(render(t, chartDir, uiArgs...), "Certificate", "kaddie-ui-tls")
+	cert := find(render(t, chartDir, withPodTLS()...), "Certificate", "kaddie-ui-tls")
 	if cert == nil {
 		t.Fatal("no kaddie-ui-tls Certificate rendered")
 	}
@@ -395,15 +401,15 @@ func TestUITLS_UIServingCertificate(t *testing.T) {
 
 	for name, args := range map[string][]string{
 		"disabled":       {},
-		"existing":       withUI("--set", "tls.mode=existing"),
-		"at the ingress": withUI("--set", "ui.tls.terminateAt=ingress"),
+		"existing":       withPodTLS("--set", "tls.mode=existing"),
+		"at the ingress": uiArgs,
 	} {
 		if find(render(t, chartDir, args...), "Certificate", "kaddie-ui-tls") != nil {
 			t.Errorf("%s: kaddie-ui-tls Certificate rendered", name)
 		}
 	}
 
-	spec := podSpec(t, uiDeployment(t, withUI("--set", "tls.mode=existing")...))
+	spec := podSpec(t, uiDeployment(t, withPodTLS("--set", "tls.mode=existing")...))
 	if got := secretVolumes(spec)["tls"]; got != "kaddie-ui-tls" {
 		t.Errorf("tls volume Secret = %q, want the deployer's kaddie-ui-tls", got)
 	}
@@ -413,7 +419,7 @@ func TestUI_IngressMatchesTheSample(t *testing.T) {
 	if find(render(t, chartDir, uiArgs...), "Ingress", "kaddie-ui") != nil {
 		t.Error("an Ingress is rendered without ui.ingress.enabled")
 	}
-	args := withUI(
+	args := withPodTLS(
 		"--set", "ui.ingress.enabled=true",
 		"--set", "ui.ingress.className=nginx",
 		"--set", "ui.ingress.host=sre.example.com",

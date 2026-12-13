@@ -98,7 +98,7 @@ func TestTLS_NoPodMountsAnotherKey(t *testing.T) {
 		"kaddie-ui-tls":       "kaddie-ui",
 	}
 	mounted := map[string]bool{}
-	for _, d := range render(t, chartDir, uiArgs...) {
+	for _, d := range render(t, chartDir, withPodTLS()...) {
 		if d.GetKind() != "Deployment" {
 			continue
 		}

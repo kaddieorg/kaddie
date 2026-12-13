@@ -770,38 +770,6 @@
             }
           }
         },
-        "tls": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "terminateAt": {
-              "type": "string",
-              "enum": [
-                "pod",
-                "ingress"
-              ]
-            },
-            "issuerRef": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "name": {
-                  "type": "string"
-                },
-                "kind": {
-                  "type": "string",
-                  "enum": [
-                    "Issuer",
-                    "ClusterIssuer"
-                  ]
-                },
-                "group": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
         "ingress": {
           "type": "object",
           "additionalProperties": false,

@@ -2,13 +2,9 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
-	"sync"
-	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
@@ -19,6 +15,7 @@ import (
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	"github.com/kaddieorg/kaddie/pkg/authn"
+	"github.com/kaddieorg/kaddie/pkg/servingcert"
 	"github.com/kaddieorg/kaddie/pkg/sessions/server"
 	"github.com/kaddieorg/kaddie/pkg/sessionstore/grpcstore"
 )
@@ -41,9 +38,9 @@ func buildDeps(ctx context.Context, st *settings, log *slog.Logger) (server.Deps
 		return server.Deps{}, nil, fmt.Errorf("SREConfig client: %w", err)
 	}
 
-	certs, err := newCertFiles(tlsDir)
+	tlsCfg, err := servingcert.TLSConfig(filepath.Join(tlsDir, "tls.crt"), filepath.Join(tlsDir, "tls.key"))
 	if err != nil {
-		return server.Deps{}, nil, err
+		return server.Deps{}, nil, fmt.Errorf("TLS key pair in %s: %w", tlsDir, err)
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
@@ -69,47 +66,7 @@ func buildDeps(ctx context.Context, st *settings, log *slog.Logger) (server.Deps
 		Store: store, Kube: kube, Control: control,
 		TokenReviewer: authn.NewKubeTokenReviewer(kube), AccessReviewer: authn.NewKubeAccessReviewer(kube),
 		Registry: reg,
-		API:      apiL, TLS: &tls.Config{GetCertificate: certs.get, MinVersion: tls.VersionTLS12},
+		API:      apiL, TLS: tlsCfg,
 		Probe: probeL, Log: log,
 	}, func() { _ = store.Close() }, nil
-}
-
-type certFiles struct {
-	crt, key string
-
-	mu   sync.Mutex
-	cert *tls.Certificate
-	mod  time.Time
-}
-
-func newCertFiles(dir string) (*certFiles, error) {
-	c := &certFiles{crt: filepath.Join(dir, "tls.crt"), key: filepath.Join(dir, "tls.key")}
-	if _, err := c.get(nil); err != nil {
-		return nil, fmt.Errorf("TLS key pair in %s: %w", dir, err)
-	}
-	return c, nil
-}
-
-func (c *certFiles) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	fi, err := os.Stat(c.crt)
-	if err != nil {
-		if c.cert != nil {
-			return c.cert, nil
-		}
-		return nil, err
-	}
-	if c.cert != nil && fi.ModTime().Equal(c.mod) {
-		return c.cert, nil
-	}
-	pair, err := tls.LoadX509KeyPair(c.crt, c.key)
-	if err != nil {
-		if c.cert != nil {
-			return c.cert, nil
-		}
-		return nil, err
-	}
-	c.cert, c.mod = &pair, fi.ModTime()
-	return c.cert, nil
 }

@@ -6,7 +6,6 @@ fails on any difference.
 */ -}}
 {{- define "kaddie.installSecrets" -}}
 {{- $existing := eq .Values.tls.mode "existing" -}}
-{{- $podTLS := and .Values.ui.enabled (eq .Values.ui.tls.terminateAt "pod") -}}
 {{- if .Values.agent.enabled }}
 
 kaddie-agent needs the LLM API key in the Secret {{ .Values.agent.llmSecretName }}, key apiKey. Without it
@@ -64,7 +63,7 @@ that signed every server certificate:
 
   kubectl -n kaddie-system create secret tls kaddie-tools-tls --cert=<kaddie-tools certificate> --key=<its key>
 {{- end }}
-{{- if $podTLS }}
+{{- if .Values.ui.enabled }}
 
   kubectl -n kaddie-system create secret tls kaddie-ui-tls --cert=<kaddie-ui certificate> --key=<its key>
 {{- end }}

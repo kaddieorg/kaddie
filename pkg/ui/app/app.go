@@ -15,6 +15,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/kaddieorg/kaddie/pkg/servingcert"
 	"github.com/kaddieorg/kaddie/pkg/ui/exec"
 	"github.com/kaddieorg/kaddie/pkg/ui/server"
 	"github.com/kaddieorg/kaddie/pkg/ui/startup"
@@ -126,26 +127,17 @@ func serve(ctx context.Context, cfg *Config, srv *server.Server, log *slog.Logge
 		Addr: cfg.Listen, Handler: srv.Handler(),
 		ReadHeaderTimeout: readHeaderLimit, ReadTimeout: readLimit, IdleTimeout: idleLimit,
 	}
-	useTLS := cfg.TLS.CertFile != ""
-	if useTLS {
-		tlsCfg, err := server.TLSConfig(cfg.TLS.CertFile, cfg.TLS.KeyFile)
-		if err != nil {
-			return fmt.Errorf("TLS key pair %s, %s: %w", cfg.TLS.CertFile, cfg.TLS.KeyFile, err)
-		}
-		api.TLSConfig = tlsCfg
+	tlsCfg, err := servingcert.TLSConfig(cfg.TLS.CertFile, cfg.TLS.KeyFile)
+	if err != nil {
+		return fmt.Errorf("TLS key pair %s, %s: %w", cfg.TLS.CertFile, cfg.TLS.KeyFile, err)
 	}
+	api.TLSConfig = tlsCfg
 	metrics := &http.Server{Addr: cfg.MetricsListen, Handler: srv.MetricsHandler(), ReadHeaderTimeout: readHeaderLimit}
 
 	errc := make(chan error, 2)
-	go func() {
-		if useTLS {
-			errc <- api.ListenAndServeTLS("", "")
-		} else {
-			errc <- api.ListenAndServe()
-		}
-	}()
+	go func() { errc <- api.ListenAndServeTLS("", "") }()
 	go func() { errc <- metrics.ListenAndServe() }()
-	log.Info("kaddie-ui serving", "listen", cfg.Listen, "metrics", cfg.MetricsListen, "tls", useTLS, "version", version.Version)
+	log.Info("kaddie-ui serving", "listen", cfg.Listen, "metrics", cfg.MetricsListen, "version", version.Version)
 
 	var runErr error
 	select {

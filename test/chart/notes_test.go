@@ -87,7 +87,7 @@ func TestInstallNotes_ListExactlytheSecretsTheDeploymentsMount(t *testing.T) {
 		"ui":               withUI(),
 		"ui-public-client": withUI("--set", "ui.oidc.clientSecretName="),
 		"ui-ca":            withUI("--set", "ui.oidc.caSecretName=idp-ca"),
-		"ui-ingress-tls":   withUI("--set", "ui.tls.terminateAt=ingress", "--set", "ui.ingress.enabled=true", "--set", "ui.ingress.host=kaddie.example.com"),
+		"ui-ingress-tls":   withUI("--set", "ui.ingress.enabled=true", "--set", "ui.ingress.host=kaddie.example.com"),
 		"tls-existing":     {"--set", "tls.mode=existing"},
 		"ui-tls-existing":  withUI("--set", "tls.mode=existing"),
 		"names-changed":    {"--set", "agent.llmSecretName=llm", "--set", "tools.redactionKeySecretName=redact"},

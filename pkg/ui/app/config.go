@@ -33,8 +33,8 @@ type Config struct {
 	SessionsURL       string `json:"sessionsURL"`
 	CAFile            string `json:"caFile"`
 	SessionsTokenFile string `json:"sessionsTokenFile"`
-	// TLS serves HTTPS when both files are set; empty means plain HTTP
-	// because the ingress terminates TLS.
+	// TLS is the serving key pair, kaddie-ui-tls. kaddie-ui serves only
+	// HTTPS: the ingress re-encrypts to it.
 	TLS struct {
 		CertFile string `json:"certFile"`
 		KeyFile  string `json:"keyFile"`
@@ -63,6 +63,8 @@ func defaultConfig() *Config {
 		Listen:                ":8443",
 		MetricsListen:         ":9090",
 	}
+	c.TLS.CertFile = "/var/run/secrets/kaddie/tls/tls.crt"
+	c.TLS.KeyFile = "/var/run/secrets/kaddie/tls/tls.key"
 	c.OIDC.Scopes = []string{"openid", "profile", "email"}
 	c.OIDC.ClientSecretName = "kaddie-ui-oidc"
 	c.AgentRead.Ownership = "cluster"
@@ -110,8 +112,8 @@ func (c *Config) validate() error {
 		return bad("caFile", "must not be empty")
 	case c.SessionsTokenFile == "":
 		return bad("sessionsTokenFile", "must not be empty")
-	case (c.TLS.CertFile == "") != (c.TLS.KeyFile == ""):
-		return bad("tls", "certFile and keyFile must be set together, or both empty for plain HTTP")
+	case c.TLS.CertFile == "" || c.TLS.KeyFile == "":
+		return bad("tls", "certFile and keyFile must not be empty: kaddie-ui serves only HTTPS")
 	case c.InboxRefreshSeconds < 1:
 		return bad("inboxRefreshSeconds", "must be at least 1, got %d", c.InboxRefreshSeconds)
 	case c.RecurrenceThreshold < 0:

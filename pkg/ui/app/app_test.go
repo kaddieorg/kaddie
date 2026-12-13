@@ -46,7 +46,7 @@ func TestConfigDefaultsAndRefusals(t *testing.T) {
 		{"issuer not a URL", "oidc:\n  issuer: issuer.example.com\n  clientID: x\nsessionsURL: https://s\n", "oidc.issuer"},
 		{"missing client ID", "oidc:\n  issuer: https://i\nsessionsURL: https://s\n", "oidc.clientID"},
 		{"missing sessions URL", "oidc:\n  issuer: https://i\n  clientID: x\n", "sessionsURL"},
-		{"half a TLS pair", validConfig + "tls:\n  certFile: /c\n", "tls"},
+		{"empty TLS key file", validConfig + "tls:\n  keyFile: \"\"\n", "tls"},
 		{"no previews", validConfig + "maxConcurrentPreviews: 0\n", "maxConcurrentPreviews"},
 		{"bad ownership", validConfig + "agentRead:\n  ownership: both\n", "agentRead.ownership"},
 		{"same listeners", validConfig + "listen: :9090\n", "metricsListen"},

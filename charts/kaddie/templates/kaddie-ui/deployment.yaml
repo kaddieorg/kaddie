@@ -2,8 +2,6 @@
 {{- include "kaddie.ui.validate" . -}}
 {{- $u := .Values.ui -}}
 {{- $paths := include "kaddie.ui.mountPaths" . | fromJson -}}
-{{- $podTLS := include "kaddie.ui.podTLS" . -}}
-{{- $port := include "kaddie.ui.portName" . -}}
 {{- $restricted := dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")) -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -47,12 +45,12 @@ spec:
           args:
             - --config={{ $paths.config }}/config.yaml
           ports:
-            - { name: {{ $port }}, containerPort: {{ include "kaddie.ui.apiPort" . }} }
+            - { name: https, containerPort: {{ include "kaddie.ui.apiPort" . }} }
             - { name: metrics, containerPort: {{ include "kaddie.metricsPort" . }} }
           # Fails until the issuer, kube-apiserver, kaddie-sessions and the
           # projected token check out (ui §4.5).
           readinessProbe:
-            httpGet: { path: /readyz, port: {{ $port }}, scheme: {{ if $podTLS }}HTTPS{{ else }}HTTP{{ end }} }
+            httpGet: { path: /readyz, port: https, scheme: HTTPS }
             periodSeconds: 5
             timeoutSeconds: 11
           livenessProbe:
@@ -74,9 +72,7 @@ spec:
             - { name: sessions-token, mountPath: {{ index $paths "sessions-token" }}, readOnly: true }
             - { name: kaddie-ca, mountPath: {{ index $paths "kaddie-ca" }}, readOnly: true }
             - { name: kube-ca, mountPath: {{ index $paths "kube-ca" }}, readOnly: true }
-            {{- if $podTLS }}
             - { name: tls, mountPath: {{ $paths.tls }}, readOnly: true }
-            {{- end }}
       volumes:
         - name: config
           configMap: { name: kaddie-ui }
@@ -107,8 +103,6 @@ spec:
           configMap:
             name: kube-root-ca.crt
             items: [{ key: ca.crt, path: ca.crt }]
-        {{- if $podTLS }}
         - name: tls
           secret: { secretName: kaddie-ui-tls }
-        {{- end }}
 {{- end }}

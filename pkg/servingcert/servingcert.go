@@ -1,4 +1,7 @@
-package server
+// Package servingcert serves a TLS key pair from files mounted from a Secret
+// and follows their renewal, so a certificate cert-manager renews is served
+// without a restart (implementation plan T6.13).
+package servingcert
 
 import (
 	"crypto/tls"
@@ -15,9 +18,9 @@ type keyPair struct {
 	mod  time.Time
 }
 
-// TLSConfig serves the key pair in certFile and keyFile and picks up a
-// rotated pair without a restart. A pair
-// that becomes unreadable keeps the last good one.
+// TLSConfig serves the key pair in certFile and keyFile. Every handshake
+// checks the certificate file's modification time and loads the pair again
+// when it changed. A pair that becomes unreadable keeps the last good one.
 func TLSConfig(certFile, keyFile string) (*tls.Config, error) {
 	k := &keyPair{certFile: certFile, keyFile: keyFile}
 	if _, err := k.get(nil); err != nil {

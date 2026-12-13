@@ -295,31 +295,20 @@ ui:
     # private CA (public issuers are verified with the system roots).
     caSecretName: ""
 
-  tls:
-    # Where TLS terminates.
-    #   pod:     kaddie-ui serves HTTPS with the Secret kaddie-ui-tls, which
-    #            tls.mode: certManager issues from the chart's CA (or from
-    #            issuerRef) and tls.mode: existing expects from the deployer.
-    #   ingress: kaddie-ui serves plain HTTP on 8443 and the ingress controller
-    #            terminates TLS. The hop from the controller to the pod is then
-    #            unencrypted on the cluster network.
-    terminateAt: pod
-    # The cert-manager issuer for kaddie-ui-tls instead of the chart's CA, for
-    # example a public ACME issuer when the ingress passes TLS through; the
-    # certificate then names ingress.host. Only used with tls.mode certManager
-    # and terminateAt pod.
-    #   issuerRef: {name: letsencrypt, kind: ClusterIssuer, group: cert-manager.io}
-    issuerRef: {}
-
   ingress:
     enabled: false
     className: ""
     host: ""
-    # Annotations are passed through, for example
+    # Annotations are passed through. kaddie-ui serves only HTTPS with
+    # kaddie-ui-tls, so the controller must re-encrypt to it and should verify
+    # it against the ca.crt of kaddie-ca, copied into a Secret of its own
+    # (docs/deployment.md, "kaddie-ui behind your ingress"). For ingress-nginx:
     #   nginx.ingress.kubernetes.io/backend-protocol: HTTPS
-    # when the controller must speak HTTPS to a pod that terminates TLS.
+    #   nginx.ingress.kubernetes.io/proxy-ssl-secret: kaddie-system/kaddie-ui-backend-ca
+    #   nginx.ingress.kubernetes.io/proxy-ssl-verify: "on"
+    #   nginx.ingress.kubernetes.io/proxy-ssl-name: kaddie-ui.kaddie-system.svc
     annotations: {}
-    # Secret with the ingress's own certificate, when the ingress terminates TLS.
+    # Secret with the ingress's own certificate for ingress.host.
     tlsSecretName: ""
 
   inboxRefreshSeconds: 30

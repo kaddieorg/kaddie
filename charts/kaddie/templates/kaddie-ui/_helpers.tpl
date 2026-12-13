@@ -7,14 +7,6 @@ app.kubernetes.io/name: kaddie-ui
 {{ include "kaddie.labels" . }}
 {{- end -}}
 
-{{- define "kaddie.ui.podTLS" -}}
-{{- if eq .Values.ui.tls.terminateAt "pod" -}}true{{- end -}}
-{{- end -}}
-
-{{- define "kaddie.ui.portName" -}}
-{{- if include "kaddie.ui.podTLS" . -}}https{{- else -}}http{{- end -}}
-{{- end -}}
-
 {{- define "kaddie.ui.validate" -}}
 {{- $u := .Values.ui -}}
 {{- if not $u.oidc.issuer -}}
@@ -31,9 +23,6 @@ app.kubernetes.io/name: kaddie-ui
 {{- end -}}
 {{- if and $u.ingress.enabled (not $u.ingress.host) -}}
 {{- fail "ui.ingress.host is required when ui.ingress.enabled is true" -}}
-{{- end -}}
-{{- if and $u.tls.issuerRef (not $u.tls.issuerRef.name) -}}
-{{- fail "ui.tls.issuerRef.name is required when ui.tls.issuerRef is set" -}}
 {{- end -}}
 {{- end -}}
 
@@ -67,9 +56,7 @@ app.kubernetes.io/name: kaddie-ui
   "maxConcurrentPreviews" $u.maxConcurrentPreviews
   "clientErrorReporting" $u.clientErrorReporting
   "agentRead" (dict "ownership" .Values.agentRead.ownership)
-  "proposals" (dict "expirySeconds" .Values.proposals.expirySeconds) -}}
-{{- if include "kaddie.ui.podTLS" . -}}
-{{- $_ := set $cfg "tls" (dict "certFile" (printf "%s/tls.crt" $paths.tls) "keyFile" (printf "%s/tls.key" $paths.tls)) -}}
-{{- end -}}
+  "proposals" (dict "expirySeconds" .Values.proposals.expirySeconds)
+  "tls" (dict "certFile" (printf "%s/tls.crt" $paths.tls) "keyFile" (printf "%s/tls.key" $paths.tls)) -}}
 {{- toYaml $cfg -}}
 {{- end -}}

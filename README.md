@@ -64,4 +64,4 @@ command that enables it. Kubernetes 1.28 or later is required.
 
 ## License
 
-GPL-3.0; see `LICENSE`.
+Apache-2.0; see `LICENSE`.

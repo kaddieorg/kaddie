@@ -23,6 +23,8 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
       -o /out/component "./cmd/${COMPONENT}"
 
 FROM gcr.io/distroless/static:nonroot
+LABEL org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.source="https://github.com/kaddieorg/kaddie"
 COPY --from=build /out/component /component
 USER 65532:65532
 ENTRYPOINT ["/component"]

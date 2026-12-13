@@ -201,6 +201,13 @@ jobs:
           cat charts/kaddie/templates/crds/*.yaml > dist/kaddie-crds.yaml
       - if: env.PUSH == 'true'
         uses: sigstore/cosign-installer@v4.1.4
+      # cosign reads Docker's credentials, not helm registry login's.
+      - if: env.PUSH == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - if: env.PUSH == 'true'
         name: Push and sign the chart
         env:

@@ -770,6 +770,19 @@
             }
           }
         },
+        "tls": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "terminateAt": {
+              "type": "string",
+              "enum": [
+                "pod",
+                "ingress"
+              ]
+            }
+          }
+        },
         "ingress": {
           "type": "object",
           "additionalProperties": false,

@@ -31,5 +31,5 @@ spec:
               service:
                 name: kaddie-ui
                 port:
-                  name: https
+                  name: {{ include "kaddie.ui.portName" . }}
 {{- end }}

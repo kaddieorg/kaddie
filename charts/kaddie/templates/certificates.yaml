@@ -100,7 +100,7 @@ spec:
     kind: Issuer
     group: cert-manager.io
 {{- end }}
-{{- if .Values.ui.enabled }}
+{{- if and .Values.ui.enabled (eq .Values.ui.tls.terminateAt "pod") }}
 {{- include "kaddie.ui.validate" . }}
 ---
 apiVersion: cert-manager.io/v1

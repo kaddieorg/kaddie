@@ -11,7 +11,7 @@ spec:
   selector:
     {{- include "kaddie.ui.selectorLabels" . | nindent 4 }}
   ports:
-    - name: https
+    - name: {{ include "kaddie.ui.portName" . }}
       port: {{ include "kaddie.ui.apiPort" . }}
-      targetPort: https
+      targetPort: {{ include "kaddie.ui.portName" . }}
 {{- end }}

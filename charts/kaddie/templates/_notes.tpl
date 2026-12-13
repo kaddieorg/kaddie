@@ -63,7 +63,7 @@ that signed every server certificate:
 
   kubectl -n kaddie-system create secret tls kaddie-tools-tls --cert=<kaddie-tools certificate> --key=<its key>
 {{- end }}
-{{- if .Values.ui.enabled }}
+{{- if and .Values.ui.enabled (eq .Values.ui.tls.terminateAt "pod") }}
 
   kubectl -n kaddie-system create secret tls kaddie-ui-tls --cert=<kaddie-ui certificate> --key=<its key>
 {{- end }}

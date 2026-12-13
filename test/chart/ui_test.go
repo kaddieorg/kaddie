@@ -271,6 +271,7 @@ func TestUI_ConfigPathsAreTheMountedOnes(t *testing.T) {
 		args []string
 	}{
 		{"pod", uiArgs},
+		{"ingress", withUI("--set", "ui.tls.terminateAt=ingress")},
 		{"existing", withUI("--set", "tls.mode=existing")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -286,8 +287,12 @@ func TestUI_ConfigPathsAreTheMountedOnes(t *testing.T) {
 				cfg.SessionsTokenFile:     "sessions-token",
 				cfg.OIDC.ClientSecretFile: "oidc",
 			}
-			files[cfg.TLS.CertFile] = "tls"
-			files[cfg.TLS.KeyFile] = "tls"
+			if tc.name != "ingress" {
+				files[cfg.TLS.CertFile] = "tls"
+				files[cfg.TLS.KeyFile] = "tls"
+			} else if cfg.TLS.CertFile != "" || cfg.TLS.KeyFile != "" {
+				t.Errorf("TLS files %q %q set though the ingress terminates TLS", cfg.TLS.CertFile, cfg.TLS.KeyFile)
+			}
 			for file, vol := range files {
 				if mounts[path.Dir(file)] != vol {
 					t.Errorf("%s isn't in the %s volume (mounts: %v)", file, vol, mounts)
@@ -342,6 +347,34 @@ func TestUI_ServiceMatchesTheSample(t *testing.T) {
 	}
 }
 
+func TestUI_IngressTerminatingPodServesPlainHTTP(t *testing.T) {
+	args := withUI("--set", "ui.tls.terminateAt=ingress", "--set", "ui.ingress.enabled=true", "--set", "ui.ingress.host=kaddie.example.com")
+	objs := render(t, chartDir, args...)
+
+	svc := find(objs, "Service", "kaddie-ui")
+	ports := svc.Object["spec"].(map[string]any)["ports"].([]any)
+	if p := ports[0].(map[string]any); p["name"] != "http" || p["targetPort"] != "http" {
+		t.Errorf("service port = %v, want http", p)
+	}
+	rules, _, _ := unstructured.NestedSlice(find(objs, "Ingress", "kaddie-ui").Object, "spec", "rules")
+	paths, _, _ := unstructured.NestedSlice(rules[0].(map[string]any), "http", "paths")
+	if port, _, _ := unstructured.NestedString(paths[0].(map[string]any), "backend", "service", "port", "name"); port != "http" {
+		t.Errorf("ingress backend port = %v, want http", port)
+	}
+	spec := podSpec(t, find(objs, "Deployment", "kaddie-ui"))
+	c := containerNamed(t, spec, "kaddie-ui")
+	ready := c["readinessProbe"].(map[string]any)["httpGet"].(map[string]any)
+	if ready["scheme"] != "HTTP" || ready["port"] != "http" {
+		t.Errorf("readinessProbe = %v", ready)
+	}
+	if volumeNamed(spec, "tls") != nil || contains(mountedVolumes(c), "tls") {
+		t.Error("tls volume present though the ingress terminates TLS")
+	}
+	if find(objs, "Certificate", "kaddie-ui-tls") != nil {
+		t.Error("kaddie-ui-tls Certificate rendered though the ingress terminates TLS")
+	}
+}
+
 func TestUITLS_UIServingCertificate(t *testing.T) {
 	cert := find(render(t, chartDir, uiArgs...), "Certificate", "kaddie-ui-tls")
 	if cert == nil {
@@ -361,8 +394,9 @@ func TestUITLS_UIServingCertificate(t *testing.T) {
 	}
 
 	for name, args := range map[string][]string{
-		"disabled": {},
-		"existing": withUI("--set", "tls.mode=existing"),
+		"disabled":       {},
+		"existing":       withUI("--set", "tls.mode=existing"),
+		"at the ingress": withUI("--set", "ui.tls.terminateAt=ingress"),
 	} {
 		if find(render(t, chartDir, args...), "Certificate", "kaddie-ui-tls") != nil {
 			t.Errorf("%s: kaddie-ui-tls Certificate rendered", name)
@@ -473,7 +507,7 @@ func TestUI_ChartRefusals(t *testing.T) {
 		{"no openid scope", withUI("--set", "ui.oidc.scopes={email}"), "openid"},
 		{"ingress without a host", withUI("--set", "ui.ingress.enabled=true"), "ui.ingress.host"},
 		{"unknown value", withUI("--set", "ui.nope=1"), "nope"},
-		{"removed TLS placement", withUI("--set", "ui.tls.terminateAt=ingress"), "tls"},
+		{"unknown TLS placement", withUI("--set", "ui.tls.terminateAt=somewhere"), "terminateAt"},
 		{"fractional replicas", withUI("--set", "ui.replicas=1.5"), "replicas"},
 		{"tag instead of digest", withUI("--set", "ui.image.digest=latest"), "sha256"},
 	} {

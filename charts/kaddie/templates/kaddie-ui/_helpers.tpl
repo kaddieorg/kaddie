@@ -7,6 +7,14 @@ app.kubernetes.io/name: kaddie-ui
 {{ include "kaddie.labels" . }}
 {{- end -}}
 
+{{- define "kaddie.ui.podTLS" -}}
+{{- if eq .Values.ui.tls.terminateAt "pod" -}}true{{- end -}}
+{{- end -}}
+
+{{- define "kaddie.ui.portName" -}}
+{{- if include "kaddie.ui.podTLS" . -}}https{{- else -}}http{{- end -}}
+{{- end -}}
+
 {{- define "kaddie.ui.validate" -}}
 {{- $u := .Values.ui -}}
 {{- if not $u.oidc.issuer -}}
@@ -57,6 +65,9 @@ app.kubernetes.io/name: kaddie-ui
   "clientErrorReporting" $u.clientErrorReporting
   "agentRead" (dict "ownership" .Values.agentRead.ownership)
   "proposals" (dict "expirySeconds" .Values.proposals.expirySeconds)
-  "tls" (dict "certFile" (printf "%s/tls.crt" $paths.tls) "keyFile" (printf "%s/tls.key" $paths.tls)) -}}
+  "tls" (dict "certFile" "" "keyFile" "") -}}
+{{- if include "kaddie.ui.podTLS" . -}}
+{{- $_ := set $cfg "tls" (dict "certFile" (printf "%s/tls.crt" $paths.tls) "keyFile" (printf "%s/tls.key" $paths.tls)) -}}
+{{- end -}}
 {{- toYaml $cfg -}}
 {{- end -}}

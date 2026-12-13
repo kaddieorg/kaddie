@@ -1,0 +1,295 @@
+name: release
+
+# Publishes a release: every component image and the chart under one version.
+#
+# - A vX.Y.Z tag (created when the release PR merges) publishes to
+#   ghcr.io/kaddieorg after the full CI suite passes on the tagged commit.
+# - workflow_dispatch rehearses the whole pipeline against
+#   ghcr.io/kaddieorg/dryrun at 0.0.0-dryrun.<sha>, signing and verifying
+#   included.
+# - A PR that touches release files builds every image without pushing and
+#   checks the stamped chart.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      run-ci:
+        description: Run the full CI suite first, as a tagged release does
+        type: boolean
+        default: true
+  pull_request:
+    paths:
+      - .github/workflows/release.yaml
+      - build/**
+      - hack/release/**
+      - charts/kaddie/Chart.yaml
+      - charts/kaddie/values.yaml
+      - release-please-config.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  HELM_VERSION: v4.3.2
+  COMPONENTS: kaddie-agent kaddie-sessions kaddie-store-fs kaddie-tools kaddie-ui
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      registry: ${{ steps.plan.outputs.registry }}
+      push: ${{ steps.plan.outputs.push }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the gate checks the tag is on main
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          short="${GITHUB_SHA::7}"
+          case "$EVENT" in
+            push)
+              bash hack/release/gate.sh "$TAG" >> "$GITHUB_OUTPUT"
+              echo "registry=ghcr.io/kaddieorg" >> "$GITHUB_OUTPUT"
+              echo "push=true" >> "$GITHUB_OUTPUT" ;;
+            workflow_dispatch)
+              echo "version=0.0.0-dryrun.$short" >> "$GITHUB_OUTPUT"
+              echo "registry=ghcr.io/kaddieorg/dryrun" >> "$GITHUB_OUTPUT"
+              echo "push=true" >> "$GITHUB_OUTPUT" ;;
+            pull_request)
+              echo "version=0.0.0-pr.$short" >> "$GITHUB_OUTPUT"
+              echo "registry=ghcr.io/kaddieorg" >> "$GITHUB_OUTPUT"
+              echo "push=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+          cat "$GITHUB_OUTPUT"
+
+  # Nothing publishes unless the whole suite passes on the tagged commit.
+  ci:
+    needs: plan
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.run-ci)
+    uses: ./.github/workflows/ci.yaml
+    permissions:
+      contents: read
+
+  images:
+    needs: [plan, ci]
+    # A tag requires CI to pass; a PR or a dry run without CI may skip it.
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.ci.result == 'success' || (needs.ci.result == 'skipped' && github.event_name != 'push'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # cosign keyless signing
+    strategy:
+      matrix:
+        component: [kaddie-agent, kaddie-sessions, kaddie-store-fs, kaddie-tools, kaddie-ui]
+    env:
+      IMAGE: ${{ needs.plan.outputs.registry }}/${{ matrix.component }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      PUSH: ${{ needs.plan.outputs.push }}
+    steps:
+      - uses: actions/checkout@v5
+      - if: matrix.component == 'kaddie-ui'
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - if: matrix.component == 'kaddie-ui'
+        run: make web
+      - uses: docker/setup-buildx-action@v4
+      - if: env.PUSH == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: build/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            COMPONENT=${{ matrix.component }}
+            VERSION=v${{ env.VERSION }}
+            COMMIT=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          tags: ${{ env.IMAGE }}:v${{ env.VERSION }}
+          push: ${{ env.PUSH == 'true' }}
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+      - if: env.PUSH == 'true'
+        uses: sigstore/cosign-installer@v4
+      - if: env.PUSH == 'true'
+        name: Sign the image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+      # A PR pushes nothing, so it stamps a stand-in digest to test the chart.
+      - name: Record the digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          if [ "$PUSH" != true ]; then
+            DIGEST="sha256:$(echo -n "$IMAGE@$GITHUB_SHA" | sha256sum | cut -c1-64)"
+          fi
+          echo "$IMAGE@$DIGEST" | tee "digest-${{ matrix.component }}.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.component }}
+          path: digest-${{ matrix.component }}.txt
+          retention-days: 7
+
+  chart:
+    needs: [plan, images]
+    if: ${{ !cancelled() && needs.images.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      REGISTRY: ${{ needs.plan.outputs.registry }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      PUSH: ${{ needs.plan.outputs.push }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: digests
+      - name: Stamp the version and digests
+        run: |
+          cat digests/*.txt | sort > digests.txt
+          test "$(wc -l < digests.txt)" -eq "$(echo $COMPONENTS | wc -w)"
+          # A tag's version is already in Chart.yaml (the gate checked it).
+          set_version=""
+          [ "$GITHUB_EVENT_NAME" = push ] || set_version=-set-version
+          go run ./hack/release/stamp -chart charts/kaddie -version "$VERSION" $set_version -digests digests.txt
+          git diff --stat
+      - name: Package and check the chart
+        run: |
+          helm lint charts/kaddie --set tls.mode=existing
+          mkdir -p dist
+          helm package charts/kaddie --destination dist
+          bash hack/release/check-rendered.sh "dist/kaddie-$VERSION.tgz" digests.txt
+          cat charts/kaddie/templates/crds/*.yaml > dist/kaddie-crds.yaml
+      - if: env.PUSH == 'true'
+        uses: sigstore/cosign-installer@v4
+      - if: env.PUSH == 'true'
+        name: Push and sign the chart
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          out="$(helm push "dist/kaddie-$VERSION.tgz" "oci://$REGISTRY/charts" 2>&1)"
+          echo "$out"
+          digest="$(echo "$out" | grep -o 'sha256:[0-9a-f]\{64\}' | tail -1)"
+          test -n "$digest"
+          echo "$REGISTRY/charts/kaddie@$digest" > chart-digest.txt
+          cosign sign --yes "$REGISTRY/charts/kaddie@$digest"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-files
+          path: |
+            dist/
+            digests.txt
+            chart-digest.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  verify:
+    needs: [plan, chart]
+    if: ${{ !cancelled() && needs.chart.result == 'success' && needs.plan.outputs.push == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    env:
+      REGISTRY: ${{ needs.plan.outputs.registry }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - uses: sigstore/cosign-installer@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-files
+      - name: Verify the signatures, platforms and the published chart
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          bash hack/release/verify.sh "$REGISTRY" "$VERSION" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/release.yaml@$GITHUB_REF"
+
+  release:
+    needs: [plan, verify]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # upload assets to the release release-please created
+      packages: read
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-files
+      - name: Upload the release assets
+        run: |
+          while read -r ref; do
+            name="$(basename "${ref%@*}")"
+            docker buildx imagetools inspect "$ref" --format '{{ json .SBOM }}' > "dist/$name.sbom.json"
+          done < digests.txt
+          cat chart-digest.txt >> digests.txt
+          gh release upload "v$VERSION" dist/* digests.txt --clobber
+      - name: Add hand-written release notes
+        run: |
+          notes="hack/release/notes/v$VERSION.md"
+          [ -f "$notes" ] || exit 0
+          gh release view "v$VERSION" --json body --jq .body > generated.md
+          if grep -qF -- "$(head -n 1 "$notes")" generated.md; then exit 0; fi
+          { cat "$notes"; echo; echo "## Commits"; echo; cat generated.md; } > body.md
+          gh release edit "v$VERSION" --notes-file body.md

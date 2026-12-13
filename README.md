@@ -12,11 +12,12 @@ the implementation plan phase by phase.
 
 ## Status
 
-Phases 0 and 1 of the implementation plan: the repository, the test
-environments, and the cluster contract. That is the three CRDs (`SREProposal`,
-`SREConfig`, `SRETrigger`) with their CEL validation, and a Helm chart with the
-namespace, quota, ServiceAccounts and all RBAC. No component runs yet; the
-binaries under `cmd/` only print their version.
+Release v1 of the implementation plan (phases 0 to 6R), published as 0.1.0:
+kaddie-agent, kaddie-sessions with the filesystem store, kaddie-tools and
+kaddie-ui. kaddie-git-writer and kaddie-renderer belong to the GitOps write
+path (release v2) and are not published yet. Releases stay below 1.0 while the
+CRDs are `v1alpha1`; [CHANGELOG.md](CHANGELOG.md) lists what each one
+changes.
 
 ## Layout
 
@@ -54,8 +55,14 @@ make kind-down
 ## Installing
 
 ```sh
-helm install kaddie charts/kaddie --namespace default
+helm install kaddie oci://ghcr.io/kaddieorg/charts/kaddie --version 0.1.0 --namespace default
 ```
+
+The published chart pins every image by digest. The chart in a git checkout
+has all-zero placeholder digests instead, which render but pull nothing; see
+[docs/deployment.md](docs/deployment.md#install). Upgrades are covered in
+[docs/upgrading.md](docs/upgrading.md), and how a release is cut in
+[docs/releasing.md](docs/releasing.md).
 
 The chart creates and owns the `kaddie-system` namespace, so the Helm release
 record lives in another namespace (`default` above). The chart never creates

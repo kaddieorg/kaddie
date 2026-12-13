@@ -1,0 +1,33 @@
+name: release-please
+
+# Keeps the release PR ("chore: release X.Y.Z": CHANGELOG.md and the Chart.yaml
+# versions) up to date with main. Merging it tags vX.Y.Z and creates the GitHub
+# release; the tag starts release.yaml.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    steps:
+      # A PR or tag made with GITHUB_TOKEN starts no workflows: the release PR
+      # would get no CI or title check, and the tag would not start
+      # release.yaml. The kaddie-release GitHub App's token does.
+      - id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      - uses: googleapis/release-please-action@v4
+        with:
+          token: ${{ steps.app.outputs.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json

@@ -1,0 +1,39 @@
+name: pr-title
+
+# PRs merge by squash with the PR title as the commit title, and release-please
+# reads those titles to pick the next version and write CHANGELOG.md. So every
+# title is a Conventional Commit: feat(ui): execution view (T6.8).
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-title:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: amannn/action-semantic-pull-request@v6
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          # The scope is optional; when present it names one of these.
+          scopes: |
+            agent
+            sessions
+            store
+            tools
+            ui
+            chart
+            proposal
+            redact
+            api
+            e2e
+            ci
+            docs
+            deps

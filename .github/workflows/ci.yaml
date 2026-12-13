@@ -2,6 +2,8 @@ name: ci
 
 on:
   pull_request:
+  # release.yaml runs the whole suite on the tagged commit before publishing.
+  workflow_call:
 
 permissions:
   contents: read
@@ -47,6 +49,17 @@ jobs:
       - run: make test PKG="$(go list ./... | grep -v /test/chart | tr '\n' ' ')"
       - run: make traceability
       - run: go build ./cmd/...
+
+  buf-breaking:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the release tags
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: make buf-breaking
 
   envtest:
     runs-on: ubuntu-latest

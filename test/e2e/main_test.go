@@ -133,13 +133,8 @@ func setup() error {
 		return err
 	}
 
-	// CRDs first: Helm installs crds/ on install only, and a reinstall after a
-	// test uninstalls must find them; apply keeps them current. Helm's own
-	// install of crds/ also server-side applies them, so on a reused cluster
-	// it owns the fields a changed CRD touches: take them over.
-	if _, err := kubectlE("apply", "--server-side", "--force-conflicts", "-f", testutil.Path("charts", "kaddie", "crds")); err != nil {
-		return err
-	}
+	// The chart installs and upgrades the CRDs itself. A cluster whose CRDs
+	// were applied outside Helm needs `make kind-down kind-up` first.
 	return installChartE()
 }
 

@@ -47,7 +47,7 @@ func run(m *testing.M) int {
 	}
 
 	env := &envtest.Environment{
-		CRDDirectoryPaths:     []string{testutil.Path("charts", "kaddie", "crds")},
+		CRDDirectoryPaths:     []string{testutil.Path("charts", "kaddie", "templates", "crds")},
 		ErrorIfCRDPathMissing: true,
 	}
 	var err error

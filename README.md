@@ -24,7 +24,7 @@ binaries under `cmd/` only print their version.
 | --- | --- |
 | `cmd/` | One binary per component: kaddie-agent, kaddie-sessions, kaddie-tools, kaddie-ui, kaddie-git-writer, kaddie-renderer |
 | `pkg/apis/v1alpha1` | API types for `kaddie.org/v1alpha1`; the CRDs are generated from them |
-| `charts/kaddie` | The Helm chart; `crds/` is generated, RBAC comes only from `templates/_rbac_rules.tpl` |
+| `charts/kaddie` | The Helm chart; `templates/crds/` is generated, RBAC comes only from `templates/_rbac_rules.tpl` |
 | `hack/` | Developer tools: CRD post-processing, the traceability checker |
 | `test/envtest` | CRD and CEL tests against a real 1.28 kube-apiserver |
 | `test/chart` | Render tests for the chart, GitOps on and off |

@@ -1,6 +1,8 @@
 package chart
 
 import (
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 
@@ -30,10 +32,27 @@ func TestT53_VersionGate(t *testing.T) {
 // fresh install is Halted and Helm never owns the object.
 func TestT43_ChartCreatesNoSREConfig(t *testing.T) {
 	gitopsModes(t, func(t *testing.T, _ bool, args []string) {
-		for _, o := range render(t, chartDir, args...) {
-			if o.GetKind() == "SREConfig" || o.GetKind() == "CustomResourceDefinition" {
-				t.Errorf("chart renders %s/%s; SREConfig must not be created and CRDs belong in crds/", o.GetKind(), o.GetName())
+		if objs := ofKind(render(t, chartDir, args...), "SREConfig"); len(objs) != 0 {
+			t.Errorf("chart renders SREConfig/%s; it must never create one", objs[0].GetName())
+		}
+	})
+}
+
+// TestCRDsAreKeptTemplates: the CRDs render as templates, so helm upgrade
+// applies their changes, and each carries helm.sh/resource-policy: keep, so
+// helm uninstall never deletes them and every SREProposal with them.
+func TestCRDsAreKeptTemplates(t *testing.T) {
+	gitopsModes(t, func(t *testing.T, _ bool, args []string) {
+		var names []string
+		for _, o := range ofKind(render(t, chartDir, args...), "CustomResourceDefinition") {
+			names = append(names, o.GetName())
+			if p := o.GetAnnotations()["helm.sh/resource-policy"]; p != "keep" {
+				t.Errorf("CRD %s: helm.sh/resource-policy = %q, want keep", o.GetName(), p)
 			}
+		}
+		sort.Strings(names)
+		if want := []string{"sreconfigs.kaddie.org", "sreproposals.kaddie.org", "sretriggers.kaddie.org"}; !slices.Equal(names, want) {
+			t.Errorf("chart renders CRDs %v, want %v", names, want)
 		}
 	})
 }

@@ -46,7 +46,7 @@ func TestConfigDefaultsAndRefusals(t *testing.T) {
 		{"issuer not a URL", "oidc:\n  issuer: issuer.example.com\n  clientID: x\nsessionsURL: https://s\n", "oidc.issuer"},
 		{"missing client ID", "oidc:\n  issuer: https://i\nsessionsURL: https://s\n", "oidc.clientID"},
 		{"missing sessions URL", "oidc:\n  issuer: https://i\n  clientID: x\n", "sessionsURL"},
-		{"half a TLS pair", validConfig + "tls:\n  certFile: /c\n", "tls"},
+		{"half a TLS pair", validConfig + "tls:\n  keyFile: \"\"\n", "tls"},
 		{"no previews", validConfig + "maxConcurrentPreviews: 0\n", "maxConcurrentPreviews"},
 		{"bad ownership", validConfig + "agentRead:\n  ownership: both\n", "agentRead.ownership"},
 		{"same listeners", validConfig + "listen: :9090\n", "metricsListen"},
@@ -60,6 +60,9 @@ func TestConfigDefaultsAndRefusals(t *testing.T) {
 				t.Fatalf("err = %v, want one naming %q", err, tt.want)
 			}
 		})
+	}
+	if _, err := app.LoadConfig(writeConfig(t, validConfig+"tls:\n  certFile: \"\"\n  keyFile: \"\"\n")); err != nil {
+		t.Errorf("an empty TLS pair, for an ingress that terminates TLS, is refused: %v", err)
 	}
 	if _, err := app.LoadConfig(filepath.Join(t.TempDir(), "absent.yaml")); err == nil {
 		t.Fatal("a missing file is accepted")

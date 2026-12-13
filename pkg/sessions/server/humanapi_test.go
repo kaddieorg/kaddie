@@ -291,7 +291,7 @@ func TestHS8_StartSessionRetriedWithTheSameClientRequestIDCreatesOneSession(t *t
 
 func TestHS8_StartSessionRetriedAcrossAStoreTimeoutWhoseLinesLandedCreatesOneSession(t *testing.T) {
 	e := newEnv(t)
-	in := e.newInstance()
+	in := e.newInstance(func(o *instanceOpts) { o.appendTimeout = 300 * time.Millisecond })
 	body := map[string]any{"message": "lost response", "clientRequestId": "6f1c3a52-0002-4b6e-9a77-aaaaaaaaaaaa"}
 
 	in.Store.FailAppends(journaltest.DropAfterWrite, 1)

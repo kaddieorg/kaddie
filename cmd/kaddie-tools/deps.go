@@ -29,7 +29,7 @@ func newAPIServer(addr string, h http.Handler, tlsCfg *tls.Config) *http.Server 
 	}
 }
 
-func serve(ctx context.Context, st *settings, f flags, key []byte, certs *certFiles, log *slog.Logger) error {
+func serve(ctx context.Context, st *settings, f flags, key []byte, tlsCfg *tls.Config, log *slog.Logger) error {
 	restCfg, err := rest.InClusterConfig()
 	if err != nil {
 		return fmt.Errorf("in-cluster kube config: %w", err)
@@ -38,7 +38,7 @@ func serve(ctx context.Context, st *settings, f flags, key []byte, certs *certFi
 		Rest: restCfg, Key: key, Namespace: f.namespace, Log: log, ProposalExpiry: st.ProposalExpiry,
 		Limits: server.Limits{MaxResultBytes: st.MaxResultBytes, MaxArgumentBytes: st.MaxArgumentBytes, Timeout: st.Timeout},
 		ExtraReady: func() error {
-			if _, err := certs.get(nil); err != nil {
+			if _, err := tlsCfg.GetCertificate(nil); err != nil {
 				return errors.New("the TLS key pair is not readable")
 			}
 			return nil
@@ -53,7 +53,7 @@ func serve(ctx context.Context, st *settings, f flags, key []byte, certs *certFi
 	errc := make(chan error, 4)
 	go func() { errc <- a.Run(ctx) }()
 
-	api := newAPIServer(f.apiAddr, a.Server.Handler(), &tls.Config{GetCertificate: certs.get, MinVersion: tls.VersionTLS12})
+	api := newAPIServer(f.apiAddr, a.Server.Handler(), tlsCfg)
 	health := &http.Server{Addr: f.healthAddr, Handler: a.Server.Health(), ReadHeaderTimeout: readHeaderLimit}
 	metrics := &http.Server{Addr: f.metricsAddr, Handler: a.MetricsHandler(), ReadHeaderTimeout: readHeaderLimit}
 	go func() { errc <- api.ListenAndServeTLS("", "") }()

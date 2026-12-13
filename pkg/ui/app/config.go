@@ -33,8 +33,8 @@ type Config struct {
 	SessionsURL       string `json:"sessionsURL"`
 	CAFile            string `json:"caFile"`
 	SessionsTokenFile string `json:"sessionsTokenFile"`
-	// TLS serves HTTPS when both files are set; empty means plain HTTP
-	// because the ingress terminates TLS.
+	// TLS is the serving key pair, kaddie-ui-tls. Both empty serves plain
+	// HTTP, for an ingress that terminates TLS (ui.tls.terminateAt ingress).
 	TLS struct {
 		CertFile string `json:"certFile"`
 		KeyFile  string `json:"keyFile"`
@@ -63,6 +63,8 @@ func defaultConfig() *Config {
 		Listen:                ":8443",
 		MetricsListen:         ":9090",
 	}
+	c.TLS.CertFile = "/var/run/secrets/kaddie/tls/tls.crt"
+	c.TLS.KeyFile = "/var/run/secrets/kaddie/tls/tls.key"
 	c.OIDC.Scopes = []string{"openid", "profile", "email"}
 	c.OIDC.ClientSecretName = "kaddie-ui-oidc"
 	c.AgentRead.Ownership = "cluster"

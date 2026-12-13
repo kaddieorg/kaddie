@@ -25,6 +25,12 @@ var uiArgs = []string{
 
 func withUI(extra ...string) []string { return append(append([]string{}, uiArgs...), extra...) }
 
+// withPodTLS renders kaddie-ui serving HTTPS itself, as the samples show.
+// The default, ui.tls.terminateAt: ingress, serves plain HTTP.
+func withPodTLS(extra ...string) []string {
+	return withUI(append([]string{"--set", "ui.tls.terminateAt=pod"}, extra...)...)
+}
+
 func uiDeployment(t *testing.T, args ...string) *unstructured.Unstructured {
 	t.Helper()
 	d := find(render(t, chartDir, args...), "Deployment", "kaddie-ui")
@@ -53,7 +59,7 @@ func TestUI_DefaultRenderHasNoUIObjects(t *testing.T) {
 
 func TestUI_DeploymentMatchesTheSample(t *testing.T) {
 	gitopsModes(t, func(t *testing.T, _ bool, args []string) {
-		d := uiDeployment(t, withUI(args...)...)
+		d := uiDeployment(t, withPodTLS(args...)...)
 		if r := nestedInt(d.Object, "spec", "replicas"); r != 2 {
 			t.Errorf("replicas = %d, want 2", r)
 		}
@@ -254,7 +260,7 @@ tls:
   keyFile: /var/run/secrets/kaddie/tls/tls.key
 `
 	var got, wantMap map[string]any
-	if err := yaml.Unmarshal([]byte(uiConfigText(t, uiArgs...)), &got); err != nil {
+	if err := yaml.Unmarshal([]byte(uiConfigText(t, withPodTLS()...)), &got); err != nil {
 		t.Fatal(err)
 	}
 	if err := yaml.Unmarshal([]byte(want), &wantMap); err != nil {
@@ -270,9 +276,9 @@ func TestUI_ConfigPathsAreTheMountedOnes(t *testing.T) {
 		name string
 		args []string
 	}{
-		{"pod", uiArgs},
-		{"ingress", withUI("--set", "ui.tls.terminateAt=ingress")},
-		{"existing", withUI("--set", "tls.mode=existing")},
+		{"pod", withPodTLS()},
+		{"ingress", uiArgs},
+		{"existing", withPodTLS("--set", "tls.mode=existing")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := loadUIConfig(t, tc.args...)
@@ -330,7 +336,7 @@ func TestUI_ConfigValuesFlowThrough(t *testing.T) {
 }
 
 func TestUI_ServiceMatchesTheSample(t *testing.T) {
-	svc := find(render(t, chartDir, uiArgs...), "Service", "kaddie-ui")
+	svc := find(render(t, chartDir, withPodTLS()...), "Service", "kaddie-ui")
 	if svc == nil {
 		t.Fatal("no kaddie-ui Service")
 	}
@@ -347,14 +353,19 @@ func TestUI_ServiceMatchesTheSample(t *testing.T) {
 	}
 }
 
-func TestUI_IngressTerminatingPodServesPlainHTTP(t *testing.T) {
-	args := withUI("--set", "ui.tls.terminateAt=ingress")
+func TestUI_ByDefaultTheIngressTerminatesTLSAndThePodServesPlainHTTP(t *testing.T) {
+	args := withUI("--set", "ui.ingress.enabled=true", "--set", "ui.ingress.host=kaddie.example.com")
 	objs := render(t, chartDir, args...)
 
 	svc := find(objs, "Service", "kaddie-ui")
 	ports := svc.Object["spec"].(map[string]any)["ports"].([]any)
 	if p := ports[0].(map[string]any); p["name"] != "http" || p["targetPort"] != "http" {
 		t.Errorf("service port = %v, want http", p)
+	}
+	rules, _, _ := unstructured.NestedSlice(find(objs, "Ingress", "kaddie-ui").Object, "spec", "rules")
+	paths, _, _ := unstructured.NestedSlice(rules[0].(map[string]any), "http", "paths")
+	if port, _, _ := unstructured.NestedString(paths[0].(map[string]any), "backend", "service", "port", "name"); port != "http" {
+		t.Errorf("ingress backend port = %v, want http", port)
 	}
 	spec := podSpec(t, find(objs, "Deployment", "kaddie-ui"))
 	c := containerNamed(t, spec, "kaddie-ui")
@@ -371,7 +382,7 @@ func TestUI_IngressTerminatingPodServesPlainHTTP(t *testing.T) {
 }
 
 func TestUITLS_UIServingCertificate(t *testing.T) {
-	cert := find(render(t, chartDir, uiArgs...), "Certificate", "kaddie-ui-tls")
+	cert := find(render(t, chartDir, withPodTLS()...), "Certificate", "kaddie-ui-tls")
 	if cert == nil {
 		t.Fatal("no kaddie-ui-tls Certificate rendered")
 	}
@@ -390,38 +401,17 @@ func TestUITLS_UIServingCertificate(t *testing.T) {
 
 	for name, args := range map[string][]string{
 		"disabled":       {},
-		"existing":       withUI("--set", "tls.mode=existing"),
-		"at the ingress": withUI("--set", "ui.tls.terminateAt=ingress"),
+		"existing":       withPodTLS("--set", "tls.mode=existing"),
+		"at the ingress": uiArgs,
 	} {
 		if find(render(t, chartDir, args...), "Certificate", "kaddie-ui-tls") != nil {
 			t.Errorf("%s: kaddie-ui-tls Certificate rendered", name)
 		}
 	}
 
-	spec := podSpec(t, uiDeployment(t, withUI("--set", "tls.mode=existing")...))
+	spec := podSpec(t, uiDeployment(t, withPodTLS("--set", "tls.mode=existing")...))
 	if got := secretVolumes(spec)["tls"]; got != "kaddie-ui-tls" {
 		t.Errorf("tls volume Secret = %q, want the deployer's kaddie-ui-tls", got)
-	}
-}
-
-func TestUITLS_UICertificateUsesTheConfiguredIssuer(t *testing.T) {
-	args := withUI(
-		"--set", "ui.tls.issuerRef.name=letsencrypt",
-		"--set", "ui.tls.issuerRef.kind=ClusterIssuer",
-		"--set", "ui.ingress.enabled=true",
-		"--set", "ui.ingress.host=sre.example.com",
-	)
-	spec := find(render(t, chartDir, args...), "Certificate", "kaddie-ui-tls").Object["spec"].(map[string]any)
-	if want := map[string]any{"name": "letsencrypt", "kind": "ClusterIssuer", "group": "cert-manager.io"}; !reflect.DeepEqual(spec["issuerRef"], want) {
-		t.Errorf("issuerRef = %v, want %v", spec["issuerRef"], want)
-	}
-	if want := []any{"sre.example.com"}; !reflect.DeepEqual(spec["dnsNames"], want) {
-		t.Errorf("dnsNames = %v, want the ingress host %v", spec["dnsNames"], want)
-	}
-
-	spec = find(render(t, chartDir, withUI("--set", "ui.tls.issuerRef.name=mine")...), "Certificate", "kaddie-ui-tls").Object["spec"].(map[string]any)
-	if got := spec["issuerRef"].(map[string]any)["kind"]; got != "Issuer" {
-		t.Errorf("kind = %v, want Issuer", got)
 	}
 }
 
@@ -429,7 +419,7 @@ func TestUI_IngressMatchesTheSample(t *testing.T) {
 	if find(render(t, chartDir, uiArgs...), "Ingress", "kaddie-ui") != nil {
 		t.Error("an Ingress is rendered without ui.ingress.enabled")
 	}
-	args := withUI(
+	args := withPodTLS(
 		"--set", "ui.ingress.enabled=true",
 		"--set", "ui.ingress.className=nginx",
 		"--set", "ui.ingress.host=sre.example.com",
@@ -524,7 +514,6 @@ func TestUI_ChartRefusals(t *testing.T) {
 		{"ingress without a host", withUI("--set", "ui.ingress.enabled=true"), "ui.ingress.host"},
 		{"unknown value", withUI("--set", "ui.nope=1"), "nope"},
 		{"unknown TLS placement", withUI("--set", "ui.tls.terminateAt=somewhere"), "terminateAt"},
-		{"unnamed issuer", withUI("--set", "ui.tls.issuerRef.kind=ClusterIssuer"), "issuerRef"},
 		{"fractional replicas", withUI("--set", "ui.replicas=1.5"), "replicas"},
 		{"tag instead of digest", withUI("--set", "ui.image.digest=latest"), "sha256"},
 	} {

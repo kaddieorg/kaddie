@@ -10,6 +10,11 @@
   `kind` Docker network under the alias `kaddie-oidc`, trusted by the API
   server, with a host port the tests use to mint tokens. Its details are in
   `.generated/<cluster>/oidc.json`.
+- cert-manager, which the chart's default `tls.mode` needs
+  (`cert-manager-up.sh`): v1.19.6 on 1.28, the last release whose CRDs 1.28
+  accepts, and v1.21.3 on `latest`. Run `cert-manager-up.sh` on a cluster made
+  before cert-manager joined `kind-up`; `CERT_MANAGER_VERSION` picks the
+  release.
 
 ## Findings from the OIDC spike (implementation plan T0.3)
 

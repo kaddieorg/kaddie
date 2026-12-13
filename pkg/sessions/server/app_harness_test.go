@@ -108,7 +108,7 @@ type appInstance struct {
 func (e *env) startApp(opts ...func(*appOpts)) *appInstance {
 	e.t.Helper()
 	e.world()
-	o := appOpts{identity: "static", drainDelay: 100 * time.Millisecond, appendTimeout: 300 * time.Millisecond}
+	o := appOpts{identity: "static", drainDelay: 100 * time.Millisecond, appendTimeout: 10 * time.Second}
 	for _, f := range opts {
 		f(&o)
 	}

@@ -15,6 +15,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/kaddieorg/kaddie/pkg/servingcert"
 	"github.com/kaddieorg/kaddie/pkg/ui/exec"
 	"github.com/kaddieorg/kaddie/pkg/ui/server"
 	"github.com/kaddieorg/kaddie/pkg/ui/startup"
@@ -128,7 +129,7 @@ func serve(ctx context.Context, cfg *Config, srv *server.Server, log *slog.Logge
 	}
 	useTLS := cfg.TLS.CertFile != ""
 	if useTLS {
-		tlsCfg, err := server.TLSConfig(cfg.TLS.CertFile, cfg.TLS.KeyFile)
+		tlsCfg, err := servingcert.TLSConfig(cfg.TLS.CertFile, cfg.TLS.KeyFile)
 		if err != nil {
 			return fmt.Errorf("TLS key pair %s, %s: %w", cfg.TLS.CertFile, cfg.TLS.KeyFile, err)
 		}

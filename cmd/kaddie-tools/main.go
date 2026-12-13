@@ -12,9 +12,11 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/kaddieorg/kaddie/pkg/redact"
+	"github.com/kaddieorg/kaddie/pkg/servingcert"
 	"github.com/kaddieorg/kaddie/pkg/version"
 )
 
@@ -80,9 +82,9 @@ func run(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, keyHelp)
 		return exitFailure
 	}
-	certs, err := newCertFiles(f.tlsDir)
+	tlsCfg, err := servingcert.TLSConfig(filepath.Join(f.tlsDir, "tls.crt"), filepath.Join(f.tlsDir, "tls.key"))
 	if err != nil {
-		fmt.Fprintln(stderr, "kaddie-tools:", err)
+		fmt.Fprintf(stderr, "kaddie-tools: TLS key pair in %s: %v\n", f.tlsDir, err)
 		fmt.Fprintln(stderr, tlsHelp)
 		return exitFailure
 	}
@@ -98,7 +100,7 @@ func run(args []string, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	log.Info("kaddie-tools starting", "version", version.String("kaddie-tools"))
-	if err := serve(ctx, st, f, key, certs, log); err != nil {
+	if err := serve(ctx, st, f, key, tlsCfg, log); err != nil {
 		log.Error("kaddie-tools stopped", "error", err.Error())
 		return exitFailure
 	}

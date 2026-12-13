@@ -32,9 +32,6 @@ app.kubernetes.io/name: kaddie-ui
 {{- if and $u.ingress.enabled (not $u.ingress.host) -}}
 {{- fail "ui.ingress.host is required when ui.ingress.enabled is true" -}}
 {{- end -}}
-{{- if and $u.tls.issuerRef (not $u.tls.issuerRef.name) -}}
-{{- fail "ui.tls.issuerRef.name is required when ui.tls.issuerRef is set" -}}
-{{- end -}}
 {{- end -}}
 
 {{- define "kaddie.ui.mountPaths" -}}
@@ -67,7 +64,8 @@ app.kubernetes.io/name: kaddie-ui
   "maxConcurrentPreviews" $u.maxConcurrentPreviews
   "clientErrorReporting" $u.clientErrorReporting
   "agentRead" (dict "ownership" .Values.agentRead.ownership)
-  "proposals" (dict "expirySeconds" .Values.proposals.expirySeconds) -}}
+  "proposals" (dict "expirySeconds" .Values.proposals.expirySeconds)
+  "tls" (dict "certFile" "" "keyFile" "") -}}
 {{- if include "kaddie.ui.podTLS" . -}}
 {{- $_ := set $cfg "tls" (dict "certFile" (printf "%s/tls.crt" $paths.tls) "keyFile" (printf "%s/tls.key" $paths.tls)) -}}
 {{- end -}}

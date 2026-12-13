@@ -60,6 +60,7 @@ const (
 	// a test can tell which of two LLM endpoints the agent connected to.
 	mockAltService = "kaddie-mockllm-alt"
 	mockAltDNS     = "kaddie-mockllm-alt.kaddie-system.svc"
+	mockTLSSecret  = "kaddie-mockllm-tls"
 	// agentCAFile is where the chart mounts kaddie-ca in the agent pod.
 	agentCAFile = "/var/run/secrets/kaddie/ca/ca.crt"
 
@@ -70,6 +71,10 @@ type stackOption struct {
 	helm             []string
 	onceSecretsExist []func(t *testing.T, ca *testCA)
 	rollouts         []string
+	// certManager installs in the default tls.mode: cert-manager issues every
+	// serving certificate from the chart's kaddie-ca, the mock LLM's included,
+	// instead of the test's own CA. onceSecretsExist then gets no CA.
+	certManager bool
 }
 
 type agentStack struct {
@@ -91,12 +96,25 @@ func installAgentStack(t *testing.T, opts ...stackOption) *agentStack {
 		opt.helm = append(opt.helm, o.helm...)
 		opt.onceSecretsExist = append(opt.onceSecretsExist, o.onceSecretsExist...)
 		opt.rollouts = append(opt.rollouts, o.rollouts...)
+		opt.certManager = opt.certManager || o.certManager
 	}
 	sessionsRepo, sessionsDigest := splitImage(t, sessionsImageEnv)
 	storeRepo, storeDigest := splitImage(t, storeFSImageEnv)
 	toolsRepo, toolsDigest := splitImage(t, toolsImageEnv)
 	agentRepo, agentDigest := splitImage(t, agentImageEnv)
 	mockRef := splitMockImage(t)
+	if opt.certManager {
+		// Registered before restoreChart, so it runs after the default chart,
+		// which has no Certificates, is back. cert-manager leaves the Secrets
+		// it wrote behind, and the next stack writes its own under the same
+		// names and another type.
+		t.Cleanup(func() {
+			deleteIfPresent(t, certificate(mockTLSSecret))
+			for _, s := range []string{"kaddie-ca", "kaddie-sessions-tls", "kaddie-tools-tls", mockTLSSecret} {
+				deleteIfPresent(t, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: s, Namespace: systemNamespace}})
+			}
+		})
+	}
 	restoreChart(t)
 
 	if err := waitNamespaceGone(); err != nil {
@@ -123,27 +141,41 @@ func installAgentStack(t *testing.T, opts ...stackOption) *agentStack {
 		"--set", fmt.Sprintf("agent.llm.endpoint=https://%s:%d", mockDNS, mockAPIPort),
 	)
 	args = append(args, opt.helm...)
+	if opt.certManager {
+		args = append(args, "--set", "tls.mode=certManager")
+	}
 	// No --wait: the pods stay in ContainerCreating until the Secrets below exist.
 	if _, err := helmE(args...); err != nil {
 		t.Fatal(err)
 	}
 
-	ca := newTestCA(t)
-	t.Cleanup(func() {
-		deleteIfPresent(t, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "kaddie-ca", Namespace: systemNamespace}})
-	})
 	t.Cleanup(func() {
 		deleteIfPresent(t, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "kaddie-agent-llm", Namespace: systemNamespace}})
 	})
-	upsertSecret(t, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "kaddie-ca", Namespace: systemNamespace}, StringData: map[string]string{"ca.crt": string(ca.pem)}})
 	upsertSecret(t, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "kaddie-agent-llm", Namespace: systemNamespace}, StringData: map[string]string{"apiKey": "sk-ant-e2e-mock-key"}})
 	upsertSecret(t, &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "kaddie-redaction-key", Namespace: systemNamespace},
 		StringData: map[string]string{"hmacKey": strings.Repeat("k", 44)},
 	})
-	ca.serving(t, "kaddie-sessions-tls", sessionsDNS, sessionsService)
-	ca.serving(t, "kaddie-tools-tls", toolsDNS, toolsService)
-	ca.serving(t, "kaddie-mockllm-tls", mockDNS, mockService, mockAltDNS, mockAltService)
+	var ca *testCA
+	var caPEM []byte
+	if opt.certManager {
+		issueFromKaddieCA(t, mockTLSSecret, mockDNS, mockService, mockAltDNS, mockAltService)
+		// A Secret an earlier stack wrote under the same name stays until
+		// cert-manager replaces it; Ready means it has.
+		waitCertificatesReady(t, "kaddie-ca", "kaddie-sessions-tls", "kaddie-tools-tls", mockTLSSecret)
+		caPEM = secretKey(t, "kaddie-ca", "ca.crt")
+	} else {
+		ca = newTestCA(t)
+		caPEM = ca.pem
+		t.Cleanup(func() {
+			deleteIfPresent(t, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "kaddie-ca", Namespace: systemNamespace}})
+		})
+		upsertSecret(t, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "kaddie-ca", Namespace: systemNamespace}, StringData: map[string]string{"ca.crt": string(ca.pem)}})
+		ca.serving(t, "kaddie-sessions-tls", sessionsDNS, sessionsService)
+		ca.serving(t, "kaddie-tools-tls", toolsDNS, toolsService)
+		ca.serving(t, mockTLSSecret, mockDNS, mockService, mockAltDNS, mockAltService)
+	}
 	deployMock(t, mockRef)
 	for _, f := range opt.onceSecretsExist {
 		f(t, ca)
@@ -161,10 +193,14 @@ func installAgentStack(t *testing.T, opts ...stackOption) *agentStack {
 		t.Fatal(err)
 	}
 
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		t.Fatal("kaddie-ca's ca.crt holds no certificate")
+	}
 	st := &agentStack{
 		sessionsAPI: portForward(t, "svc/"+sessionsService, sessionsAPIPort),
-		sessionsCA:  ca.pool(),
-		caPEM:       ca.pem,
+		sessionsCA:  pool,
+		caPEM:       caPEM,
 		mock:        mockLLM{base: "http://" + portForward(t, "svc/"+mockService, mockAdminPort)},
 	}
 	st.httpc = &http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: st.sessionsCA, ServerName: sessionsDNS}}}
@@ -328,7 +364,7 @@ func deployMock(t *testing.T, image string) {
 				}},
 				Volumes: []corev1.Volume{
 					{Name: "script", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: cm.Name}}}},
-					{Name: "tls", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "kaddie-mockllm-tls"}}},
+					{Name: "tls", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: mockTLSSecret}}},
 				},
 			},
 		},
@@ -341,7 +377,7 @@ func deployMock(t *testing.T, image string) {
 		deleteIfPresent(t, alt)
 		deleteIfPresent(t, svc)
 		deleteIfPresent(t, cm)
-		deleteIfPresent(t, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "kaddie-mockllm-tls", Namespace: systemNamespace}})
+		deleteIfPresent(t, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: mockTLSSecret, Namespace: systemNamespace}})
 	})
 }
 

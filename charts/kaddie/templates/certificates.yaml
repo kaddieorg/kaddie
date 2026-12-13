@@ -102,7 +102,6 @@ spec:
 {{- end }}
 {{- if and .Values.ui.enabled (eq .Values.ui.tls.terminateAt "pod") }}
 {{- include "kaddie.ui.validate" . }}
-{{- $ref := .Values.ui.tls.issuerRef }}
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate
@@ -121,16 +120,11 @@ spec:
     rotationPolicy: Always
   usages: [digital signature, key encipherment, server auth]
   dnsNames:
-    {{- if and $ref .Values.ui.ingress.host }}
-    {{- /* A public issuer can't name a cluster-internal host. */}}
-    - {{ .Values.ui.ingress.host | quote }}
-    {{- else }}
     - kaddie-ui.{{ include "kaddie.namespace" . }}.svc
     - kaddie-ui.{{ include "kaddie.namespace" . }}.svc.cluster.local
-    {{- end }}
   issuerRef:
-    name: {{ if $ref }}{{ $ref.name }}{{ else }}kaddie-ca{{ end }}
-    kind: {{ if $ref }}{{ default "Issuer" $ref.kind }}{{ else }}Issuer{{ end }}
-    group: {{ if $ref }}{{ default "cert-manager.io" $ref.group }}{{ else }}cert-manager.io{{ end }}
+    name: kaddie-ca
+    kind: Issuer
+    group: cert-manager.io
 {{- end }}
 {{- end }}

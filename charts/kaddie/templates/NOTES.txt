@@ -16,12 +16,11 @@ SREConfig means Halted for every component. When you are ready to enable it:
 Helm doesn't own SREConfig/default: upgrades, uninstalls and reinstalls leave
 it, and its settings, untouched.
 {{- include "kaddie.installSecrets" . }}
-{{- if .Values.ui.enabled }}
-{{- if eq .Values.ui.tls.terminateAt "ingress" }}
+{{- if and .Values.ui.enabled (eq .Values.ui.tls.terminateAt "ingress") }}
 
 ui.tls.terminateAt is ingress: kaddie-ui serves plain HTTP on 8443, so the hop
-from the ingress controller to the pod is unencrypted on the cluster network.
-{{- end }}
+from the ingress controller to the pod carries each user's ID token
+unencrypted on the cluster network.
 {{- end }}
 {{- if not .Values.rbac.operators }}
 

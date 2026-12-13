@@ -72,8 +72,8 @@ var defaultValues = []string{
 	// Same for the agent: its image is a placeholder until a test installs
 	// the stack (checkpoint5_test.go).
 	"--set", "agent.enabled=false",
-	// The kind clusters have no cert-manager yet, so tests create the TLS
-	// Secrets themselves (implementation plan T6.13).
+	// Tests create the TLS Secrets themselves, which also covers
+	// tls.mode=existing. tls_test.go covers the default mode, cert-manager.
 	"--set", "tls.mode=existing",
 }
 

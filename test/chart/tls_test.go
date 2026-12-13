@@ -87,19 +87,61 @@ func TestTLS_RenderIsDeterministic(t *testing.T) {
 	})
 }
 
-// TestTLS_NoPodMountsTheCAKey: kaddie-sessions mounts only its own serving
-// Secret, never kaddie-ca, whose tls.key only cert-manager reads.
-func TestTLS_NoPodMountsTheCAKey(t *testing.T) {
-	spec := podSpec(t, sessionsDeployment(t))
-	vols := secretVolumes(spec)
-	if vols["tls"] != "kaddie-sessions-tls" {
-		t.Errorf("tls volume = %v, want Secret kaddie-sessions-tls", volumeNamed(spec, "tls"))
+// TestTLS_NoPodMountsAnotherKey: no container mounts the CA's private key or
+// another component's. kaddie-ca is mounted only as its ca.crt, whose tls.key
+// only cert-manager reads, and each serving Secret only into the Deployment
+// that serves with it.
+func TestTLS_NoPodMountsAnotherKey(t *testing.T) {
+	owner := map[string]string{
+		"kaddie-sessions-tls": "kaddie-sessions",
+		"kaddie-tools-tls":    "kaddie-tools",
+		"kaddie-ui-tls":       "kaddie-ui",
 	}
-	for name, secret := range vols {
-		if secret == "kaddie-ca" {
-			t.Errorf("volume %s mounts the kaddie-ca Secret", name)
+	mounted := map[string]bool{}
+	for _, d := range render(t, chartDir, withPodTLS()...) {
+		if d.GetKind() != "Deployment" {
+			continue
+		}
+		for _, s := range secretSources(podSpec(t, d)) {
+			switch name := s["secretName"]; {
+			case name == "kaddie-ca":
+				if items, _ := s["items"].([]any); len(items) != 1 || items[0].(map[string]any)["key"] != "ca.crt" {
+					t.Errorf("%s mounts kaddie-ca with items %v, want only ca.crt", d.GetName(), s["items"])
+				}
+			case owner[name.(string)] != "":
+				mounted[name.(string)] = true
+				if owner[name.(string)] != d.GetName() {
+					t.Errorf("%s mounts %s, the key of %s", d.GetName(), name, owner[name.(string)])
+				}
+			}
 		}
 	}
+	for secret, d := range owner {
+		if !mounted[secret] {
+			t.Errorf("%s doesn't mount its serving Secret %s", d, secret)
+		}
+	}
+}
+
+// secretSources returns every Secret a pod spec mounts, as a secret volume
+// or a projected volume's secret source, with the volume's secretName.
+func secretSources(spec map[string]any) []map[string]any {
+	var out []map[string]any
+	vs, _ := spec["volumes"].([]any)
+	for _, v := range vs {
+		m := v.(map[string]any)
+		if s, ok := m["secret"].(map[string]any); ok {
+			out = append(out, s)
+		}
+		p, _ := m["projected"].(map[string]any)
+		srcs, _ := p["sources"].([]any)
+		for _, src := range srcs {
+			if s, ok := src.(map[string]any)["secret"].(map[string]any); ok {
+				out = append(out, map[string]any{"secretName": s["name"], "items": s["items"]})
+			}
+		}
+	}
+	return out
 }
 
 // secretVolumes maps each Secret volume of a pod spec to its Secret's name.

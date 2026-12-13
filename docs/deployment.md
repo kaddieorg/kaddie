@@ -1,63 +1,90 @@
-# Deployment guide
+# Deploy Kaddie
 
-What an installer needs to know beyond `helm install`: what to create first,
-how to enable the system, what the chart does not do, and the risks Kaddie
-accepts. The checklist at the end ties every statement the specs require of
-these docs to the place it is covered, or to the release that will cover it.
+This guide is for the cluster administrator who installs Kaddie. It covers
+what to create first, how to enable the system, what the chart doesn't do,
+and the risks Kaddie accepts.
 
-The break-glass steps are in [runbook.md](runbook.md). The audit policy and the
-detections are in [audit-policy.md](audit-policy.md).
+For the break-glass steps, see the [runbook](runbook.md). For the audit
+policy and the detections, see the [audit policy](audit-policy.md).
+
+## Prerequisites
+
+1. Kubernetes 1.28 or later. The chart refuses to install on older versions.
+2. [cert-manager](https://cert-manager.io/docs/installation/), installed
+   before the chart, for the default `tls.mode: certManager`. In that mode the
+   chart refuses to render on a cluster that doesn't serve
+   `cert-manager.io/v1`.
+
+   The e2e tests run cert-manager v1.19.6 on Kubernetes 1.28 and v1.21.3 on
+   the latest Kubernetes release. Versions v1.20 and later of cert-manager
+   don't install on Kubernetes 1.28 or 1.29, because their CRDs declare
+   `selectableFields`.
+3. A namespace other than `kaddie-system` for the Helm release record, such as
+   `default`. The chart installs everything in `kaddie-system` itself,
+   whatever `--namespace` says.
 
 ## Install
 
-The chart installs everything in `kaddie-system` (set by the chart, not by
-`--namespace`; keep the Helm release record in another namespace).
+Install the chart, create the Secrets it names, then bind your operators.
 
-1. **Secrets.** The chart never creates a Secret that holds a credential. After
-   `helm install`, its notes (`helm get notes kaddie`) list exactly the Secrets
-   the Deployments mount, each with the command that creates it:
-   - `kaddie-agent-llm`, the LLM API key (`apiKey`);
-   - `kaddie-redaction-key`, the key kaddie-tools tags redacted values with
-     (`hmacKey`, 32 random bytes from `openssl rand -base64 32`);
-   - `kaddie-ui-oidc` and, for a private issuer CA, the Secret named by
-     `ui.oidc.caSecretName`, when kaddie-ui is on;
-   - the Secret named by `sessions.store.custom.secretName`, with a custom
-     store driver;
-   - with `tls.mode: existing`, the TLS Secrets of every server and `kaddie-ca`.
-
-   With `tls.mode: certManager` (the default) cert-manager issues the TLS
-   Secrets, so the notes do not list them. A missing Secret never leaves a pod
-   stuck: the component starts, names the Secret it expected and exits, or stays
-   unready and names it.
-
-   Rotating the redaction key changes every redaction tag from then on.
-   kaddie-tools reads the key once, at startup, so restart it after the Secret
-   changes.
-2. **Images.** Install a published release. Its chart pins every image by
-   digest, and every image is signed:
+1. **Install the chart.** Install a published release. Its chart pins every
+   image by digest, and every image is signed:
 
    ```sh
    helm install kaddie oci://ghcr.io/kaddieorg/charts/kaddie --version 0.1.0 --namespace default
    ```
 
-   The chart in a git checkout has all-zero placeholder digests, which render
+   To check the signatures first, see
+   [Verifying a release](upgrading.md#verifying-a-release).
+
+   The chart in a git checkout has all-zero placeholder digests. They render
    but pull nothing. To install from a checkout, set each component's
-   `image.digest` (and `image.repository` for your own builds) by hand.
-   [upgrading.md](upgrading.md#verifying-a-release) shows how to verify the
-   signatures before installing.
-3. **Operators.** Bind your humans to the `kaddie-operator` ClusterRole with
-   `rbac.operators` (or your own ClusterRoleBinding). The notes warn when the
-   list is empty.
-4. **Review.** The notes print `kubectl auth can-i --list` for each
-   ServiceAccount, so a security review is a copy-paste.
+   `image.digest` by hand, and `image.repository` for your own builds.
+2. **Create the Secrets.** The chart never creates a Secret that holds a
+   credential. The install notes list exactly the Secrets the Deployments
+   mount, each with the command that creates it:
+
+   - `kaddie-agent-llm`, the LLM API key (`apiKey`)
+   - `kaddie-redaction-key`, the key kaddie-tools tags redacted values with
+     (`hmacKey`, 32 random bytes from `openssl rand -base64 32`)
+   - `kaddie-ui-oidc`, when kaddie-ui is on
+   - the Secret named by `ui.oidc.caSecretName`, when kaddie-ui is on and your
+     OIDC issuer has a private CA
+   - the Secret named by `sessions.store.custom.secretName`, with a custom
+     store driver
+   - with `tls.mode: existing`, the TLS Secret of every server and `kaddie-ca`
+
+   Print the notes again with `helm get notes kaddie --namespace default`.
+   With the default `tls.mode: certManager`, cert-manager issues the TLS
+   Secrets, so the notes don't list them.
+
+   A missing Secret never leaves a pod stuck. The component either exits at
+   startup and names the Secret it expected, or stays unready and names it.
+
+   Rotating the redaction key changes every redaction tag from then on.
+   Restart kaddie-tools after you change the Secret, because it reads the key
+   only at startup.
+3. **Bind your operators.** Bind your humans to the `kaddie-operator`
+   ClusterRole with `rbac.operators`, or with your own ClusterRoleBinding. The
+   notes warn while the list is empty.
+4. **Review RBAC.** The notes print `kubectl auth can-i --list` for each
+   ServiceAccount. Run them to review what every component can do.
+
+Kaddie is running when every pod in `kaddie-system` is `Ready`:
+
+```sh
+kubectl -n kaddie-system get pods
+```
+
+The system is still `Halted`. The next section shows how to enable it.
 
 ### Enabling the system
 
-A fresh install is `Halted`: the chart never creates `SREConfig/default`, and a
-missing one means `Halted` everywhere. When you are ready, create it with the
-command in the install notes:
+A fresh install is `Halted`. The chart never creates `SREConfig/default`, and
+a missing `SREConfig` means `Halted` for every component. When you're ready,
+create it with the command from the install notes:
 
-```
+```sh
 kubectl apply -f - <<'YAML'
 apiVersion: kaddie.org/v1alpha1
 kind: SREConfig
@@ -69,77 +96,97 @@ spec:
 YAML
 ```
 
-Helm does not own the object, so `helm upgrade`, `helm uninstall`, a reinstall
+Helm doesn't own the object. `helm upgrade`, `helm uninstall`, a reinstall
 and any reconciler sync leave it, and the kill switch, untouched.
 
-**Declarative `SREConfig` must omit the kill-switch fields.** Settings may be
-managed declaratively (server-side apply from git, Argo CD or Flux), but those
-manifests must omit `mode`, `reason`, `changedBy` and `triggersPaused`, and the
-reconciler must be configured to ignore them. Otherwise a sync can flip
-`Halted` back to `Enabled`. If such a manifest creates the object, `mode`
-defaults to `Halted`. Whoever applies it needs write access to `sreconfigs`.
-In Argo CD, add the four fields to `ignoreDifferences`; in Flux, use the field
-manager's ownership so the sync does not apply them.
+**Declarative `SREConfig` must omit the kill-switch fields.** You can manage
+the settings declaratively, with server-side apply from git, Argo CD or Flux.
+Those manifests must omit `mode`, `reason`, `changedBy` and `triggersPaused`.
+
+Configure the reconciler to ignore the same four fields. Otherwise a sync can
+flip `Halted` back to `Enabled`.
+
+In Argo CD, add the four fields to `ignoreDifferences`. In Flux, use the field
+manager's ownership so the sync doesn't apply them.
+
+If such a manifest creates the object, `mode` defaults to `Halted`. Whoever
+applies it needs write access to `sreconfigs`.
 
 ### Which ownership mode the installation uses
 
-A ClusterRole's rules list has no merge key, so whoever renders
-`kaddie-agent-read` last replaces the whole list. This chart release supports
-one mode, `agentRead.ownership: cluster` (the default): the chart renders the
-role on first install only, with `helm.sh/resource-policy: keep`, so rules added
-later survive upgrades and uninstall. Extend the role by editing it, with
-`agentRead.extraResources` at install time, or by executing a read proposal. New
-entries in a later chart's shipped allowlist appear in the upgrade notes for you
-to apply by hand. Do not render the role from a second source (a GitOps copy of
-the chart's role, for example): the later render discards the edits of the
-first. The `git` mode, where the chart renders the role on every sync from one
-file in a registered repository, arrives with T7.2.
+Kaddie supports one ownership mode for the `kaddie-agent-read` ClusterRole:
+`agentRead.ownership: cluster`, the default. The chart renders the role on
+first install only, annotated `helm.sh/resource-policy: keep`. Rules you add
+later survive upgrades and uninstall.
+
+Extend the role in any of these ways:
+
+- Edit the role
+- Set `agentRead.extraResources` at install time
+- Execute a read proposal
+
+When a later chart adds entries to its shipped allowlist, the upgrade notes
+list the ones your role lacks. Add them by hand.
+
+**Never render the role from a second source**, such as a GitOps copy of the
+chart's role. A ClusterRole's rules list has no merge key, so the later render
+replaces the whole list and discards the other source's edits.
+
+A `git` mode, which renders the role from a file in a registered repository,
+is coming in a later release.
 
 ## TLS
 
-Every in-cluster hop is TLS except, by default, the one from your ingress
-controller to kaddie-ui (see
-[kaddie-ui behind your ingress](#kaddie-ui-behind-your-ingress)).
-`tls.mode: certManager` (default) renders a self-signed CA and one certificate
-per server; cert-manager issues and renews them, and no key material is
-generated by the chart. `tls.mode: existing` mounts Secrets you create under
-the same names.
+Every in-cluster hop uses TLS. The one exception, by default, is the hop from
+your ingress controller to kaddie-ui. See
+[kaddie-ui behind your ingress](#kaddie-ui-behind-your-ingress).
 
-Install cert-manager before the chart: in the default mode the chart refuses to
-render on a cluster that doesn't serve `cert-manager.io/v1`. The e2e tests run
-cert-manager v1.19.6 on Kubernetes 1.28 and v1.21.3 on the latest release.
-cert-manager v1.20 and later doesn't install on Kubernetes 1.28 or 1.29,
-because its CRDs declare `selectableFields`.
+Choose how the servers get their certificates with `tls.mode`:
+
+**`certManager` (default):** The chart renders a self-signed CA and one
+certificate per server. cert-manager issues and renews them, and the chart
+generates no key material. Install cert-manager first (see
+[Prerequisites](#prerequisites)).
+
+**`existing`:** The chart mounts Secrets you create, under the same names. The
+install notes list them.
 
 Each server reloads its key pair when cert-manager renews the Secret, without
-a restart. The CA keeps its key when it renews (`rotationPolicy: Never`), so a
+a restart. The CA keeps its key when it renews (`rotationPolicy: Never`). A
 client that read `ca.crt` before the renewal still trusts every certificate
 issued after it.
 
 ### kaddie-ui behind your ingress
 
 Your ingress controller terminates the browser's TLS connection with your own
-certificate (`ui.ingress.tlsSecretName`, or however your platform issues public
-certificates). The chart does not support TLS passthrough.
+certificate. Set it with `ui.ingress.tlsSecretName`, or however your platform
+issues public certificates. The chart doesn't support TLS passthrough.
 
 **By default (`ui.tls.terminateAt: ingress`), the hop from the ingress
 controller to the kaddie-ui pod is plain HTTP.** kaddie-ui serves HTTP on 8443,
 the chart issues no `kaddie-ui-tls`, and the controller needs no backend TLS
 settings. That hop carries each user's ID token, which is their Kubernetes
-credential. The pod accepts connections only from the ingress controller's
-namespace, but a NetworkPolicy doesn't encrypt anything: whoever can read
-traffic on your pod network can read every user's ID token and act as that
-user in the cluster. Keep the default only when the network between the
-controller and the pod is encrypted by other means, such as a service mesh
-with mTLS. The install notes repeat this.
+credential.
+
+The pod accepts connections only from the ingress controller's namespace. A
+NetworkPolicy doesn't encrypt anything, though. Whoever can read traffic on
+your pod network can read every user's ID token and act as that user in the
+cluster.
+
+Keep the default only when something else encrypts the network between the
+controller and the pod, such as a service mesh with mTLS. The install notes
+repeat this warning.
 
 **To encrypt the hop, set `ui.tls.terminateAt: pod`.** kaddie-ui then serves
-only HTTPS, with `kaddie-ui-tls` from the chart's CA, and the controller opens
-a second TLS connection to the pod. Configure the controller to speak HTTPS to
-the pod and to verify it against the `ca.crt` of `kaddie-ca`. Without
-verification the hop is encrypted but not authenticated. Don't point the
-controller at `kaddie-ca` itself: with `tls.mode: certManager` that Secret also
-holds the CA's private key. Copy only the certificate:
+only HTTPS, with `kaddie-ui-tls` from the chart's CA. The controller opens a
+second TLS connection to the pod.
+
+Configure the controller to speak HTTPS to the pod and to verify it against
+the `ca.crt` of `kaddie-ca`. Without verification, the hop is encrypted but
+not authenticated.
+
+Don't point the controller at `kaddie-ca` itself. With `tls.mode: certManager`
+that Secret also holds the CA's private key. Copy only the certificate:
 
 ```sh
 kubectl -n kaddie-system create secret generic kaddie-ui-backend-ca \
@@ -157,166 +204,165 @@ nginx.ingress.kubernetes.io/proxy-ssl-name: kaddie-ui.kaddie-system.svc
 ```
 
 Other controllers and Gateway API implementations have an equivalent backend
-TLS setting; give it the same CA and server name.
+TLS setting. Give it the same CA and server name.
 
 ## kaddie-sessions
 
-**One writer.** kaddie-sessions is a single logical writer. In v1 it runs as one
-replica (the chart refuses more; standby forwarding arrives with T11.8), so an
-outage of its pod stops new sessions and runs, human and automatic, until the
-pod restarts or is rescheduled. Proposals already created are unaffected, and the
-kill switch does not depend on it.
+kaddie-sessions stores session transcripts and runs the session API. Plan for
+it as a single pod.
 
-**Sizing.** The session API and, when triggers arrive, trigger evaluation share
-one process. Informer memory and CEL work grow with the size of the cluster.
-The chart's defaults (`sessions.resources`: 100m CPU and 128Mi requested, 512Mi
-memory limit) suit a small cluster. v1 runs no trigger evaluator, so memory
-tracks the session API and the number of concurrent follow streams
-(`sessions.api.follow`). Watch the container's memory against its limit, and
-raise `sessions.resources.limits.memory` before it gets close, particularly
-before you enable triggers in v1.1.
+### One writer
 
-**Filesystem driver.** The default store is the first-party filesystem driver
-on a PersistentVolumeClaim:
+kaddie-sessions is a single logical writer. It runs as one replica, and the
+chart refuses more. While its pod is down, no new session or run starts, human
+or automatic, until the pod restarts or is rescheduled.
+
+Proposals already created are unaffected. The kill switch doesn't depend on
+kaddie-sessions. Several replicas, with standby forwarding, are coming in a
+later release.
+
+### Sizing
+
+The session API shares one process with trigger evaluation, once triggers
+ship. Informer memory and CEL work grow with the size of the cluster.
+
+The chart's defaults suit a small cluster. `sessions.resources` requests 100m
+CPU and 128Mi of memory, with a 512Mi memory limit. This release runs no
+trigger evaluator, so memory tracks the session API and the number of
+concurrent follow streams (`sessions.api.follow`).
+
+Watch the container's memory against its limit. Raise
+`sessions.resources.limits.memory` before it gets close, and before you enable
+triggers once they ship.
+
+### Filesystem driver
+
+The default store is the first-party filesystem driver on a
+PersistentVolumeClaim:
 
 - A `ReadWriteOnce` volume attaches to one node, which ties kaddie-sessions to
   that node. The chart renders the Deployment with the `Recreate` strategy and
-  one replica, because a second pod could not attach the volume. If the node is
-  lost, the pod cannot start elsewhere until the volume is released.
-- Network filesystems (NFS, SMB and similar) may not meet the store's durability
-  guarantee 2, a returned write surviving a crash. Prefer block storage.
-- `sessions.retentionDays` is applied by kaddie-sessions itself with the
-  filesystem driver. With a driver that declares `NativeRetention`, kaddie-sessions
-  configures nothing in the backend, and you set the backend's expiry (later
-  release, with the S3 and PostgreSQL drivers, T11.2).
+  one replica, because a second pod couldn't attach the volume. If the node is
+  lost, the pod can't start elsewhere until the volume is released.
+- Network filesystems (NFS, SMB and similar) don't always keep a returned
+  write through a crash. Prefer block storage.
+- kaddie-sessions applies `sessions.retentionDays` itself with the filesystem
+  driver. A driver that declares `NativeRetention` leaves expiry to you, in the
+  backend. The S3 and PostgreSQL drivers, which do this, are coming in a later
+  release.
 
-**The driver sidecar shares the pod's network identity.** The store driver runs
-as a sidecar in the kaddie-sessions pod. A pod has one network identity, so an
-egress rule you declare for the driver (`sessions.store.custom.egress`) is
-reachable by kaddie-sessions as well, and the NetworkPolicy of the pod is the
-union. Declare only what the driver needs. The filesystem driver needs none.
+### Driver egress
 
-**What the pod holds.** The transcript store and the agent's cluster-wide read
-role live in one pod. A compromise there exposes transcripts and raw cluster
-reads together; it still cannot change the cluster or make a proposal
-actionable. kaddie-sessions trusts kaddie-ui for human identity (below).
+The store driver runs as a sidecar in the kaddie-sessions pod, and a pod has
+one network identity. An egress rule you declare for the driver
+(`sessions.store.custom.egress`) is open to kaddie-sessions as well. The pod's
+NetworkPolicy is the union of both.
+
+Declare only what the driver needs. The filesystem driver needs none.
+
+### What the pod holds
+
+The transcript store and the agent's cluster-wide read role live in one pod. A
+compromise there exposes transcripts and raw cluster reads together. It still
+can't change the cluster or make a proposal actionable.
+
+kaddie-sessions also trusts kaddie-ui for human identity. See
+[Accepted risks](#accepted-risks).
 
 ## Network policy and egress
 
-Owner decision 1 of 2026-12-07: kaddie-agent (its LLM endpoint) and kaddie-ui
-(the OIDC issuer) get ingress-only NetworkPolicies, like kaddie-tools. Their
-outbound destinations are enforced in their own code, not by the network, and
-a compromised process could reach any host the pod network allows. If you need
-the network backstop, apply your own egress NetworkPolicy outside the chart
-that allows the API server, DNS, the Services of the other components, the LLM
-endpoint (agent) and the issuer (UI). kaddie-sessions keeps its ingress and
-egress policy.
+kaddie-agent, kaddie-ui and kaddie-tools get ingress-only NetworkPolicies.
+Their own code enforces where they connect: kaddie-agent to its LLM endpoint,
+kaddie-ui to the OIDC issuer. A compromised process can reach any host the pod
+network allows.
+
+For a network backstop, apply your own egress NetworkPolicy outside the chart.
+It must allow:
+
+- The API server
+- DNS
+- The Services of the other Kaddie components
+- The LLM endpoint, for kaddie-agent
+- The OIDC issuer, for kaddie-ui
+
+kaddie-sessions keeps its own ingress and egress policy.
 
 ## Where to look for audit
 
-Kaddie keeps no audit trail of its own (P1). Look in two places:
+Kaddie keeps no audit trail of its own. Look in the kube-apiserver audit log
+and in the kaddie-sessions log.
 
-- **The kube-apiserver audit log** holds every cluster write kaddie-ui performs
-  as the viewer, with `User-Agent: kaddie-ui/<version>` and, for an execution,
-  the suffix `kaddie-proposal/<uid>`; and the `sreproposals`, `sreconfigs` and
-  RBAC changes. Install the policy in `deploy/audit/policy.yaml`; on EKS, GKE and
-  AKS follow the mapping in [audit-policy.md](audit-policy.md).
-- **kaddie-sessions' log** holds session actions (started, message, claimed,
-  ended, denied, deleted) as JSON lines with `audit: true`. Session actions are
-  not in the API server's log. Ship the pod's log to your SIEM.
+The kube-apiserver audit log records every cluster write kaddie-ui makes as
+the viewer. Each write carries `User-Agent: kaddie-ui/<version>`, and an
+execution adds the suffix `kaddie-proposal/<uid>`. The log also records
+changes to `sreproposals`, `sreconfigs` and RBAC.
 
-The detections that read both are in `deploy/detections`; the dashboards are in
-`deploy/dashboards`. Correlate across them with `sessionId`, `runId` and
+Install the policy in `deploy/audit/policy.yaml`. On EKS, GKE and AKS, follow
+the mapping in [Managed control planes](audit-policy.md#managed-control-planes).
+
+kaddie-sessions writes session actions to its own log, as JSON lines with
+`audit: true`. They aren't in the API server's log, so ship the pod's log to
+your SIEM. [kaddie-sessions logs](audit-policy.md#kaddie-sessions-logs) lists
+each event.
+
+The detections that read both logs are in `deploy/detections`. The dashboards
+are in `deploy/dashboards`. Correlate across them with `sessionId`, `runId` and
 `proposalUID`.
 
 ## Accepted risks
 
-These are residual risks the design accepts, listed so an installer can accept
-them knowingly.
+The design accepts the residual risks below. Read them before you install, so
+you accept them knowingly.
 
-**From the harness (§2.4).**
+Several of them apply only once external tool sources ship, in a later
+release. This release has none. Those risks say *with tool sources*.
 
-- *Transcripts aggregate data.* A session can combine logs and objects from many
-  namespaces in one readable record. Access is limited to who may read the
-  underlying objects, but the record is as sensitive as the union.
-- *Trigger-driven denial of attention.* A tenant can cause a trigger to fire;
-  cooldowns and budgets bound the cost, not one namespace's share (triggers,
-  later release T8.x).
-- *kaddie-sessions trusts the UI for human identity.* A compromised UI, or anyone
-  holding a valid token for the `kaddie-ui` ServiceAccount, can assert any user:
-  reading the sessions that user may read and starting sessions attributed to
-  them. It cannot act on the cluster as anyone whose kube token it does not hold.
-  Getting such a token takes `create` on `serviceaccounts/token` for `kaddie-ui`
-  or a pod running as it in `kaddie-system`, which only the installer has; a
-  projected token expires within an hour and stops working when its pod is
-  deleted. Detection UD5 watches both.
-- *kaddie-sessions is a single logical writer* and *holds two kinds of asset*
-  (above).
-- *Query text reaches tool sources.* LLM-written queries and tool parameters leave
-  the agent and reach the configured source, which may be a SaaS backend. A
-  compromised agent could encode data in them. Only allowlisted destinations are
-  reachable and parameters are size-capped. v1 has no external tool source (T9.x);
-  this applies from the release that adds them.
+### Session and agent risks
 
-**From kaddie-tools (§16).** None of them lets anything change the cluster.
+- *Transcripts aggregate data.* A session can combine logs and objects from
+  many namespaces in one readable record. Only someone who may read the
+  underlying objects can read it, but the record is as sensitive as all of
+  them together.
+- *Triggers can deny attention* (once triggers ship, in a later release). A
+  tenant can make a trigger fire. Cooldowns and budgets bound the cost, but
+  not one namespace's share of it.
+- *Trust in the UI for human identity.* A compromised kaddie-ui can tell
+  kaddie-sessions it is any user. So can anyone with a valid token for the
+  `kaddie-ui` ServiceAccount.
+
+  Either can read the sessions that user may read, and start sessions
+  attributed to them. Neither can act on the cluster as anyone whose kube
+  token it doesn't hold.
+
+  Getting such a token takes `create` on `serviceaccounts/token` for
+  `kaddie-ui`, or a pod running as it in `kaddie-system`. Only the installer
+  has either, and detection [UD5](audit-policy.md#what-each-detection-needs) watches both.
+
+  A projected token expires within an hour and stops working when its pod is
+  deleted.
+- *kaddie-sessions is a single writer and holds two kinds of asset.* See
+  [One writer](#one-writer) and [What the pod holds](#what-the-pod-holds).
+- *Query text reaches tool sources* (with tool sources). LLM-written queries
+  and tool parameters leave the agent and reach the configured source, which
+  can be a SaaS backend. A compromised agent could encode data in them.
+
+  Only allowlisted destinations are reachable, and parameters are size-capped.
+- *No egress NetworkPolicy for kaddie-agent, kaddie-ui or kaddie-tools.* A
+  compromise of those processes can reach any host the pod network allows.
+  Their code enforces the destinations. See
+  [Network policy and egress](#network-policy-and-egress).
+
+### kaddie-tools risks
+
+None of these lets anything change the cluster.
 
 | Risk | Meaning | Applies |
 | --- | --- | --- |
-| R1 no definition pinning | An MCP server can rewrite a tool's description into an instruction the model trusts, or widen its schema. | With MCP sources (T9.3) |
-| R2 no egress policy | A bug in the egress checks, or a compromised dependency in kaddie-tools, can reach any host. At stake: every tool credential, raw reads within `kaddie-agent-read`, and the redaction key. The checks are enforced in code and tested. A deployer who wants the backstop applies an egress NetworkPolicy of their own allowing the API server, DNS and each source. | v1 |
-| R3 truncated results can mislead | A cut-off list can look complete. Marked and flagged. | v1 |
-| R4 free text to sources | A string with no `maxLength` carries up to 16 KiB of model-chosen text to a source in one call. Set `maxLength` or a pattern in the overlay. | With sources (T9.x) |
-| R5 per-replica limits | A source sees replicas × `callsPerMinute`. | With sources (T9.x) |
-| R6 revocation lag | A revoked credential stays in use up to about 2 minutes. Revoke on the source's side. | With sources (T9.x) |
-| R7 config changes without a rollout | An edit to the kaddie-tools ConfigMap changes which tools reach the model within about a minute. Only the installer writes to `kaddie-system`; the audit log records the write. | With config reload (T9.1) |
-| R8 no pre-deploy check | A source kaddie-tools refuses is found only after the change is live. | With sources (T9.x) |
-
-**From owner decisions.**
-
-- *Decision 1: no egress NetworkPolicy for kaddie-agent, kaddie-ui, or
-  kaddie-tools* (see above). A compromise of those processes can reach any host
-  the pod network allows; the destinations are enforced in code (TT12–TT15 for
-  kaddie-tools).
-
-## Later releases
-
-Statements the specs make of these docs that concern features v1 does not ship
-are marked in the checklist with their release and task. They are written when
-the feature lands: tool sources and their credentials (T9.1–T9.3, T11.9,
-T11.10), triggers and webhooks (T8.x), drivers with native retention (T11.2),
-several kaddie-sessions replicas (T11.8), and the GitOps components (T12.x).
-
-## Checklist
-
-Every statement in the specs that says the deployment docs, the docs or the
-install notes must say something, and where this repository covers it. A tick
-means the statement is covered in this release.
-
-| # | Spec | Statement | Status | Where |
-| --- | --- | --- | --- | --- |
-| 1 | base §4.3, architecture §4.2 | The install notes print the command that creates `SREConfig/default`; Helm does not own it | [x] | `charts/kaddie/templates/NOTES.txt`; [Enabling the system](#enabling-the-system) |
-| 2 | base §4.3 | Declarative `SREConfig` manifests omit `mode`, `reason`, `changedBy`; the reconciler ignores them; the applier needs write on `sreconfigs` | [x] | [Enabling the system](#enabling-the-system) |
-| 3 | base §5.4.2 | Which ownership mode an installation uses, and why mixing them loses edits | [x] cluster mode; git mode: later release T7.2 | [Which ownership mode](#which-ownership-mode-the-installation-uses) |
-| 4 | base §13 | The install notes print `kubectl auth can-i --list` for every ServiceAccount | [x] | `NOTES.txt` |
-| 5 | base §8.2, architecture | The break-glass runbook is in the repository | [x] | [runbook.md](runbook.md); T31 in `test/e2e/breakglass_test.go` |
-| 6 | base §9.3 | On managed control planes, the rules are mapped onto the provider's audit-log configuration | [x] | [audit-policy.md](audit-policy.md#managed-control-planes) |
-| 7 | harness §2.4 | Query text reaches tool sources | [ ] later release, T9.1–T9.3 | [Accepted risks](#accepted-risks) states it; v1 ships no source |
-| 8 | harness §2.4, session-store §15.7 | kaddie-sessions is a single logical writer; the chart sizes it and the docs say so | [x] | [kaddie-sessions](#kaddie-sessions) (one writer, sizing) |
-| 9 | harness §2.4 | kaddie-sessions holds two kinds of asset; leave webhook triggers disabled if unneeded | [x] first half; webhooks: later release T8.4 | [kaddie-sessions](#kaddie-sessions) |
-| 10 | harness §2.4 | The accepted residual risks (transcripts aggregate data; trigger denial of attention; trust in the UI for identity) | [x] | [Accepted risks](#accepted-risks) |
-| 11 | harness §2.4, kaddie-tools §16 | The kaddie-tools accepted risks R1, R2, R4, R7 | [x] stated; R1, R4, R7 apply from T9.x | [Accepted risks](#accepted-risks) |
-| 12 | kaddie-tools §16 | Each of the risks R1–R8 stated | [x] | [Accepted risks](#accepted-risks) |
-| 13 | harness §6.5 | The sidecar shares the pod's network identity, so declared driver egress is reachable by kaddie-sessions | [x] | [kaddie-sessions](#kaddie-sessions) |
-| 14 | harness §6.5, session-store C10 | A filesystem driver on a `ReadWriteOnce` volume ties kaddie-sessions to one node; network filesystems may not meet guarantee 2 | [x] | [kaddie-sessions](#kaddie-sessions); chart refuses `replicas != 1` |
-| 15 | harness §6.7 | With `NativeRetention` the installer configures the backend | [ ] later release, T11.2 | [kaddie-sessions](#kaddie-sessions) says so for the filesystem driver |
-| 16 | harness §8.7 | A declared `http` tool is only as read-only as the API: a `GET` with side effects is the deployer's responsibility | [ ] later release, T11.9 | none in v1 |
-| 17 | harness §9.1 | Trust consequence: kaddie-sessions trusts the UI for human identity | [x] | [Accepted risks](#accepted-risks) |
-| 18 | ui §3.3 | TLS terminated at the ingress means a plain HTTP hop from the controller to the pod | [x] | [TLS](#tls); `NOTES.txt` |
-| 19 | ui §10.3 | Where to look for audit | [x] | [Where to look for audit](#where-to-look-for-audit) |
-| 20 | kaddie-tools D15, §10.3 | The effective rate limit is replicas × limit | [ ] later release, T9.1 | [Accepted risks](#accepted-risks) R5 |
-| 21 | kaddie-tools §5.2, §8 | Each source's credential is least-privilege (for Grafana, Viewer); its Secret, keys and creation command are in the install notes | [ ] later release, T9.1, T9.2 | the notes list the redaction key now |
-| 22 | kaddie-tools §8.3 | Plain `http://` to an in-cluster host crosses the pod network unencrypted | [ ] later release, T9.2 | none in v1 |
-| 23 | kaddie-tools §12.3 | Rotating the redaction HMAC key changes every tag from then on | [x] | [Install](#install) |
-| 24 | kaddie-tools §6 | The installer's guide to adding a source goes into the docs | [ ] later release, T9.1 | none in v1 |
-| 25 | plan decision 14 | The notes list the Secrets the Deployments mount, with creation commands | [x] | `NOTES.txt`; `test/chart/notes_test.go` |
-| 26 | owner decision 1 (2026-12-07) | No egress NetworkPolicy for kaddie-agent and kaddie-ui; destinations enforced in code; an accepted risk | [x] | [Network policy and egress](#network-policy-and-egress), [Accepted risks](#accepted-risks) |
+| R1 no definition pinning | An MCP server can rewrite a tool's description into an instruction the model trusts, or widen its schema. | With tool sources |
+| R2 no egress policy | A bug in the egress checks, or a compromised dependency, can reach any host. At stake: every tool credential, raw reads within `kaddie-agent-read`, and the redaction key. The checks are enforced in code and tested. For a backstop, apply your own egress NetworkPolicy that allows the API server, DNS and each source. | This release |
+| R3 truncated results can mislead | A cut-off list can look complete. kaddie-tools marks and flags truncated results. | This release |
+| R4 free text to sources | A string with no `maxLength` carries up to 16 KiB of model-chosen text to a source in one call. Set `maxLength` or a pattern in the overlay. | With tool sources |
+| R5 per-replica limits | Rate limits apply per replica, so a source sees replicas × `callsPerMinute`. | With tool sources |
+| R6 revocation lag | A revoked credential stays in use for up to about 2 minutes. Revoke it on the source's side. | With tool sources |
+| R7 config changes without a rollout | An edit to the kaddie-tools ConfigMap changes which tools reach the model within about a minute. Only the installer writes to `kaddie-system`, and the audit log records the write. | With tool sources |
+| R8 no pre-deploy check | You find out kaddie-tools refuses a source only after the change is live. | With tool sources |

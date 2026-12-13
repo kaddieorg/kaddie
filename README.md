@@ -1,7 +1,14 @@
-# Kaddie
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/kaddie-logo-horizontal-color-on-dark.svg">
+    <img alt="Kaddie" src="docs/images/kaddie-logo-horizontal-color.svg" width="360">
+  </picture>
+</h1>
 
-An agentic SRE operator for Kubernetes that drafts fixes but never applies
-them.
+<p align="center">
+  An agentic SRE operator for Kubernetes that drafts fixes but never applies
+  them.
+</p>
 
 An LLM can help you investigate a broken cluster. An LLM with write access can
 also break it.

@@ -33,8 +33,18 @@ The chart installs everything in `kaddie-system` (set by the chart, not by
    Rotating the redaction key changes every redaction tag from then on.
    kaddie-tools reads the key once, at startup, so restart it after the Secret
    changes.
-2. **Images.** Set the image digests for the components you install; the
-   chart's all-zero digests render but pull nothing.
+2. **Images.** Install a published release. Its chart pins every image by
+   digest, and every image is signed:
+
+   ```sh
+   helm install kaddie oci://ghcr.io/kaddieorg/charts/kaddie --version 0.1.0 --namespace default
+   ```
+
+   The chart in a git checkout has all-zero placeholder digests, which render
+   but pull nothing. To install from a checkout, set each component's
+   `image.digest` (and `image.repository` for your own builds) by hand.
+   [upgrading.md](upgrading.md#verifying-a-release) shows how to verify the
+   signatures before installing.
 3. **Operators.** Bind your humans to the `kaddie-operator` ClusterRole with
    `rbac.operators` (or your own ClusterRoleBinding). The notes warn when the
    list is empty.

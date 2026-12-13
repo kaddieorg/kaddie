@@ -90,6 +90,18 @@ generate-proto: $(BUF) $(PROTOC_GEN_GO) $(PROTOC_GEN_GO_GRPC) ## Regenerate pkg/
 	$(BUF) lint proto
 	$(BUF) generate proto --template proto/buf.gen.yaml
 
+# The store protocol must stay compatible with the last release, because
+# kaddie-sessions and its store sidecar roll at different times on upgrade.
+# AGAINST defaults to the newest release tag reachable from HEAD's parent (so a
+# tagged commit compares with the release before it), and with no release yet
+# there is nothing to compare.
+AGAINST ?= $(shell git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' HEAD^ 2>/dev/null)
+
+.PHONY: buf-breaking
+buf-breaking: $(BUF) ## Check proto/ for breaking changes against the last release tag (AGAINST=vX.Y.Z overrides).
+	@if [ -z "$(AGAINST)" ]; then echo "buf-breaking: no release tag yet, nothing to compare"; \
+	else echo "buf-breaking: against $(AGAINST)"; $(BUF) breaking proto --against '.git#tag=$(AGAINST),subdir=proto'; fi
+
 .PHONY: fmt
 fmt: $(GOLANGCI_LINT) ## Format Go code.
 	$(GOLANGCI_LINT) fmt ./...

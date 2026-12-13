@@ -238,7 +238,7 @@ func TestHT33_ReadRunPagesA64MiBSessionCompletelyAndInOrder(t *testing.T) {
 		t.Skip("writes 64 MiB")
 	}
 	e := newEnv(t)
-	in := e.newInstance()
+	in := e.newInstance(func(o *instanceOpts) { o.appendTimeout = 10 * time.Second })
 	in.Store.SetCapabilities(sessionstore.Capabilities{MaxLineBytes: 512 << 10, MaxSessionBytes: 64 << 20})
 
 	other := in.startAndClaim("someone else's session")

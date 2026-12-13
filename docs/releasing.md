@@ -16,9 +16,8 @@ fix(tools): retry a refused watch
 feat(chart)!: rename sessions.store to sessions.storage
 ```
 
-The `pr-title` check fails any other title. A scope is optional; when given it
-is one of `agent`, `sessions`, `store`, `tools`, `ui`, `chart`, `proposal`,
-`redact`, `api`, `e2e`, `ci`, `docs` or `deps`.
+The `pr-title` check fails any other title. A scope is optional and can be
+any word.
 
 The type decides the next version. Below 1.0, `fix` bumps the patch version,
 and `feat` or a breaking change (`!`, or a `BREAKING CHANGE:` footer) bumps

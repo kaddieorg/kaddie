@@ -2,7 +2,6 @@ apiVersion: v2
 name: kaddie
 description: Kaddie, the Agentic SRE Operator. An LLM investigates cluster problems and drafts proposals; humans review and execute them with their own credentials.
 type: application
-# release-please sets both from the release version (release-please-config.json).
 version: 0.1.0 # x-release-please-version
 appVersion: "0.1.0" # x-release-please-version
 # SelfSubjectReview, which kaddie-ui uses to identify the viewer, is GA from

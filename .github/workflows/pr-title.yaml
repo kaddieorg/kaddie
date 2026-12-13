@@ -21,19 +21,3 @@ jobs:
       - uses: amannn/action-semantic-pull-request@v6
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          # The scope is optional; when present it names one of these.
-          scopes: |
-            agent
-            sessions
-            store
-            tools
-            ui
-            chart
-            proposal
-            redact
-            api
-            e2e
-            ci
-            docs
-            deps

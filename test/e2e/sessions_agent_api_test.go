@@ -181,7 +181,7 @@ func splitImage(t *testing.T, env string) (repo, digest string) {
 
 func installSessions(t *testing.T, extra ...string) *x509.CertPool {
 	t.Helper()
-	if err := waitNamespaceGone(); err != nil {
+	if err := waitNamespaceGone(systemNamespace); err != nil {
 		t.Fatal(err)
 	}
 	args := append([]string{"upgrade", "--install", releaseName, chartPath(), "--namespace", releaseNamespace}, defaultValues...)

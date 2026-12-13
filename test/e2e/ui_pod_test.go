@@ -89,22 +89,11 @@ func TestUT1_UT31_UIPodMountsAndStartupSelfCheck(t *testing.T) {
 			t.Errorf("the kube-apiserver answered the kaddie-sessions-audience token with %v, want Unauthorized", err)
 		}
 
-		out, err := kubectlE("auth", "can-i", "--list", "--as="+uiSA)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for i, line := range strings.Split(strings.TrimSpace(out), "\n") {
-			if i == 0 || strings.TrimSpace(line) == "" {
-				continue // the header
-			}
-			f := strings.Fields(line)
-			switch {
-			case strings.HasPrefix(f[0], "selfsubject"):
-			case strings.HasPrefix(f[0], "["): // a non-resource URL
-				if !strings.Contains(line, "[get]") || strings.Contains(line, "create") {
-					t.Errorf("can-i --list grants more than the default non-resource reads: %q", line)
-				}
-			default:
+		// The defaults are what a ServiceAccount with no bindings gets; they
+		// grow with the Kubernetes version.
+		defaults := canIList(t, "system:serviceaccount:default:kaddie-e2e-unbound")
+		for line := range canIList(t, uiSA) {
+			if !defaults[line] {
 				t.Errorf("can-i --list for kaddie-ui shows more than the Kubernetes defaults: %q", line)
 			}
 		}
@@ -437,4 +426,21 @@ func followIssuerPort(t *testing.T) {
 	}
 	line := strings.Fields(strings.TrimSpace(out))[0]
 	oidcInfo.HostURL = "https://127.0.0.1:" + line[strings.LastIndex(line, ":")+1:]
+}
+
+// canIList is `kubectl auth can-i --list` for user, one entry per rule with
+// the column padding collapsed.
+func canIList(t *testing.T, user string) map[string]bool {
+	t.Helper()
+	out, err := kubectlE("auth", "can-i", "--list", "--as="+user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := map[string]bool{}
+	for i, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if i > 0 && strings.TrimSpace(line) != "" { // line 0 is the header
+			rules[strings.Join(strings.Fields(line), " ")] = true
+		}
+	}
+	return rules
 }

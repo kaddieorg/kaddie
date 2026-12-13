@@ -290,7 +290,7 @@ func watchEgress(t *testing.T, srcIP string) *egressWatch {
 }
 
 func (w *egressWatch) record(t *testing.T, srcIP string) {
-	out, err := runCmd("docker", "exec", cluster+"-control-plane", "cat", "/proc/net/nf_conntrack")
+	out, err := runCmd("docker", "exec", cluster+"-control-plane", "conntrack", "-L", "-o", "extended")
 	if err != nil {
 		if t != nil {
 			t.Fatalf("reading the connection table: %v", err)

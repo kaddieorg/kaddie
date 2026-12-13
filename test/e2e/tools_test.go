@@ -196,7 +196,7 @@ func TestT23_T28_T29_AgentReadsThroughKaddieTools(t *testing.T) {
 
 func installTools(t *testing.T, repo, digest string) string {
 	t.Helper()
-	if err := waitNamespaceGone(); err != nil {
+	if err := waitNamespaceGone(systemNamespace); err != nil {
 		t.Fatal(err)
 	}
 	args := append([]string{"upgrade", "--install", releaseName, chartPath(), "--namespace", releaseNamespace}, defaultValues...)

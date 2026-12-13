@@ -301,6 +301,9 @@ func createBrokenWorkload(t *testing.T) {
 	if err := admin.Delete(ctx, ns); err != nil && !apierrors.IsNotFound(err) {
 		t.Fatal(err)
 	}
+	if err := waitNamespaceGone(ck5Namespace); err != nil {
+		t.Fatal(err)
+	}
 	apply(t, ns)
 	t.Cleanup(func() { deleteIfPresent(t, ns) })
 	labels := map[string]string{"app": ck5Workload}

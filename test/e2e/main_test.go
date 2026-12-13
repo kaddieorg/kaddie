@@ -149,7 +149,7 @@ func installChart(t *testing.T, extra ...string) {
 }
 
 func installChartE(extra ...string) error {
-	if err := waitNamespaceGone(); err != nil {
+	if err := waitNamespaceGone(systemNamespace); err != nil {
 		return err
 	}
 	args := append([]string{"upgrade", "--install", releaseName, testutil.Path("charts", "kaddie"),
@@ -202,17 +202,17 @@ func uninstallChart(t *testing.T) {
 	if _, err := helmE("uninstall", releaseName, "--namespace", releaseNamespace, "--wait"); err != nil {
 		t.Fatal(err)
 	}
-	if err := waitNamespaceGone(); err != nil {
+	if err := waitNamespaceGone(systemNamespace); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// waitNamespaceGone waits until kaddie-system isn't terminating, so a
-// reinstall after an uninstall can create it again.
-func waitNamespaceGone() error {
+// waitNamespaceGone waits until the namespace isn't terminating, so it can be
+// created again.
+func waitNamespaceGone(name string) error {
 	err := wait.PollUntilContextTimeout(ctx, time.Second, 3*time.Minute, true, func(ctx context.Context) (bool, error) {
 		ns := &corev1.Namespace{}
-		err := admin.Get(ctx, client.ObjectKey{Name: systemNamespace}, ns)
+		err := admin.Get(ctx, client.ObjectKey{Name: name}, ns)
 		if apierrors.IsNotFound(err) {
 			return true, nil
 		}
@@ -222,7 +222,7 @@ func waitNamespaceGone() error {
 		return ns.DeletionTimestamp == nil, nil
 	})
 	if err != nil {
-		return fmt.Errorf("waiting for namespace %s to finish terminating: %w", systemNamespace, err)
+		return fmt.Errorf("waiting for namespace %s to finish terminating: %w", name, err)
 	}
 	return nil
 }

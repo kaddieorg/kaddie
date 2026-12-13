@@ -80,10 +80,10 @@ build: ## Build every component binary into ./dist.
 	go build -trimpath -ldflags "$(LDFLAGS)" -o dist/ ./cmd/...
 
 .PHONY: generate
-generate: $(CONTROLLER_GEN) ## Regenerate deepcopy code and the CRDs in charts/kaddie/crds.
+generate: $(CONTROLLER_GEN) ## Regenerate deepcopy code and the CRDs in charts/kaddie/templates/crds.
 	$(CONTROLLER_GEN) object paths=./pkg/apis/v1alpha1
-	$(CONTROLLER_GEN) crd:crdVersions=v1 paths=./pkg/apis/v1alpha1 output:crd:artifacts:config=charts/kaddie/crds
-	go run ./hack/crdpost charts/kaddie/crds
+	$(CONTROLLER_GEN) crd:crdVersions=v1 paths=./pkg/apis/v1alpha1 output:crd:artifacts:config=charts/kaddie/templates/crds
+	go run ./hack/crdpost charts/kaddie/templates/crds
 
 .PHONY: generate-proto
 generate-proto: $(BUF) $(PROTOC_GEN_GO) $(PROTOC_GEN_GO_GRPC) ## Regenerate pkg/sessionstore/storepb from proto/.

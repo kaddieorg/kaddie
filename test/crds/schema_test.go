@@ -18,7 +18,7 @@ import (
 func TestGeneratedCRDsMatchSamples(t *testing.T) {
 	for _, plural := range []string{"sreproposals", "sreconfigs", "sretriggers"} {
 		t.Run(plural, func(t *testing.T) {
-			got := load(t, "charts", "kaddie", "crds", plural+".yaml")
+			got := load(t, "charts", "kaddie", "templates", "crds", plural+".yaml")
 			want := load(t, "test", "fixtures", "yaml-samples", "crd-definitions", "crd-"+plural+".yaml")
 			if diff := cmp.Diff(want, got); diff != "" {
 				t.Errorf("generated CRD differs from the sample (-sample +generated):\n%s", diff)

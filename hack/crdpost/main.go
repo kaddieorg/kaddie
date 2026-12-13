@@ -1,7 +1,8 @@
 // Command crdpost finishes the CRDs controller-gen writes into a directory:
-// it renames kaddie.org_<plural>.yaml to <plural>.yaml and adds the schema
+// it renames kaddie.org_<plural>.yaml to <plural>.yaml, adds the schema
 // controller-gen can't express, which today is SREConfig's metadata.name
-// restriction to "default" (base §6.1). It is idempotent.
+// restriction to "default" (base §6.1), and adds the helm.sh/resource-policy
+// annotation the chart needs. It is idempotent.
 package main
 
 import (
@@ -56,6 +57,12 @@ func run(dir string) error {
 		if crd.Spec.Names.Kind == "SREConfig" {
 			restrictName(&crd, "default")
 		}
+		// The CRDs are chart templates, so helm upgrade applies their changes.
+		// keep stops helm uninstall deleting them, and every proposal with them.
+		if crd.Annotations == nil {
+			crd.Annotations = map[string]string{}
+		}
+		crd.Annotations["helm.sh/resource-policy"] = "keep"
 		out, err := yaml.Marshal(&crd)
 		if err != nil {
 			return err

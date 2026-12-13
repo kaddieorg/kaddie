@@ -6,15 +6,16 @@
 </h1>
 
 <p align="center">
-  An agentic SRE operator for Kubernetes that drafts fixes but never applies
-  them.
+  An agentic SRE operator for Kubernetes that fixes what's broken and helps you
+  build what's next, but never changes your cluster itself.
 </p>
 
-An LLM can help you investigate a broken cluster. An LLM with write access can
-also break it.
+An LLM can help you fix a broken cluster or build something new in it. An LLM
+with write access can also break it.
 
-Kaddie lets an LLM investigate problems in your cluster and draft fixes, called
-*proposals*. **The LLM never holds a credential that can change the cluster.**
+Kaddie lets an LLM investigate your cluster and draft changes, called
+*proposals*. A proposal can fix a problem or create the new resources you ask
+for. **The LLM never holds a credential that can change the cluster.**
 It reads the cluster through a broker that redacts Secret data before anything
 reaches the model.
 

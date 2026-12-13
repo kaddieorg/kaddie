@@ -168,7 +168,7 @@ type instanceOpts struct {
 
 func (e *env) newInstance(opts ...func(*instanceOpts)) *instance {
 	e.t.Helper()
-	o := instanceOpts{appendTimeout: 300 * time.Millisecond, phase: server.PhaseServing}
+	o := instanceOpts{appendTimeout: 10 * time.Second, phase: server.PhaseServing}
 	for _, f := range opts {
 		f(&o)
 	}

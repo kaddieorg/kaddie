@@ -1,134 +1,133 @@
-# Audit policy
+# Set Up the Audit Policy and Detections
 
-Install `deploy/audit/policy.yaml` as your kube-apiserver audit policy. The
-chart can't install it, because the kube-apiserver reads the policy at startup
-from `--audit-policy-file`. Only whoever runs the control plane can set that
-flag.
+For your benefit Kaddie ships a recommended audit policy and a set of detections for your SIEM. Together
+they show who changed what, as which identity, and which proposal caused it.
 
-Kaddie keeps no audit trail of its own for cluster writes, so the Kubernetes
-audit log is the record. It shows who changed what, and as which identity. For
-a proposal execution, it also shows the proposal that caused the write.
+This setup is optional. Kaddie enforces its own limits without it. The audit
+trail shows you when someone, or the agent, tries to get around them.
 
-## The policy
+**We recommend it for any cluster where Kaddie can execute proposals.**
 
-The kube-apiserver checks the rules in order, and the first match wins. It
-doesn't record a request that matches no rule.
+The `deploy` folder holds everything you need:
 
-| Rule | Level | Records | Why |
-| --- | --- | --- | --- |
-| 1 | `RequestResponse` | `sreproposals`, `sreproposals/status`, `sreconfigs`, `sretriggers`, `sretriggers/status` (group `kaddie.org`), every verb | Proposal outcomes, kill-switch changes, settings changes and triggers, in full. [D1](#what-each-detection-needs), D11 and D12 read these. |
-| 2 | `RequestResponse` | Writes to anything in `rbac.authorization.k8s.io` and `admissionregistration.k8s.io`, and to CustomResourceDefinitions | Changes to what governs the security model, including the agent's read role. D3 and D5 read these. UD5 reads a binding's subjects from the request body. |
-| 3 | `Metadata` | Every request by the `kaddie-tools` and `kaddie-agent` ServiceAccounts | Reads kaddie-tools makes for the agent. A request as `kaddie-agent` should never appear, and D1 alerts on one. The identities assume the chart's default namespace, `kaddie-system`. |
+- `deploy/audit/policy.yaml` - Audit policy rules for Kaddie's resources and identities
+- `deploy/detections/sigma` - Sigma rules that read the audit log and Kaddie's own logs
+- `deploy/detections/prometheus/kaddie-rules.yaml` - Prometheus alerting rules that read Kaddie's metrics
 
-Add these rules ahead of the rules you already have. Your own policy then
-covers the rest, described below.
+The chart doesn't install any of these.
 
-### Writes to workload resources
+## Prerequisites
 
-Record writes to workload resources in your own policy. We call this rule your
-*baseline write rule*.
+1. Access to your cluster's audit policy, or to your provider's audit log settings
+2. A SIEM that takes Kubernetes audit events and pod logs
+3. Prometheus, for the metric rules
 
-We recommend `Request` level or higher. Then you can join a proposal-driven
-change to its proposal, by the acting user and the `User-Agent` suffix
-`kaddie-proposal/<uid>`. D2, D4 and UD4 read these events, and need at least
-`Metadata` level.
+## Step 1. Add the Kaddie Rules to Your Policy
 
-`test/infra/audit-policy-tail.yaml` is the simplest version. It records every
-write at `Metadata`, then ends with `level: None`. The kind cluster the e2e
-tests use runs the deploy policy followed by exactly that file.
+Copy the three rules in `deploy/audit/policy.yaml` to the top of your audit
+policy. Put them first, so your own rules don't record these requests at a
+lower level.
 
-### Token requests
+| Rule | Level             | Records                                                                             | What it gives you                                                                           |
+| ---- | ----------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| 1    | `RequestResponse` | Every request to `sreproposals`, `sreconfigs` and `sretriggers`, and their `status` | The full history of proposals, kill-switch changes, settings changes and triggers           |
+| 2    | `RequestResponse` | Writes to RBAC, `admissionregistration.k8s.io` and CustomResourceDefinitions        | Every change to what governs Kaddie's security model, including the agent's read role       |
+| 3    | `Metadata`        | Every request by the `kaddie-tools` and `kaddie-agent` ServiceAccounts              | The reads kaddie-tools makes for the agent. A request as `kaddie-agent` should never appear |
 
-UD5's second rule catches a token requested for kaddie-ui's ServiceAccount by
-anything but a kubelet. It needs `create` on `serviceaccounts/token` recorded.
-Your baseline write rule covers that.
+Rule 3 names the ServiceAccounts in the chart's default namespace,
+`kaddie-system`. If you install Kaddie elsewhere, change the namespace in both
+usernames.
 
-### Access and token reviews
+## Step 2. Record Writes to Your Workloads
 
-Your baseline write rule also records the `SubjectAccessReview` and
-`TokenReview` creates that kaddie-sessions and kaddie-tools make, at
-`Metadata`. Add your own rule if you want them at a higher level.
+Add a rule that records every other write. We call it your _baseline write
+rule_. D2, D4, UD4 and UD5 read it.
 
-## What each detection needs
+Use `Metadata` level at least. We recommend `Request`, so you can see what each
+proposal changed.
 
-`deploy/detections/sigma` holds the rules that read the audit log.
-`deploy/detections/prometheus` holds the rules that read metrics.
+If you don't have a policy yet, end the file with these two rules:
 
-`go test ./test/detections/...` runs every Sigma rule against events captured
-from kind under the deploy policy and the baseline. It checks which rules see
-what.
+```yaml
+- level: Metadata
+  verbs: [create, update, patch, delete, deletecollection]
+- level: None
+```
 
-| Detection | Reads | Needs |
-| --- | --- | --- |
-| D1 | `kaddie.org` events, any request as `kaddie-agent` | Rules 1 and 3 |
-| D2 | Writes with the `kaddie-proposal/` suffix from a client other than kaddie-ui, or from a ServiceAccount | Baseline write rule |
-| D3, D5 | RBAC, CRD events | Rule 2 |
-| D4, UD4 | Writes with the `kaddie-proposal/` suffix or the `kaddie-ui/` User-Agent | Baseline write rule |
-| D11, D12 | `sreconfigs` events; D11 reads `requestObject` | Rule 1 at `RequestResponse` |
-| UD5 | Binding subjects in the request body; token requests | Rule 2 at `RequestResponse`; baseline write rule |
-| HD1 | [kaddie-sessions' JSON audit log lines](#kaddie-sessions-logs) (`audit: true`) | Shipping the pod logs to your SIEM |
+This is `test/infra/audit-policy-tail.yaml`. The e2e tests run the deploy policy
+followed by exactly this file.
 
-The full D2 check compares an executed proposal's requests with the writes under
-its uid. That joins two events, which Sigma can't express. Run the join in your
-SIEM, from the `sreproposals/status` event (rule 1) and the writes.
+The baseline write rule also records:
 
-D6 has two halves. The retention half is the `KaddieProposalRetentionStale`
-Prometheus rule. The proposal-quota half has no rule in this repository.
+- Token requests for kaddie-ui's ServiceAccount, which UD5 reads
+- The `SubjectAccessReview` and `TokenReview` creates from kaddie-sessions and kaddie-tools
+- Every write made for a proposal
 
-The quota is a ResourceQuota on `sreproposals` in `kaddie-system`. If you run
-kube-state-metrics, alert on `kube_resourcequota`.
+Each write made for a proposal carries the `User-Agent` suffix
+`kaddie-proposal/<uid>`. Search for the suffix and the acting user to see
+everything one proposal changed.
 
-## Managed control planes
+## Step 3. Apply the Policy
 
-EKS, GKE and AKS don't take `--audit-policy-file`. Each records its own audit
-log, at levels the provider chooses. Check each item below on your cluster
-before you rely on a rule, with a real write to an `SREConfig` and a real
-proposal outcome.
+On a cluster you run, pass the file to the kube-apiserver with
+`--audit-policy-file`. See [Kubernetes auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/)
+for the flags.
+
+EKS, GKE and AKS don't take a policy file. They record at levels the provider
+chooses. Turn on the audit log for your provider below, then run the checks in
+[Step 7](#step-7-check-it-works).
 
 ### EKS
 
-- **Turn the log on:** Enable the `audit` control plane log type (cluster
-  logging). Events go to the CloudWatch log group `/aws/eks/<cluster>/cluster`,
-  in streams named `kube-apiserver-audit-*`.
-- **Request bodies for rules 1 and 2:** Present at the level AWS sets for the
-  resource. Check that a `sreconfigs` patch carries `requestObject.spec.mode`.
-  D11 and D12 need it.
-- **Rule 3's ServiceAccount requests:** Filter the log by `user.username`. You
-  can't change the policy.
-- **Where `userAgent` comes from:** `userAgent`.
+- **Turn on the log:** Enable the `audit` control plane log type. Events go to
+  the CloudWatch log group `/aws/eks/<cluster>/cluster`, in streams named
+  `kube-apiserver-audit-*`.
+- **Request bodies:** AWS sets the level per resource. Check that an
+  `sreconfigs` patch carries `requestObject.spec.mode`. D11 and D12 need it.
+- **ServiceAccount requests (rule 3):** Filter by `user.username`.
+- **User-Agent field:** `userAgent`
 
 ### GKE
 
-- **Turn the log on:** Admin Activity audit logs for the Kubernetes Engine API
-  are always on. Enable Data Access audit logs (`DATA_READ`, `DATA_WRITE`) for
-  `container.googleapis.com`. They record reads, and the writes Admin Activity
-  leaves out.
-- **Request bodies for rules 1 and 2:** GKE records the request in
-  `protoPayload.request` for admin writes. Map `requestObject.*` to that field
-  when you convert the Sigma rules.
-- **Rule 3's ServiceAccount requests:** Use the Data Access logs. Filter by the
-  Kubernetes identity in `protoPayload.authenticationInfo.principalEmail`.
-- **Where `userAgent` comes from:**
-  `protoPayload.requestMetadata.callerSuppliedUserAgent`.
+- **Turn on the log:** Admin Activity logs are always on. Also enable Data
+  Access logs (`DATA_READ`, `DATA_WRITE`) for `container.googleapis.com`. They
+  add the reads, and the writes Admin Activity leaves out.
+- **Request bodies:** GKE puts the request in `protoPayload.request`. Map
+  `requestObject.*` to it when you convert the Sigma rules.
+- **ServiceAccount requests (rule 3):** Use the Data Access logs. Filter by
+  `protoPayload.authenticationInfo.principalEmail`.
+- **User-Agent field:** `protoPayload.requestMetadata.callerSuppliedUserAgent`
 
 ### AKS
 
-- **Turn the log on:** Add a diagnostic setting on the cluster for the
-  `kube-audit` category (all verbs). `kube-audit-admin` leaves out `get` and
-  `list`, so it hides rule 3's reads.
-- **Request bodies for rules 1 and 2:** The `kube-audit` log holds the
-  Kubernetes audit event as is, at the levels AKS sets.
-- **Rule 3's ServiceAccount requests:** Use the `kube-audit` category. Filter
-  by `user.username`.
-- **Where `userAgent` comes from:** `userAgent`.
+- **Turn on the log:** Add a diagnostic setting for the `kube-audit` category.
+  Don't use `kube-audit-admin`. It leaves out `get` and `list`, which hides
+  rule 3's reads.
+- **Request bodies:** `kube-audit` holds the Kubernetes audit event as is.
+- **ServiceAccount requests (rule 3):** Filter by `user.username`.
+- **User-Agent field:** `userAgent`
 
-## Converting the Sigma rules
+## Step 4. Ship Kaddie's Logs to Your SIEM
 
-Convert the Sigma rules to your SIEM's query language with the SIEM's own
-backend. For example, use `sigma-cli` with the Splunk, Elasticsearch, Loki or
-Azure Sentinel pipelines.
+Ship the kaddie-sessions and kaddie-tools pod logs to the same SIEM as the
+cluster audit log. Their audit events are JSON lines with `audit: true`.
 
-In the pipeline that matches your log's field names, map these fields:
+Session actions appear only in these logs. HD1 reads them.
+
+The events carry identifiers, usernames, reason codes and sizes, never content.
+See [Log Events](#log-events) for the full list.
+
+## Step 5. Convert the Sigma Rules
+
+Convert `deploy/detections/sigma` to your SIEM's query language with
+`sigma-cli`. Use your SIEM's backend, such as Splunk, Elasticsearch, Loki or
+Microsoft Sentinel.
+
+```sh
+sigma convert -t <backend> -p <pipeline> deploy/detections/sigma
+```
+
+In your pipeline, map these fields to your log's field names:
 
 - `objectRef.*`
 - `user.username`
@@ -137,13 +136,59 @@ In the pipeline that matches your log's field names, map these fields:
 - `requestURI`
 - `requestObject.*`
 
-GKE and EKS wrap the Kubernetes event in their own envelope. This field list is
-the only thing you adapt.
+These are the only fields to adapt, including for the EKS and GKE log formats.
 
-## kaddie-sessions logs
+The full D2 check joins two events, which Sigma can't express. Run it in your
+SIEM. Match each `sreproposals/status` event from rule 1 to the writes that
+carry its `kaddie-proposal/<uid>`.
 
-kaddie-sessions writes its audit events as JSON log lines with `audit: true`.
-The events are:
+## Step 6. Load the Prometheus Rules
+
+`deploy/detections/prometheus/kaddie-rules.yaml` is a standard Prometheus rule
+file. Add it to `rule_files`. With the Prometheus Operator, put its `groups` in
+the `spec` of a `PrometheusRule`.
+
+The "above baseline" rules fire when the last hour holds at least `floor`
+events and more than three times the hourly average of the last 7 days. Tune
+the floor and the factor to your traffic.
+
+D6 has two halves. `KaddieProposalRetentionStale` covers retention. The
+proposal quota has no rule here. If you run kube-state-metrics, alert on
+`kube_resourcequota` for the `sreproposals` quota in `kaddie-system`.
+
+## Step 7. Check It Works
+
+Make real events, then find each one in your SIEM:
+
+1. Change a setting on your `SREConfig`, then change it back. D12 fires, and
+   the event carries `requestObject`.
+2. Approve and execute a proposal. The `sreproposals/status` event appears,
+   with the writes that carry `kaddie-proposal/<uid>`.
+3. Ask the agent about a workload. The reads by the `kaddie-tools`
+   ServiceAccount appear at `Metadata`.
+
+When all three pass, every detection has the events it needs.
+
+## What Each Detection Needs
+
+| Detection | Reads                                                                                                  | Needs                                   |
+| --------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------- |
+| D1        | `kaddie.org` events, any request as `kaddie-agent`                                                     | Rules 1 and 3                           |
+| D2        | Writes with the `kaddie-proposal/` suffix from a client other than kaddie-ui, or from a ServiceAccount | Baseline write rule                     |
+| D3, D5    | RBAC and CRD events                                                                                    | Rule 2                                  |
+| D4, UD4   | Writes with the `kaddie-proposal/` suffix or the `kaddie-ui/` User-Agent                               | Baseline write rule                     |
+| D6        | Proposal retention and the proposal quota                                                              | Prometheus rules and kube-state-metrics |
+| D11, D12  | `sreconfigs` events. D11 reads `requestObject`                                                         | Rule 1                                  |
+| UD5       | Binding subjects in the request body, and token requests                                               | Rule 2 and the baseline write rule      |
+| HD1       | [kaddie-sessions events](#kaddie-sessions)                                                             | Shipping the kaddie-sessions logs       |
+
+To test a change to the Sigma rules, run `go test ./test/detections/...`. It
+runs every rule against events captured from kind under the deploy policy and
+the baseline write rule.
+
+## Log Events
+
+### kaddie-sessions
 
 - `session.started`
 - `session.message`
@@ -155,8 +200,18 @@ The events are:
 - `leader.acquired`
 - `leader.lost`
 
-They carry identifiers, usernames, reason codes and sizes, never content. Ship
-them to the same SIEM as the cluster audit log.
+### kaddie-tools
 
-The kube-apiserver audit log doesn't hold session actions, because
-kaddie-sessions isn't the API server.
+- **`read.forbidden`:** The agent asked for a read outside its
+  `kaddie-agent-read` role, or the API server refused it. The line names the
+  `tool`, the `namespaces` or `clusterWide`, and the `sessionId` and `runId`.
+- **`auth.rejected`:** kaddie-tools refused a caller's token or identity
+  assertion. The line gives the `method` and a `reason` code, such as
+  `assertion_invalid` or `token_review_failed`.
+
+A tool call's arguments appear only as `argsLength` and `argsSha256`. Its result
+never appears.
+
+**Alert on repeated `read.forbidden` from one session.** The agent is reaching
+for data its role excludes, from a confused prompt or an injected instruction.
+`KaddieAgentReadsForbiddenAboveBaseline` covers the same signal from metrics.

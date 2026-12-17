@@ -1,49 +1,49 @@
-# Upgrading
+# Upgrade Kaddie
 
-This page covers how Kaddie releases are versioned, how to verify one, and
-how to upgrade, roll back or uninstall. How a release is cut is in
-[releasing.md](releasing.md).
+Kaddie releases every component and the chart together, under one version.
+You verify a release with cosign, upgrade with `helm upgrade` and roll back
+with `helm rollback`.
 
 ## Versions
 
-Every release ships every component image and the chart under one version,
-from one tag. The components share the session store protocol, the CRD types
-and the proposal rules, so we only test them together.
-
-Tag `vX.Y.Z` publishes:
+Each tag `vX.Y.Z` publishes:
 
 - `ghcr.io/kaddieorg/<component>:vX.Y.Z` for kaddie-agent, kaddie-sessions,
-  kaddie-store-fs, kaddie-tools and kaddie-ui, each for linux/amd64 and
-  linux/arm64
+  kaddie-store-fs, kaddie-tools and kaddie-ui, each for `linux/amd64` and
+  `linux/arm64`
 - The chart `oci://ghcr.io/kaddieorg/charts/kaddie` at version `X.Y.Z`, with
-  appVersion `X.Y.Z`
+  `appVersion` `X.Y.Z`
+
+We test the components only together. They share the session store protocol,
+the CRD types and the proposal rules.
 
 The chart is the release manifest. It pins every image by digest, never by
-tag. Every binary is stamped with the version, so every release changes every
-digest.
+tag. Every release changes every digest, because each binary carries its
+version.
 
-Releases stay below 1.0 while the CRDs are `v1alpha1`. Below 1.0, a minor
-release (0.2.0) can break things: a values change, a CRD change or removed
-behavior. A patch release (0.1.1) only fixes bugs.
+Releases stay below 1.0 while the CRDs are `v1alpha1`. Below 1.0:
 
-[CHANGELOG.md](../CHANGELOG.md) and the GitHub release say which kind a
-release is. Both list every breaking change first.
+- **Minor release (0.2.0):** Can break things, such as a values change, a CRD
+  change or removed behavior
+- **Patch release (0.1.1):** Fixes bugs only
 
-A patch release for an older minor (0.1.1 after 0.2.0 exists) comes from a
-`release-0.1` branch. You can take its fixes without taking new features.
+[CHANGELOG.md](../CHANGELOG.md) and the GitHub release list every breaking
+change first.
 
-## Verifying a release
+A patch for an older minor, like 0.1.1 after 0.2.0, comes from a `release-0.1`
+branch. You get its fixes without the new features.
 
-Each GitHub release carries:
+## Verify a Release
+
+Every image and the chart are signed with cosign keyless signing. Each GitHub
+release carries:
 
 - The packaged chart
 - The CRDs, in `kaddie-crds.yaml`
 - An SBOM per image
 - `digests.txt`, which lists every image and the chart by digest
 
-The release workflow signs the images and the chart with cosign keyless
-signing. Each line of `digests.txt` is a full `<image>@sha256:<digest>`
-reference. Copy the digest from there, and replace `v0.1.0` with the
+Copy a digest from `digests.txt`, then verify it. Replace `v0.1.0` with the
 release's tag:
 
 ```sh
@@ -56,26 +56,45 @@ cosign verify ghcr.io/kaddieorg/charts/kaddie@sha256:<digest> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-`cosign verify` exits 0 only when a signature matches that workflow identity
-and issuer.
+`cosign verify` exits 0 only when the signature comes from Kaddie's release
+workflow.
 
-Each image also carries SBOM and provenance attestations. Print the SBOM
-with:
+Each image also carries SBOM and provenance attestations. Print the SBOM with:
 
 ```sh
 docker buildx imagetools inspect <image>@<digest> --format '{{ json .SBOM }}'
 ```
 
-## Upgrading
+## Upgrade
 
-**Read the release's breaking changes before you upgrade.** If your values
-need editing, `helm upgrade` fails before it changes anything.
+### Step 1. Read the Breaking Changes
+
+**Read the release's breaking changes before you upgrade.** They're listed
+first in the GitHub release.
+
+If your values need editing, `helm upgrade` fails before it changes anything.
 `values.schema.json` rejects a removed or renamed value.
 
-If you installed the CRDs before 0.1.0, adopt them into Helm first. See
-[CRDs applied outside Helm](#crds-applied-outside-helm).
+### Step 2. Adopt CRDs Installed Before 0.1.0
 
-Then upgrade:
+_Skip this step if you installed 0.1.0 or later._
+
+Before 0.1.0, the CRDs came from the chart's `crds/` directory or from
+`kubectl apply`. Helm doesn't own them, so it refuses to upgrade them. Add
+Helm's ownership metadata:
+
+```sh
+for crd in sreproposals.kaddie.org sretriggers.kaddie.org sreconfigs.kaddie.org; do
+  kubectl label crd "$crd" app.kubernetes.io/managed-by=Helm --overwrite
+  kubectl annotate crd "$crd" meta.helm.sh/release-name=kaddie meta.helm.sh/release-namespace=default --overwrite
+done
+```
+
+Use your own release name and namespace if they differ.
+
+### Step 3. Run the Upgrade
+
+Upgrade the release:
 
 ```sh
 helm upgrade kaddie oci://ghcr.io/kaddieorg/charts/kaddie --version X.Y.Z --namespace default
@@ -85,69 +104,50 @@ With Argo CD or Flux, change the chart version instead.
 
 During the upgrade:
 
-- Helm applies the new CRD schemas before it rolls the components, because
-  the CRDs are chart templates. It does not rewrite stored objects.
+- Helm applies the new CRD schemas first. Your stored objects stay as they are.
 - Every Deployment rolls, because every digest changed.
-- kaddie-sessions uses the `Recreate` strategy. It is unavailable for a short
-  time while it restarts and rebuilds its state from the store.
+- kaddie-sessions restarts, and is unavailable while it rebuilds its state from
+  the store.
 - The other components roll one pod at a time.
-- Old and new pods work together while they roll. The session store protocol
-  stays compatible with the previous release.
+- Old and new pods work together while they roll.
 
-You can override one component's `image.digest` for a hotfix. That
-combination is outside the tested set, so move back to a whole release soon.
-
-### CRDs applied outside Helm
-
-Before 0.1.0, the CRDs were installed from the chart's `crds/` directory or
-applied with `kubectl`, so Helm doesn't own them. The first `helm upgrade` or
-`helm install` that includes them refuses to run until they carry Helm's
-ownership metadata.
-
-Add the metadata with:
+The upgrade is done when every pod in `kaddie-system` is `Ready`:
 
 ```sh
-for crd in sreproposals.kaddie.org sretriggers.kaddie.org sreconfigs.kaddie.org; do
-  kubectl label crd "$crd" app.kubernetes.io/managed-by=Helm --overwrite
-  kubectl annotate crd "$crd" meta.helm.sh/release-name=kaddie meta.helm.sh/release-namespace=default --overwrite
-done
+kubectl -n kaddie-system get pods
 ```
 
-Use your release name and namespace if they differ.
+You can override one component's `image.digest` for a hotfix. We don't test
+that combination, so move back to a whole release soon.
 
-## CRD changes
+## Roll Back
 
-Within `v1alpha1`, every CRD change is additive: new optional fields, new
-enum values or looser validation. No release removes, renames or retypes a
-field, or tightens validation. So old pods ignore new fields during an
-upgrade, and a rollback keeps your stored data.
-
-## Rolling back
-
-Roll back to the previous release with:
+Roll back to the previous release:
 
 ```sh
 helm rollback kaddie --namespace default
 ```
 
-This restores the previous release's digests and CRD schemas. Fields the
-newer release added stop showing up. Their stored values remain and come back
-if you upgrade again.
+This restores the previous release's digests and CRD schemas. Your data stays.
 
-The older components never depend on those fields, because CRD changes are
-additive.
+Every CRD change within `v1alpha1` is additive: new optional fields, new enum
+values or looser validation. No release removes, renames or retypes a field.
+So fields the newer release added stop showing up after a rollback. Their
+stored values come back when you upgrade again.
 
-## Uninstalling
+## Uninstall
 
-`helm uninstall` removes the components. It keeps these, because each carries
-`helm.sh/resource-policy: keep`:
+`helm uninstall` removes the components and the `kaddie-system` namespace. It
+keeps:
 
 - The CRDs, and with them every SREProposal, SRETrigger and SREConfig
 - The `kaddie-agent-read` ClusterRole
-- The kaddie-sessions volume
 
 A later `helm install` with the same release name and namespace adopts them
 again.
+
+The kaddie-sessions volume lives in `kaddie-system`, so the uninstall deletes
+it. Back it up first if you want to keep your sessions.
 
 To remove the CRDs and every object in them, delete the CRDs after you
 uninstall.

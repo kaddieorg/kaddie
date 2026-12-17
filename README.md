@@ -1,3 +1,4 @@
+
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/kaddie-logo-horizontal-color-on-dark.svg">
@@ -6,47 +7,41 @@
 </h1>
 
 <p align="center">
-  An agentic SRE operator for Kubernetes that drafts fixes but never applies
-  them.
+  An agentic SRE for Kubernetes that fixes what's broken and helps you
+  build what's next, but never changes your cluster itself.
 </p>
 
-An LLM can help you investigate a broken cluster. An LLM with write access can
-also break it.
+An improperly permissioned agent acting against your cluster creates risk for your
+organization and customers.
 
-Kaddie lets an LLM investigate problems in your cluster and draft fixes, called
-*proposals*. **The LLM never holds a credential that can change the cluster.**
-It reads the cluster through a broker that redacts Secret data before anything
+Kaddie ships an agentic operator that reads the live state of your cluster but cannot draft changes.
+Instead, the agent introduces *proposals* - which can fix a problem or create the new resources you ask
+for.
+
+With multiple layers of security baked in, **the LLM never holds a credential that can change the cluster.** and reads the cluster through a broker that redacts Secret data before anything
 reaches the model.
 
-A human reviews every proposal. They dry-run it as themselves, then execute it
-with their own credentials.
+Kaddie is built for enterprise. It helps you manage critical infrastructure
+with a human in the loop at all times. A human reviews every proposal, dry-runs
+it to preview the set of changes against the live cluster, then executes it with their own credentials.
 
 Kaddie 0.1.0 ships these components:
 
-- `kaddie-agent` - the LLM harness that investigates and writes proposals
-- `kaddie-tools` - the read-only broker the agent uses for cluster reads
-- `kaddie-sessions` - records every investigation in an append-only session
-  store, with `kaddie-store-fs` as the default filesystem store
-- `kaddie-ui` - where you review, dry-run and execute proposals, signed in
-  through OIDC
+- `kaddie-agent` - the LLM gateway and harness responsible for investigations and proposals
+- `kaddie-tools` - a configurable broker that the agent uses to access an extensible set of tools
+- `kaddie-sessions` - a pluggable session store that supports chat persistence through a variety of storage options
+- `kaddie-ui` - interface for the human, where you review, dry-run and execute proposals. Works with your OIDC provider.
 - The `kaddie` Helm chart - the `SREProposal`, `SREConfig` and `SRETrigger`
   CRDs, RBAC, NetworkPolicies and TLS
 
-The GitOps write path (`kaddie-git-writer` and `kaddie-renderer`) is coming in a
-later release. Releases stay below 1.0 while the CRDs are `v1alpha1`. Read what
-each release changes in the [changelog](CHANGELOG.md).
+For teams using tools like Argo & Flux - a GitOps compatible release is coming soon which will enable Kaddie to integrate seamlessly and open pull requests against your source repo.
 
 ## Install
 
 Prerequisites:
 
 1. Kubernetes 1.28 or later
-2. [cert-manager](docs/deployment.md#tls), installed before Kaddie
-3. A namespace for the Helm release record other than `kaddie-system`
-
-The default TLS mode needs cert-manager. The chart refuses to render on a
-cluster that doesn't serve `cert-manager.io/v1`. On Kubernetes 1.28 and 1.29,
-use cert-manager v1.19, because v1.20 and later don't install there.
+2. [cert-manager](docs/deployment.md#tls) - recommended when you need component to component TLS
 
 The chart creates and owns the `kaddie-system` namespace. Put the Helm release
 in another namespace, such as `default` below.
@@ -55,19 +50,13 @@ in another namespace, such as `default` below.
 helm install kaddie oci://ghcr.io/kaddieorg/charts/kaddie --version 0.1.0 --namespace default
 ```
 
-**The system starts Halted.** The chart never creates `SREConfig/default`. The
-install notes print the command that enables Kaddie and the Secrets to create.
-
-The published chart pins every image by digest. A chart from a git checkout has
-all-zero placeholder digests instead, which render but pull nothing.
-
 Read more about [installing and configuring Kaddie](docs/deployment.md#install).
 
 ## Documentation
 
 - [Install and configure Kaddie](docs/deployment.md#install)
 - [Upgrade Kaddie and verify a release](docs/upgrading.md)
-- [Stop Kaddie in an emergency](docs/runbook.md)
+- [Read the runbook](docs/runbook.md)
 - [Set up the audit policy and detections](docs/audit-policy.md)
 
 ## Layout
@@ -105,8 +94,6 @@ make kind-down
 
 The spec test IDs that `make e2e FOCUS` takes come from the design spec, which
 lives outside this repository.
-
-Read more about [cutting a release](docs/releasing.md).
 
 ## License
 

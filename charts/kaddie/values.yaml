@@ -198,7 +198,7 @@ agent:
   llm:
     # An adapter behind the provider-agnostic interface.
     provider: anthropic
-    # The only LLM egress the agent's NetworkPolicy allows.
+    # The only LLM endpoint the agent calls. Enforced in code.
     endpoint: https://api.anthropic.com
     # The provider's model ID: set it to the model you install.
     model: claude-opus-5-5

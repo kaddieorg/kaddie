@@ -30,7 +30,7 @@ Kaddie 0.1.0 ships these components:
 - `kaddie-agent` - the LLM gateway and harness responsible for investigations and proposals
 - `kaddie-tools` - a configurable broker that the agent uses to access an extensible set of tools
 - `kaddie-sessions` - a pluggable session store that supports chat persistence through a variety of storage options
-- `kaddie-ui` - interface for the human, where you review, dry-run and execute proposals. Works with your OIDC provider.
+- `kaddie-ui` - interface for the human, where you review, dry-run and execute proposals. You sign in through your OIDC provider, and kaddie-ui acts with your own Kubernetes permissions.
 - The `kaddie` Helm chart - the `SREProposal`, `SREConfig` and `SRETrigger`
   CRDs, RBAC, NetworkPolicies and TLS
 
@@ -42,6 +42,7 @@ Prerequisites:
 
 1. Kubernetes 1.28 or later
 2. [cert-manager](docs/deployment.md#tls) - recommended when you need component to component TLS
+3. [An OIDC issuer your kube-apiserver trusts](docs/deployment.md#kaddie-ui-and-oidc) - required for kaddie-ui, which is off by default
 
 The chart creates and owns the `kaddie-system` namespace. Put the Helm release
 in another namespace, such as `default` below.

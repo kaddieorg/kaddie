@@ -28,9 +28,10 @@ const Name = "anthropic"
 type Config struct {
 	// Provider, when set, must be "anthropic".
 	Provider string
-	// Endpoint is the API base URL. It is the one LLM egress the agent's
-	// NetworkPolicy allows, so nothing from the environment overrides it. It is
-	// https; plain http is accepted for a loopback host only.
+	// Endpoint is the API base URL and the only LLM endpoint the agent calls.
+	// The agent's NetworkPolicy has no egress rules, so this code is the only
+	// limit: nothing from the environment overrides it. It is https; plain
+	// http is accepted for a loopback host only.
 	Endpoint string
 	Model    string
 	// CredentialsFile holds the API key, as mounted from the credentials

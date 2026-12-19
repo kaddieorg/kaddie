@@ -45,6 +45,7 @@ func asKaddieSessions(t *testing.T) client.Client {
 
 func fillQuota(t *testing.T, tools client.Client) []client.ObjectKey {
 	t.Helper()
+	waitQuotaCountsAll(t)
 	var keys []client.ObjectKey
 	for i := range retentionQuota {
 		p := newHighRiskProposal()
@@ -92,9 +93,10 @@ func requireCreatesSucceedAgain(t *testing.T, tools client.Client, freed int) {
 }
 
 // waitQuotaCountsAll waits until the quota's used count equals the stored
-// proposals. After deletes the quota controller recounts from its informer
-// cache, and a recount from a stale cache can briefly set used below the real
-// count, which admits one create past the limit.
+// proposals. After deletes the quota controller recounts later: until then
+// used is above the real count, which refuses creates under the limit, and a
+// recount from a stale cache can briefly set it below, which admits one create
+// past the limit.
 func waitQuotaCountsAll(t *testing.T) {
 	t.Helper()
 	res := corev1.ResourceName("count/sreproposals.kaddie.org")

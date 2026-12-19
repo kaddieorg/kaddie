@@ -98,8 +98,22 @@ jobs:
           version: ${{ env.HELM_VERSION }}
       - name: Install kind
         run: go install sigs.k8s.io/kind@${KIND_VERSION} && echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      # The browser tests run Playwright from web/; the kaddie-ui image build
+      # runs npm ci there first.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - run: make kind-up K8S=${{ matrix.k8s }}
-      - run: make e2e
+      - name: Build the e2e images and load them into kind
+        run: bash test/infra/e2e-images.sh | sed 's/^export //' >> "$GITHUB_ENV"
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      # A test whose image is missing fails here instead of skipping.
+      - run: make e2e E2E_TIMEOUT=60m
+        env:
+          KADDIE_E2E_REQUIRE_IMAGES: "1"
       - name: Collect the audit log
         if: failure()
         run: docker exec kaddie-e2e-control-plane cat /var/log/kubernetes/audit/audit.log > audit.log || true

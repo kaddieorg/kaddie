@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
+	"github.com/kaddieorg/kaddie/pkg/proposal"
 	"github.com/kaddieorg/kaddie/pkg/ui/server"
 )
 
@@ -74,12 +75,16 @@ func pageOf(w http.ResponseWriter, r *http.Request) (limit int, cont string, ok 
 func (s *session) viewOf(p *v1alpha1.SREProposal) ProposalView {
 	p.ManagedFields = nil
 	static := staticFindings(p, s.schemas)
-	return ProposalView{
+	v := ProposalView{
 		Proposal:     p,
 		Static:       static,
 		RenderFailed: hasRenderFailed(p),
 		HighRisk:     isHighRisk(p, static),
 	}
+	if t, ok := proposal.ReadProposalType(p); ok {
+		v.ReadType = &t
+	}
+	return v
 }
 
 func hasRenderFailed(p *v1alpha1.SREProposal) bool {

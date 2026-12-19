@@ -201,3 +201,26 @@ func TestReadableResource(t *testing.T) {
 		}
 	}
 }
+
+// TestUT12_ReadRoleProblemsNameEachFailingRule: the problems the read-scope
+// editor shows name the failing rule by index, and the role-level ones by
+// NoRequest; a role of reads alone has none.
+func TestUT12_ReadRoleProblemsNameEachFailingRule(t *testing.T) {
+	ok := `{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"kaddie-agent-read"},` +
+		`"rules":[{"apiGroups":[""],"resources":["pods"],"verbs":["get","list","watch"]}]}`
+	if got := ReadRoleProblems([]byte(ok)); len(got) != 0 {
+		t.Errorf("a read-only role: %+v", got)
+	}
+	bad := `{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"kaddie-agent-read"},` +
+		`"aggregationRule":{"clusterRoleSelectors":[]},"rules":[{"apiGroups":[""],"resources":["pods"],"verbs":["get"]},` +
+		`{"apiGroups":[""],"resources":["secrets"],"verbs":["get","delete"]}]}`
+	want := []RoleProblem{{NoRequest, "aggregationRule"}, {1, "verb other than get, list or watch"}, {1, "secrets"}}
+	if got := ReadRoleProblems([]byte(bad)); !slices.Equal(got, want) {
+		t.Errorf("problems = %+v, want %+v", got, want)
+	}
+	for _, notRole := range []string{``, `null`, `{}`, `{"apiVersion":"v1","kind":"ConfigMap"}`} {
+		if got := ReadRoleProblems([]byte(notRole)); len(got) != 1 || got[0].Rule != NoRequest {
+			t.Errorf("%q: %+v, want one role-level problem", notRole, got)
+		}
+	}
+}

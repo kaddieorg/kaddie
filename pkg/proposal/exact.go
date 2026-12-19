@@ -5,8 +5,6 @@ import (
 	"slices"
 	"sync"
 
-	rbacv1 "k8s.io/api/rbac/v1"
-
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	"github.com/kaddieorg/kaddie/pkg/proposal/changes"
 	"github.com/kaddieorg/kaddie/pkg/proposal/fieldpath"
@@ -131,12 +129,5 @@ func observedChanges(req v1alpha1.RequestFields, root schema.Node, obs Observed)
 // Anything else fails, so a missing, null or empty dry run, or an object of
 // another kind, can't pass for a role with no rules to violate.
 func roleStaysReadOnly(dryRun json.RawMessage) bool {
-	var role rbacv1.ClusterRole
-	if json.Unmarshal(dryRun, &role) != nil || role.AggregationRule != nil {
-		return false
-	}
-	if role.APIVersion != rbacv1.SchemeGroupVersion.String() || role.Kind != "ClusterRole" {
-		return false
-	}
-	return !slices.ContainsFunc(role.Rules, func(r rbacv1.PolicyRule) bool { return len(readRoleViolations(r)) > 0 })
+	return len(ReadRoleProblems(dryRun)) == 0
 }

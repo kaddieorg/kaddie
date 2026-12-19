@@ -50,6 +50,13 @@ func targetsAgentReadRole(t target) bool {
 		len(t.names) == 1 && t.names[0] == agentReadRole
 }
 
+// IsAgentReadRolePatch reports whether req patches the ClusterRole
+// kaddie-agent-read.
+func IsAgentReadRolePatch(req v1alpha1.RequestFields) bool {
+	t, err := targetOf(req)
+	return err == nil && targetsAgentReadRole(t)
+}
+
 // PatchesAgentReadRole reports whether p is a read-role proposal: an Api
 // proposal whose every request patches the ClusterRole kaddie-agent-read.
 // It is the only kind of Api proposal api.enabled never stops (base §10.1),
@@ -65,8 +72,7 @@ func readRoleProposal(reqs []v1alpha1.APIRequest) bool {
 		return false
 	}
 	for _, r := range reqs {
-		t, err := targetOf(r.RequestFields)
-		if err != nil || !targetsAgentReadRole(t) {
+		if !IsAgentReadRolePatch(r.RequestFields) {
 			return false
 		}
 	}
@@ -119,6 +125,36 @@ func readRoleViolations(r rbacv1.PolicyRule) []string {
 		out = append(out, "kaddie.org resource other than sreproposals")
 	}
 	return slices.Compact(out)
+}
+
+// RoleProblem is one way a kaddie-agent-read role breaks the read-role rule
+// (base §5.4.4). Rule is the index of the failing rule, or NoRequest for the
+// role as a whole. Problem is a fixed phrase, never text from the role.
+type RoleProblem struct {
+	Rule    int    `json:"rule"`
+	Problem string `json:"problem"`
+}
+
+// ReadRoleProblems lists what keeps role, a kaddie-agent-read ClusterRole as
+// JSON, from granting reads only: each rule that fails the read-role rule,
+// and an aggregationRule. Anything that isn't a ClusterRole of
+// rbac.authorization.k8s.io/v1 is one problem, so a missing or empty object
+// can't pass for a role with no rules to violate. None means it passes.
+func ReadRoleProblems(role json.RawMessage) []RoleProblem {
+	var r rbacv1.ClusterRole
+	if json.Unmarshal(role, &r) != nil || r.APIVersion != rbacv1.SchemeGroupVersion.String() || r.Kind != "ClusterRole" {
+		return []RoleProblem{{Rule: NoRequest, Problem: "not a ClusterRole of rbac.authorization.k8s.io/v1"}}
+	}
+	var out []RoleProblem
+	if r.AggregationRule != nil {
+		out = append(out, RoleProblem{Rule: NoRequest, Problem: "aggregationRule"})
+	}
+	for i, rule := range r.Rules {
+		for _, v := range readRoleViolations(rule) {
+			out = append(out, RoleProblem{Rule: i, Problem: v})
+		}
+	}
+	return out
 }
 
 // resourceViolation names why one entry of a rule's resources fails, or "".

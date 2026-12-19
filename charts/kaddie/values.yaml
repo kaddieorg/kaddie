@@ -21,7 +21,7 @@ agentRead:
   # Who owns the rules of the kaddie-agent-read ClusterRole (base §5.4.2).
   # "cluster": the chart renders the role on first install only, annotated
   # helm.sh/resource-policy: keep, so rules added later survive upgrades and
-  # uninstall. "git" ownership arrives with implementation plan T7.2.
+  # uninstall. "git" ownership arrives with implementation plan T12.10.
   ownership: cluster
   # Extra read rules added at install time, as {group, resource} pairs,
   # for example {group: cert-manager.io, resource: certificates}.

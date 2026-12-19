@@ -159,7 +159,11 @@ func TestPatchesAgentReadRole(t *testing.T) {
 		{"a patch that breaks the read-role rule is still that shape", []v1alpha1.APIRequest{patch(func(f *v1alpha1.RequestFields) {
 			f.Body = `[{"op":"add","path":"/rules/-","value":{"apiGroups":[""],"resources":["secrets"],"verbs":["get"]}}]`
 		})}, true},
-		{"two requests", []v1alpha1.APIRequest{patch(nil), patch(nil)}, false},
+		{"two read-role patches", []v1alpha1.APIRequest{patch(nil), patch(nil)}, true},
+		{"a read-role patch beside another request", []v1alpha1.APIRequest{patch(nil), patch(func(f *v1alpha1.RequestFields) {
+			f.APIVersion, f.Resource, f.Namespace, f.Name, f.PatchType, f.Body = "apps/v1", "deployments", "a", "web", v1alpha1.PatchTypeMergePatch, `{"spec":{"replicas":2}}`
+		})}, false},
+		{"no requests", nil, false},
 		{"another role", []v1alpha1.APIRequest{patch(func(f *v1alpha1.RequestFields) { f.Name = "cluster-admin" })}, false},
 		{"a delete of the role", []v1alpha1.APIRequest{patch(func(f *v1alpha1.RequestFields) { f.Verb, f.PatchType, f.Body = v1alpha1.RequestVerbDelete, "", "" })}, false},
 		{"a subresource", []v1alpha1.APIRequest{patch(func(f *v1alpha1.RequestFields) { f.Subresource = "status" })}, false},

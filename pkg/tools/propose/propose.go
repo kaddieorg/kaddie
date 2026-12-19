@@ -1,7 +1,8 @@
 // Package propose serves the proposal tools of kaddie-tools (base §6.1, §6.2,
 // §10.1, §10.2; kaddie-tools tab §12.4): propose, which checks a drafted Api
-// proposal and creates the SREProposal, and get_proposal, which reads one back
-// with its outcome. kaddie-tools is the only identity that can create a
+// proposal and creates the SREProposal; propose_read, which builds a read
+// proposal for one type and creates it the same way (read.go); and
+// get_proposal, which reads one back with its outcome. kaddie-tools is the only identity that can create a
 // proposal (base §5.1), so the checks here can't be skipped by the agent.
 //
 // propose runs, in this order:
@@ -52,6 +53,9 @@ type Deps struct {
 	Namespace string
 	Redactor  Redactor
 	Schemas   schema.Provider
+	// Types says which API types the agent can already read, for
+	// propose_read.
+	Types Types
 	// Expiry is proposals.expirySeconds; zero means never. A proposal past it
 	// no longer counts as open for the duplicate check.
 	Expiry time.Duration
@@ -141,6 +145,7 @@ func Tools(d Deps) []catalog.Builtin {
 			},
 			Handle: d.get,
 		},
+		proposeReadTool(d),
 	}
 }
 
@@ -179,6 +184,12 @@ func (d Deps) propose(ctx context.Context, c catalog.Call) (catalog.Result, erro
 			return catalog.Result{}, riskExplanationRequired(findings, missing, a.RiskExplanation != "")
 		}
 	}
+	return d.create(ctx, spec, findings)
+}
+
+// create runs the duplicate check and creates the proposal: the last two
+// steps every proposal tool shares.
+func (d Deps) create(ctx context.Context, spec v1alpha1.SREProposalSpec, findings []proposal.Finding) (catalog.Result, error) {
 	hash, err := ContentHash(&spec)
 	if err != nil {
 		return catalog.Result{}, err

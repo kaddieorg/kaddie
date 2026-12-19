@@ -15,7 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
-	"github.com/kaddieorg/kaddie/pkg/tools/kube/discovery"
+	"github.com/kaddieorg/kaddie/pkg/proposal"
 	"github.com/kaddieorg/kaddie/pkg/tools/kube/proposals"
 	"github.com/kaddieorg/kaddie/pkg/tools/server"
 )
@@ -125,40 +125,6 @@ func TestList_RedactionFailureDropsEverything(t *testing.T) {
 	}
 }
 
-func TestReadProposalType(t *testing.T) {
-	good := readProposal("r", "widgets.example.com", "widgets")
-	ref, ok := proposals.ReadProposalType(good)
-	if !ok || ref != (discovery.TypeRef{Group: "widgets.example.com", Resource: "widgets"}) {
-		t.Fatalf("ReadProposalType = %+v, %v", ref, ok)
-	}
-	mut := func(f func(p *v1alpha1.SREProposal)) *v1alpha1.SREProposal {
-		p := readProposal("r", "g", "r")
-		f(p)
-		return p
-	}
-	for name, p := range map[string]*v1alpha1.SREProposal{
-		"a remediation": apiProposal("a", "s", "r", "j", time.Unix(0, 0)),
-		"two requests": mut(func(p *v1alpha1.SREProposal) {
-			p.Spec.API.Requests = append(p.Spec.API.Requests, p.Spec.API.Requests[0])
-		}),
-		"another role":  mut(func(p *v1alpha1.SREProposal) { p.Spec.API.Requests[0].Name = "other" }),
-		"a merge patch": mut(func(p *v1alpha1.SREProposal) { p.Spec.API.Requests[0].PatchType = v1alpha1.PatchTypeMergePatch }),
-		"two rules in a patch": mut(func(p *v1alpha1.SREProposal) {
-			p.Spec.API.Requests[0].Body = `[{"op":"add","path":"/rules/-","value":{}},{"op":"add","path":"/rules/-","value":{}}]`
-		}),
-		"two resources": mut(func(p *v1alpha1.SREProposal) {
-			p.Spec.API.Requests[0].Body = `[{"op":"add","path":"/rules/-","value":{"apiGroups":["g"],"resources":["a","b"]}}]`
-		}),
-		"a remove op":    mut(func(p *v1alpha1.SREProposal) { p.Spec.API.Requests[0].Body = `[{"op":"remove","path":"/rules/0"}]` }),
-		"a git proposal": mut(func(p *v1alpha1.SREProposal) { p.Spec.Type = v1alpha1.ProposalTypeGit }),
-		"garbage body":   mut(func(p *v1alpha1.SREProposal) { p.Spec.API.Requests[0].Body = `nope` }),
-	} {
-		if ref, ok := proposals.ReadProposalType(p); ok {
-			t.Errorf("%s: parsed as %+v", name, ref)
-		}
-	}
-}
-
 func TestOpenReadProposalsSkipsActedOnOnes(t *testing.T) {
 	open := readProposal("open", "g1", "r1")
 	executed := readProposal("executed", "g2", "r2")
@@ -169,7 +135,7 @@ func TestOpenReadProposalsSkipsActedOnOnes(t *testing.T) {
 	other := apiProposal("other", "s", "r", "j", time.Unix(0, 0))
 	s := store(t, tagger{}, open, executed, dismissed, dup, other)
 	got := s.OpenReadProposals()
-	if len(got) != 1 || got[0] != (discovery.TypeRef{Group: "g1", Resource: "r1"}) {
+	if len(got) != 1 || got[0] != (proposal.ReadType{Group: "g1", Resource: "r1"}) {
 		t.Errorf("open read proposals = %+v", got)
 	}
 }

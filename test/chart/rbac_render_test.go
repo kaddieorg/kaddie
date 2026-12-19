@@ -226,7 +226,7 @@ func TestT27_AgentReadKeptByHelm(t *testing.T) {
 		}
 	}
 	if _, err := helmTemplate(chartDir, "--set", "agentRead.ownership=git"); err == nil {
-		t.Error("agentRead.ownership=git rendered; git ownership mode isn't implemented yet (T7.2)")
+		t.Error("agentRead.ownership=git rendered; git ownership mode isn't implemented yet (T12.10)")
 	}
 }
 

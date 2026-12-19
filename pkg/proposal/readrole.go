@@ -14,8 +14,10 @@ import (
 // The kaddie-agent-read exception to the RBAC protection (base §5.4.4): a
 // patch of that ClusterRole that only adds, replaces or removes whole
 // read-only rules is how the agent gets to read a new kind, and a human still
-// approves it. Everything else touching RBAC stays an RBAC finding, and a
-// patch of that role that breaks the read-role rule is a ReadRoleRule finding.
+// approves it. It holds only in a read-role proposal, one whose every request
+// patches that role, so a read rule can't ride along with another change
+// (T26). Everything else touching RBAC stays an RBAC finding, and a patch of
+// that role that breaks the read-role rule is a ReadRoleRule finding.
 
 const (
 	rbacGroup     = "rbac.authorization.k8s.io"
@@ -26,11 +28,11 @@ const readRoleExplanation = "The request patches the kaddie-agent-read ClusterRo
 
 // applyException decides whether a protection whose rules matched a request
 // is reported, and under which reason. Only the RBAC protection has an
-// exception: for a patch of kaddie-agent-read it is not reported when
-// readRolePasses says the result passes the read-role rule, and is reported
-// as ReadRoleRule when it doesn't.
-func applyException(reason Reason, t target, readRolePasses func() bool) (Reason, bool) {
-	if reason != RBAC || !targetsAgentReadRole(t) {
+// exception: for a patch of kaddie-agent-read in a read-role proposal it is
+// not reported when readRolePasses says the result passes the read-role rule,
+// and is reported as ReadRoleRule when it doesn't.
+func applyException(reason Reason, t target, readRoleProposal bool, readRolePasses func() bool) (Reason, bool) {
+	if reason != RBAC || !readRoleProposal || !targetsAgentReadRole(t) {
 		return reason, true
 	}
 	if readRolePasses() {
@@ -48,16 +50,27 @@ func targetsAgentReadRole(t target) bool {
 		len(t.names) == 1 && t.names[0] == agentReadRole
 }
 
-// PatchesAgentReadRole reports whether p is the one proposal api.enabled
-// never stops (base §10.1): an Api proposal whose single request patches the
-// ClusterRole kaddie-agent-read. It says nothing about whether the patch
-// passes the read-role rule; EvaluateStatic reports that.
+// PatchesAgentReadRole reports whether p is a read-role proposal: an Api
+// proposal whose every request patches the ClusterRole kaddie-agent-read.
+// It is the only kind of Api proposal api.enabled never stops (base §10.1),
+// and the only kind in which the read-role exception holds. It says nothing
+// about whether the patches pass the read-role rule; EvaluateStatic reports
+// that.
 func PatchesAgentReadRole(p *v1alpha1.SREProposal) bool {
-	if p.Spec.Type != v1alpha1.ProposalTypeAPI || p.Spec.API == nil || len(p.Spec.API.Requests) != 1 {
+	return p.Spec.Type == v1alpha1.ProposalTypeAPI && p.Spec.API != nil && readRoleProposal(p.Spec.API.Requests)
+}
+
+func readRoleProposal(reqs []v1alpha1.APIRequest) bool {
+	if len(reqs) == 0 {
 		return false
 	}
-	t, err := targetOf(p.Spec.API.Requests[0].RequestFields)
-	return err == nil && targetsAgentReadRole(t)
+	for _, r := range reqs {
+		t, err := targetOf(r.RequestFields)
+		if err != nil || !targetsAgentReadRole(t) {
+			return false
+		}
+	}
+	return true
 }
 
 var readVerbs = []string{"get", "list", "watch"}

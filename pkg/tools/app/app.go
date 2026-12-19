@@ -157,7 +157,7 @@ func New(cfg Config) (*App, error) {
 	builtins = append(builtins, kubemetrics.Tools(kubemetrics.Deps{Dynamic: dyn, Types: svc, Redactor: red})...)
 	builtins = append(builtins, protections.Tools()...)
 	builtins = append(builtins, propose.Tools(propose.Deps{
-		Cluster: control, Namespace: cfg.Namespace, Redactor: red, Schemas: proposalschema.Vendored(), Expiry: cfg.ProposalExpiry,
+		Cluster: control, Namespace: cfg.Namespace, Redactor: red, Schemas: proposalschema.Vendored(), Types: svc, Expiry: cfg.ProposalExpiry,
 	})...)
 	cat, err := catalog.New(builtins, nil)
 	if err != nil {

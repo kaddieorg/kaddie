@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/discovery"
 
+	"github.com/kaddieorg/kaddie/pkg/proposal"
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	kd "github.com/kaddieorg/kaddie/pkg/tools/kube/discovery"
 )
@@ -58,9 +59,9 @@ func (f *fakeReviewer) grant(keys ...string) {
 	}
 }
 
-type fakeProposals []kd.TypeRef
+type fakeProposals []proposal.ReadType
 
-func (f fakeProposals) OpenReadProposals() []kd.TypeRef { return f }
+func (f fakeProposals) OpenReadProposals() []proposal.ReadType { return f }
 
 var (
 	listVerbs = metav1.Verbs{"get", "list", "watch"}

@@ -433,7 +433,7 @@ func TestGetSession_ServesNothingPastTheCommittedLastSeqAfterALostAppendResponse
 	e := newEnv(t)
 	g := e.useGrants()
 	g.set("onlya", "a")
-	in := e.newInstance(func(o *instanceOpts) { o.appendTimeout = 300 * time.Millisecond })
+	in := e.newInstance(func(o *instanceOpts) { o.appendTimeout = 2 * time.Second })
 
 	c := in.startAndClaim("hello")
 	if r := in.appendRecords(c, 1, toolCall([]string{"a"}, false)); r.Status != http.StatusOK {

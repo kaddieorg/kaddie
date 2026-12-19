@@ -2,13 +2,14 @@
 // §10.1, §10.2; kaddie-tools tab §12.4): propose, which checks a drafted Api
 // proposal and creates the SREProposal; propose_read, which builds a read
 // proposal for one type and creates it the same way (read.go); and
-// get_proposal, which reads one back with its outcome. kaddie-tools is the only identity that can create a
-// proposal (base §5.1), so the checks here can't be skipped by the agent.
+// get_proposal, which reads one back with its outcome. kaddie-tools is the
+// only identity that can create a proposal (base §5.1), so the checks here
+// can't be skipped by the agent.
 //
 // propose runs, in this order:
 //  1. A live read of SREConfig/default, never the kill-switch cache: a missing
 //     or Halted config refuses; api.enabled false refuses an Api proposal
-//     except the single patch of kaddie-agent-read.
+//     except a read-role proposal.
 //  2. pkg/proposal.EvaluateStatic. A finding is never a refusal by itself: the
 //     call must carry a riskExplanation that names every finding's reason
 //     (see unaddressed).
@@ -184,12 +185,10 @@ func (d Deps) propose(ctx context.Context, c catalog.Call) (catalog.Result, erro
 			return catalog.Result{}, riskExplanationRequired(findings, missing, a.RiskExplanation != "")
 		}
 	}
-	return d.create(ctx, spec, findings)
+	return d.dedupeAndCreate(ctx, spec, findings)
 }
 
-// create runs the duplicate check and creates the proposal: the last two
-// steps every proposal tool shares.
-func (d Deps) create(ctx context.Context, spec v1alpha1.SREProposalSpec, findings []proposal.Finding) (catalog.Result, error) {
+func (d Deps) dedupeAndCreate(ctx context.Context, spec v1alpha1.SREProposalSpec, findings []proposal.Finding) (catalog.Result, error) {
 	hash, err := ContentHash(&spec)
 	if err != nil {
 		return catalog.Result{}, err
@@ -230,7 +229,7 @@ func (d Deps) preCheck(ctx context.Context, p *v1alpha1.SREProposal) error {
 	case cfg.Spec.Mode != v1alpha1.ModeEnabled && cfg.Spec.Mode != v1alpha1.ModeExecutionPaused:
 		return api.NewError(api.ReasonHalted, "kaddie is halted: no proposal was created")
 	}
-	if enabled := cfg.Spec.API.Enabled; enabled != nil && !*enabled && !proposal.PatchesAgentReadRole(p) {
+	if enabled := cfg.Spec.API.Enabled; enabled != nil && !*enabled && !proposal.IsReadRoleProposal(p) {
 		return api.NewError(api.ReasonAPIProposalsDisabled,
 			"api.enabled is false in SREConfig, so Api proposals aren't accepted. The only exception is a single patch of the "+
 				"kaddie-agent-read ClusterRole, to ask for read access.")

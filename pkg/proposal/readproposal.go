@@ -63,7 +63,7 @@ type jsonPatchAdd struct {
 // rule names one group and one resource. It returns that type. It doesn't
 // judge the rule; EvaluateStatic does.
 func ReadProposalType(p *v1alpha1.SREProposal) (ReadType, bool) {
-	if !PatchesAgentReadRole(p) || len(p.Spec.API.Requests) != 1 {
+	if !IsReadRoleProposal(p) || len(p.Spec.API.Requests) != 1 {
 		return ReadType{}, false
 	}
 	r := p.Spec.API.Requests[0]

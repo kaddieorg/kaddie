@@ -22,8 +22,6 @@ func (f fakeTypes) Snapshot() *discovery.Snapshot {
 	return &discovery.Snapshot{Types: f}
 }
 
-// clusterTypes is what discovery reports in the rig: pods are readable,
-// certificates are type-only, and widgets have an open read proposal.
 var clusterTypes = fakeTypes{
 	{Group: "", Resource: "pods", Kind: "Pod", Status: discovery.Readable},
 	{Group: "", Resource: "secrets", Kind: "Secret", Status: discovery.TypeOnly},

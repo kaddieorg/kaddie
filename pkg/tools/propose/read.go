@@ -50,11 +50,7 @@ type proposeReadArgs struct {
 	Justification string `json:"justification"`
 }
 
-// proposeRead serves propose_read (base §5.4.3, §10.2) in cluster ownership
-// mode: pkg/proposal builds the one-rule patch, then the call runs the same
-// steps as propose, with three refusals of its own before the create: a type
-// discovery doesn't report, a type the agent can already read, and a type an
-// open read proposal already names.
+// proposeRead serves propose_read (base §5.4.3, §10.2).
 func (d Deps) proposeRead(ctx context.Context, c catalog.Call) (catalog.Result, error) {
 	var a proposeReadArgs
 	if err := json.Unmarshal(c.Args, &a); err != nil {
@@ -91,7 +87,7 @@ func (d Deps) proposeRead(ctx context.Context, c catalog.Call) (catalog.Result, 
 	if findings := proposal.EvaluateStatic(draft, d.Schemas); len(findings) > 0 {
 		return catalog.Result{}, fmt.Errorf("the read proposal built for %s has findings %v", typ, findings)
 	}
-	return d.create(ctx, spec, nil)
+	return d.dedupeAndCreate(ctx, spec, nil)
 }
 
 func (d Deps) checkTypeOnly(typ proposal.ReadType) error {
@@ -111,9 +107,6 @@ func (d Deps) checkTypeOnly(typ proposal.ReadType) error {
 	return api.NewError(api.ReasonInvalidArguments, fmt.Sprintf("list_api_resources reports no type %s. Use the group and plural resource name it gives.", typ))
 }
 
-// openReadProposal names the oldest open proposal that asks for typ the way a
-// read proposal does, whatever its exact bytes. The content-hash duplicate
-// check that follows catches only identical ones.
 func (d Deps) openReadProposal(ctx context.Context, typ proposal.ReadType) (string, error) {
 	var list v1alpha1.SREProposalList
 	if err := d.Cluster.List(ctx, &list, client.InNamespace(d.Namespace)); err != nil {

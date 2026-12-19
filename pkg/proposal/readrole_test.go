@@ -173,12 +173,12 @@ func TestPatchesAgentReadRole(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			p := &v1alpha1.SREProposal{Spec: v1alpha1.SREProposalSpec{Type: v1alpha1.ProposalTypeAPI, API: &v1alpha1.APIProposal{Requests: tt.reqs}}}
-			if got := PatchesAgentReadRole(p); got != tt.want {
-				t.Errorf("PatchesAgentReadRole = %v, want %v", got, tt.want)
+			if got := IsReadRoleProposal(p); got != tt.want {
+				t.Errorf("IsReadRoleProposal = %v, want %v", got, tt.want)
 			}
 		})
 	}
-	if PatchesAgentReadRole(&v1alpha1.SREProposal{Spec: v1alpha1.SREProposalSpec{Type: v1alpha1.ProposalTypeGit}}) {
+	if IsReadRoleProposal(&v1alpha1.SREProposal{Spec: v1alpha1.SREProposalSpec{Type: v1alpha1.ProposalTypeGit}}) {
 		t.Error("a Git proposal is not the read-role patch")
 	}
 }

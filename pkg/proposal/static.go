@@ -16,8 +16,9 @@ import (
 // and the built-in protections with field rules evaluated on changes.Static.
 // The kaddie-agent-read exception applies only in a read-role proposal, and
 // only to a patch whose every operation adds, replaces or removes whole
-// rules, each passing the read-role rule (base §5.4.4). No findings means not high risk. Findings are
-// ordered: the proposal's own (NoRequest) first, then by request, and within
+// rules, each passing the read-role rule (base §5.4.4). No findings means not
+// high risk. Findings are ordered: the proposal's own (NoRequest) first, then
+// by request, and within
 // a request Malformed, body hygiene, then catalogue order. Git proposals get
 // the proposal checks only until pkg/gitproposal's static checks land (T12.2).
 func EvaluateStatic(p *v1alpha1.SREProposal, schemas schema.Provider) []Finding {
@@ -80,9 +81,7 @@ type protectionInput struct {
 	ownSource Source
 	// changed returns the changes field rules match against. Most requests
 	// match no field rule, and then it is never called.
-	changed func() requestChanges
-	// readRoleProposal says the proposal is a read-role proposal, the only
-	// kind in which the kaddie-agent-read exception holds.
+	changed          func() requestChanges
 	readRoleProposal bool
 	// readRolePasses judges the kaddie-agent-read exception: whether the
 	// role the request leaves behind passes the read-role rule.

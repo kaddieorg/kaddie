@@ -26,11 +26,6 @@ const (
 
 const readRoleExplanation = "The request patches the kaddie-agent-read ClusterRole in a way that is not just adding read-only rules. It could give the agent write access, access to Secrets or exec, or control over RBAC."
 
-// applyException decides whether a protection whose rules matched a request
-// is reported, and under which reason. Only the RBAC protection has an
-// exception: for a patch of kaddie-agent-read in a read-role proposal it is
-// not reported when readRolePasses says the result passes the read-role rule,
-// and is reported as ReadRoleRule when it doesn't.
 func applyException(reason Reason, t target, readRoleProposal bool, readRolePasses func() bool) (Reason, bool) {
 	if reason != RBAC || !readRoleProposal || !targetsAgentReadRole(t) {
 		return reason, true
@@ -57,13 +52,13 @@ func IsAgentReadRolePatch(req v1alpha1.RequestFields) bool {
 	return err == nil && targetsAgentReadRole(t)
 }
 
-// PatchesAgentReadRole reports whether p is a read-role proposal: an Api
+// IsReadRoleProposal reports whether p is a read-role proposal: an Api
 // proposal whose every request patches the ClusterRole kaddie-agent-read.
 // It is the only kind of Api proposal api.enabled never stops (base §10.1),
 // and the only kind in which the read-role exception holds. It says nothing
 // about whether the patches pass the read-role rule; EvaluateStatic reports
 // that.
-func PatchesAgentReadRole(p *v1alpha1.SREProposal) bool {
+func IsReadRoleProposal(p *v1alpha1.SREProposal) bool {
 	return p.Spec.Type == v1alpha1.ProposalTypeAPI && p.Spec.API != nil && readRoleProposal(p.Spec.API.Requests)
 }
 

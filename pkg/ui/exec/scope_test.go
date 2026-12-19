@@ -20,8 +20,6 @@ const liveRole = `{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRo
 	`"metadata":{"name":"kaddie-agent-read","resourceVersion":"7","managedFields":[{"manager":"helm"}]},` +
 	`"rules":[{"apiGroups":[""],"resources":["pods"],"verbs":["get","list","watch"]}]}`
 
-// roleKube serves kaddie-agent-read: GET returns liveRole, a dry-run PUT
-// echoes the body, and a dry-run PATCH returns the role with one rule added.
 type roleKube struct {
 	mu        sync.Mutex
 	calls     []string
@@ -153,12 +151,15 @@ func TestScopePreviewRefusals(t *testing.T) {
 	}
 }
 
-// A dry run the server refuses comes back as the refusal, so the editor
-// shows why without applying anything.
-func TestScopePreviewReportsARefusedDryRun(t *testing.T) {
-	rr, out := postScope(t, scopeEngine(&roleKube{putStatus: http.StatusForbidden}), editedRole(`{"apiGroups":["x.io"],"resources":["y"],"verbs":["get"]}`))
+// TestUT12_ScopePreviewFlagsARefusedEdit: a dry run the server refuses comes
+// back as the refusal, and the operator still sees which rules are high risk.
+func TestUT12_ScopePreviewFlagsARefusedEdit(t *testing.T) {
+	rr, out := postScope(t, scopeEngine(&roleKube{putStatus: http.StatusForbidden}), editedRole(`{"apiGroups":[""],"resources":["secrets"],"verbs":["get"]}`))
 	if rr.Code != http.StatusOK || out.DryRun.OK || !out.DryRun.Forbidden {
 		t.Errorf("status %d, preview %+v, want a forbidden dry run", rr.Code, out)
+	}
+	if !out.HighRisk || len(out.Problems) != 1 || out.Problems[0].Rule != 1 {
+		t.Errorf("problems = %+v, want rule 1 flagged", out.Problems)
 	}
 }
 

@@ -11,24 +11,19 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/ui/server"
 )
 
-// The read-scope editor's dry run (ui §6.7): the operator's edited
-// kaddie-agent-read is sent as a server-side dry run of an update, as the
-// viewer, and the answer is what it would change and whether the role it
-// leaves passes the read-role rule (base §5.4.4). The editor applies it
-// through the kube proxy, with the same resourceVersion, so a role that
-// changed in between is refused there.
-
 const agentReadRolePath = "/apis/rbac.authorization.k8s.io/v1/clusterroles/kaddie-agent-read"
 
-// ScopePreviewRequest is the body of POST /api/scope/preview: the whole
-// edited ClusterRole, with the resourceVersion it was edited from.
+// ScopePreviewRequest is the body of POST /api/scope/preview (ui §6.7): the
+// whole edited ClusterRole, with the resourceVersion it was edited from. The
+// kube-apiserver refuses an update whose resourceVersion is no longer the
+// latest, so applying the same role fails if it changed since.
 type ScopePreviewRequest struct {
 	Role json.RawMessage `json:"role"`
 }
 
 // ScopePreview is its answer. Problems are proposal.ReadRoleProblems of the
-// role the dry run returned; any problem makes the edit high risk, and the
-// editor asks the operator to confirm the reasons before applying it.
+// submitted role, reported whether or not the dry run is accepted; any
+// problem makes the edit high risk.
 type ScopePreview struct {
 	DryRun   DryRun                 `json:"dryRun"`
 	Diff     []FieldChange          `json:"diff"`
@@ -76,6 +71,10 @@ func (e *Engine) scopePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := ScopePreview{Diff: []FieldChange{}, Problems: []proposal.RoleProblem{}}
+	if p := proposal.ReadRoleProblems(req.Role); p != nil {
+		out.Problems = p
+	}
+	out.HighRisk = len(out.Problems) > 0
 	if !dry.ok() {
 		code, reason, msg := statusFailure(dry)
 		out.DryRun = DryRun{Status: code, Reason: reason, Message: cleanMessage(msg), Forbidden: code == http.StatusForbidden}
@@ -91,16 +90,9 @@ func (e *Engine) scopePreview(w http.ResponseWriter, r *http.Request) {
 	if diff != nil {
 		out.Diff = diff
 	}
-	if p := proposal.ReadRoleProblems(dry.body); p != nil {
-		out.Problems = p
-	}
-	out.HighRisk = len(out.Problems) > 0
 	server.WriteJSON(w, out)
 }
 
-// withoutManagedFields drops metadata.managedFields from an object, which is
-// bookkeeping a reviewer doesn't need. An object it can't decode is returned
-// unchanged.
 func withoutManagedFields(obj []byte) json.RawMessage {
 	var m map[string]any
 	if json.Unmarshal(obj, &m) != nil {

@@ -6,7 +6,7 @@ import type { RequestFields } from './model';
 
 const json = (v: unknown): string => JSON.stringify(v) ?? '';
 
-function Diff({ diff }: { diff: FieldChange[] }) {
+export function Diff({ diff }: { diff: FieldChange[] }) {
   if (diff.length === 0) return <p className="muted">The dry run changes no field.</p>;
   return (
     <table className="diff-table">

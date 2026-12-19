@@ -39,6 +39,8 @@ export interface RequestPreview {
   diff: FieldChange[];
   findings: Finding[];
   likelyToFail: boolean;
+  /** The ClusterRole kaddie-agent-read as the dry run leaves it; present only for a request that patches it. */
+  role?: unknown;
 }
 
 export interface Preview {
@@ -57,6 +59,26 @@ export interface ProposalView {
   proposal: LiveProposal;
   static: Finding[];
   renderFailed: boolean;
+  highRisk: boolean;
+  /** The type a read proposal asks the agent to read; absent for any other proposal. */
+  readType?: ReadType;
+}
+
+export interface ReadType {
+  group: string;
+  resource: string;
+}
+
+export interface RoleProblem {
+  /** Index of the failing rule; -1 is the role as a whole. */
+  rule: number;
+  problem: string;
+}
+
+export interface ScopePreview {
+  dryRun: DryRun;
+  diff: FieldChange[];
+  problems: RoleProblem[];
   highRisk: boolean;
 }
 
@@ -121,6 +143,8 @@ export const execApi = (api: ApiClient) => ({
 
   preview: (name: string, signal?: AbortSignal) =>
     api.post<Preview>(`/api/proposals/${seg(name)}/preview`, {}, signal ? { signal } : {}),
+
+  scopePreview: (role: unknown) => api.post<ScopePreview>('/api/scope/preview', { role }),
 
   execute: (name: string, req: ExecuteRequest) => api.post<ExecuteResponse>(`/api/proposals/${seg(name)}/execute`, req),
 

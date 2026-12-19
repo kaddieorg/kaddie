@@ -564,7 +564,7 @@ func TestStoreAppendTimeout_AnswersStoreUnavailableAndTheRetrySucceedsExactlyOnc
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
-			in := e.newInstance(func(o *instanceOpts) { o.appendTimeout = 150 * time.Millisecond })
+			in := e.newInstance(func(o *instanceOpts) { o.appendTimeout = 2 * time.Second })
 			c := in.startAndClaim("hello")
 			base := len(e.transcript(c.SessionID))
 

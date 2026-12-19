@@ -54,6 +54,10 @@ type RequestPreview struct {
 	Diff         []FieldChange `json:"diff"`
 	Findings     []Finding     `json:"findings"`
 	LikelyToFail bool          `json:"likelyToFail"`
+	// Role is the ClusterRole kaddie-agent-read as the dry run leaves it,
+	// without managedFields, for a request that patches it: the resulting
+	// role a reviewer of a read proposal sees in full (ui §6.7, UT12).
+	Role json.RawMessage `json:"role,omitempty"`
 }
 
 // Preview is the answer to POST /api/proposals/{name}/preview.
@@ -79,6 +83,10 @@ type ProposalView struct {
 	Static       []Finding             `json:"static"`
 	RenderFailed bool                  `json:"renderFailed"`
 	HighRisk     bool                  `json:"highRisk"`
+	// ReadType is the type a read proposal asks the agent to read (base
+	// §5.4.3), from proposal.ReadProposalType; absent for any other
+	// proposal.
+	ReadType *proposal.ReadType `json:"readType,omitempty"`
 }
 
 // ProposalListResponse is the answer to GET /api/proposals: one page, in the

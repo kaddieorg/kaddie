@@ -91,7 +91,9 @@ func (c *config) resolve() (*settings, error) {
 		return nil, bad("defaults.limits.maxArgumentBytes", "must be at least 1, got %d", l.MaxArgumentBytes)
 	case len(c.Sources) > 0:
 		return nil, bad("sources", "external sources arrive with v1.1 (implementation plan T9.1); this build serves the built-in tools only, but the config lists %d", len(c.Sources))
-	case c.AgentRead.Ownership != "cluster" && c.AgentRead.Ownership != "git":
+	case c.AgentRead.Ownership == "git":
+		return nil, bad("agentRead.ownership", "git ownership arrives with v2 (implementation plan T12.10); until then propose_read builds only cluster-mode read proposals")
+	case c.AgentRead.Ownership != "cluster":
 		return nil, bad("agentRead.ownership", "must be cluster or git, got %q", c.AgentRead.Ownership)
 	case c.Proposals.ExpirySeconds < 0:
 		return nil, bad("proposals.expirySeconds", "must not be negative, got %d", c.Proposals.ExpirySeconds)

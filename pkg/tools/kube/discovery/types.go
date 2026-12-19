@@ -54,9 +54,6 @@ func (t Type) Ref() string {
 	return t.Resource + "." + t.Group
 }
 
-// TypeRef names a type by group and resource: what a read proposal asks for.
-type TypeRef struct{ Group, Resource string }
-
 func matchesKind(t Type, want string) bool {
 	return strings.EqualFold(t.Kind, want) || strings.EqualFold(t.Resource, want)
 }

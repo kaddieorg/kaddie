@@ -66,6 +66,34 @@ export interface QuotaItem {
   status?: { hard?: Record<string, string>; used?: Record<string, string> };
 }
 
+export interface RbacRule {
+  apiGroups?: string[];
+  resources?: string[];
+  verbs?: string[];
+  resourceNames?: string[];
+  nonResourceURLs?: string[];
+}
+
+export interface ClusterRole {
+  apiVersion?: string;
+  kind?: string;
+  metadata: { name: string; resourceVersion?: string; managedFields?: unknown } & Record<string, unknown>;
+  rules?: RbacRule[];
+  aggregationRule?: unknown;
+}
+
+export interface ApiResourceList {
+  groupVersion?: string;
+  resources?: { name: string; kind?: string; verbs?: string[]; namespaced?: boolean }[];
+}
+
+export interface ApiGroupList {
+  groups?: { name: string; preferredVersion?: { groupVersion: string; version: string }; versions?: { version: string }[] }[];
+}
+
+export const AGENT_READ_ROLE = 'kaddie-agent-read';
+export const AGENT_READ_ROLE_PATH = `/api/k8s/apis/rbac.authorization.k8s.io/v1/clusterroles/${AGENT_READ_ROLE}`;
+
 const MERGE_PATCH = 'application/merge-patch+json';
 const SRECONFIG_PATH = `/api/k8s/apis/${KADDIE_GROUP}/${KADDIE_VERSION}/sreconfigs/default`;
 
@@ -107,6 +135,17 @@ export const k8sApi = (api: ApiClient) => ({
 
   listSystemQuotas: (signal?: AbortSignal) =>
     api.get<{ items: QuotaItem[] }>(`/api/k8s/api/v1/namespaces/${SYSTEM_NAMESPACE}/resourcequotas`, signal ? { signal } : {}),
+
+  getAgentReadRole: (signal?: AbortSignal) => api.get<ClusterRole>(AGENT_READ_ROLE_PATH, signal ? { signal } : {}),
+
+  putAgentReadRole: (role: unknown) => api.put<ClusterRole>(AGENT_READ_ROLE_PATH, role),
+
+  coreResources: (signal?: AbortSignal) => api.get<ApiResourceList>('/api/k8s/api/v1', signal ? { signal } : {}),
+
+  apiGroups: (signal?: AbortSignal) => api.get<ApiGroupList>('/api/k8s/apis', signal ? { signal } : {}),
+
+  groupResources: (group: string, version: string, signal?: AbortSignal) =>
+    api.get<ApiResourceList>(`/api/k8s/apis/${seg(group)}/${seg(version)}`, signal ? { signal } : {}),
 
   canI: async (c: AccessCheck, signal?: AbortSignal): Promise<boolean> => {
     const body = {

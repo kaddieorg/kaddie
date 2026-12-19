@@ -199,6 +199,9 @@ func (s *session) previewRequest(ctx context.Context, i int, req v1alpha1.Reques
 	if diff != nil {
 		rp.Diff = diff
 	}
+	if proposal.IsAgentReadRolePatch(req) {
+		rp.Role = withoutManagedFields(r.body)
+	}
 	return rp, &proposal.Observed{Request: i, Live: live, DryRun: r.body}, nil
 }
 

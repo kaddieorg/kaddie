@@ -159,7 +159,11 @@ func TestPatchesAgentReadRole(t *testing.T) {
 		{"a patch that breaks the read-role rule is still that shape", []v1alpha1.APIRequest{patch(func(f *v1alpha1.RequestFields) {
 			f.Body = `[{"op":"add","path":"/rules/-","value":{"apiGroups":[""],"resources":["secrets"],"verbs":["get"]}}]`
 		})}, true},
-		{"two requests", []v1alpha1.APIRequest{patch(nil), patch(nil)}, false},
+		{"two read-role patches", []v1alpha1.APIRequest{patch(nil), patch(nil)}, true},
+		{"a read-role patch beside another request", []v1alpha1.APIRequest{patch(nil), patch(func(f *v1alpha1.RequestFields) {
+			f.APIVersion, f.Resource, f.Namespace, f.Name, f.PatchType, f.Body = "apps/v1", "deployments", "a", "web", v1alpha1.PatchTypeMergePatch, `{"spec":{"replicas":2}}`
+		})}, false},
+		{"no requests", nil, false},
 		{"another role", []v1alpha1.APIRequest{patch(func(f *v1alpha1.RequestFields) { f.Name = "cluster-admin" })}, false},
 		{"a delete of the role", []v1alpha1.APIRequest{patch(func(f *v1alpha1.RequestFields) { f.Verb, f.PatchType, f.Body = v1alpha1.RequestVerbDelete, "", "" })}, false},
 		{"a subresource", []v1alpha1.APIRequest{patch(func(f *v1alpha1.RequestFields) { f.Subresource = "status" })}, false},
@@ -169,12 +173,12 @@ func TestPatchesAgentReadRole(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			p := &v1alpha1.SREProposal{Spec: v1alpha1.SREProposalSpec{Type: v1alpha1.ProposalTypeAPI, API: &v1alpha1.APIProposal{Requests: tt.reqs}}}
-			if got := PatchesAgentReadRole(p); got != tt.want {
-				t.Errorf("PatchesAgentReadRole = %v, want %v", got, tt.want)
+			if got := IsReadRoleProposal(p); got != tt.want {
+				t.Errorf("IsReadRoleProposal = %v, want %v", got, tt.want)
 			}
 		})
 	}
-	if PatchesAgentReadRole(&v1alpha1.SREProposal{Spec: v1alpha1.SREProposalSpec{Type: v1alpha1.ProposalTypeGit}}) {
+	if IsReadRoleProposal(&v1alpha1.SREProposal{Spec: v1alpha1.SREProposalSpec{Type: v1alpha1.ProposalTypeGit}}) {
 		t.Error("a Git proposal is not the read-role patch")
 	}
 }
@@ -194,6 +198,29 @@ func TestReadableResource(t *testing.T) {
 	for _, tt := range tests {
 		if got := ReadableResource(tt.group, tt.resource); got != tt.want {
 			t.Errorf("ReadableResource(%q, %q) = %v, want %v", tt.group, tt.resource, got, tt.want)
+		}
+	}
+}
+
+// TestUT12_ReadRoleProblemsNameEachFailingRule: the problems the read-scope
+// editor shows name the failing rule by index, and the role-level ones by
+// NoRequest; a role of reads alone has none.
+func TestUT12_ReadRoleProblemsNameEachFailingRule(t *testing.T) {
+	ok := `{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"kaddie-agent-read"},` +
+		`"rules":[{"apiGroups":[""],"resources":["pods"],"verbs":["get","list","watch"]}]}`
+	if got := ReadRoleProblems([]byte(ok)); len(got) != 0 {
+		t.Errorf("a read-only role: %+v", got)
+	}
+	bad := `{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"kaddie-agent-read"},` +
+		`"aggregationRule":{"clusterRoleSelectors":[]},"rules":[{"apiGroups":[""],"resources":["pods"],"verbs":["get"]},` +
+		`{"apiGroups":[""],"resources":["secrets"],"verbs":["get","delete"]}]}`
+	want := []RoleProblem{{NoRequest, "aggregationRule"}, {1, "verb other than get, list or watch"}, {1, "secrets"}}
+	if got := ReadRoleProblems([]byte(bad)); !slices.Equal(got, want) {
+		t.Errorf("problems = %+v, want %+v", got, want)
+	}
+	for _, notRole := range []string{``, `null`, `{}`, `{"apiVersion":"v1","kind":"ConfigMap"}`} {
+		if got := ReadRoleProblems([]byte(notRole)); len(got) != 1 || got[0].Rule != NoRequest {
+			t.Errorf("%q: %+v, want one role-level problem", notRole, got)
 		}
 	}
 }

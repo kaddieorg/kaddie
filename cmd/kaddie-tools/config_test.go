@@ -82,6 +82,7 @@ func TestConfig_Refusals(t *testing.T) {
 		{"no argument cap", "defaults.limits.maxArgumentBytes", 0, "defaults.limits.maxArgumentBytes"},
 		{"external source", "sources", []any{map[string]any{"name": "x"}}, "T9.1"},
 		{"unknown ownership", "agentRead.ownership", "both", "agentRead.ownership"},
+		{"git ownership before T12.10", "agentRead.ownership", "git", "T12.10"},
 		{"negative expiry", "proposals.expirySeconds", -1, "proposals.expirySeconds"},
 	}
 	for _, tt := range tests {

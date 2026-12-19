@@ -21,6 +21,7 @@ describe('routes', () => {
     ['/proposals', 'Proposals'],
     ['/proposals/fix-web', 'Proposal fix-web'],
     ['/system', 'System'],
+    ['/scope', 'Read-scope manager'],
   ] as const;
   const notInRelease = [
     ['/triggers', 'Trigger workbench'],
@@ -31,7 +32,6 @@ describe('routes', () => {
     ['/policy', 'Policy viewer'],
     ['/policy/no-privileged', 'Protection'],
     ['/policy/simulate', 'Policy simulator'],
-    ['/scope', 'Read-scope manager'],
   ] as const;
 
   it.each(v1)('UT26 %s opens for an authorized viewer', async (path, heading) => {

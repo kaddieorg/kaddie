@@ -19,9 +19,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
+	"github.com/kaddieorg/kaddie/pkg/proposal"
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
-	"github.com/kaddieorg/kaddie/pkg/tools/kube/discovery"
 	"github.com/kaddieorg/kaddie/pkg/tools/server"
 )
 
@@ -96,19 +96,19 @@ func (s *Store) view(ctx context.Context, p *v1alpha1.SREProposal) (api.Proposal
 	return v, nil
 }
 
-func (s *Store) OpenReadProposals() []discovery.TypeRef {
+func (s *Store) OpenReadProposals() []proposal.ReadType {
 	var list v1alpha1.SREProposalList
 	if err := s.Reader.List(context.Background(), &list, client.InNamespace(s.Namespace)); err != nil {
 		return nil
 	}
-	seen := map[discovery.TypeRef]bool{}
-	var out []discovery.TypeRef
+	seen := map[proposal.ReadType]bool{}
+	var out []proposal.ReadType
 	for i := range list.Items {
 		p := &list.Items[i]
 		if !open(p) {
 			continue
 		}
-		if ref, ok := ReadProposalType(p); ok && !seen[ref] {
+		if ref, ok := proposal.ReadProposalType(p); ok && !seen[ref] {
 			seen[ref] = true
 			out = append(out, ref)
 		}
@@ -121,41 +121,6 @@ func open(p *v1alpha1.SREProposal) bool {
 		return false
 	}
 	return p.Status.Approval == nil || p.Status.Approval.Phase == ""
-}
-
-const (
-	readRoleName = "kaddie-agent-read"
-	rbacVersion  = "rbac.authorization.k8s.io/v1"
-)
-
-// ReadProposalType says whether p is a cluster-mode read proposal (base
-// §5.4.3): one patch of the ClusterRole kaddie-agent-read that appends one
-// rule. It returns the group and resource the rule names.
-func ReadProposalType(p *v1alpha1.SREProposal) (discovery.TypeRef, bool) {
-	if p.Spec.Type != v1alpha1.ProposalTypeAPI || p.Spec.API == nil || len(p.Spec.API.Requests) != 1 {
-		return discovery.TypeRef{}, false
-	}
-	r := p.Spec.API.Requests[0]
-	if r.Verb != v1alpha1.RequestVerbPatch || r.APIVersion != rbacVersion || r.Resource != "clusterroles" ||
-		r.Name != readRoleName || r.PatchType != v1alpha1.PatchTypeJSONPatch {
-		return discovery.TypeRef{}, false
-	}
-	var ops []struct {
-		Op    string `json:"op"`
-		Path  string `json:"path"`
-		Value struct {
-			APIGroups []string `json:"apiGroups"`
-			Resources []string `json:"resources"`
-		} `json:"value"`
-	}
-	if err := json.Unmarshal([]byte(r.Body), &ops); err != nil || len(ops) != 1 {
-		return discovery.TypeRef{}, false
-	}
-	op := ops[0]
-	if op.Op != "add" || len(op.Value.APIGroups) != 1 || len(op.Value.Resources) != 1 {
-		return discovery.TypeRef{}, false
-	}
-	return discovery.TypeRef{Group: op.Value.APIGroups[0], Resource: op.Value.Resources[0]}, true
 }
 
 // Setup returns a cache of SREProposals in namespace with the two indexes, and
@@ -207,7 +172,7 @@ func OnReadProposalChange(ctx context.Context, c cache.Cache, fn func()) error {
 		if !ok {
 			return false
 		}
-		_, ok = ReadProposalType(p)
+		_, ok = proposal.ReadProposalType(p)
 		return ok
 	}
 	_, err = inf.AddEventHandler(toolscache.ResourceEventHandlerFuncs{

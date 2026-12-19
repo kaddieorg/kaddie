@@ -7,6 +7,7 @@ import { CALLBACK_PATH } from './routes';
 import { Shell } from './Shell';
 import { NOT_IN_RELEASE, NotFound, NotInRelease } from './views/NotInRelease';
 import { ProposalList, ProposalReview } from './views/proposals';
+import { ScopeView } from './views/scope';
 import { SessionList, SessionView } from './views/sessions';
 import { Runbook, SystemView } from './views/system';
 
@@ -27,6 +28,7 @@ export function App({ reconnectDelay }: { reconnectDelay?: (attempt: number) => 
           <Route path="sessions/:id" element={<SessionView {...(reconnectDelay ? { reconnectDelay } : {})} />} />
           <Route path="proposals" element={<ProposalList />} />
           <Route path="proposals/:name" element={<ProposalReview />} />
+          <Route path="scope" element={<ScopeView />} />
           <Route path="system" element={<SystemView />} />
           <Route path="system/runbook" element={<Runbook />} />
           {NOT_IN_RELEASE.map((r) => (

@@ -56,13 +56,12 @@ func TestExactFailsSafeOnUnreadableObservations(t *testing.T) {
 	image := req("patch", "apps/v1", deployments, payments, "api", strategic, `{"spec":{"template":{"spec":{"containers":[{"name":"app","image":"x"}]}}}}`)
 	role := req("patch", "rbac.authorization.k8s.io/v1", "clusterroles", "", "kaddie-agent-read", jsonPatch,
 		`[{"op":"add","path":"/rules/-","value":{"apiGroups":["cert-manager.io"],"resources":["certificates"],"verbs":["get"]}}]`)
-	p := proposalOf(image, role)
 	bad := json.RawMessage(`not json`)
-	got := summary(proposal.EvaluateExact(p, []proposal.Observed{
+	got := summary(proposal.EvaluateExact(proposalOf(image), []proposal.Observed{
 		{Request: 0, Live: json.RawMessage(liveDeployment), DryRun: bad},
-		{Request: 1, DryRun: bad},
 	}, schema.Vendored()))
-	want := []string{"WorkloadField@0 **.containers[*].image", "ReadRoleRule@1"}
+	got = append(got, summary(proposal.EvaluateExact(proposalOf(role), []proposal.Observed{{Request: 0, DryRun: bad}}, schema.Vendored()))...)
+	want := []string{"WorkloadField@0 **.containers[*].image", "ReadRoleRule@0"}
 	if !slices.Equal(got, want) {
 		t.Errorf("findings = %v, want %v", got, want)
 	}

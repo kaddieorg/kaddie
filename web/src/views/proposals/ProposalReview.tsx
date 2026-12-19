@@ -21,6 +21,7 @@ import { routes } from '../../routes';
 import { useServices } from '../../services';
 import { FindingList, where } from './Findings';
 import { decodeEdit, decodeRequest, NO_CONTROL_REASONS, plainRefusal, proposalType, REQUESTS_OF, renderFailureReason, standing } from './model';
+import { ReadProposalSection, ResultingRole } from './ReadProposal';
 import { RequestView } from './RequestView';
 
 type Loaded = { status: 'loading' } | { status: 'ready'; view: ProposalView } | { status: 'error'; error: ApiError };
@@ -427,6 +428,8 @@ export function ProposalReview() {
         ) : null}
       </section>
 
+      {view.readType ? <ReadProposalSection type={view.readType} /> : null}
+
       <section aria-label="Evaluation">
         <h2>Evaluation</h2>
         <p className="muted">Computed now by kaddie-ui as you, not stored. Nothing here is taken from an earlier call or from the agent.</p>
@@ -522,6 +525,8 @@ export function ProposalReview() {
           ))}
         </section>
       )}
+
+      {previewReady ? <ResultingRole requests={previewReady.requests} /> : null}
 
       <section aria-label="Preview">
         <h2>Preview</h2>

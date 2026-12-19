@@ -57,6 +57,7 @@ type rigConfig struct {
 	now       time.Time
 	apiConfig *v1alpha1.APISettings
 	mode      v1alpha1.Mode
+	types     propose.Types
 }
 
 func withObjects(o ...client.Object) option {
@@ -70,13 +71,14 @@ func withInterceptor(f interceptor.Funcs) option {
 func withAPIEnabled(b bool) option {
 	return func(c *rigConfig) { c.apiConfig = &v1alpha1.APISettings{Enabled: &b} }
 }
+func withTypes(t propose.Types) option { return func(c *rigConfig) { c.types = t } }
 func withExpiry(d time.Duration, now time.Time) option {
 	return func(c *rigConfig) { c.expiry, c.now = d, now }
 }
 
 func newRig(t *testing.T, opts ...option) *rig {
 	t.Helper()
-	rc := rigConfig{mode: v1alpha1.ModeEnabled}
+	rc := rigConfig{mode: v1alpha1.ModeEnabled, types: clusterTypes}
 	for _, o := range opts {
 		o(&rc)
 	}
@@ -93,7 +95,7 @@ func newRig(t *testing.T, opts ...option) *rig {
 		objs = append(objs, cfg)
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).WithInterceptorFuncs(rc.funcs).Build()
-	d := propose.Deps{Cluster: c, Namespace: ns, Redactor: redactor{}, Schemas: proposalschema.Vendored(), Expiry: rc.expiry}
+	d := propose.Deps{Cluster: c, Namespace: ns, Redactor: redactor{}, Schemas: proposalschema.Vendored(), Types: rc.types, Expiry: rc.expiry}
 	if !rc.now.IsZero() {
 		d.Now = func() time.Time { return rc.now }
 	}

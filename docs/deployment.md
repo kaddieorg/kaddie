@@ -15,6 +15,10 @@ policy and the detections, see the [audit policy](audit-policy.md).
    With `tls.mode: existing`, you don't need cert-manager. You create the TLS
    Secrets yourself instead (see [TLS](#tls)).
 
+3. An OIDC issuer that your kube-apiserver trusts, for kaddie-ui. kaddie-ui
+   signs people in there and calls the Kubernetes API with their ID token.
+   See [kaddie-ui and OIDC](#kaddie-ui-and-oidc).
+
 ## Install
 
 Install the chart, create the Secrets it names, then bind your operators.
@@ -33,14 +37,20 @@ Install the chart, create the Secrets it names, then bind your operators.
    but pull nothing. To install from a checkout, set each component's
    `image.digest` by hand, and `image.repository` for your own builds.
 
+   kaddie-ui is off by default. To install it, set the values in
+   [kaddie-ui and OIDC](#kaddie-ui-and-oidc).
+
 2. **Create the Secrets.** The install notes list exactly the Secrets the Deployments
    mount, each with the command that creates it:
    - `kaddie-agent-llm`, the LLM API key (`apiKey`)
    - `kaddie-redaction-key`, the key kaddie-tools tags redacted values with
      (`hmacKey`, 32 random bytes from `openssl rand -base64 32`)
-   - OIDC: when the user signs in as a confidential client, you must populate the secret named by `ui.oidc.clientSecretName` (default `kaddie-ui-oidc.clientSecret`).
-   - A public OIDC client needs no Secret: set `ui.oidc.clientSecretName` to `""`.
-   - When your OIDC issuer has a private CA: the Secret named by `ui.oidc.caSecretName` (default `""`).
+   - with kaddie-ui registered as a confidential OIDC client: the Secret named
+     by `ui.oidc.clientSecretName` (default `kaddie-ui-oidc`), key
+     `clientSecret`. A public client needs no Secret: set
+     `ui.oidc.clientSecretName` to `""`.
+   - with an OIDC issuer that has a private CA: the Secret named by
+     `ui.oidc.caSecretName`, key `ca.crt`
    - the Secret named by `sessions.store.custom.secretName`, with a custom
      store driver - varies per driver, can store db or cloud storage credentials
    - with `tls.mode: existing` (no cert-manager): the TLS Secret of every server (`kaddie-sessions-tls`, `kaddie-tools-tls`, `kaddie-ui-tls`) and `kaddie-ca`
@@ -49,7 +59,9 @@ Install the chart, create the Secrets it names, then bind your operators.
 
 3. **Bind your operators.** Bind your humans to the `kaddie-operator`
    ClusterRole with `rbac.operators`, or with your own ClusterRoleBinding. The
-   notes warn while the list is empty.
+   notes warn while the list is empty. Name each user and group as the
+   kube-apiserver sees them, with your OIDC prefixes, for example
+   `oidc:oncall-sre`.
 4. **Review RBAC.** The notes print `kubectl auth can-i --list` for each
    ServiceAccount. Run them to review what every component can do.
 
@@ -82,6 +94,57 @@ YAML
 SREConfig is a cluster scoped singleton. Helm doesn't own the object. `helm upgrade`, `helm uninstall`, a reinstall and any reconciler sync leave it untouched.
 
 You can manage the settings declaratively, with server-side apply from git, Argo CD or Flux.
+
+## kaddie-ui and OIDC
+
+kaddie-ui has no login and no Kubernetes permissions of its own. People sign
+in through your OIDC issuer, and kaddie-ui uses each person's ID token as
+their Kubernetes credential.
+
+The browser signs in at the issuer with the authorization code flow and PKCE.
+kaddie-ui then sends the ID token with every request to the kube-apiserver.
+The API server authenticates the person, and your RBAC decides what they can
+see, dry-run and execute. The audit log records the person, not a
+ServiceAccount.
+
+**The kube-apiserver must trust your issuer and accept kaddie-ui's client ID.**
+Otherwise sign-in succeeds at the issuer, but kaddie-ui answers every request
+with `401 Unauthorized`.
+
+To set up kaddie-ui:
+
+1. **Register a client at your issuer.** Use the redirect URI
+   `https://<ui host>/auth/callback` and the post-logout redirect URI
+   `https://<ui host>/`. The client can be confidential or public.
+2. **Configure the kube-apiserver to trust the issuer.** Set the issuer URL,
+   kaddie-ui's client ID, the username and groups claims and their prefixes.
+   Use the `--oidc-*` flags on 1.28 and 1.29, or structured authentication
+   configuration from 1.30. On a managed cluster, use your provider's OIDC
+   identity provider setting.
+3. **Set the chart values.** The chart refuses to render kaddie-ui without
+   `ui.oidc.issuer` (an `https` URL) and `ui.oidc.clientID`:
+
+   ```yaml
+   ui:
+     enabled: true
+     oidc:
+       issuer: https://idp.example.com
+       clientID: kaddie-ui
+       scopes: [openid, email, groups]
+     ingress:
+       enabled: true
+       host: kaddie.example.com
+   ```
+
+   `ui.oidc.scopes` must include `openid`, and must request the claims your
+   API server has been configured to read.
+
+4. **Create the OIDC Secrets.** See [Create the Secrets](#install).
+5. **Bind your operators with the prefixed names.** See
+   [Bind your operators](#install).
+
+Sign in to kaddie-ui to confirm. It shows your identity as the API server sees
+it, with your prefixes, for example `oidc:alice@example.com`.
 
 ## TLS
 

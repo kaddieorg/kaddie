@@ -16,6 +16,17 @@ SREConfig means Halted for every component. When you are ready to enable it:
 Helm doesn't own SREConfig/default: upgrades, uninstalls and reinstalls leave
 it, and its settings, untouched.
 {{- include "kaddie.installSecrets" . }}
+{{- if .Values.ui.enabled }}
+
+kaddie-ui calls the Kubernetes API with each user's ID token from
+{{ .Values.ui.oidc.issuer }}. The kube-apiserver must trust that issuer with client ID
+{{ .Values.ui.oidc.clientID }}, or kaddie-ui answers every request with 401.
+{{- else }}
+
+kaddie-ui is off (ui.enabled is false), so no one can review proposals in a
+browser. It needs an OIDC issuer that the kube-apiserver trusts: see
+"kaddie-ui and OIDC" in docs/deployment.md.
+{{- end }}
 {{- if and .Values.ui.enabled (eq .Values.ui.tls.terminateAt "ingress") }}
 
 ui.tls.terminateAt is ingress: kaddie-ui serves plain HTTP on 8443, so the hop

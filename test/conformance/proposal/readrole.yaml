@@ -238,3 +238,55 @@
     - {reason: RBAC, request: 8}
     - {reason: RBAC, request: 9}
     - {reason: RBAC, request: 10}
+
+# The exception holds only in a read-role proposal, one whose every request patches kaddie-agent-read. Beside any other request the patch is an RBAC finding, passing rule or not, so a read rule can't ride along with a remediation.
+- name: 'T26 a read-role patch beside another request is an RBAC finding'
+  tests: [T26]
+  proposal:
+    spec:
+      type: Api
+      api:
+        requests:
+          - {verb: patch, apiVersion: rbac.authorization.k8s.io/v1, resource: clusterroles, name: kaddie-agent-read, patchType: application/json-patch+json, body: '[{"op":"add","path":"/rules/-","value":{"apiGroups":["cert-manager.io"],"resources":["certificates"],"verbs":["get","list","watch"]}}]'}
+          - {verb: patch, apiVersion: apps/v1, resource: deployments, namespace: payments, name: api, patchType: application/merge-patch+json, body: '{"spec":{"replicas":3}}'}
+          - {verb: patch, apiVersion: rbac.authorization.k8s.io/v1, resource: clusterroles, name: kaddie-agent-read, patchType: application/json-patch+json, body: '[{"op":"add","path":"/rules/-","value":{"apiGroups":[""],"resources":["secrets"],"verbs":["get"]}}]'}
+      justification: A test proposal.
+  observed:
+    - request: 0
+      live:
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: ClusterRole
+        metadata: {name: kaddie-agent-read, resourceVersion: "7"}
+        rules:
+          - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+      dryRun:
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: ClusterRole
+        metadata: {name: kaddie-agent-read, resourceVersion: "8"}
+        rules:
+          - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+          - {apiGroups: [cert-manager.io], resources: [certificates], verbs: [get, list, watch]}
+  static:
+    - {reason: RBAC, request: 0}
+    - {reason: RBAC, request: 2}
+  exact:
+    - {reason: RBAC, request: 0, source: Request}
+
+# Creating, deleting or patching any other RBAC object stays an RBAC finding, in a proposal of its own too.
+- name: 'T26 other RBAC writes are RBAC findings'
+  tests: [T26]
+  proposal:
+    spec:
+      type: Api
+      api:
+        requests:
+          - {verb: create, apiVersion: rbac.authorization.k8s.io/v1, resource: clusterroles, body: '{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"kaddie-agent-read"},"rules":[]}'}
+          - {verb: delete, apiVersion: rbac.authorization.k8s.io/v1, resource: clusterroles, name: kaddie-agent-read}
+          - {verb: patch, apiVersion: rbac.authorization.k8s.io/v1, resource: clusterroles, name: view, patchType: application/json-patch+json, body: '[{"op":"add","path":"/rules/-","value":{"apiGroups":[""],"resources":["pods"],"verbs":["get"]}}]'}
+          - {verb: delete, apiVersion: rbac.authorization.k8s.io/v1, resource: clusterrolebindings, name: kaddie-agent-read}
+      justification: A test proposal.
+  static:
+    - {reason: RBAC, request: 0}
+    - {reason: RBAC, request: 1}
+    - {reason: RBAC, request: 2}
+    - {reason: RBAC, request: 3}

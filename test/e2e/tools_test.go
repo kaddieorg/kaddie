@@ -282,14 +282,18 @@ func writeE2EFile(t *testing.T, path, content string) {
 	}
 }
 
-func createE2ECRD(t *testing.T) {
+func createE2ECRD(t *testing.T) { createTestCRD(t, e2eCRDPlural, "Widget") }
+
+func deleteE2ECRD(t *testing.T) { deleteTestCRD(t, e2eCRDPlural) }
+
+func createTestCRD(t *testing.T, plural, kind string) {
 	t.Helper()
 	crd := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition",
-		"metadata": map[string]any{"name": e2eCRDRef},
+		"metadata": map[string]any{"name": plural + "." + e2eCRDGroup},
 		"spec": map[string]any{
 			"group": e2eCRDGroup, "scope": "Namespaced",
-			"names": map[string]any{"plural": e2eCRDPlural, "singular": "widget", "kind": "Widget", "listKind": "WidgetList"},
+			"names": map[string]any{"plural": plural, "singular": strings.ToLower(kind), "kind": kind, "listKind": kind + "List"},
 			"versions": []any{map[string]any{
 				"name": "v1", "served": true, "storage": true,
 				"schema": map[string]any{"openAPIV3Schema": map[string]any{
@@ -303,9 +307,9 @@ func createE2ECRD(t *testing.T) {
 	}
 }
 
-func deleteE2ECRD(t *testing.T) {
+func deleteTestCRD(t *testing.T, plural string) {
 	t.Helper()
-	crd := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition", "metadata": map[string]any{"name": e2eCRDRef}}}
+	crd := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition", "metadata": map[string]any{"name": plural + "." + e2eCRDGroup}}}
 	if err := admin.Delete(ctx, crd); err != nil && !apierrors.IsNotFound(err) {
 		t.Errorf("deleting the test CRD: %v", err)
 	}

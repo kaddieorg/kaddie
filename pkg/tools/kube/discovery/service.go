@@ -31,7 +31,7 @@ type Discoverer interface {
 }
 
 type ReadProposals interface {
-	OpenReadProposals() []TypeRef
+	OpenReadProposals() []proposal.ReadType
 }
 
 type Config struct {
@@ -252,9 +252,9 @@ func (s *Service) canList(ctx context.Context, group, resource string) (bool, er
 }
 
 func (s *Service) review(ctx context.Context, types []Type) error {
-	var proposed map[TypeRef]bool
+	var proposed map[proposal.ReadType]bool
 	if s.cfg.Proposals != nil {
-		proposed = map[TypeRef]bool{}
+		proposed = map[proposal.ReadType]bool{}
 		for _, r := range s.cfg.Proposals.OpenReadProposals() {
 			proposed[r] = true
 		}
@@ -280,7 +280,7 @@ func (s *Service) review(ctx context.Context, types []Type) error {
 			switch {
 			case ok:
 				t.Status = Readable
-			case proposed[TypeRef{t.Group, t.Resource}]:
+			case proposed[proposal.ReadType{Group: t.Group, Resource: t.Resource}]:
 				t.Status = ReadProposed
 			default:
 				t.Status = TypeOnly

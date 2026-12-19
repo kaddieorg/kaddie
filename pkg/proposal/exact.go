@@ -5,8 +5,6 @@ import (
 	"slices"
 	"sync"
 
-	rbacv1 "k8s.io/api/rbac/v1"
-
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	"github.com/kaddieorg/kaddie/pkg/proposal/changes"
 	"github.com/kaddieorg/kaddie/pkg/proposal/fieldpath"
@@ -30,9 +28,10 @@ type Observed struct {
 // SourceRequest when an own change matches, otherwise SourceAdmission. For
 // create, own changes are the body's fields and admission's are body fields
 // whose dry-run value differs, so server-applied defaults don't count. The
-// kaddie-agent-read exception holds only when the DryRun role passes the
-// read-role rule. Requests without an Observed entry, and entries for
-// requests the proposal doesn't have, are skipped. Findings are in request
+// kaddie-agent-read exception holds only in a read-role proposal and only
+// when the DryRun role passes the read-role rule. Requests without an
+// Observed entry, and entries for requests the proposal doesn't have, are
+// skipped. Findings are in request
 // order, and well-formedness and body hygiene are left to EvaluateStatic.
 // Target-rule findings carry SourceRequest. If the observed objects can't be
 // compared, the request's static changes stand in as its own.
@@ -41,6 +40,7 @@ func EvaluateExact(p *v1alpha1.SREProposal, observed []Observed, schemas schema.
 		return nil
 	}
 	sorted := slices.SortedStableFunc(slices.Values(observed), func(a, b Observed) int { return a.Request - b.Request })
+	readRole := readRoleProposal(p.Spec.API.Requests)
 	var out []Finding
 	for _, obs := range sorted {
 		if obs.Request < 0 || obs.Request >= len(p.Spec.API.Requests) {
@@ -52,9 +52,10 @@ func EvaluateExact(p *v1alpha1.SREProposal, observed []Observed, schemas schema.
 			continue
 		}
 		out = append(out, matchProtections(protectionInput{
-			index:     obs.Request,
-			t:         t,
-			ownSource: SourceRequest,
+			index:            obs.Request,
+			t:                t,
+			ownSource:        SourceRequest,
+			readRoleProposal: readRole,
 			changed: sync.OnceValue(func() requestChanges {
 				return exactChanges(req, t, obs, schemas)
 			}),
@@ -129,12 +130,5 @@ func observedChanges(req v1alpha1.RequestFields, root schema.Node, obs Observed)
 // Anything else fails, so a missing, null or empty dry run, or an object of
 // another kind, can't pass for a role with no rules to violate.
 func roleStaysReadOnly(dryRun json.RawMessage) bool {
-	var role rbacv1.ClusterRole
-	if json.Unmarshal(dryRun, &role) != nil || role.AggregationRule != nil {
-		return false
-	}
-	if role.APIVersion != rbacv1.SchemeGroupVersion.String() || role.Kind != "ClusterRole" {
-		return false
-	}
-	return !slices.ContainsFunc(role.Rules, func(r rbacv1.PolicyRule) bool { return len(readRoleViolations(r)) > 0 })
+	return len(ReadRoleProblems(dryRun)) == 0
 }

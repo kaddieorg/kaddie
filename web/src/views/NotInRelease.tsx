@@ -28,7 +28,6 @@ export const NOT_IN_RELEASE: readonly { path: string; title: string }[] = [
   { path: 'policy', title: 'Policy viewer' },
   { path: 'policy/simulate', title: 'Policy simulator' },
   { path: 'policy/:protection', title: 'Protection' },
-  { path: 'scope', title: 'Read-scope manager' },
 ];
 
 export function NotFound() {

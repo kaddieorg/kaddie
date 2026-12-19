@@ -86,6 +86,7 @@ func (e *Engine) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/proposals/{name}/preview", e.preview)
 	mux.HandleFunc("POST /api/proposals/{name}/execute", e.execute)
 	mux.HandleFunc("POST /api/proposals/{name}/dismiss", e.dismiss)
+	mux.HandleFunc("POST /api/scope/preview", e.scopePreview)
 }
 
 func (e *Engine) expiry() time.Duration {

@@ -803,3 +803,17 @@ func TestMCP_EndlessPagingFailsTheList(t *testing.T) {
 		})
 	}
 }
+
+// An SSE event with empty data, such as a keepalive or the priming event
+// of protocol 2025-11-25, is not dispatched (HTML SSE rules).
+func TestMCP_AnSSEEventWithEmptyDataIsIgnored(t *testing.T) {
+	srv := &raw{list: func(_ int64, id json.RawMessage, w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "event: ping\ndata:\n\nid: 1\ndata\n\ndata:\ndata: \n\n")
+		fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"a\",\"inputSchema\":{\"type\":\"object\"}}]}}\n\n", id)
+	}}
+	r := newRig(t, mock.Config{}, func(o *options) { o.handler = srv })
+	if c := r.listed(); wires(c.Deferred) != "grafana__a" {
+		t.Errorf("deferred %s", wires(c.Deferred))
+	}
+}

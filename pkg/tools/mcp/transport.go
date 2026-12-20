@@ -457,22 +457,24 @@ func (s *sseReader) line() (string, error) {
 	}
 }
 
-// next returns the data of the next event that has any.
+// next returns the data of the next event whose data isn't empty or blank:
+// such an event, a keepalive or a priming event, carries no message.
 func (s *sseReader) next() ([]byte, error) {
 	var data []byte
 	has := false
 	for {
 		l, err := s.line()
 		if err != nil {
-			if errors.Is(err, io.EOF) && has {
+			if errors.Is(err, io.EOF) && len(bytes.TrimSpace(data)) > 0 {
 				return data, nil
 			}
 			return nil, err
 		}
 		if l == "" {
-			if has {
+			if len(bytes.TrimSpace(data)) > 0 {
 				return data, nil
 			}
+			data, has = nil, false
 			continue
 		}
 		field, value, _ := strings.Cut(l, ":")

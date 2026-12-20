@@ -31,7 +31,7 @@ func expectedIDs() []string {
 	add("GT", 42, 38) // GT38 was dropped (GitOps R7)
 	add("UT", 31)
 	add("HS", 12)
-	add("TT", 24)
+	add("TT", 25)
 	return ids
 }
 

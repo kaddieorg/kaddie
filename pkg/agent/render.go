@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -28,11 +29,14 @@ type Static struct {
 	// Pin is the header and case file context_assembled recorded. Every later
 	// request reuses it. Nil renders them from the state, which is how a test
 	// renders a state on its own.
-	Pin             *Pin
-	PromptVersion   string
-	PromptHash      string
-	System          string
-	Tools           []llm.ToolDef
+	Pin           *Pin
+	PromptVersion string
+	PromptHash    string
+	System        string
+	Tools         []llm.ToolDef
+	// Deferred are the tools search_tools may load, by wire name. A loaded
+	// one is appended to Tools in load order.
+	Deferred        map[string]llm.ToolDef
 	Policy          string
 	RunInstructions string
 	// WrapUp is the B.4 template; BudgetPlaceholder names the spent budget.
@@ -56,19 +60,31 @@ func NewPin(st State, s Static) *Pin {
 	return &Pin{Header: RenderHeader(st, s.LiveProposals, s.Context.HeaderBytes), CaseFile: st.CaseFile}
 }
 
-func NewStatic(set prompts.Set, source string, defs []llm.ToolDef, live LiveProposals, cfg Config) (Static, error) {
+// Offer is what the catalog gives a run's prompt: the tools offered from the
+// first call, the deferred tools search_tools may load, and the lines the run
+// instructions carry about tools (kaddie-tools tab §9.1).
+type Offer struct {
+	Tools    []llm.ToolDef
+	Deferred map[string]llm.ToolDef
+	Notes    []string
+}
+
+func NewStatic(set prompts.Set, source string, offer Offer, live LiveProposals, cfg Config) (Static, error) {
 	instr, err := set.RunInstructions(source)
 	if err != nil {
 		return Static{}, err
 	}
+	if len(offer.Notes) > 0 {
+		instr = strings.TrimRight(instr, "\n") + "\n\n" + strings.Join(offer.Notes, "\n") + "\n"
+	}
 	policy := RenderPolicySummary(proposal.RenderPolicy(), MaxPolicyBytes)
-	hash, err := PromptHash(set, defs, policy, instr)
+	hash, err := PromptHash(set, offer.Tools, policy, instr)
 	if err != nil {
 		return Static{}, err
 	}
 	return Static{
 		PromptVersion: set.Version, PromptHash: hash,
-		System: set.System, Tools: defs, Policy: policy, RunInstructions: instr,
+		System: set.System, Tools: offer.Tools, Deferred: offer.Deferred, Policy: policy, RunInstructions: instr,
 		WrapUp: set.WrapUp, Summarize: set.Summarize, LiveProposals: live, Context: cfg.Context, MaxOutputTokens: cfg.LLM.MaxOutputTokens,
 	}, nil
 }
@@ -172,11 +188,25 @@ func RenderParts(st State, s Static) Parts {
 				{Text: s.Policy},
 				{Text: s.RunInstructions, CacheBreak: true},
 			},
-			Tools:           s.Tools,
+			Tools:           OfferedTools(st, s),
 			Messages:        msgs,
 			MaxOutputTokens: s.MaxOutputTokens,
 		},
 	}
+}
+
+// OfferedTools is the tools array of a request: the tools offered from the
+// first call, then the run's loaded tools in load order, so the start of the
+// array, and the provider's cache over it, stays the same (kaddie-tools tab
+// §9.5). A loaded tool the catalog doesn't have is left out.
+func OfferedTools(st State, s Static) []llm.ToolDef {
+	tools := s.Tools
+	for _, name := range st.Loaded {
+		if d, ok := s.Deferred[name]; ok {
+			tools = append(slices.Clip(tools), d)
+		}
+	}
+	return tools
 }
 
 func textBlock(s string) llm.Block { return llm.Block{Text: &s} }

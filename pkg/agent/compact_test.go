@@ -95,7 +95,7 @@ func TestHT27_RecordedPromptsMatchTheContextAndCompactionRecords(t *testing.T) {
 	}
 
 	// Every request, turn or summarization, is what the records before it render to.
-	static, err := NewStatic(set, prompts.SourceHuman, reqs[0].Tools, LiveProposals{}, h.cfg)
+	static, err := NewStatic(set, prompts.SourceHuman, Offer{Tools: reqs[0].Tools}, LiveProposals{}, h.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -561,7 +561,7 @@ func TestSummarizePromptIsPartOfTheV1SetAndItsHash(t *testing.T) {
 	if err != nil || !strings.HasPrefix(set.Summarize, "Your context is nearly full.") {
 		t.Fatalf("summarize prompt = %.40q, %v", set.Summarize, err)
 	}
-	st, err := NewStatic(set, prompts.SourceHuman, nil, LiveProposals{}, Config{})
+	st, err := NewStatic(set, prompts.SourceHuman, Offer{}, LiveProposals{}, Config{})
 	if err != nil || st.Summarize != set.Summarize {
 		t.Errorf("static carries %.40q, %v", st.Summarize, err)
 	}

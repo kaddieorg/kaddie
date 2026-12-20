@@ -3,6 +3,7 @@ package triggers_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -196,5 +197,74 @@ func TestWebhookDeliveryWhilePausedIsCountedHalted(t *testing.T) {
 	st, _ := e.status.status("alertmanager")
 	if st.SuppressedToday["Halted"] != 1 || e.sessions.startCount() != 0 || e.store.putCount() != 0 {
 		t.Fatalf("%+v", st.SuppressedToday)
+	}
+}
+
+func TestScheduleAndWebhookFireThroughAStoreThatCannotBeRead(t *testing.T) {
+	e := newEnv(t, withWebhooks)
+	e.install(scheduleTrigger("digest", v1alpha1.TriggerModeActive))
+	e.install(webhookTrigger("alertmanager", "am"))
+	e.advance(5 * time.Minute)
+	e.deliver("am", `{"status":"firing","groupKey":"g1"}`)
+	e.deliver("am", `{"status":"resolved","groupKey":"g1"}`)
+	if e.sessions.startCount() != 2 {
+		t.Fatalf("setup: want 2 sessions, got %d", e.sessions.startCount())
+	}
+
+	e.store.failGets(errors.New("store unavailable"))
+	e.advance(5 * time.Minute)
+	e.deliver("am", `{"status":"firing","groupKey":"g1"}`)
+	if e.sessions.startCount() != 4 {
+		t.Fatalf("a store that cannot be read must not lose a scheduled or webhook fire, got %d sessions", e.sessions.startCount())
+	}
+	fires := map[string]int{}
+	for _, c := range e.sessions.starts {
+		fires[c.Trigger] = max(fires[c.Trigger], c.Fire)
+	}
+	if fires["digest"] != 2 || fires["alertmanager"] != 2 {
+		t.Fatalf("each instance's second fire counts on from the first: %v", fires)
+	}
+}
+
+func TestWebhookModeChangeClearsTheOtherModesFiringInstances(t *testing.T) {
+	e := newEnv(t, withWebhooks)
+	shadow := webhookTrigger("alertmanager", "am")
+	shadow.Spec.Mode = v1alpha1.TriggerModeShadow
+	e.install(shadow)
+	e.deliver("am", `{"status":"firing","groupKey":"g1"}`)
+	if in := e.onlyInstance(); !in.CurrentlyFiring || in.Mode != v1alpha1.TriggerModeShadow {
+		t.Fatalf("setup: %+v", in)
+	}
+
+	active := webhookTrigger("alertmanager", "am")
+	active.ResourceVersion = "2"
+	e.install(active)
+	if in := e.onlyInstance(); in.CurrentlyFiring {
+		t.Fatalf("the promoted trigger no longer evaluates its Shadow instance, so the promotion clears it: %+v", in)
+	}
+	st, _ := e.status.status("alertmanager")
+	if st.FiringInstances == nil || *st.FiringInstances != 0 {
+		t.Fatalf("status: %+v", st)
+	}
+}
+
+func TestWebhookModeChangeWhilePausedClearsTheOtherModeOnResume(t *testing.T) {
+	e := newEnv(t, withWebhooks)
+	shadow := webhookTrigger("alertmanager", "am")
+	shadow.Spec.Mode = v1alpha1.TriggerModeShadow
+	e.install(shadow)
+	e.deliver("am", `{"status":"firing","groupKey":"g1"}`)
+
+	e.gate.set(true)
+	active := webhookTrigger("alertmanager", "am")
+	active.ResourceVersion = "2"
+	e.install(active)
+	if in := e.onlyInstance(); !in.CurrentlyFiring {
+		t.Fatal("a clear is an instance write and waits for the pause to end")
+	}
+	e.gate.set(false)
+	e.advance(time.Second)
+	if in := e.onlyInstance(); in.CurrentlyFiring {
+		t.Fatalf("the Shadow instance is cleared once the pause ends: %+v", in)
 	}
 }

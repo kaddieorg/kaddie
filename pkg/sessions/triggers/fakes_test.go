@@ -88,9 +88,11 @@ func (f *fakeSessions) resumeCount() int {
 }
 
 type fakeStore struct {
-	mu   sync.Mutex
-	docs map[string]trigger.Instance
-	puts int
+	mu       sync.Mutex
+	docs     map[string]trigger.Instance
+	puts     int
+	getErr   error
+	onDelete func(id string)
 }
 
 func newStore() *fakeStore { return &fakeStore{docs: map[string]trigger.Instance{}} }
@@ -106,8 +108,17 @@ func (s *fakeStore) Put(_ context.Context, in trigger.Instance) error {
 func (s *fakeStore) Get(_ context.Context, id string) (trigger.Instance, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.getErr != nil {
+		return trigger.Instance{}, false, s.getErr
+	}
 	in, ok := s.docs[id]
 	return in, ok, nil
+}
+
+func (s *fakeStore) failGets(err error) {
+	s.mu.Lock()
+	s.getErr = err
+	s.mu.Unlock()
 }
 
 func (s *fakeStore) List(context.Context) ([]trigger.Instance, error) {
@@ -121,6 +132,12 @@ func (s *fakeStore) List(context.Context) ([]trigger.Instance, error) {
 }
 
 func (s *fakeStore) Delete(_ context.Context, id string) error {
+	s.mu.Lock()
+	hook := s.onDelete
+	s.mu.Unlock()
+	if hook != nil {
+		hook(id)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.docs, id)
@@ -190,6 +207,7 @@ var (
 	deploymentsGVR = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
 	proposalsGVR   = schema.GroupVersionResource{Group: "kaddie.org", Version: "v1alpha1", Resource: "sreproposals"}
 	certsGVR       = schema.GroupVersionResource{Group: "cert-manager.io", Version: "v1", Resource: "certificates"}
+	namespacesGVR  = schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
 )
 
 // fakeCluster is discovery, access, informers and owner reads in one.
@@ -201,6 +219,7 @@ type fakeCluster struct {
 	handlers  map[schema.GroupVersionResource][]*handlerReg
 	byRef     map[trigger.Ref]map[string]any
 	watches   map[schema.GroupVersionResource]int
+	accessErr error
 }
 
 type handlerReg struct {
@@ -221,7 +240,7 @@ func newCluster() *fakeCluster {
 	c.serve("apps/v1", "Deployment", deploymentsGVR, true)
 	c.serve("apps/v1", "ReplicaSet", schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "replicasets"}, true)
 	c.serve("kaddie.org/v1alpha1", "SREProposal", proposalsGVR, true)
-	c.serve("v1", "Namespace", schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}, false)
+	c.serve("v1", "Namespace", namespacesGVR, false)
 	return c
 }
 
@@ -251,6 +270,9 @@ func (c *fakeCluster) ResourceOfKind(_ context.Context, apiVersion, kind string)
 func (c *fakeCluster) CanListWatch(_ context.Context, gvr schema.GroupVersionResource) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.accessErr != nil {
+		return false, c.accessErr
+	}
 	return !c.denied[gvr], nil
 }
 

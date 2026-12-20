@@ -27,11 +27,7 @@ type outcome struct{ suppressed trigger.Suppression }
 // switch: instance lookup, InstanceLimit, already firing, cooldown, then
 // Shadow (record) or Active (start or resume), then the instance write.
 func (e *Evaluator) fire(ts *tstate, r fireReq, now time.Time) outcome {
-	in, err := e.instance(r.id)
-	if err != nil {
-		e.log.Warn("cannot read trigger instance", "trigger", ts.name, "instance", r.id, "error", err.Error())
-		return outcome{}
-	}
+	in := e.instance(r.id)
 	if in == nil && e.idx.count(ts.uid, ts.mode) >= e.cfg.MaxInstancesPerTrigger {
 		return outcome{trigger.SuppressInstanceLimit}
 	}

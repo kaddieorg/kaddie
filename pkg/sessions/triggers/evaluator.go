@@ -6,8 +6,10 @@ import (
 	"log/slog"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -362,7 +364,7 @@ func (e *Evaluator) checkWatch(ts *tstate) *trigger.InvalidError {
 func unreadable(resource string, err error) *trigger.InvalidError {
 	msg := "kaddie-sessions cannot list and watch " + resource + "; add it to kaddie-agent-read"
 	if err != nil {
-		msg = "cannot check whether kaddie-sessions may list and watch " + resource
+		msg = "cannot check whether kaddie-sessions may list and watch " + resource + ": " + errText(err)
 	}
 	return &trigger.InvalidError{Reason: trigger.Unreadable, Message: msg}
 }
@@ -371,7 +373,22 @@ func discoveryProblem(err error) string {
 	if errors.Is(err, ErrNotServed) {
 		return "the API server does not serve it"
 	}
-	return "discovery failed"
+	return "discovery failed: " + errText(err)
+}
+
+// maxErrText bounds the error text a condition message carries.
+const maxErrText = 300
+
+func errText(err error) string {
+	s := err.Error()
+	if len(s) <= maxErrText {
+		return s
+	}
+	cut := maxErrText
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "..."
 }
 
 func (e *Evaluator) activate(ts *tstate) {
@@ -393,6 +410,7 @@ func (e *Evaluator) deactivate(ts *tstate) {
 	ts.matched = map[types.UID]*match{}
 	ts.members = map[string]map[types.UID]struct{}{}
 	ts.pending = 0
+	ts.awaiting = map[types.UID]*unstructured.Unstructured{}
 	ts.next = time.Time{}
 	e.publishWebhooks()
 }
@@ -401,7 +419,11 @@ func (e *Evaluator) deactivate(ts *tstate) {
 // that already holds fires in the new mode's instances (HT17).
 func (e *Evaluator) changeMode(ts *tstate) {
 	ts.status.force = true
-	if !ts.active || ts.comp.Source != trigger.SourceWatch {
+	if !ts.active {
+		return
+	}
+	if ts.comp.Source != trigger.SourceWatch {
+		e.clearOtherMode(ts)
 		return
 	}
 	ts.members = map[string]map[types.UID]struct{}{}
@@ -412,6 +434,18 @@ func (e *Evaluator) changeMode(ts *tstate) {
 		}
 	}
 	e.settle(ts, e.now())
+}
+
+// clearOtherMode clears the firing instances a promotion or demotion left
+// behind: the trigger no longer evaluates them, so none can clear itself.
+func (e *Evaluator) clearOtherMode(ts *tstate) {
+	other := v1alpha1.TriggerModeShadow
+	if ts.mode == v1alpha1.TriggerModeShadow {
+		other = v1alpha1.TriggerModeActive
+	}
+	for _, id := range e.idx.firingIDs(ts.uid, other) {
+		e.clearInstance(id)
+	}
 }
 
 // tick is the periodic work: holds, schedules, expiry, sweeps, the retry of

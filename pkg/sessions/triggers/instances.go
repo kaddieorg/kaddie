@@ -25,59 +25,42 @@ type countKey struct {
 	mode v1alpha1.TriggerMode
 }
 
-// entry is what the leader keeps of one instance: its header, and the whole
-// document while it is firing.
-type entry struct {
-	id        string
-	trigger   string
-	uid       types.UID
-	mode      v1alpha1.TriggerMode
-	source    trigger.Source
-	namespace string
-	firing    bool
-	lastFired *time.Time
-	inst      *trigger.Instance
-}
-
+// index is what the leader keeps of every instance: the whole document
+// while it is firing, and otherwise everything but its signal, which no
+// decision reads.
 type index struct {
-	byID    map[string]*entry
+	byID    map[string]*trigger.Instance
 	counts  map[countKey]int
 	firings map[countKey]map[string]struct{}
 }
 
 func newIndex() *index {
-	return &index{byID: map[string]*entry{}, counts: map[countKey]int{}, firings: map[countKey]map[string]struct{}{}}
+	return &index{byID: map[string]*trigger.Instance{}, counts: map[countKey]int{}, firings: map[countKey]map[string]struct{}{}}
 }
 
 func (x *index) set(in trigger.Instance) {
 	k := countKey{in.TriggerUID, in.Mode}
-	old := x.byID[in.ID]
-	if old == nil {
+	if x.byID[in.ID] == nil {
 		x.counts[k]++
 	}
-	en := &entry{
-		id: in.ID, trigger: in.Trigger, uid: in.TriggerUID, mode: in.Mode, source: in.Source,
-		namespace: in.Subject.Namespace(), firing: in.CurrentlyFiring, lastFired: in.LastFired,
-	}
 	if in.CurrentlyFiring {
-		c := in
-		en.inst = &c
 		if x.firings[k] == nil {
 			x.firings[k] = map[string]struct{}{}
 		}
 		x.firings[k][in.ID] = struct{}{}
 	} else {
 		delete(x.firings[k], in.ID)
+		in.Signal = nil
 	}
-	x.byID[in.ID] = en
+	x.byID[in.ID] = &in
 }
 
 func (x *index) remove(id string) {
-	en := x.byID[id]
-	if en == nil {
+	in := x.byID[id]
+	if in == nil {
 		return
 	}
-	k := countKey{en.uid, en.mode}
+	k := countKey{in.TriggerUID, in.Mode}
 	delete(x.byID, id)
 	delete(x.firings[k], id)
 	if x.counts[k]--; x.counts[k] <= 0 {
@@ -90,13 +73,13 @@ func (x *index) count(uid types.UID, mode v1alpha1.TriggerMode) int {
 }
 
 func (x *index) isFiring(id string) bool {
-	en := x.byID[id]
-	return en != nil && en.firing
+	in := x.byID[id]
+	return in != nil && in.CurrentlyFiring
 }
 
 func (x *index) firing(id string) *trigger.Instance {
-	if en := x.byID[id]; en != nil && en.inst != nil {
-		c := *en.inst
+	if in := x.byID[id]; in != nil && in.CurrentlyFiring {
+		c := *in
 		return &c
 	}
 	return nil
@@ -111,7 +94,8 @@ func (x *index) firingIDs(uid types.UID, mode v1alpha1.TriggerMode) []string {
 }
 
 // Load reads every stored instance (rebuild step 7): firing ones whole, the
-// others as headers that count against maxInstancesPerTrigger.
+// others without their signal. Every one counts against
+// maxInstancesPerTrigger.
 func (e *Evaluator) Load(ctx context.Context) error {
 	all, err := e.cfg.Store.List(ctx)
 	if err != nil {
@@ -125,24 +109,14 @@ func (e *Evaluator) Load(ctx context.Context) error {
 	return nil
 }
 
-// instance is the stored state of one instance: memory when firing,
-// otherwise the store.
-func (e *Evaluator) instance(id string) (*trigger.Instance, error) {
-	en := e.idx.byID[id]
-	if en == nil {
-		return nil, nil
+// instance is the state of one instance as decisions need it, from memory.
+func (e *Evaluator) instance(id string) *trigger.Instance {
+	in := e.idx.byID[id]
+	if in == nil {
+		return nil
 	}
-	if in := e.idx.firing(id); in != nil {
-		return in, nil
-	}
-	if in, ok := e.unwritten[id]; ok {
-		return &in, nil
-	}
-	in, ok, err := e.cfg.Store.Get(e.ctx, id)
-	if err != nil || !ok {
-		return nil, err
-	}
-	return &in, nil
+	c := *in
+	return &c
 }
 
 // put records an instance in memory and writes it. A failed write is
@@ -169,22 +143,17 @@ func (e *Evaluator) retryUnwritten() {
 // PruneInstances deletes the instances retention no longer keeps: a
 // non-firing one 30 days after lastFired, and one of a deleted trigger 30
 // days after lastFired, firing or not. It does nothing until the SRETrigger
-// list has been seen, so no live trigger's instances look orphaned.
+// list has been seen, so no live trigger's instances look orphaned. Each
+// instance is checked again and deleted on the loop, so one that fires
+// meanwhile is kept.
 func (e *Evaluator) PruneInstances(ctx context.Context, now time.Time) (int, error) {
 	ids, err := call(ctx, e, func() []string {
 		if !e.triggersSynced {
 			return nil
 		}
-		live := map[types.UID]bool{}
-		for _, ts := range e.triggers {
-			live[ts.uid] = true
-		}
 		var out []string
-		for id, en := range e.idx.byID {
-			if en.lastFired == nil || now.Sub(*en.lastFired) < InstanceRetention {
-				continue
-			}
-			if !en.firing || !live[en.uid] {
+		for id := range e.idx.byID {
+			if e.expired(id, now) {
 				out = append(out, id)
 			}
 		}
@@ -196,17 +165,46 @@ func (e *Evaluator) PruneInstances(ctx context.Context, now time.Time) (int, err
 	var errs []error
 	n := 0
 	for _, id := range ids {
-		if err := e.cfg.Store.Delete(ctx, id); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		n++
-		_ = e.post(ctx, func() {
+		deleted, err := call(ctx, e, func() error {
+			if !e.expired(id, now) {
+				return errNotExpired
+			}
+			if err := e.cfg.Store.Delete(ctx, id); err != nil {
+				return err
+			}
 			delete(e.unwritten, id)
 			e.idx.remove(id)
+			return nil
 		})
+		switch {
+		case err != nil:
+			return n, errors.Join(append(errs, err)...)
+		case deleted == nil:
+			n++
+		case !errors.Is(deleted, errNotExpired):
+			errs = append(errs, deleted)
+		}
 	}
 	return n, errors.Join(errs...)
+}
+
+var errNotExpired = errors.New("triggers: instance is kept")
+
+func (e *Evaluator) expired(id string, now time.Time) bool {
+	in := e.idx.byID[id]
+	if in == nil || in.LastFired == nil || now.Sub(*in.LastFired) < InstanceRetention {
+		return false
+	}
+	return !in.CurrentlyFiring || !e.live(in.TriggerUID)
+}
+
+func (e *Evaluator) live(uid types.UID) bool {
+	for _, ts := range e.triggers {
+		if ts.uid == uid {
+			return true
+		}
+	}
+	return false
 }
 
 // Row is one instance in a listing: enough to filter, order and authorize
@@ -236,16 +234,25 @@ type Query struct {
 func (e *Evaluator) Rows(ctx context.Context, q Query) ([]Row, error) {
 	return call(ctx, e, func() []Row {
 		var rows []Row
-		for _, en := range e.idx.byID {
-			if (q.Trigger != "" && en.trigger != q.Trigger) || (q.Mode != "" && en.mode != q.Mode) ||
-				(q.Firing != "" && (q.Firing == "true") != en.firing) {
+		for _, in := range e.idx.byID {
+			if (q.Trigger != "" && in.Trigger != q.Trigger) || (q.Mode != "" && in.Mode != q.Mode) ||
+				(q.Firing != "" && (q.Firing == "true") != in.CurrentlyFiring) {
 				continue
 			}
-			rows = append(rows, Row{ID: en.id, Trigger: en.trigger, Mode: en.mode, Firing: en.firing, LastFired: en.lastFired, Namespace: en.namespace, inst: en.inst})
+			rows = append(rows, rowOf(in))
 		}
 		slices.SortFunc(rows, CompareRows)
 		return rows
 	})
+}
+
+func rowOf(in *trigger.Instance) Row {
+	r := Row{ID: in.ID, Trigger: in.Trigger, Mode: in.Mode, Firing: in.CurrentlyFiring, LastFired: in.LastFired, Namespace: in.Subject.Namespace()}
+	if r.Firing {
+		c := *in
+		r.inst = &c
+	}
+	return r
 }
 
 // CompareRows orders rows as listings show them.
@@ -294,16 +301,17 @@ func (e *Evaluator) pendingWrite(ctx context.Context, id string) (trigger.Instan
 
 // Lookup is the row of one instance ID.
 func (e *Evaluator) Lookup(ctx context.Context, id string) (Row, bool, error) {
-	rows, err := e.Rows(ctx, Query{})
-	if err != nil {
-		return Row{}, false, err
+	type res struct {
+		r  Row
+		ok bool
 	}
-	for _, r := range rows {
-		if r.ID == id {
-			return r, true, nil
+	v, err := call(ctx, e, func() res {
+		if in := e.idx.byID[id]; in != nil {
+			return res{rowOf(in), true}
 		}
-	}
-	return Row{}, false, nil
+		return res{}
+	})
+	return v.r, v.ok, err
 }
 
 // SessionStoreInstances keeps trigger instances as tri_ documents in the

@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
+	"github.com/kaddieorg/kaddie/pkg/trigger"
 )
 
 func outcomeClient(t *testing.T, funcs interceptor.Funcs, objs ...client.Object) client.Client {
@@ -170,4 +171,58 @@ func TestHT18_ProposalOutcomeRetriesOnError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProposalOutcomeWhenMatchesEveryOutcomeAndNoOpenProposal(t *testing.T) {
+	comp, err := trigger.Compile(ProposalOutcomeSpec(), trigger.Limits{CostLimit: 1_000_000, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := func(kv ...any) map[string]any {
+		out := map[string]any{}
+		for i := 0; i < len(kv); i += 2 {
+			out[kv[i].(string)] = kv[i+1]
+		}
+		return out
+	}
+	cases := []struct {
+		name   string
+		status map[string]any
+		want   bool
+	}{
+		{"executed", m("execution", m("phase", "Executed")), true},
+		{"partially executed", m("execution", m("phase", "PartiallyExecuted")), true},
+		{"execution failed", m("execution", m("phase", "Failed")), true},
+		{"execution dismissed", m("execution", m("phase", "Dismissed")), true},
+		{"approval dismissed", m("approval", m("phase", "Dismissed")), true},
+		{"render failed", m("render", m("phase", "Failed")), true},
+		{"pr merged", m("render", m("phase", "Rendered"), "approval", m("phase", "ReadyForPR"), "pr", m("state", "Merged")), true},
+		{"pr closed", m("pr", m("state", "Closed")), true},
+		{"push failure", m("approval", m("phase", "ReadyForPR"), "pushFailure", m("reason", "BaseTooOld")), true},
+		{"no outcome", m(), false},
+		{"execution not yet set", m("execution", m()), false},
+		{"approved, rendered, pr open", m("render", m("phase", "Rendered"), "approval", m("phase", "ReadyForPR"), "pr", m("state", "Open")), false},
+		{"unrenderable", m("render", m("phase", "Unrenderable")), false},
+	}
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			obj := map[string]any{
+				"apiVersion": "kaddie.org/v1alpha1", "kind": "SREProposal",
+				"metadata": map[string]any{"name": "p", "namespace": "kaddie-system"},
+				"spec":     map[string]any{"type": "Git", "sessionId": "ses_1"},
+				"status":   c.status,
+			}
+			got, err := comp.WatchWhen(context.Background(), obj, now)
+			if err != nil || got != c.want {
+				t.Fatalf("when = %v, %v; want %v", got, err, c.want)
+			}
+		})
+	}
+	t.Run("no status", func(t *testing.T) {
+		obj := map[string]any{"apiVersion": "kaddie.org/v1alpha1", "kind": "SREProposal", "metadata": map[string]any{"name": "p"}}
+		if got, err := comp.WatchWhen(context.Background(), obj, now); err != nil || got {
+			t.Fatalf("when = %v, %v; want false", got, err)
+		}
+	})
 }

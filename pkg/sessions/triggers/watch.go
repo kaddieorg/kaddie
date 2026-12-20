@@ -88,11 +88,34 @@ func (h nsHandler) Delete(o *unstructured.Unstructured) {
 	_ = h.e.post(h.e.ctx, func() { delete(h.e.nsLabels, name) })
 }
 
-func (h nsHandler) Synced() { _ = h.e.post(h.e.ctx, func() { h.e.nsSynced = true }) }
+func (h nsHandler) Synced() {
+	_ = h.e.post(h.e.ctx, func() {
+		h.e.nsSynced = true
+		h.e.recheckAwaiting(func(*unstructured.Unstructured) bool { return true })
+	})
+}
 
 func (h nsHandler) set(o *unstructured.Unstructured) {
 	name, lbls := o.GetName(), labels.Set(o.GetLabels())
-	_ = h.e.post(h.e.ctx, func() { h.e.nsLabels[name] = lbls })
+	_ = h.e.post(h.e.ctx, func() {
+		h.e.nsLabels[name] = lbls
+		h.e.recheckAwaiting(func(o *unstructured.Unstructured) bool { return o.GetNamespace() == name })
+	})
+}
+
+// recheckAwaiting evaluates again the objects that arrived before their
+// namespace's labels.
+func (e *Evaluator) recheckAwaiting(pick func(*unstructured.Unstructured) bool) {
+	for _, ts := range e.triggers {
+		for _, o := range ts.awaiting {
+			if !ts.active {
+				break
+			}
+			if pick(o) {
+				e.onObject(ts, o, false)
+			}
+		}
+	}
 }
 
 var namespacesResource = Resource{GVR: schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}, Kind: "Namespace"}
@@ -120,25 +143,41 @@ func (e *Evaluator) releaseNamespaces() {
 	clear(e.nsLabels)
 }
 
-func (e *Evaluator) selected(ts *tstate, obj *unstructured.Unstructured) bool {
+// selected applies the namespaceSelector. known is false while the labels
+// of the object's namespace have not arrived and the namespace list has not
+// been seen whole.
+func (e *Evaluator) selected(ts *tstate, obj *unstructured.Unstructured) (selected, known bool) {
 	if ts.selector == nil {
-		return true
+		return true, true
 	}
 	ns := obj.GetNamespace()
+	if ns == "" {
+		return false, true
+	}
 	lbls, ok := e.nsLabels[ns]
-	return ns != "" && ok && ts.selector.Matches(lbls)
+	if !ok {
+		return false, e.nsSynced
+	}
+	return ts.selector.Matches(lbls), true
 }
 
 // onObject evaluates `when` for one add, update, resync or delete.
 func (e *Evaluator) onObject(ts *tstate, obj *unstructured.Unstructured, deleted bool) {
 	uid := obj.GetUID()
 	if deleted {
+		delete(ts.awaiting, uid)
 		e.unmatch(ts, uid)
 		return
 	}
+	sel, known := e.selected(ts, obj)
+	if !known {
+		ts.awaiting[uid] = obj
+		return
+	}
+	delete(ts.awaiting, uid)
 	now := e.now()
 	held := false
-	if e.selected(ts, obj) {
+	if sel {
 		ok, err := ts.comp.WatchWhen(e.ctx, obj.Object, now)
 		if err != nil {
 			if e.ctx.Err() == nil {
@@ -290,7 +329,7 @@ func (e *Evaluator) settle(ts *tstate, now time.Time) {
 }
 
 func (e *Evaluator) sweep(ts *tstate) {
-	if !ts.active || !ts.synced || ts.pending > 0 || (ts.selector != nil && !e.nsSynced) {
+	if !ts.active || !ts.synced || ts.pending > 0 || len(ts.awaiting) > 0 || (ts.selector != nil && !e.nsSynced) {
 		return
 	}
 	for _, id := range e.idx.firingIDs(ts.uid, ts.mode) {
@@ -298,15 +337,7 @@ func (e *Evaluator) sweep(ts *tstate) {
 			e.clearInstance(id)
 		}
 	}
-	// A promotion or demotion leaves the other mode's instances behind: the
-	// trigger no longer watches for them, so none of them can clear itself.
-	other := v1alpha1.TriggerModeShadow
-	if ts.mode == v1alpha1.TriggerModeShadow {
-		other = v1alpha1.TriggerModeActive
-	}
-	for _, id := range e.idx.firingIDs(ts.uid, other) {
-		e.clearInstance(id)
-	}
+	e.clearOtherMode(ts)
 }
 
 // tryFire fires the match's instance once the hold has reached `for`.

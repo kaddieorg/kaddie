@@ -335,13 +335,20 @@ func (a *App) lead(ctx context.Context) {
 	sweepCtx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
 	a.sweepStop, a.sweepDone = stop, done
+	var work sync.WaitGroup
+	defer func() {
+		go func() {
+			work.Wait()
+			close(done)
+		}()
+	}()
 	if a.trig != nil {
 		if err := a.trig.Load(ctx); err != nil {
+			stop()
 			a.fatal(err)
 			return
 		}
 	}
-	var work sync.WaitGroup
 	if a.outcome != nil {
 		// In the background, ahead of the evaluator: a failure retries on a
 		// backoff and never holds up serving.
@@ -368,6 +375,7 @@ func (a *App) lead(ctx context.Context) {
 		}()
 		stopFeed, err := triggers.WatchTriggers(a.trigInf, a.cfg.Triggers.Resync, a.trig)
 		if err != nil {
+			stop()
 			a.fatal(err)
 			return
 		}
@@ -376,10 +384,6 @@ func (a *App) lead(ctx context.Context) {
 			stopFeed()
 		}()
 	}
-	go func() {
-		work.Wait()
-		close(done)
-	}()
 	if a.life.Phase() == PhaseRebuilding {
 		a.life.Set(PhaseServing)
 	}
@@ -395,6 +399,15 @@ func (a *App) stopSweeper() {
 		<-done
 	}
 }
+
+// The webhook listener faces senders outside the cluster. A whole request,
+// headers and a body of at most 64 KiB, gets 30 s, ample on any link a
+// sender uses, so a trickled body cannot hold a connection. A keep-alive
+// connection idle for 60 s is closed.
+const (
+	webhookReadTimeout = 30 * time.Second
+	webhookIdleTimeout = 60 * time.Second
+)
 
 // Run serves until ctx ends (SIGTERM), then hands over as Session Store §3.6
 // describes, and returns nil. It returns an error at once, without handing
@@ -417,7 +430,10 @@ func (a *App) Run(ctx context.Context) error {
 	go serve(probes, a.deps.Probe)
 	var hooks *http.Server
 	if a.hooks != nil {
-		hooks = &http.Server{Handler: a.hooks, ReadHeaderTimeout: 10 * time.Second, ErrorLog: httpLog}
+		hooks = &http.Server{
+			Handler: a.hooks, ReadHeaderTimeout: 10 * time.Second, ErrorLog: httpLog,
+			ReadTimeout: webhookReadTimeout, IdleTimeout: webhookIdleTimeout,
+		}
 		hooksL := a.deps.Webhooks
 		if a.deps.TLS != nil {
 			hooksL = tls.NewListener(hooksL, a.deps.TLS)

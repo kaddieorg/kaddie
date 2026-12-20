@@ -110,8 +110,10 @@ func (e *Evaluator) deliver(path string, payload map[string]any, raw []byte) {
 }
 
 // expire clears the firing instances of a webhook trigger that fired
-// expireAfter ago and that no delivery has cleared.
+// expireAfter ago and that no delivery has cleared, and those a mode change
+// left behind while the kill switch kept it from clearing them.
 func (e *Evaluator) expire(ts *tstate, now time.Time) {
+	e.clearOtherMode(ts)
 	for _, id := range e.idx.firingIDs(ts.uid, ts.mode) {
 		in := e.idx.firing(id)
 		if in != nil && in.LastFired != nil && now.Sub(*in.LastFired) >= ts.comp.ExpireAfter {

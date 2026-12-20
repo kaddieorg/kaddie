@@ -4,6 +4,7 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -35,6 +36,9 @@ type tstate struct {
 	matched map[types.UID]*match
 	members map[string]map[types.UID]struct{}
 	pending int
+	// awaiting are objects that arrived before their namespace's labels.
+	// They hold back the sweep like pending matches.
+	awaiting map[types.UID]*unstructured.Unstructured
 
 	next time.Time
 
@@ -46,6 +50,7 @@ func newState(obj *v1alpha1.SRETrigger) *tstate {
 	return &tstate{
 		name: obj.Name, uid: obj.UID, obj: obj, spec: obj.Spec, mode: normalMode(obj.Spec),
 		matched: map[types.UID]*match{}, members: map[string]map[types.UID]struct{}{},
+		awaiting: map[types.UID]*unstructured.Unstructured{},
 		counters: counters{suppressed: map[trigger.Suppression]int64{}},
 	}
 }

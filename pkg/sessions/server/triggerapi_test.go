@@ -61,16 +61,16 @@ func podInstance(id, name, ns string, firing bool, at time.Time) trigger.Instanc
 
 func TestTriggerInstanceRoutesNeedBothReviewsAndTheSubjectsVisibility(t *testing.T) {
 	e := newEnv(t)
-	allowed := map[string]map[string]bool{"alice": {"crashloop": true}, "bob": {}, "admin": {"crashloop": true, "digest": true}}
+	allowed := map[string]map[string]bool{"alice": {"crashloop": true}, "bob": {}, "admin": {"crashloop": true, "digest": true}, "carol": {"crashloop": true, "digest": true}}
 	e.access.Decide = func(spec authzv1.SubjectAccessReviewSpec) (bool, error) {
 		a := spec.ResourceAttributes
 		switch {
 		case a.Resource == authn.ResourceSessions:
-			return true, nil
+			return spec.User != "carol", nil
 		case a.Resource == authn.ResourceTriggers:
 			return allowed[spec.User][a.Name], nil
 		case a.Resource == "pods" && a.Subresource == "log":
-			return spec.User == "admin" || (spec.User == "alice" && a.Namespace == "a"), nil
+			return spec.User == "admin" || spec.User == "carol" || (spec.User == "alice" && a.Namespace == "a"), nil
 		}
 		return false, nil
 	}
@@ -155,5 +155,14 @@ func TestTriggerInstanceRoutesNeedBothReviewsAndTheSubjectsVisibility(t *testing
 	}
 	if r = in.as("admin", "GET", "/v1/trigger-instances/tri_nope"); r.Status != http.StatusNotFound {
 		t.Fatalf("unknown ID: %d", r.Status)
+	}
+
+	// carol may get every sretrigger and see every namespace, but has no get
+	// on sresessions.
+	if r, _ := list("carol", nil); r.Status != http.StatusForbidden || r.code(t) != "Forbidden" {
+		t.Fatalf("listing without get on sresessions: %d %s", r.Status, r.Body)
+	}
+	if r = in.as("carol", "GET", "/v1/trigger-instances/tri_a1"); r.Status != http.StatusForbidden || r.code(t) != "Forbidden" {
+		t.Fatalf("reading without get on sresessions: %d %s", r.Status, r.Body)
 	}
 }

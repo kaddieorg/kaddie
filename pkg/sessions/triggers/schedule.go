@@ -22,9 +22,7 @@ func (e *Evaluator) tickSchedule(ts *tstate, now time.Time, running bool) {
 		return
 	}
 	id := trigger.InstanceID(ts.name, ts.uid, ts.mode, trigger.Subject{})
-	if in, err := e.instance(id); err != nil {
-		return
-	} else if in != nil && in.LastFired != nil && !due.After(*in.LastFired) {
+	if in := e.instance(id); in != nil && in.LastFired != nil && !due.After(*in.LastFired) {
 		return
 	}
 	if o := e.fire(ts, fireReq{id: id, sig: trigger.Signal{Trigger: ts.name, Goal: ts.spec.Session.Goal, MatchedAt: due}}, now); o.suppressed != "" {

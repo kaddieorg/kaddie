@@ -3,13 +3,18 @@ package triggers_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	fakeclient "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
+	"github.com/kaddieorg/kaddie/pkg/killswitch"
 	"github.com/kaddieorg/kaddie/pkg/trigger"
 )
 
@@ -391,8 +396,7 @@ func TestHT16_StatusCountsAndCoalesces(t *testing.T) {
 	}
 	writes := e.status.writeCount()
 	e.cluster.apply(podsGVR, pod("web-1", "p1", 10))
-	e.advance(time.Second)
-	e.advance(time.Second)
+	e.advance(11 * time.Second)
 	if e.status.writeCount() != writes {
 		t.Fatalf("an unchanged status was written %d more times", e.status.writeCount()-writes)
 	}
@@ -412,7 +416,7 @@ func TestHS11_TodaysCountersAreRebuiltOnlyFromAStatusWrittenToday(t *testing.T) 
 	today.install(mk(today.clock.Now().Add(-time.Hour)))
 	today.advance(time.Minute)
 	st, _ := today.status.status("crashloop")
-	if st.FiredToday != nil && *st.FiredToday != 7 || st.SuppressedToday["Budget"] != 3 {
+	if st.FiredToday == nil || *st.FiredToday != 7 || st.SuppressedToday["Budget"] != 3 {
 		t.Fatalf("a status written today is carried over: %+v", st)
 	}
 
@@ -469,5 +473,170 @@ func TestInstancesOfDeletedTriggersAndColdOnesArePruned(t *testing.T) {
 	e.tick()
 	if n, _ := e.ev.PruneInstances(context.Background(), e.clock.Now().Add(31*24*time.Hour)); n != 1 {
 		t.Fatalf("a firing instance of a deleted trigger goes after 30 days, pruned %d", n)
+	}
+}
+
+func TestUnreadableConditionCarriesTheErrorItCouldNotCheckThrough(t *testing.T) {
+	e := newEnv(t)
+	e.cluster.mu.Lock()
+	e.cluster.accessErr = errors.New("selfsubjectaccessreviews.authorization.k8s.io is forbidden: " + strings.Repeat("x", 1000))
+	e.cluster.mu.Unlock()
+	e.install(watchTrigger("crashloop", v1alpha1.TriggerModeShadow, "v1", "pods", crashing))
+	st, _ := e.status.status("crashloop")
+	if len(st.Conditions) != 1 || st.Conditions[0].Reason != "Unreadable" {
+		t.Fatalf("status %+v", st)
+	}
+	msg := st.Conditions[0].Message
+	if !strings.Contains(msg, "selfsubjectaccessreviews.authorization.k8s.io is forbidden") || len(msg) > 500 {
+		t.Fatalf("the message keeps the underlying error, bounded: %d bytes: %.200s", len(msg), msg)
+	}
+}
+
+func namespace(name string, labels map[string]any) map[string]any {
+	o := obj("v1", "Namespace", "", name, "ns-"+name, nil)
+	o["metadata"].(map[string]any)["labels"] = labels
+	return o
+}
+
+func TestNamespaceSelectorWaitsForTheNamespaceLabelsAndNeverFiresTwice(t *testing.T) {
+	e := newEnv(t)
+	e.cluster.apply(namespacesGVR, namespace("prod", map[string]any{"team": "web"}))
+	e.cluster.apply(namespacesGVR, namespace("dev", map[string]any{"team": "other"}))
+	e.cluster.apply(podsGVR, pod("web-1", "p1", 9))
+	e.cluster.apply(podsGVR, obj("v1", "Pod", "dev", "dev-1", "d1", map[string]any{"status": map[string]any{"restarts": int64(9)}}))
+	e.cluster.apply(podsGVR, obj("v1", "Pod", "ghost", "ghost-1", "g1", map[string]any{"status": map[string]any{"restarts": int64(9)}}))
+	tr := watchTrigger("crashloop", v1alpha1.TriggerModeActive, "v1", "pods", crashing)
+	tr.Spec.Watch.NamespaceSelector = &v1alpha1.NamespaceSelector{MatchLabels: map[string]string{"team": "web"}}
+	e.install(tr)
+	e.advance(time.Minute)
+	if in := e.onlyInstance(); e.sessions.startCount() != 1 || in.Subject.Object.Name != "web-1" || !in.CurrentlyFiring {
+		t.Fatalf("only the pod in the selected namespace fires, once its labels are known: %d sessions, %+v", e.sessions.startCount(), in)
+	}
+
+	// A spec change that is not the mode reinstalls the trigger: the pods
+	// arrive again before the namespaces watch has sent any labels.
+	edited := tr.DeepCopy()
+	edited.Spec.Controls = &v1alpha1.TriggerControls{Cooldown: "1m"}
+	edited.ResourceVersion = "2"
+	e.install(edited)
+	e.advance(time.Minute)
+	if in := e.onlyInstance(); !in.CurrentlyFiring {
+		t.Fatalf("a pod judged before its namespace's labels arrived cleared an instance that still holds: %+v", in)
+	}
+	e.cluster.apply(podsGVR, pod("web-1", "p1", 10))
+	e.advance(time.Minute)
+	if n := e.sessions.startCount(); n != 1 {
+		t.Fatalf("a condition that never stopped holding fired again: %d sessions", n)
+	}
+
+	e.stop()
+	e.cluster.apply(podsGVR, pod("web-1", "p1", 0))
+	e.start()
+	e.install(edited)
+	e.advance(time.Minute)
+	if in := e.onlyInstance(); in.CurrentlyFiring {
+		t.Fatalf("a pod in a namespace that does not exist must not hold back the sweep after a takeover: %+v", in)
+	}
+}
+
+func TestPruneKeepsAnInstanceThatFiresWhileThePassRuns(t *testing.T) {
+	e := newEnv(t)
+	e.install(watchTrigger("crashloop", v1alpha1.TriggerModeShadow, "v1", "pods", crashing))
+	pods := map[string]string{"web-1": "p1", "web-2": "p2"}
+	for name, uid := range pods {
+		e.cluster.apply(podsGVR, pod(name, uid, 9))
+	}
+	e.tick()
+	for name, uid := range pods {
+		e.cluster.apply(podsGVR, pod(name, uid, 0))
+	}
+	e.tick()
+	podOf := map[string]string{}
+	for _, in := range e.instances() {
+		podOf[in.ID] = in.Subject.Object.Name
+	}
+
+	var refired string
+	var once sync.Once
+	e.store.mu.Lock()
+	e.store.onDelete = func(id string) {
+		once.Do(func() {
+			for name, uid := range pods {
+				if name != podOf[id] {
+					refired = name
+					e.cluster.apply(podsGVR, pod(name, uid, 9))
+				}
+			}
+			// The fire lands before the next deletion, wherever that
+			// deletion runs.
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+			_ = e.ev.Settle(ctx)
+		})
+	}
+	e.store.mu.Unlock()
+
+	n, err := e.ev.PruneInstances(context.Background(), e.clock.Now().Add(31*24*time.Hour))
+	if err != nil || n != 1 {
+		t.Fatalf("pruned %d, %v", n, err)
+	}
+	in := e.onlyInstance()
+	if in.Subject.Object.Name != refired || !in.CurrentlyFiring || in.CountFired != 2 {
+		t.Fatalf("the instance of %s fired during the pass and must be kept: %+v", refired, in)
+	}
+	if row, ok, err := e.ev.Lookup(context.Background(), in.ID); err != nil || !ok || !row.Firing {
+		t.Fatalf("the leader still knows it: %+v %v %v", row, ok, err)
+	}
+}
+
+func TestLookupReadsOneInstanceByID(t *testing.T) {
+	e := newEnv(t)
+	e.install(watchTrigger("crashloop", v1alpha1.TriggerModeShadow, "v1", "pods", crashing))
+	e.cluster.apply(podsGVR, pod("web-1", "p1", 9))
+	e.tick()
+	in := e.onlyInstance()
+	row, ok, err := e.ev.Lookup(context.Background(), in.ID)
+	if err != nil || !ok || row.ID != in.ID || row.Trigger != "crashloop" || !row.Firing || row.Namespace != "prod" || row.Mode != v1alpha1.TriggerModeShadow {
+		t.Fatalf("row %+v %v %v", row, ok, err)
+	}
+	doc, ok, err := e.ev.Document(context.Background(), row)
+	if err != nil || !ok || string(doc.Signal) != string(in.Signal) {
+		t.Fatalf("document %+v %v %v", doc, ok, err)
+	}
+	if _, ok, err := e.ev.Lookup(context.Background(), "tri_nope"); ok || err != nil {
+		t.Fatalf("unknown ID: %v %v", ok, err)
+	}
+}
+
+// T8.3: with no SREConfig the kill switch reads Halted, so a fresh install
+// fires nothing and writes nothing until an operator enables kaddie.
+func TestFreshInstallWithNoSREConfigFiresAndWritesNothing(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := v1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	control := fakeclient.NewClientBuilder().WithScheme(scheme).Build()
+	e := newEnv(t, withWebhooks, func(c *triggersConfig) {
+		c.Gate = killswitch.New(killswitch.Config{Client: control, Now: c.Now})
+	})
+	e.install(watchTrigger("crashloop", v1alpha1.TriggerModeActive, "v1", "pods", crashing))
+	e.install(scheduleTrigger("digest", v1alpha1.TriggerModeActive))
+	e.install(webhookTrigger("alertmanager", "am"))
+	e.cluster.apply(podsGVR, pod("web-1", "p1", 9))
+	e.deliver("am", `{"status":"firing","groupKey":"g1"}`)
+	e.advance(5 * time.Minute)
+	e.advance(5 * time.Minute)
+	if e.sessions.startCount() != 0 || e.store.putCount() != 0 {
+		t.Fatalf("no SREConfig: %d sessions, %d instance writes", e.sessions.startCount(), e.store.putCount())
+	}
+
+	if err := control.Create(context.Background(), &v1alpha1.SREConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "default"}, Spec: v1alpha1.SREConfigSpec{Mode: v1alpha1.ModeEnabled},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.advance(10 * time.Second)
+	if e.sessions.startCount() != 1 {
+		t.Fatalf("once kaddie is Enabled the condition that holds fires, got %d sessions", e.sessions.startCount())
 	}
 }

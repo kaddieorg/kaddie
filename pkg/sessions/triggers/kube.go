@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -78,20 +79,11 @@ func (d *KubeDiscovery) find(apiVersion string, match func(metav1.APIResource) b
 		return Resource{}, err
 	}
 	for _, r := range l.APIResources {
-		if !containsSlash(r.Name) && match(r) {
+		if !strings.ContainsRune(r.Name, '/') && match(r) {
 			return Resource{GVR: gv.WithResource(r.Name), Kind: r.Kind, Namespaced: r.Namespaced}, nil
 		}
 	}
 	return Resource{}, ErrNotServed
-}
-
-func containsSlash(s string) bool {
-	for _, c := range s {
-		if c == '/' {
-			return true
-		}
-	}
-	return false
 }
 
 func (d *KubeDiscovery) Resource(ctx context.Context, apiVersion, resource string) (Resource, error) {
@@ -102,24 +94,32 @@ func (d *KubeDiscovery) ResourceOfKind(ctx context.Context, apiVersion, kind str
 	return d.find(apiVersion, func(r metav1.APIResource) bool { return r.Kind == kind })
 }
 
-// KubeAccess asks the API server with SelfSubjectAccessReviews.
+// KubeAccess asks the API server with SelfSubjectAccessReviews, each under
+// its own deadline, since the evaluator's loop waits for the answer.
 type KubeAccess struct{ Client kubernetes.Interface }
 
 func (a KubeAccess) CanListWatch(ctx context.Context, gvr schema.GroupVersionResource) (bool, error) {
 	for _, verb := range []string{"list", "watch"} {
-		res, err := a.Client.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authv1.SelfSubjectAccessReview{
-			Spec: authv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &authv1.ResourceAttributes{
-				Verb: verb, Group: gvr.Group, Version: gvr.Version, Resource: gvr.Resource,
-			}},
-		}, metav1.CreateOptions{})
-		if err != nil {
+		allowed, err := a.review(ctx, gvr, verb)
+		if err != nil || !allowed {
 			return false, err
-		}
-		if !res.Status.Allowed {
-			return false, nil
 		}
 	}
 	return true, nil
+}
+
+func (a KubeAccess) review(ctx context.Context, gvr schema.GroupVersionResource, verb string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, getTimeout)
+	defer cancel()
+	res, err := a.Client.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authv1.SelfSubjectAccessReview{
+		Spec: authv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &authv1.ResourceAttributes{
+			Verb: verb, Group: gvr.Group, Version: gvr.Version, Resource: gvr.Resource,
+		}},
+	}, metav1.CreateOptions{})
+	if err != nil {
+		return false, err
+	}
+	return res.Status.Allowed, nil
 }
 
 // KubeOwners reads the objects owner() walks, as kaddie-sessions.

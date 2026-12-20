@@ -4,7 +4,8 @@ This guide is for the cluster administrator who installs Kaddie. It covers
 what to create first, how to enable the system and what the chart doesn't do.
 
 For the break-glass steps, see the [runbook](runbook.md). For the audit
-policy and the detections, see the [audit policy](audit-policy.md).
+policy and the detections, see the [audit policy](audit-policy.md). To give
+the agent tools from outside the cluster, see [Tool sources](tools.md).
 
 ## Prerequisites
 
@@ -54,6 +55,8 @@ Install the chart, create the Secrets it names, then bind your operators.
    - the Secret named by `sessions.store.custom.secretName`, with a custom
      store driver - varies per driver, can store db or cloud storage credentials
    - with `tls.mode: existing` (no cert-manager): the TLS Secret of every server (`kaddie-sessions-tls`, `kaddie-tools-tls`, `kaddie-ui-tls`) and `kaddie-ca`
+   - with tool sources in `tools.sources`: each source's credential Secret,
+     CA bundle and client certificate (see [Tool sources](tools.md#credentials))
 
    Print the notes again with `helm get notes kaddie --namespace default`.
 

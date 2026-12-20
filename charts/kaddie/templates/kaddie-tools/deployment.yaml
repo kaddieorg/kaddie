@@ -2,6 +2,7 @@
 {{- include "kaddie.tools.validate" . -}}
 {{- $t := .Values.tools -}}
 {{- $paths := include "kaddie.tools.mountPaths" . | fromJson -}}
+{{- $sourceMounts := include "kaddie.tools.sourceMounts" . | fromJsonArray -}}
 {{- $restricted := dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "runAsNonRoot" true "capabilities" (dict "drop" (list "ALL")) -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -78,6 +79,9 @@ spec:
             - { name: tls, mountPath: {{ $paths.tls }}, readOnly: true }
             - { name: sa-token, mountPath: {{ index $paths "sa-token" }}, readOnly: true }
             - { name: tmp, mountPath: {{ $paths.tmp }} }
+            {{- range $sourceMounts }}
+            - { name: source-{{ base .dir }}, mountPath: {{ .dir }}, readOnly: true }
+            {{- end }}
       volumes:
         - name: config
           configMap: { name: kaddie-tools }
@@ -101,4 +105,10 @@ spec:
                     - { path: namespace, fieldRef: { fieldPath: metadata.namespace } }
         - name: tmp
           emptyDir: { sizeLimit: 64Mi }
+        # One per source Secret, CA and client certificate, optional so a
+        # missing one marks only that source unavailable (kaddie-tools tab D14).
+        {{- range $sourceMounts }}
+        - name: source-{{ base .dir }}
+          {{- toYaml .volume | nindent 10 }}
+        {{- end }}
 {{- end }}

@@ -13,6 +13,8 @@ func TestHT4_AgentPodHoldsNoToolOrStoreCredential(t *testing.T) {
 		{"filesystem driver", "kaddie-agent-llm", nil},
 		{"custom driver", "kaddie-agent-llm", customImageArgs},
 		{"renamed LLM Secret", "my-llm-key", []string{"--set", "agent.llmSecretName=my-llm-key"}},
+		{"tool sources", "kaddie-agent-llm", []string{"--set-json", `tools.sources=[{"name":"g","type":"mcp","url":"https://g.example.com",
+			"secret":"tools-g","auth":{"type":"bearer","keys":{"token":"token"}},"tls":{"caSecret":"g-ca","clientCertSecret":"g-client"}}]`}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gitopsModes(t, func(t *testing.T, _ bool, args []string) {

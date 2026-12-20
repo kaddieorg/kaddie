@@ -676,16 +676,33 @@
           "type": "string",
           "minLength": 1
         },
+        "clusterDomain": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+        },
         "defaults": {
           "type": "object",
           "additionalProperties": false,
+          "required": [
+            "limits"
+          ],
           "properties": {
             "limits": {
               "type": "object",
               "additionalProperties": false,
+              "required": [
+                "timeout",
+                "maxConcurrent",
+                "callsPerMinute",
+                "maxResultBytes",
+                "maxResponseBytes",
+                "maxArgumentBytes"
+              ],
               "properties": {
                 "timeout": {
-                  "type": "string"
+                  "type": "string",
+                  "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
                 },
                 "maxConcurrent": {
                   "type": "integer",
@@ -713,9 +730,8 @@
         },
         "sources": {
           "type": "array",
-          "maxItems": 0,
           "items": {
-            "type": "object"
+            "$ref": "#/definitions/toolSource"
           }
         }
       }
@@ -843,6 +859,627 @@
             }
           }
         }
+      }
+    }
+  },
+  "definitions": {
+    "toolSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "type",
+        "url"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,23}$"
+        },
+        "type": {
+          "enum": [
+            "mcp",
+            "http",
+            "git"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https?://([A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?)*|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?(/[^?#\\s]*)?$"
+        },
+        "secret": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+          "maxLength": 253
+        },
+        "auth": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "enum": [
+                "none",
+                "bearer",
+                "basic",
+                "oauth2"
+              ]
+            },
+            "keys": {
+              "type": "object"
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "type": {
+                    "const": "none"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "keys": {
+                    "maxProperties": 0
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "type": {
+                    "const": "bearer"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "keys"
+                ],
+                "properties": {
+                  "keys": {
+                    "additionalProperties": false,
+                    "required": [
+                      "token"
+                    ],
+                    "properties": {
+                      "token": {
+                        "type": "string",
+                        "pattern": "^[-._a-zA-Z0-9]+$",
+                        "maxLength": 253
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "type": {
+                    "const": "basic"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "keys"
+                ],
+                "properties": {
+                  "keys": {
+                    "additionalProperties": false,
+                    "required": [
+                      "username",
+                      "password"
+                    ],
+                    "properties": {
+                      "username": {
+                        "type": "string",
+                        "pattern": "^[-._a-zA-Z0-9]+$",
+                        "maxLength": 253
+                      },
+                      "password": {
+                        "type": "string",
+                        "pattern": "^[-._a-zA-Z0-9]+$",
+                        "maxLength": 253
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "type": {
+                    "const": "oauth2"
+                  }
+                },
+                "required": [
+                  "type"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "type": {
+                    "const": "none, bearer or basic (oauth2 client credentials arrive with v1.2)"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "headers": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]+$"
+          },
+          "patternProperties": {
+            "(?i)^(authorization|host|content-length|transfer-encoding|connection|mcp-.*)$": {
+              "const": "absent: kaddie-tools sets Authorization, Host, Content-Length, Transfer-Encoding, Connection and Mcp-* itself; put a credential in auth or in another header"
+            }
+          },
+          "additionalProperties": {
+            "$ref": "#/definitions/toolSourceHeader"
+          }
+        },
+        "tls": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "caConfigMap": {
+              "type": "string",
+              "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$",
+              "maxLength": 253
+            },
+            "caSecret": {
+              "type": "string",
+              "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$",
+              "maxLength": 253
+            },
+            "clientCertSecret": {
+              "type": "string",
+              "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$",
+              "maxLength": 253
+            }
+          },
+          "if": {
+            "required": [
+              "caConfigMap",
+              "caSecret"
+            ],
+            "properties": {
+              "caConfigMap": {
+                "minLength": 1
+              },
+              "caSecret": {
+                "minLength": 1
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "caSecret": {
+                "const": "absent when caConfigMap is set: give the CA bundle in one of them"
+              }
+            }
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "timeout": {
+              "type": "string",
+              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+            },
+            "maxConcurrent": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "callsPerMinute": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxResultBytes": {
+              "type": "integer",
+              "minimum": 1024
+            },
+            "maxResponseBytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxArgumentBytes": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "tools": {
+          "type": "array"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "git"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "const": "mcp or http (git sources arrive with v2)"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "http"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "tools": {
+                "items": {
+                  "$ref": "#/definitions/toolSourceHTTPTool"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "mcp"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "tools": {
+                "items": {
+                  "$ref": "#/definitions/toolSourceMCPTool"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "auth"
+            ],
+            "properties": {
+              "auth": {
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bearer",
+                      "basic"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "secret"
+            ]
+          }
+        }
+      ]
+    },
+    "toolSourceHeader": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "type": "string"
+        },
+        "secretKey": {
+          "type": "string",
+          "pattern": "^[-._a-zA-Z0-9]+$",
+          "maxLength": 253
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "value"
+          ]
+        },
+        {
+          "required": [
+            "secretKey"
+          ]
+        }
+      ]
+    },
+    "toolSourceValueRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "input": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "input"
+          ]
+        },
+        {
+          "required": [
+            "value"
+          ]
+        }
+      ]
+    },
+    "toolSourceHTTPTool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "description",
+        "request"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 20
+        },
+        "inputs": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/definitions/toolSourceHTTPInput"
+          }
+        },
+        "required": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+          }
+        },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ],
+          "properties": {
+            "path": {
+              "type": "string",
+              "pattern": "^/[^?#]*$"
+            },
+            "pathParams": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+              },
+              "additionalProperties": {
+                "$ref": "#/definitions/toolSourceValueRef"
+              }
+            },
+            "queryParams": {
+              "type": "object",
+              "propertyNames": {
+                "minLength": 1
+              },
+              "additionalProperties": {
+                "$ref": "#/definitions/toolSourceValueRef"
+              }
+            }
+          }
+        }
+      }
+    },
+    "toolSourceHTTPInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "string",
+            "integer",
+            "number",
+            "boolean",
+            "array"
+          ]
+        },
+        "description": {
+          "type": "string"
+        },
+        "enum": {
+          "type": "array",
+          "minItems": 1
+        },
+        "default": {},
+        "maxLength": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "minLength": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "minimum": {
+          "type": "number"
+        },
+        "maximum": {
+          "type": "number"
+        },
+        "exclusiveMinimum": {
+          "type": "number"
+        },
+        "exclusiveMaximum": {
+          "type": "number"
+        },
+        "multipleOf": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "enum": [
+                "string",
+                "integer"
+              ]
+            },
+            "description": {
+              "type": "string"
+            },
+            "enum": {
+              "type": "array",
+              "minItems": 1
+            },
+            "maxLength": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minLength": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "pattern": {
+              "type": "string"
+            },
+            "format": {
+              "type": "string"
+            },
+            "minimum": {
+              "type": "number"
+            },
+            "maximum": {
+              "type": "number"
+            }
+          }
+        },
+        "maxItems": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20
+        },
+        "minItems": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "if": {
+        "properties": {
+          "type": {
+            "const": "array"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "items",
+          "maxItems"
+        ]
+      }
+    },
+    "toolSourceMCPTool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "inputs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/toolSourceMCPOverlay"
+          }
+        }
+      }
+    },
+    "toolSourceMCPOverlay": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxLength": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "minimum": {
+          "type": "number"
+        },
+        "maximum": {
+          "type": "number"
+        },
+        "maxItems": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "enum": {
+          "type": "array",
+          "minItems": 1
+        },
+        "value": {}
       }
     }
   }

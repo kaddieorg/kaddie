@@ -114,7 +114,7 @@ func TestToolsPortsProbesAndLimits(t *testing.T) {
 func TestToolsPodDoesNotRollOnConfigChange(t *testing.T) {
 	d := toolsDeployment(t)
 	if ann, _, _ := unstructured.NestedMap(d.Object, "spec", "template", "metadata", "annotations"); len(ann) != 0 {
-		t.Errorf("pod annotations = %v: a config checksum would roll every replica on a limits change, and nothing reloads it live", ann)
+		t.Errorf("pod annotations = %v: a config checksum would roll every replica on a config change that kaddie-tools reloads in place (D11)", ann)
 	}
 }
 
@@ -169,7 +169,7 @@ func TestToolsConfigMap(t *testing.T) {
 	if err := yaml.Unmarshal([]byte(raw), &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(cfg["sources"]) != "[]" || fmt.Sprint(cfg["agentRead"]) != "map[ownership:cluster]" || fmt.Sprint(cfg["proposals"]) != "map[expirySeconds:3600]" {
+	if fmt.Sprint(cfg["sources"]) != "[]" || cfg["clusterDomain"] != "cluster.local" || fmt.Sprint(cfg["agentRead"]) != "map[ownership:cluster]" || fmt.Sprint(cfg["proposals"]) != "map[expirySeconds:3600]" {
 		t.Errorf("config = %v", cfg)
 	}
 	limits := cfg["defaults"].(map[string]any)["limits"].(map[string]any)
@@ -178,14 +178,7 @@ func TestToolsConfigMap(t *testing.T) {
 	}
 }
 
-func TestToolsRefusesExternalSources(t *testing.T) {
-	_, err := helmTemplate(chartDir, "--set-json", `tools.sources=[{"name":"x"}]`)
-	if err == nil {
-		t.Fatal("a source rendered, want a refusal")
-	}
-	if !strings.Contains(err.Error(), "tools/sources") {
-		t.Errorf("refusal %q doesn't name tools/sources", err)
-	}
+func TestToolsRefusesAnEmptyRedactionKeySecretName(t *testing.T) {
 	if _, err := helmTemplate(chartDir, "--set", "tools.redactionKeySecretName="); err == nil {
 		t.Error("an empty redaction key Secret name rendered")
 	}

@@ -196,6 +196,13 @@ func podOutput(t *testing.T, pod *corev1.Pod) string {
 func ensureNamespace(t *testing.T, name string) {
 	t.Helper()
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	// One an earlier test deleted may still be terminating, and refuses new
+	// objects until it is gone.
+	waitFor(t, 3*time.Minute, "namespace "+name+" to finish terminating", func() bool {
+		cur := &corev1.Namespace{}
+		err := admin.Get(ctx, client.ObjectKey{Name: name}, cur)
+		return apierrors.IsNotFound(err) || err == nil && cur.DeletionTimestamp == nil
+	})
 	err := admin.Create(ctx, ns)
 	if apierrors.IsAlreadyExists(err) {
 		return

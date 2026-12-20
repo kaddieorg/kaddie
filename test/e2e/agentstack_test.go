@@ -51,6 +51,7 @@ import (
 const (
 	agentImageEnv   = "KADDIE_AGENT_IMAGE"
 	mockImageEnv    = "KADDIE_MOCKLLM_IMAGE"
+	mockMCPImageEnv = "KADDIE_MOCKMCP_IMAGE"
 	agentDeployment = "kaddie-agent"
 	mockService     = "kaddie-mockllm"
 	mockAPIPort     = 8443
@@ -83,6 +84,10 @@ type agentStack struct {
 	caPEM       []byte // the CA that signed every serving certificate of the stack
 	mock        mockLLM
 	httpc       *http.Client
+	// startAs, when set, is the identity assertion sessions start with in
+	// place of the operator's, so a test's starts don't count against the
+	// operator's startsPerHour in the tests after it.
+	startAs string
 }
 
 // installAgentStack installs the chart with sessions, tools and agent on, the
@@ -254,8 +259,21 @@ func (ca *testCA) pool() *x509.CertPool {
 	return p
 }
 
-// serving upserts a kubernetes.io/tls Secret whose certificate the CA signed.
+// serving upserts a kubernetes.io/tls Secret in kaddie-system whose
+// certificate the CA signed.
 func (ca *testCA) serving(t *testing.T, secret string, dns ...string) {
+	t.Helper()
+	ca.issue(t, systemNamespace, secret, x509.ExtKeyUsageServerAuth, dns...)
+}
+
+// client upserts a kubernetes.io/tls Secret holding a client certificate for
+// cn, for mTLS.
+func (ca *testCA) client(t *testing.T, secret, cn string) {
+	t.Helper()
+	ca.issue(t, systemNamespace, secret, x509.ExtKeyUsageClientAuth, cn)
+}
+
+func (ca *testCA) issue(t *testing.T, namespace, secret string, usage x509.ExtKeyUsage, dns ...string) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -268,8 +286,10 @@ func (ca *testCA) serving(t *testing.T, secret string, dns ...string) {
 	tmpl := &x509.Certificate{
 		SerialNumber: serial, Subject: pkix.Name{CommonName: dns[0]},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
-		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		DNSNames: dns, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{usage},
+	}
+	if usage == x509.ExtKeyUsageServerAuth {
+		tmpl.DNSNames, tmpl.IPAddresses = dns, []net.IP{net.ParseIP("127.0.0.1")}
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &key.PublicKey, ca.key)
 	if err != nil {
@@ -280,7 +300,7 @@ func (ca *testCA) serving(t *testing.T, secret string, dns ...string) {
 		t.Fatal(err)
 	}
 	upsertSecret(t, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: secret, Namespace: systemNamespace}, Type: corev1.SecretTypeTLS,
+		ObjectMeta: metav1.ObjectMeta{Name: secret, Namespace: namespace}, Type: corev1.SecretTypeTLS,
 		Data: map[string][]byte{
 			corev1.TLSCertKey:       pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
 			corev1.TLSPrivateKeyKey: pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}),
@@ -459,7 +479,14 @@ func (s *agentStack) dumpDiagnostics(t *testing.T) {
 // SelfSubjectReview of their token (HT15).
 func operatorAssertion(t *testing.T) string {
 	t.Helper()
-	cs, err := kubernetes.NewForConfig(tokenConfig(oidcToken(t, operatorEmail, strings.TrimPrefix(operatorGroup, "oidc:"))))
+	return assertionFor(t, operatorEmail, strings.TrimPrefix(operatorGroup, "oidc:"))
+}
+
+// assertionFor is the identity assertion kaddie-ui sends for an OIDC user, as
+// the API server authenticates them.
+func assertionFor(t *testing.T, email string, groups ...string) string {
+	t.Helper()
+	cs, err := kubernetes.NewForConfig(tokenConfig(oidcToken(t, email, groups...)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -482,6 +509,12 @@ func operatorAssertion(t *testing.T) string {
 // do calls a human route as kaddie-ui acting for the operator.
 func (s *agentStack) do(t *testing.T, method, path string, body any) (int, []byte) {
 	t.Helper()
+	return s.doAs(t, operatorAssertion(t), method, path, body)
+}
+
+// doAs calls a human route as kaddie-ui sending the given identity assertion.
+func (s *agentStack) doAs(t *testing.T, assertion, method, path string, body any) (int, []byte) {
+	t.Helper()
 	var r io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -492,7 +525,7 @@ func (s *agentStack) do(t *testing.T, method, path string, body any) (int, []byt
 		t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+audienceToken(t, "kaddie-ui", "kaddie-sessions"))
-	req.Header.Set(authn.AssertionHeader, operatorAssertion(t))
+	req.Header.Set(authn.AssertionHeader, assertion)
 	res, err := s.httpc.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
@@ -507,7 +540,11 @@ func (s *agentStack) do(t *testing.T, method, path string, body any) (int, []byt
 func (s *agentStack) postUntilLeaderElected(t *testing.T, path string, body any) (int, []byte) {
 	t.Helper()
 	for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(2 * time.Second) {
-		code, resp := s.do(t, "POST", path, body)
+		assertion := s.startAs
+		if assertion == "" {
+			assertion = operatorAssertion(t)
+		}
+		code, resp := s.doAs(t, assertion, "POST", path, body)
 		if code != http.StatusServiceUnavailable || time.Now().After(deadline) {
 			return code, resp
 		}

@@ -23,7 +23,6 @@ type Metrics struct {
 	Truncated       *prometheus.CounterVec
 	PayloadsDropped prometheus.Counter
 	ReadsForbidden  *prometheus.CounterVec
-	CatalogInfo     *prometheus.GaugeVec
 }
 
 func NewMetrics() *Metrics {
@@ -46,22 +45,14 @@ func NewMetrics() *Metrics {
 		ReadsForbidden: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "kaddie_agent_reads_forbidden_total", Help: "Cluster reads kaddie-tools refused as Forbidden, by resource type (detection D8).",
 		}, []string{"resource"}),
-		CatalogInfo: prometheus.NewGaugeVec(prometheus.GaugeOpts{
-			Name: "kaddie_tools_catalog_info", Help: "1 for the catalog hash this replica serves.",
-		}, []string{"hash"}),
 	}
 }
 
 func (m *Metrics) Register(r prometheus.Registerer) error {
-	for _, c := range []prometheus.Collector{m.Calls, m.Rejected, m.Duration, m.Truncated, m.PayloadsDropped, m.ReadsForbidden, m.CatalogInfo} {
+	for _, c := range []prometheus.Collector{m.Calls, m.Rejected, m.Duration, m.Truncated, m.PayloadsDropped, m.ReadsForbidden} {
 		if err := r.Register(c); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func (m *Metrics) setCatalog(hash string) {
-	m.CatalogInfo.Reset()
-	m.CatalogInfo.WithLabelValues(hash).Set(1)
 }

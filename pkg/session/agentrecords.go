@@ -101,7 +101,6 @@ type ContextAssembledData struct {
 	TailFromSeq     uint64 `json:"tailFromSeq"`
 	TailToSeq       uint64 `json:"tailToSeq"`
 	TokenEstimate   int64  `json:"tokenEstimate"`
-	CatalogHash     string `json:"catalogHash"`
 }
 
 const (

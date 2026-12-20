@@ -50,7 +50,7 @@ func newProposeRig(t *testing.T, tag string) *proposeRig {
 }
 
 func (r *proposeRig) call(tool, args string) (api.CallResult, *api.Error) {
-	res, err := r.client.Call(ctx, r.ids, r.catalog.CatalogHash, tool, json.RawMessage(args))
+	res, err := r.client.Call(ctx, r.ids, tool, json.RawMessage(args))
 	if e := (*api.Error)(nil); errors.As(err, &e) {
 		return res, e
 	}

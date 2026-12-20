@@ -438,39 +438,6 @@
       ],
       "title": "Forbidden reads by resource type (D8)",
       "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "description": "",
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 48
-      },
-      "id": 14,
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "sum by (hash) (kaddie_tools_catalog_info)",
-          "legendFormat": "{{hash}}",
-          "refId": "A"
-        }
-      ],
-      "title": "Replicas by catalog hash",
-      "type": "timeseries"
     }
   ],
   "refresh": "30s",

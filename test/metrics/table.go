@@ -65,7 +65,6 @@ var V1 = map[Component][]Metric{
 		m("kaddie_tools_rejected_total", "counter", "source", "reason"),
 		m("kaddie_tools_call_duration_seconds", "histogram", "source"),
 		m("kaddie_tools_results_truncated_total", "counter", "source", "tool"),
-		m("kaddie_tools_catalog_info", "gauge", "hash"),
 		m("kaddie_tools_redactions_total", "counter", "class"),
 		m("kaddie_tools_redaction_failures_total", "counter"),
 		m("kaddie_tools_payloads_dropped_total", "counter"),

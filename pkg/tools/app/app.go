@@ -75,10 +75,9 @@ type Config struct {
 }
 
 type App struct {
-	Server      *server.Server
-	Registry    *prometheus.Registry
-	Discovery   *discovery.Service
-	CatalogHash string
+	Server    *server.Server
+	Registry  *prometheus.Registry
+	Discovery *discovery.Service
 
 	log     *slog.Logger
 	meta    metadata.Interface
@@ -159,11 +158,10 @@ func New(cfg Config) (*App, error) {
 	builtins = append(builtins, propose.Tools(propose.Deps{
 		Cluster: control, Namespace: cfg.Namespace, Redactor: red, Schemas: proposalschema.Vendored(), Types: svc, Expiry: cfg.ProposalExpiry,
 	})...)
-	cat, err := catalog.New(builtins, nil)
+	cat, err := catalog.New(builtins, nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("catalog: %w", err)
 	}
-	a.CatalogHash = cat.Hash()
 
 	modeGauge := killswitch.NewModeGauge()
 	a.sw = killswitch.New(killswitch.Config{Client: control, Mode: modeGauge, MaxAge: cfg.ModeMaxAge, Logger: log})

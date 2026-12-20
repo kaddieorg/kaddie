@@ -60,13 +60,13 @@ func TestT32_PlantedSecretsInLogsAndEventsNeverReachTheAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cat, err := agent.Catalog(ctx, e2eIDs)
+	_, err = agent.Catalog(ctx, e2eIDs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	call := func(tool, args string) (api.CallResult, *api.Error) {
 		t.Helper()
-		res, err := agent.Call(ctx, e2eIDs, cat.CatalogHash, tool, json.RawMessage(args))
+		res, err := agent.Call(ctx, e2eIDs, tool, json.RawMessage(args))
 		var e *api.Error
 		if errors.As(err, &e) {
 			return res, e

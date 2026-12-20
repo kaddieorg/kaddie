@@ -233,7 +233,7 @@ func newToolsRig(t *testing.T) *toolsRig {
 }
 
 func (r *toolsRig) call(tool string, args string) (api.CallResult, *api.Error) {
-	res, err := r.client.Call(ctx, toolsIDs, r.catalog.CatalogHash, tool, json.RawMessage(args))
+	res, err := r.client.Call(ctx, toolsIDs, tool, json.RawMessage(args))
 	var e *api.Error
 	if errors.As(err, &e) {
 		return res, e
@@ -702,7 +702,7 @@ func TestTools_MetricsCountTheCalls(t *testing.T) {
 	for _, f := range families {
 		seen[f.GetName()] = true
 	}
-	for _, want := range []string{"kaddie_tools_calls_total", "kaddie_tools_call_duration_seconds", "kaddie_tools_catalog_info", "kaddie_control_mode"} {
+	for _, want := range []string{"kaddie_tools_calls_total", "kaddie_tools_call_duration_seconds", "kaddie_control_mode"} {
 		if !seen[want] {
 			t.Errorf("metric %s is not exported", want)
 		}

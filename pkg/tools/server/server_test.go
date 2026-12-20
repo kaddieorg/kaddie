@@ -164,7 +164,7 @@ func tools(release <-chan struct{}) []catalog.Builtin {
 func newRig(t *testing.T, limits server.Limits) *rig {
 	t.Helper()
 	r := &rig{t: t, mode: &fakeMode{m: v1alpha1.ModeEnabled}, red: &fakeRedactor{}, props: &fakeProposals{}, metrics: server.NewMetrics(), logs: &bytes.Buffer{}}
-	cat, err := catalog.New(tools(nil), nil)
+	cat, err := catalog.New(tools(nil), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,9 +217,9 @@ func (p reply) result(t *testing.T) api.CallResult {
 }
 
 type opts struct {
-	token, session, run, catalog string
-	body                         string
-	noToken                      bool
+	token, session, run string
+	body                string
+	noToken             bool
 }
 
 func (r *rig) do(method, path string, o opts) reply {
@@ -243,9 +243,6 @@ func (r *rig) do(method, path string, o opts) reply {
 	if o.run != "-" {
 		req.Header.Set(api.HeaderRun, o.run)
 	}
-	if o.catalog != "" {
-		req.Header.Set(api.HeaderCatalog, o.catalog)
-	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		r.t.Fatal(err)
@@ -257,9 +254,6 @@ func (r *rig) do(method, path string, o opts) reply {
 
 func (r *rig) call(tool string, args string, o opts) reply {
 	r.t.Helper()
-	if o.catalog == "" {
-		o.catalog = r.store.Current().Hash()
-	}
 	o.body = `{"arguments":` + args + `}`
 	return r.do("POST", api.PathCallPrefix+tool+api.PathCallSuffix, o)
 }
@@ -282,16 +276,16 @@ func TestTT10_TokensAndIDs(t *testing.T) {
 			"kaddie-ui":                "ui-tools",
 			"unknown token":            "garbage",
 		} {
-			p := r.do(rt.method, rt.path, opts{token: tok, catalog: r.store.Current().Hash(), body: `{"arguments":{}}`})
+			p := r.do(rt.method, rt.path, opts{token: tok, body: `{"arguments":{}}`})
 			if p.status != http.StatusUnauthorized || p.err(t).Reason != api.ReasonUnauthenticated {
 				t.Errorf("%s with %s: %d %s", rt.name, name, p.status, p.body)
 			}
 		}
-		if p := r.do(rt.method, rt.path, opts{noToken: true, catalog: r.store.Current().Hash(), body: `{"arguments":{}}`}); p.status != http.StatusUnauthorized {
+		if p := r.do(rt.method, rt.path, opts{noToken: true, body: `{"arguments":{}}`}); p.status != http.StatusUnauthorized {
 			t.Errorf("%s without a token: %d", rt.name, p.status)
 		}
 		for _, o := range []opts{{session: "-"}, {run: "-"}, {session: "bad id with spaces"}} {
-			o.catalog, o.body = r.store.Current().Hash(), `{"arguments":{}}`
+			o.body = `{"arguments":{}}`
 			p := r.do(rt.method, rt.path, o)
 			if p.status != http.StatusBadRequest || p.err(t).Reason != api.ReasonMissingIDs {
 				t.Errorf("%s with IDs %+v: %d %s", rt.name, o, p.status, p.body)
@@ -314,79 +308,70 @@ func TestCallPassesIDsFromHeadersAndAttribution(t *testing.T) {
 	}
 }
 
-func TestTT1_CatalogEndpointAndSameConfigSameHash(t *testing.T) {
-	a, b := newRig(t, server.Limits{}), newRig(t, server.Limits{})
-	var ca, cb api.Catalog
-	for r, c := range map[*rig]*api.Catalog{a: &ca, b: &cb} {
-		p := r.do("GET", api.PathCatalog, opts{})
-		if p.status != 200 {
-			t.Fatalf("catalog: %d %s", p.status, p.body)
-		}
-		if err := json.Unmarshal(p.body, c); err != nil {
-			t.Fatal(err)
+func TestTT1_CatalogEndpoint(t *testing.T) {
+	r := newRig(t, server.Limits{})
+	p := r.do("GET", api.PathCatalog, opts{})
+	if p.status != 200 {
+		t.Fatalf("catalog: %d %s", p.status, p.body)
+	}
+	var c api.Catalog
+	if err := json.Unmarshal(p.body, &c); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Tools) != 11 || c.Tools[0].WireName != "echo" {
+		t.Errorf("%d tools", len(c.Tools))
+	}
+	for _, key := range []string{`"deferred":[]`, `"sources":[]`, `"unavailable":[]`} {
+		if !strings.Contains(string(p.body), key) {
+			t.Errorf("catalog body lacks %s: %s", key, p.body)
 		}
 	}
-	if ca.CatalogHash == "" || ca.CatalogHash != cb.CatalogHash || len(ca.Tools) != 11 || ca.Tools[0].WireName != "echo" {
-		t.Errorf("catalogs: %s vs %s, %d tools", ca.CatalogHash, cb.CatalogHash, len(ca.Tools))
-	}
-	if got := testutil.ToFloat64(a.metrics.CatalogInfo.WithLabelValues(ca.CatalogHash)); got != 1 {
-		t.Errorf("kaddie_tools_catalog_info = %v", got)
+	if strings.Contains(strings.ToLower(string(p.body)), "hash") {
+		t.Errorf("catalog body carries a hash: %s", p.body)
 	}
 }
 
-func TestTT2_OldHashServedWhenIdenticalRefusedWhenChanged(t *testing.T) {
+func TestACallIsServedWithTheDefinitionTheReplicaHasNow(t *testing.T) {
 	r := newRig(t, server.Limits{})
-	old := r.store.Current()
 	changed := tools(nil)
 	changed[1].Def.Description = "big, now different"
 	changed = changed[:len(changed)-1] // slow is gone
-	next, err := catalog.New(changed, nil)
+	next, err := catalog.New(changed, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.store.Replace(next)
 
-	if p := r.call("echo", `{"text":"x"}`, opts{catalog: old.Hash()}); p.status != 200 {
-		t.Errorf("identical tool, old hash: %d %s", p.status, p.body)
-	}
-	for _, tool := range []string{"big", "slow"} {
-		p := r.call(tool, `{"n":1}`, opts{catalog: old.Hash()})
-		if p.status != http.StatusConflict || p.err(t).Reason != api.ReasonCatalogChanged {
-			t.Errorf("%s with the old hash: %d %s", tool, p.status, p.body)
+	for _, tool := range []string{"echo", "big"} {
+		if p := r.call(tool, `{"n":1,"text":"x"}`, opts{}); p.status != 200 {
+			t.Errorf("%s: %d %s", tool, p.status, p.body)
 		}
 	}
-	if p := r.call("slow", `{}`, opts{catalog: next.Hash()}); p.status != http.StatusNotFound || p.err(t).Reason != api.ReasonUnknownTool {
-		t.Errorf("a removed tool under the current hash: %d %s", p.status, p.body)
-	}
-	if p := r.call("echo", `{"text":"x"}`, opts{catalog: "sha256:other"}); p.status != http.StatusConflict {
-		t.Errorf("an unknown hash: %d", p.status)
+	if p := r.call("slow", `{}`, opts{}); p.status != http.StatusNotFound || p.err(t).Reason != api.ReasonUnknownTool {
+		t.Errorf("a removed tool: %d %s", p.status, p.body)
 	}
 }
 
 func TestCallRefusals(t *testing.T) {
 	r := newRig(t, server.Limits{})
-	hash := r.store.Current().Hash()
 	tests := []struct {
 		name   string
 		do     func() reply
 		status int
 		reason string
 	}{
-		{"no Kaddie-Catalog", func() reply {
-			return r.do("POST", api.PathCallPrefix+"echo"+api.PathCallSuffix, opts{body: `{"arguments":{}}`})
-		}, 400, api.ReasonMissingIDs},
 		{"unknown tool", func() reply { return r.call("nope", `{}`, opts{}) }, 404, api.ReasonUnknownTool},
 		{"no :call suffix", func() reply {
-			return r.do("POST", api.PathCallPrefix+"echo", opts{catalog: hash, body: `{"arguments":{}}`})
+			return r.do("POST", api.PathCallPrefix+"echo", opts{body: `{"arguments":{}}`})
 		}, 404, api.ReasonUnknownTool},
 		{"body is not the call shape", func() reply {
-			return r.do("POST", api.PathCallPrefix+"echo"+api.PathCallSuffix, opts{catalog: hash, body: `{"args":{}}`})
+			return r.do("POST", api.PathCallPrefix+"echo"+api.PathCallSuffix, opts{body: `{"args":{}}`})
 		}, 400, api.ReasonInvalidArguments},
 		{"body is not JSON", func() reply {
-			return r.do("POST", api.PathCallPrefix+"echo"+api.PathCallSuffix, opts{catalog: hash, body: `nope`})
+			return r.do("POST", api.PathCallPrefix+"echo"+api.PathCallSuffix, opts{body: `nope`})
 		}, 400, api.ReasonInvalidArguments},
 		{"body over 512 KiB", func() reply {
-			return r.do("POST", api.PathCallPrefix+"echo"+api.PathCallSuffix, opts{catalog: hash, body: `{"arguments":{"text":"` + strings.Repeat("a", api.MaxRequestBytes) + `"}}`})
+			return r.do("POST", api.PathCallPrefix+"echo"+api.PathCallSuffix, opts{body: `{"arguments":{"text":"` + strings.Repeat("a", api.MaxRequestBytes) + `"}}`})
 		}, 400, api.ReasonInvalidArguments},
 		{"unknown route", func() reply { return r.do("GET", "/v1/nothing", opts{}) }, 404, api.ReasonUnknownTool},
 	}
@@ -529,7 +514,6 @@ func TestTimeoutIsRetryable(t *testing.T) {
 
 func TestTT11_HaltedRefusesEverythingButModeAndCancelsInFlightCalls(t *testing.T) {
 	r := newRig(t, server.Limits{})
-	hash := r.store.Current().Hash()
 
 	flightDone := make(chan reply, 1)
 	go func() { flightDone <- r.call("slow", `{}`, opts{}) }()
@@ -553,7 +537,7 @@ func TestTT11_HaltedRefusesEverythingButModeAndCancelsInFlightCalls(t *testing.T
 	for name, p := range map[string]reply{
 		"catalog":   r.do("GET", api.PathCatalog, opts{}),
 		"proposals": r.do("GET", api.PathProposals+"?run=run_01", opts{}),
-		"call":      r.call("echo", `{"text":"x"}`, opts{catalog: hash}),
+		"call":      r.call("echo", `{"text":"x"}`, opts{}),
 	} {
 		if p.status != http.StatusServiceUnavailable || p.err(t).Reason != api.ReasonHalted {
 			t.Errorf("%s in Halted: %d %s", name, p.status, p.body)
@@ -569,7 +553,7 @@ func TestTT11_HaltedRefusesEverythingButModeAndCancelsInFlightCalls(t *testing.T
 	}
 
 	r.mode.set("")
-	if p := r.call("echo", `{}`, opts{catalog: hash}); p.status != http.StatusServiceUnavailable {
+	if p := r.call("echo", `{}`, opts{}); p.status != http.StatusServiceUnavailable {
 		t.Errorf("a missing SREConfig (no mode): %d", p.status)
 	}
 	if p := r.do("GET", api.PathMode, opts{}); !strings.Contains(string(p.body), `"Halted"`) {
@@ -644,7 +628,7 @@ func TestEveryCallLeavesOneLogLineWithoutArgumentsOrResults(t *testing.T) {
 
 func TestHealth(t *testing.T) {
 	var ready atomic.Bool
-	cat, _ := catalog.New(tools(nil), nil)
+	cat, _ := catalog.New(tools(nil), nil, nil)
 	srv := server.New(server.Config{
 		Authn:   authn.NewAuthenticator(authn.AuthenticatorConfig{Reviewer: &authn.FakeTokenReviewer{}, Audience: authn.ToolsAudience}),
 		Catalog: catalog.NewStore(cat),
@@ -715,6 +699,79 @@ func TestAForbiddenReadIsCountedByResourceAndTheResourceNeverReachesTheWire(t *t
 	for res, want := range map[string]float64{"pods/log": 2, "widgets.example.com": 1, "unknown": 1} {
 		if got := testutil.ToFloat64(r.metrics.ReadsForbidden.WithLabelValues(res)); got != want {
 			t.Errorf("kaddie_agent_reads_forbidden_total{resource=%q} = %v, want %v", res, got, want)
+		}
+	}
+}
+
+func TestAnEntrysTimeoutAndMaxResultBytesOverrideTheDefaults(t *testing.T) {
+	r := newRig(t, server.Limits{MaxResultBytes: 100000, Timeout: time.Minute})
+	hang := func(ctx context.Context, _ catalog.Call) (catalog.Result, error) {
+		<-ctx.Done()
+		return catalog.Result{}, ctx.Err()
+	}
+	big := func(context.Context, catalog.Call) (catalog.Result, error) {
+		return catalog.Result{ContentType: "text/plain", Content: strings.Repeat("a", 5000)}, nil
+	}
+	cat, err := catalog.New([]catalog.Builtin{
+		{Def: def("hangs"), Handle: hang, Timeout: 100 * time.Millisecond},
+		{Def: def("capped"), Handle: big, MaxResultBytes: 1000},
+		{Def: def("uncapped"), Handle: big},
+	}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.store.Replace(cat)
+
+	start := time.Now()
+	p := r.call("hangs", `{}`, opts{})
+	if e := p.err(t); p.status != http.StatusGatewayTimeout || e.Reason != api.ReasonTimeout || !strings.Contains(e.Message, "100ms") {
+		t.Errorf("hangs: %d %s", p.status, p.body)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("the entry's timeout was not used: %v", d)
+	}
+	if cr := r.call("capped", `{}`, opts{}).result(t); !cr.Truncated || len(cr.Content) > 1000 {
+		t.Errorf("capped: truncated=%v len=%d", cr.Truncated, len(cr.Content))
+	}
+	if cr := r.call("uncapped", `{}`, opts{}).result(t); cr.Truncated || len(cr.Content) != 5000 {
+		t.Errorf("uncapped: truncated=%v len=%d", cr.Truncated, len(cr.Content))
+	}
+}
+
+func TestSourceErrorsAre502AndHttpStatusKeepsItsCreatorsRetryable(t *testing.T) {
+	r := newRig(t, server.Limits{})
+	fail := func(reason string, retryable bool) catalog.Handler {
+		return func(context.Context, catalog.Call) (catalog.Result, error) {
+			e := api.NewError(reason, "m")
+			if reason == api.ReasonHTTPStatus {
+				e.Retryable = retryable
+			}
+			return catalog.Result{}, e
+		}
+	}
+	var bs []catalog.Builtin
+	cases := map[string]struct {
+		reason    string
+		retryable bool
+	}{
+		"redirect": {api.ReasonRedirectRefused, false}, "dest": {api.ReasonDestination, false},
+		"toolarge": {api.ReasonResponseTooLarge, false}, "ctype": {api.ReasonUnsupportedContentType, false},
+		"auth": {api.ReasonSourceAuthFailed, false}, "toolerr": {api.ReasonToolError, false},
+		"http5xx": {api.ReasonHTTPStatus, true}, "http4xx": {api.ReasonHTTPStatus, false},
+	}
+	for name, c := range cases {
+		bs = append(bs, catalog.Builtin{Def: def(name), Handle: fail(c.reason, c.retryable)})
+	}
+	cat, err := catalog.New(bs, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.store.Replace(cat)
+	for name, c := range cases {
+		p := r.call(name, `{}`, opts{})
+		e := p.err(t)
+		if p.status != http.StatusBadGateway || e.Reason != c.reason || e.Retryable != c.retryable {
+			t.Errorf("%s: %d %s", name, p.status, p.body)
 		}
 	}
 }

@@ -50,7 +50,7 @@ func TestToolsAreRegisteredInCatalogOrderAndCompile(t *testing.T) {
 	if strings.Join(names, ",") != "list_api_resources,describe_type" {
 		t.Errorf("tools = %v", names)
 	}
-	if _, err := catalog.New(bs, nil); err != nil {
+	if _, err := catalog.New(bs, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 }

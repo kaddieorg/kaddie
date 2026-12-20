@@ -15,7 +15,6 @@ import (
 const (
 	HeaderSession = "Kaddie-Session"
 	HeaderRun     = "Kaddie-Run"
-	HeaderCatalog = "Kaddie-Catalog"
 )
 
 type IDs struct {
@@ -58,12 +57,21 @@ type Unavailable struct {
 	Reason string `json:"reason"`
 }
 
-// Catalog is GET /v1/catalog. CatalogHash is sha256 over the canonical JSON of
-// Tools, as "sha256:<hex>".
+// SourceSummary describes one available deferred source for search_tools: the
+// first line of an mcp server's instructions, else its title or name.
+type SourceSummary struct {
+	Name    string `json:"name"`
+	Summary string `json:"summary"`
+}
+
+// Catalog is GET /v1/catalog. Tools are always offered to the model; Deferred
+// tools (every mcp tool) are loaded on demand through search_tools, which
+// lists Sources. The agent fetches it once per run.
 type Catalog struct {
-	CatalogHash string        `json:"catalogHash"`
-	Tools       []ToolDef     `json:"tools"`
-	Unavailable []Unavailable `json:"unavailable"`
+	Tools       []ToolDef       `json:"tools"`
+	Deferred    []ToolDef       `json:"deferred"`
+	Sources     []SourceSummary `json:"sources"`
+	Unavailable []Unavailable   `json:"unavailable"`
 }
 
 type CallRequest struct {
@@ -141,7 +149,6 @@ const (
 	ReasonUnauthenticated         = "Unauthenticated"
 	ReasonForbidden               = "Forbidden"
 	ReasonUnknownTool             = "UnknownTool"
-	ReasonCatalogChanged          = "CatalogChanged"
 	ReasonDuplicate               = "Duplicate"
 	ReasonRiskExplanationRequired = "RiskExplanationRequired"
 	ReasonAPIProposalsDisabled    = "ApiProposalsDisabled"
@@ -159,6 +166,31 @@ const (
 	ReasonSourceUnavailable = "SourceUnavailable"
 	ReasonTimeout           = "Timeout"
 	ReasonNotFound          = "NotFound"
+
+	// Errors of external tool sources (§14.2). All are 502 and not
+	// retryable, except HttpStatus: its creator sets Retryable (true for 5xx).
+	ReasonRedirectRefused        = "RedirectRefused"
+	ReasonDestination            = "Destination"
+	ReasonResponseTooLarge       = "ResponseTooLarge"
+	ReasonHTTPStatus             = "HttpStatus"
+	ReasonUnsupportedContentType = "UnsupportedContentType"
+	ReasonSourceAuthFailed       = "SourceAuthFailed"
+	ReasonToolError              = "ToolError"
+)
+
+// Availability reasons: values of Unavailable.Reason and of the "reason"
+// detail of SourceUnavailable. They are not HTTP statuses.
+const (
+	AvailDisabled            = "Disabled"
+	AvailSecretNotMounted    = "SecretNotMounted"
+	AvailSecretKeyMissing    = "SecretKeyMissing"
+	AvailCAInvalid           = "CAInvalid"
+	AvailUnreachable         = "Unreachable"
+	AvailProtocolUnsupported = "ProtocolUnsupported"
+	AvailToolNotOffered      = "ToolNotOffered"
+	AvailSchemaInvalid       = "SchemaInvalid"
+	AvailOverlayLoosens      = "OverlayLoosens"
+	AvailNameInvalid         = "NameInvalid"
 )
 
 // Error is every error body: {"error": {...}}. Message never holds a
@@ -194,7 +226,6 @@ var statusTable = map[string]statusRule{
 	ReasonForbidden:               {http.StatusForbidden, false},
 	ReasonUnknownTool:             {http.StatusNotFound, false},
 	ReasonNotFound:                {http.StatusNotFound, false},
-	ReasonCatalogChanged:          {http.StatusConflict, false},
 	ReasonDuplicate:               {http.StatusUnprocessableEntity, false},
 	ReasonRiskExplanationRequired: {http.StatusUnprocessableEntity, false},
 	ReasonAPIProposalsDisabled:    {http.StatusUnprocessableEntity, false},
@@ -209,6 +240,13 @@ var statusTable = map[string]statusRule{
 	ReasonHalted:                  {http.StatusServiceUnavailable, false},
 	ReasonSourceUnavailable:       {http.StatusServiceUnavailable, true},
 	ReasonTimeout:                 {http.StatusGatewayTimeout, true},
+	ReasonRedirectRefused:         {http.StatusBadGateway, false},
+	ReasonDestination:             {http.StatusBadGateway, false},
+	ReasonResponseTooLarge:        {http.StatusBadGateway, false},
+	ReasonHTTPStatus:              {http.StatusBadGateway, false},
+	ReasonUnsupportedContentType:  {http.StatusBadGateway, false},
+	ReasonSourceAuthFailed:        {http.StatusBadGateway, false},
+	ReasonToolError:               {http.StatusBadGateway, false},
 }
 
 // Status returns the HTTP status and retryability of a reason. An unknown

@@ -96,7 +96,7 @@ func newRig(t *testing.T, objs ...runtime.Object) *rig {
 	}, objs...)
 	r := &rig{types: &fakeTypes{}, red: &tagger{}, dyn: dyn, h: map[string]catalog.Handler{}}
 	bs := objects.Tools(objects.Deps{Dynamic: dyn, Types: r.types, Redactor: r.red})
-	if _, err := catalog.New(bs, nil); err != nil {
+	if _, err := catalog.New(bs, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, b := range bs {
@@ -351,7 +351,7 @@ func TestRedactionFailureDropsTheRead(t *testing.T) {
 
 func TestSchemasRejectBadArguments(t *testing.T) {
 	bs := objects.Tools(objects.Deps{})
-	cat, err := catalog.New(bs, nil)
+	cat, err := catalog.New(bs, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

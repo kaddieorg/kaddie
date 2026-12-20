@@ -275,7 +275,7 @@ func (r *Run) run(ctx context.Context) error {
 			return r.abandon(ctx, err)
 		}
 	}
-	r.log.Info("context assembled", "promptVersion", r.static.PromptVersion, "promptHash", r.static.PromptHash, "source", source, "catalogHash", r.cat.CatalogHash)
+	r.log.Info("context assembled", "promptVersion", r.static.PromptVersion, "promptHash", r.static.PromptHash, "source", source)
 	return r.loop(ctx)
 }
 
@@ -369,7 +369,6 @@ func (r *Run) assembled(ctx context.Context) error {
 		PromptVersion: r.static.PromptVersion, PromptHash: r.static.PromptHash,
 		HeaderHash:    HeaderHash(parts.Header),
 		TokenEstimate: EstimateTokens(r.st, parts.Request),
-		CatalogHash:   r.cat.CatalogHash,
 	}
 	if r.st.CaseFile != nil {
 		d.CaseFileVersion = r.st.CaseFile.Version
@@ -704,7 +703,7 @@ func (r *Run) execute(ctx context.Context, e *toolEntry, call *session.ToolCallD
 	if len(args) == 0 {
 		args = json.RawMessage(`{}`)
 	}
-	out, cerr := r.a.Tools.Call(ctx, r.ids, r.cat.CatalogHash, e.def.Name, args)
+	out, cerr := r.a.Tools.Call(ctx, r.ids, e.def.Name, args)
 	if ctx.Err() != nil {
 		return res, nil, false, nil
 	}

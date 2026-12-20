@@ -24,7 +24,7 @@ const Actor = "kaddie-agent"
 type Tools interface {
 	Catalog(ctx context.Context, ids api.IDs) (api.Catalog, error)
 	Mode(ctx context.Context, ids api.IDs) (api.Mode, error)
-	Call(ctx context.Context, ids api.IDs, catalogHash, wireName string, args json.RawMessage) (api.CallResult, error)
+	Call(ctx context.Context, ids api.IDs, wireName string, args json.RawMessage) (api.CallResult, error)
 	SessionProposals(ctx context.Context, ids api.IDs) (api.Proposals, error)
 	RunProposals(ctx context.Context, ids api.IDs) (api.Proposals, error)
 }

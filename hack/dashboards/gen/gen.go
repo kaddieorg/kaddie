@@ -96,7 +96,6 @@ func agentAndTools() Dashboard {
 				t("sum(rate(kaddie_tools_redaction_failures_total[5m]))", "failures"),
 				t("sum(rate(kaddie_tools_payloads_dropped_total[5m]))", "dropped")),
 			p("Forbidden reads by resource type (D8)", "ops", t("sum by (resource) (rate(kaddie_agent_reads_forbidden_total[5m]))", "{{resource}}")),
-			p("Replicas by catalog hash", "short", t("sum by (hash) (kaddie_tools_catalog_info)", "{{hash}}")),
 		},
 	}
 }

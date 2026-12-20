@@ -53,13 +53,13 @@ func TestT31_BreakGlassLevelsTakeEffect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cat, err := tools.Catalog(ctx, breakGlassIDs)
+	_, err = tools.Catalog(ctx, breakGlassIDs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	call := func(tool, args string) (api.CallResult, *api.Error) {
 		t.Helper()
-		res, err := tools.Call(ctx, breakGlassIDs, cat.CatalogHash, tool, json.RawMessage(args))
+		res, err := tools.Call(ctx, breakGlassIDs, tool, json.RawMessage(args))
 		var e *api.Error
 		if errors.As(err, &e) {
 			return res, e

@@ -59,7 +59,7 @@ func serve(ctx context.Context, st *settings, f flags, key []byte, tlsCfg *tls.C
 	go func() { errc <- api.ListenAndServeTLS("", "") }()
 	go func() { errc <- health.ListenAndServe() }()
 	go func() { errc <- metrics.ListenAndServe() }()
-	log.Info("kaddie-tools serving", "api", f.apiAddr, "health", f.healthAddr, "metrics", f.metricsAddr, "catalog", a.CatalogHash)
+	log.Info("kaddie-tools serving", "api", f.apiAddr, "health", f.healthAddr, "metrics", f.metricsAddr)
 
 	var runErr error
 	select {

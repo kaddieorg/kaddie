@@ -179,7 +179,7 @@ func TestHT35_ContextAssembledCarriesThePromptVersionAndHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ca[0].PromptVersion != "v1" || ca[0].PromptHash != want || ca[0].CatalogHash != cat.CatalogHash {
+	if ca[0].PromptVersion != "v1" || ca[0].PromptHash != want {
 		t.Errorf("context_assembled = %+v, want hash %s", ca[0], want)
 	}
 	if !strings.HasPrefix(ca[0].HeaderHash, "sha256:") || ca[0].TokenEstimate <= 0 {

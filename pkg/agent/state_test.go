@@ -161,3 +161,12 @@ func TestApplyFoldsCompactionsIntoWhatRenderShows(t *testing.T) {
 		t.Errorf("counters = %+v", st.Counters)
 	}
 }
+
+func TestApplyStillLoadsAContextAssembledRecordWithAStoredCatalogHash(t *testing.T) {
+	st := NewState("ses_1", "run_1")
+	data := json.RawMessage(`{"promptVersion":"v1","promptHash":"sha256:p","headerHash":"sha256:h","caseFileVersion":2,"tailFromSeq":1,"tailToSeq":4,"tokenEstimate":4200,"catalogHash":"sha256:old"}`)
+	st = Apply(st, session.Record{Seq: 1, Run: "run_1", Actor: Actor, Type: session.TypeContextAssembled, TS: t0.Format(tsLayout), Data: data})
+	if st.Assembled == nil || st.Assembled.PromptHash != "sha256:p" || st.Assembled.CaseFileVersion != 2 || st.Assembled.TokenEstimate != 4200 {
+		t.Errorf("assembled = %+v", st.Assembled)
+	}
+}

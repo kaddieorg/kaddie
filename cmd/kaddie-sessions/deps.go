@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"path/filepath"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -65,13 +66,23 @@ func buildDeps(ctx context.Context, st *settings, log *slog.Logger) (server.Deps
 		return server.Deps{}, nil, err
 	}
 
+	var hooksL net.Listener
+	if st.Triggers.WebhooksEnabled {
+		if hooksL, err = listen(st.WebhookPort); err != nil {
+			_ = store.Close()
+			_ = apiL.Close()
+			_ = probeL.Close()
+			return server.Deps{}, nil, err
+		}
+	}
+
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return server.Deps{
 		Store: store, Kube: kube, Control: control, Dynamic: dyn,
 		TokenReviewer: authn.NewKubeTokenReviewer(kube), AccessReviewer: authn.NewKubeAccessReviewer(kube),
 		Registry: reg,
-		API:      apiL, TLS: tlsCfg,
+		API:      apiL, TLS: tlsCfg, Webhooks: hooksL,
 		Probe: probeL, Log: log,
 	}, func() { _ = store.Close() }, nil
 }

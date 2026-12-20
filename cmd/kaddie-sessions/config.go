@@ -120,7 +120,7 @@ func defaultConfig() *config {
 }
 
 type settings struct {
-	APIPort                                                     int
+	APIPort, WebhookPort                                        int
 	ClaimMaxWait, DedupeWindow, TokenReviewTTL, AccessReviewTTL time.Duration
 
 	LeaseDuration, RenewDeadline, RetryPeriod time.Duration
@@ -226,6 +226,11 @@ func (c *config) resolve() (*settings, error) {
 	s.Triggers.CELCostLimit = uint64(c.Triggers.CELCostLimit)
 	s.Triggers.MaxInstancesPerTrigger = c.Triggers.MaxInstancesPerTrigger
 	s.Triggers.WebhooksEnabled, s.Triggers.WebhookSecrets = c.Webhooks.Enabled, c.Webhooks.Secrets
+	s.Triggers.WebhookRateLimitPerMinute = c.Webhooks.RateLimitPerMinute
+	s.WebhookPort = c.Webhooks.Port
+	if c.Webhooks.Enabled && (c.Webhooks.Port == c.API.Port || c.Webhooks.Port == probePort) {
+		return nil, bad("webhooks.port", "%d is taken by the API or the probes: the webhook listener needs a port of its own", c.Webhooks.Port)
+	}
 	if c.RetentionDays != nil {
 		if d := *c.RetentionDays; d < 1 || d > 3650 {
 			return nil, bad("retentionDays", "must be 1-3650 when set, got %d", d)

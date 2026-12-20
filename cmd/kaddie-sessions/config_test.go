@@ -199,3 +199,20 @@ func TestRun_ValidConfigOutsideAClusterFailsToStartWithoutPanicking(t *testing.T
 		t.Fatalf("code %d stderr %q", code, stderr.String())
 	}
 }
+
+func TestConfig_EnabledWebhooksNeedAPortOfTheirOwn(t *testing.T) {
+	for name, port := range map[string]int{"the API port": 8443, "the probe port": 9090} {
+		cfg := chartConfig(t)
+		set(cfg, "webhooks.enabled", true)
+		set(cfg, "webhooks.port", port)
+		if _, err := loadSettings(writeConfig(t, cfg)); err == nil || !strings.Contains(err.Error(), "webhooks.port") {
+			t.Errorf("webhooks on %s: error %v, want one naming webhooks.port", name, err)
+		}
+	}
+	cfg := chartConfig(t)
+	set(cfg, "webhooks.enabled", true)
+	st, err := loadSettings(writeConfig(t, cfg))
+	if err != nil || st.WebhookPort != 9443 || st.Triggers.WebhookRateLimitPerMinute != 60 {
+		t.Errorf("default port: %+v, %v", st, err)
+	}
+}

@@ -25,6 +25,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/sessions/rebuild"
 	"github.com/kaddieorg/kaddie/pkg/sessions/retention"
 	"github.com/kaddieorg/kaddie/pkg/sessions/triggers"
+	"github.com/kaddieorg/kaddie/pkg/sessions/webhooks"
 	"github.com/kaddieorg/kaddie/pkg/sessionstore"
 	"github.com/kaddieorg/kaddie/pkg/trigger"
 )
@@ -80,6 +81,10 @@ type TriggersConfig struct {
 	MaxInstancesPerTrigger int
 	WebhooksEnabled        bool
 	WebhookSecrets         []string
+	// WebhookRateLimitPerMinute is webhooks.rateLimitPerMinute. WebhookSecretsDir
+	// is where the Secrets are mounted; empty means webhooks.SecretsDir.
+	WebhookRateLimitPerMinute int
+	WebhookSecretsDir         string
 }
 
 // Deps are the things the App needs from outside the process.
@@ -102,6 +107,9 @@ type Deps struct {
 	API   net.Listener
 	TLS   *tls.Config
 	Probe net.Listener
+	// Webhooks is the listener for the webhook port, wrapped in the same TLS
+	// config. Nil, with webhooks disabled, means no webhook server exists.
+	Webhooks net.Listener
 
 	Log *slog.Logger
 	// Exit is called once, at the moment the process must stop because it can
@@ -128,6 +136,7 @@ type App struct {
 	cleanup *retention.Loop
 	trig    *triggers.Evaluator
 	trigInf *triggers.KubeInformers
+	hooks   *webhooks.Handler
 
 	fatalOnce sync.Once
 	fatalCh   chan struct{}
@@ -245,6 +254,20 @@ func NewApp(cfg AppConfig, d Deps) (*App, error) {
 	})
 	if a.trig != nil {
 		a.srv.Triggers = a.trig
+	}
+	if d.Webhooks != nil {
+		if a.trig == nil {
+			return nil, errors.New("a webhook listener needs the trigger evaluator, which needs a dynamic client")
+		}
+		wm := webhooks.NewMetrics()
+		if err := wm.Register(d.Registry); err != nil {
+			return nil, fmt.Errorf("register metrics: %w", err)
+		}
+		a.hooks = webhooks.New(webhooks.Config{
+			Evaluator: a.trig, RateLimitPerMinute: cfg.Triggers.WebhookRateLimitPerMinute, SecretsDir: cfg.Triggers.WebhookSecretsDir,
+			Serving: func() bool { return a.life.Phase() == PhaseServing },
+			Metrics: wm, Log: d.Log, Now: d.Now,
+		})
 	}
 
 	if cfg.ElectLeader {
@@ -374,6 +397,15 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	go serve(api, apiL)
 	go serve(probes, a.deps.Probe)
+	var hooks *http.Server
+	if a.hooks != nil {
+		hooks = &http.Server{Handler: a.hooks, ReadHeaderTimeout: 10 * time.Second, ErrorLog: httpLog}
+		hooksL := a.deps.Webhooks
+		if a.deps.TLS != nil {
+			hooksL = tls.NewListener(hooksL, a.deps.TLS)
+		}
+		go serve(hooks, hooksL)
+	}
 
 	electCtx, stopElection := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopElection()
@@ -392,24 +424,32 @@ func (a *App) Run(ctx context.Context) error {
 
 	select {
 	case <-ctx.Done():
-		return a.handover(api, probes, stopElection, electDone)
+		return a.handover(api, hooks, probes, stopElection, electDone)
 	case <-a.fatalCh:
 	case err := <-serveErr:
 		a.fatal(err)
 	}
 	_ = api.Close()
+	closeIf(hooks)
 	_ = probes.Close()
 	stopElection()
 	<-electDone
 	return a.fatalErr
 }
 
-func (a *App) handover(api, probes *http.Server, stopElection context.CancelFunc, electDone <-chan struct{}) error {
+func closeIf(s *http.Server) {
+	if s != nil {
+		_ = s.Close()
+	}
+}
+
+func (a *App) handover(api, hooks, probes *http.Server, stopElection context.CancelFunc, electDone <-chan struct{}) error {
 	a.life.SetShuttingDown()
 	select {
 	case <-time.After(a.cfg.DrainDelay):
 	case <-a.fatalCh:
 		_ = api.Close()
+		closeIf(hooks)
 		_ = probes.Close()
 		return a.fatalErr
 	}
@@ -423,6 +463,12 @@ func (a *App) handover(api, probes *http.Server, stopElection context.CancelFunc
 	if err := api.Shutdown(shut); err != nil {
 		a.log.Warn("in-flight requests did not finish in time", "error", err)
 		_ = api.Close()
+	}
+	if hooks != nil {
+		if err := hooks.Shutdown(shut); err != nil {
+			a.log.Warn("in-flight webhook requests did not finish in time", "error", err)
+			_ = hooks.Close()
+		}
 	}
 
 	flush, cancelFlush := context.WithTimeout(context.Background(), a.cfg.InflightTimeout)

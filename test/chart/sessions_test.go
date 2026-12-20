@@ -438,10 +438,15 @@ func TestSessionsArgsPortsAndProbes(t *testing.T) {
 	}
 }
 
-func TestSessionsNoWebhookObjects(t *testing.T) {
+func TestHT20_SessionsNoWebhookObjectsWhenDisabled(t *testing.T) {
 	spec := podSpec(t, sessionsDeployment(t))
 	if volumeNamed(spec, "webhook-kaddie-webhook-alertmanager") != nil {
 		t.Error("a webhook Secret is mounted")
+	}
+	for _, p := range containerNamed(t, spec, "kaddie-sessions")["ports"].([]any) {
+		if p.(map[string]any)["name"] == "webhooks" {
+			t.Error("the container declares a webhooks port")
+		}
 	}
 	objs := render(t, chartDir)
 	if find(objs, "Service", "kaddie-sessions-webhooks") != nil {
@@ -489,7 +494,9 @@ func TestHS12_ChartRefusals(t *testing.T) {
 		{"retentionDays 0", []string{"--set=sessions.retentionDays=0"}, []string{"sessions.retentionDays", "1 and 3650"}},
 		{"retentionDays 3651", []string{"--set=sessions.retentionDays=3651"}, []string{"sessions.retentionDays", "1 and 3650"}},
 		{"leaseSeconds 29", []string{"--set=sessions.budgets.run.leaseSeconds=29"}, []string{"sessions.budgets.run.leaseSeconds", "at least 30"}},
-		{"webhooks enabled", []string{"--set=sessions.webhooks.enabled=true"}, []string{"sessions.webhooks.enabled", "T8.4 (v1.1)"}},
+		{"webhook port is the API port", []string{"--set=sessions.webhooks.enabled=true", "--set=sessions.webhooks.port=8443"}, []string{"sessions.webhooks.port", "a port of its own"}},
+		{"webhook port is the probe port", []string{"--set=sessions.webhooks.enabled=true", "--set=sessions.webhooks.port=9090"}, []string{"sessions.webhooks.port", "a port of its own"}},
+		{"webhook Secret listed twice", []string{"--set=sessions.webhooks.enabled=true", "--set=sessions.webhooks.secrets={a,a}"}, []string{"sessions.webhooks.secrets", "twice"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := helmTemplate(chartDir, tc.args...)

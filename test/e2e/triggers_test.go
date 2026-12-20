@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
@@ -207,6 +209,7 @@ func setConfig(t *testing.T, edit func(*v1.SREConfigSpec)) {
 
 func TestTriggerEvaluator_HT17_HT18_HT20_HT25_HS11(t *testing.T) {
 	top := t
+	auditSince := apiserverNow(t)
 	sessionsRepo, sessionsDigest := splitImage(t, sessionsImageEnv)
 	storeRepo, storeDigest := splitImage(t, storeFSImageEnv)
 	restoreChart(t)
@@ -449,6 +452,48 @@ func TestTriggerEvaluator_HT17_HT18_HT20_HT25_HS11(t *testing.T) {
 		deleteAllProposals(t)
 	})
 
+	t.Run("HT20 kaddie-sessions' only API writes are trigger status, proposal deletes, its lease and proposal-outcome", func(t *testing.T) {
+		time.Sleep(6 * time.Second) // the API server writes the audit log asynchronously
+		// The token and access reviews of harness §3.6 and the readability
+		// check of store §15 (a SelfSubjectAccessReview) persist nothing.
+		reviews := map[string]string{
+			"tokenreviews":             "authentication.k8s.io",
+			"subjectaccessreviews":     "authorization.k8s.io",
+			"selfsubjectaccessreviews": "authorization.k8s.io",
+		}
+		seen := map[string]int{}
+		statusWrites := 0
+		for _, e := range auditEvents(t, func(e auditEvent) bool {
+			return !e.RequestReceived.Before(auditSince) && e.User.Username == saName(sessionsService) && isWrite(e.Verb)
+		}, 0) {
+			var group, res, sub, ns, name string
+			if r := e.ObjectRef; r != nil {
+				group, res, sub, ns, name = r.APIGroup, r.Resource, r.Subresource, r.Namespace, r.Name
+			}
+			seen[fmt.Sprintf("(%s, %s, %s, %s)", e.Verb, res, sub, name)]++
+			switch {
+			case group == v1.Group && res == "sretriggers" && sub == "status" && (e.Verb == "update" || e.Verb == "patch"):
+				statusWrites++
+			case group == v1.Group && res == "sreproposals" && sub == "" && e.Verb == "delete":
+			case group == "coordination.k8s.io" && res == "leases" && sub == "" && ns == systemNamespace && name == "kaddie-sessions-leader" &&
+				slices.Contains([]string{"create", "update", "patch"}, e.Verb):
+			case group == v1.Group && res == "sretriggers" && sub == "" && name == "proposal-outcome" && (e.Verb == "create" || e.Verb == "delete"):
+			case e.Verb == "create" && sub == "" && reviews[res] != "" && reviews[res] == group:
+			default:
+				code := 0
+				if e.ResponseStatus != nil {
+					code = e.ResponseStatus.Code
+				}
+				t.Errorf("kaddie-sessions made a write harness §7 doesn't allow: %s %s/%s/%s %s/%s -> %d (%s)", e.Verb, group, res, sub, ns, name, code, e.RequestURI)
+			}
+		}
+		for _, k := range slices.Sorted(maps.Keys(seen)) {
+			t.Logf("kaddie-sessions wrote %s x%d", k, seen[k])
+		}
+		if statusWrites == 0 {
+			t.Error("the audit log shows no sretriggers/status write by kaddie-sessions, so the check saw none of its writes")
+		}
+	})
 }
 
 // sessionsOfAny lists every session whose source is a trigger.

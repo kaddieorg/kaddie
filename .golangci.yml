@@ -38,6 +38,8 @@ linters:
           msg: "kaddie-tools sends HTTP only through pkg/tools/egress (§10.1, D16): take the source's *egress.Client (registry.Env.HTTP) instead of building a client or transport"
         - pattern: AllowLoopback
           msg: "AllowLoopback lets kaddie-tools dial loopback addresses: set it in _test.go files only"
+        - pattern: SetSourcesRootForTest
+          msg: "SetSourcesRootForTest lets a source read credentials from outside /var/run/secrets/kaddie/sources: call it in _test.go files only"
     gosec:
       excludes:
         # Tests and test infrastructure shell out to kubectl, helm, kind and docker.

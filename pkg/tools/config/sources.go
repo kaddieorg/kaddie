@@ -62,7 +62,7 @@ func (r rawSource) resolve(p string, c *Config) (Source, error) {
 	if s.URL, err = validURL(p+".url", r.URL, c.ClusterDomain); err != nil {
 		return s, err
 	}
-	if err := absPath(p+".secretDir", r.SecretDir); err != nil {
+	if err := mountedPath(p+".secretDir", r.SecretDir, r.SecretDir); err != nil {
 		return s, err
 	}
 	if s.Auth, err = r.Auth.resolve(p+".auth", s.SecretDir != ""); err != nil {
@@ -73,10 +73,10 @@ func (r rawSource) resolve(p string, c *Config) (Source, error) {
 	}
 	if r.TLS != nil {
 		s.TLS = TLS{CAFile: r.TLS.CAFile, ClientCertDir: r.TLS.ClientCertDir}
-		if err := absPath(p+".tls.caFile", s.TLS.CAFile); err != nil {
+		if err := mountedPath(p+".tls.caFile", s.TLS.CAFile, path.Dir(s.TLS.CAFile)); err != nil {
 			return s, err
 		}
-		if err := absPath(p+".tls.clientCertDir", s.TLS.ClientCertDir); err != nil {
+		if err := mountedPath(p+".tls.clientCertDir", s.TLS.ClientCertDir, s.TLS.ClientCertDir); err != nil {
 			return s, err
 		}
 	}
@@ -108,9 +108,34 @@ func (r rawSource) resolve(p string, c *Config) (Source, error) {
 	return s, nil
 }
 
-func absPath(p, v string) error {
-	if v != "" && (!path.IsAbs(v) || path.Clean(v) != v) {
+// SourcesRoot is where the chart mounts each source's Secret, CA bundle
+// and client certificate. secretDir, tls.caFile's directory and
+// tls.clientCertDir must be under it, so that a config can't make a source
+// send another mounted file, such as the ServiceAccount token, as its
+// credential.
+const SourcesRoot = "/var/run/secrets/kaddie/sources"
+
+var sourcesRoot = SourcesRoot
+
+// SetSourcesRootForTest makes the rule of SourcesRoot use dir until restore
+// is called. TESTS ONLY: a forbidigo rule bans it outside _test.go files.
+func SetSourcesRootForTest(dir string) (restore func()) {
+	prev := sourcesRoot
+	sourcesRoot = dir
+	return func() { sourcesRoot = prev }
+}
+
+// mountedPath checks v, a clean absolute path whose dir must be under
+// sourcesRoot.
+func mountedPath(p, v, dir string) error {
+	if v == "" {
+		return nil
+	}
+	if !path.IsAbs(v) || path.Clean(v) != v {
 		return bad(p, "%q must be a clean absolute path", v)
+	}
+	if !strings.HasPrefix(dir, strings.TrimSuffix(sourcesRoot, "/")+"/") {
+		return bad(p, "%q must be under %s/, where the chart mounts each source's files", v, sourcesRoot)
 	}
 	return nil
 }

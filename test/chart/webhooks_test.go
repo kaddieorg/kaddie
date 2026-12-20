@@ -23,7 +23,7 @@ func TestHT19_WebhooksEnabledRendersPortSecretsServiceAndPolicy(t *testing.T) {
 	var ports []string
 	for _, p := range c["ports"].([]any) {
 		pm := p.(map[string]any)
-		ports = append(ports, pm["name"].(string)+":"+itoa(toInt64(pm["containerPort"])))
+		ports = append(ports, pm["name"].(string)+":"+strconv.FormatInt(toInt64(pm["containerPort"]), 10))
 	}
 	if got := strings.Join(ports, " "); got != "api:8443 webhooks:9443 metrics:9090" {
 		t.Errorf("ports = %s", got)
@@ -165,5 +165,3 @@ func TestHT20_WebhooksDisabledRendersNothingEvenWithSecretsListed(t *testing.T) 
 		}
 	}
 }
-
-func itoa(n int64) string { return strconv.FormatInt(n, 10) }

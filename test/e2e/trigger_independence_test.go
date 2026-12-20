@@ -5,9 +5,9 @@ package e2e
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -318,20 +318,15 @@ func ht21Observe(t *testing.T, s ht21Session) (string, []string) {
 		byCall[c.CallID] = append(byCall[c.CallID], norm(fmt.Sprintf("result %s %s outcome=%s truncated=%v omitted=%d error=%q content=%s",
 			c.CallID, c.Tool, c.Outcome, c.Truncated, c.OmittedBytes, c.Error, c.Content)))
 	}
-	ids := make([]string, 0, len(byCall))
-	for id := range byCall {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
 	var lines []string
-	for _, id := range ids {
+	for _, id := range slices.Sorted(maps.Keys(byCall)) {
 		lines = append(lines, byCall[id]...)
 	}
 	namespaces := make([]string, 0, len(s.view.Summary.Namespaces))
 	for _, ns := range s.view.Summary.Namespaces {
 		namespaces = append(namespaces, norm(ns))
 	}
-	sort.Strings(namespaces)
+	slices.Sort(namespaces)
 	lines = append(lines, fmt.Sprintf("summary namespaces=%v clusterWide=%v proposals=%d runs=%d", namespaces, s.view.Summary.ClusterWide, len(s.view.Summary.Proposals), s.view.Summary.Counts.Runs))
 	return fmt.Sprintf("%s: %v", s.name, hits), lines
 }

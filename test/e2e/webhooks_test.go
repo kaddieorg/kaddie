@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -96,9 +97,7 @@ func alert(name, status string, extra map[string]any) []byte {
 	if name != "" {
 		m["name"] = name
 	}
-	for k, v := range extra {
-		m[k] = v
-	}
+	maps.Copy(m, extra)
 	b, _ := json.Marshal(m)
 	return b
 }
@@ -116,20 +115,10 @@ func (s *triggerStack) instanceOf(t *testing.T, trig, name string, mode v1.Trigg
 }
 
 func TestWebhooks_HT19_HT20_HS10(t *testing.T) {
-	top := t
-	sessionsRepo, sessionsDigest := splitImage(t, sessionsImageEnv)
-	storeRepo, storeDigest := splitImage(t, storeFSImageEnv)
-	imageArgs := []string{
-		"--set", "sessions.imagePullPolicy=Never",
-		"--set", "sessions.image.repository=" + sessionsRepo,
-		"--set", "sessions.image.digest=" + sessionsDigest,
-		"--set", "sessions.store.filesystem.image.repository=" + storeRepo,
-		"--set", "sessions.store.filesystem.image.digest=" + storeDigest,
-	}
+	imageArgs := sessionsImageArgs(t)
 	restoreChart(t)
 	t.Cleanup(func() { _ = admin.DeleteAllOf(ctx, &v1.SRETrigger{}) })
 	for _, sec := range []*corev1.Secret{hookSecret(hookBearerSec, "token", "first-token"), hookSecret(hookHMACSec, "hmacKey", "the-hmac-key")} {
-		sec := sec
 		t.Cleanup(func() { deleteIfPresent(t, sec) })
 	}
 	create := func(o client.Object) {
@@ -170,12 +159,8 @@ func TestWebhooks_HT19_HT20_HS10(t *testing.T) {
 	)...)
 	waitRolledOut(t, sessionsService)
 
-	s := &triggerStack{
-		since: time.Now().Add(-time.Minute),
-		api:   portForward(top, "svc/"+sessionsService, sessionsAPIPort),
-		http:  &http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: sessionsDNS}}},
-	}
-	hooks := &hookClient{addr: portForward(top, "svc/"+webhooksSvc, webhooksPort), http: s.http}
+	s := newTriggerStack(t, pool)
+	hooks := &hookClient{addr: portForward(t, "svc/"+webhooksSvc, webhooksPort), http: s.http}
 
 	create(webhookTrigger("hook-bearer", "e2e-bearer", "Bearer", hookBearerSec, v1.TriggerModeShadow))
 	create(webhookTrigger("hook-hmac", "e2e-hmac", "HMAC", hookHMACSec, v1.TriggerModeShadow))

@@ -65,13 +65,7 @@ func (s *triggerStack) promoteExample(t *testing.T, name, shortFor string, want 
 		return s.oneSessionOn(t, name, want)
 	})
 	stays(t, "one Active "+name+" instance and one session", 20*time.Second, func() bool {
-		active := 0
-		for _, in := range s.instances(t, name) {
-			if in.Mode == v1.TriggerModeActive {
-				active++
-			}
-		}
-		return active == 1 && s.oneSessionOn(t, name, want)
+		return s.activeInstances(t, name) == 1 && s.oneSessionOn(t, name, want)
 	})
 }
 

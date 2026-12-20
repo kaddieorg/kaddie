@@ -3,8 +3,6 @@
 package e2e
 
 import (
-	"crypto/tls"
-	"net/http"
 	"os"
 	"slices"
 	"testing"
@@ -47,23 +45,12 @@ func exampleTrigger(t *testing.T, name string) *v1.SRETrigger {
 // TestHT16_* in pkg/sessions/triggers, and the matching of each example's
 // `when` is TestHT16_* in pkg/trigger.
 func TestHT16_HT18_ExampleTriggersAndTheChartsProposalOutcome(t *testing.T) {
-	sessionsRepo, sessionsDigest := splitImage(t, sessionsImageEnv)
-	storeRepo, storeDigest := splitImage(t, storeFSImageEnv)
+	imageArgs := sessionsImageArgs(t)
 	restoreChart(t)
-	pool := installSessions(t,
-		"--set", "sessions.imagePullPolicy=Never",
-		"--set", "sessions.image.repository="+sessionsRepo,
-		"--set", "sessions.image.digest="+sessionsDigest,
-		"--set", "sessions.store.filesystem.image.repository="+storeRepo,
-		"--set", "sessions.store.filesystem.image.digest="+storeDigest,
-	)
+	pool := installSessions(t, imageArgs...)
 	ensureEnabledSREConfig(t)
 	grantOperatorVisibility(t)
-	s := &triggerStack{
-		since: time.Now().Add(-time.Minute),
-		api:   portForward(t, "svc/"+sessionsService, sessionsAPIPort),
-		http:  &http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: sessionsDNS}}},
-	}
+	s := newTriggerStack(t, pool)
 
 	t.Run("HT18 kaddie-sessions creates proposal-outcome Active, labelled as its own, and it is Valid", func(t *testing.T) {
 		// The chart renders no SRETrigger: the leader creates this one.
@@ -239,13 +226,7 @@ func TestHT16_HT18_ExampleTriggersAndTheChartsProposalOutcome(t *testing.T) {
 		})
 		// The pods keep restarting; the 1 h cooldown holds any re-fire back.
 		stays(t, "one Active crashloop instance and one session", 30*time.Second, func() bool {
-			active := 0
-			for _, in := range s.instances(t, "crashloop") {
-				if in.Mode == v1.TriggerModeActive {
-					active++
-				}
-			}
-			return active == 1 && s.oneSessionOn(t, "crashloop", inCrashNamespace("deployments", "crasher"))
+			return s.activeInstances(t, "crashloop") == 1 && s.oneSessionOn(t, "crashloop", inCrashNamespace("deployments", "crasher"))
 		})
 	})
 }

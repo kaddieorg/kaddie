@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -37,6 +38,29 @@ type triggerStack struct {
 	api   string
 	http  *http.Client
 	since time.Time // sessions of earlier runs stay in the store
+}
+
+// sessionsImageArgs are the helm values that run kind-loaded kaddie-sessions
+// and filesystem store images.
+func sessionsImageArgs(t *testing.T) []string {
+	t.Helper()
+	sessionsRepo, sessionsDigest := splitImage(t, sessionsImageEnv)
+	storeRepo, storeDigest := splitImage(t, storeFSImageEnv)
+	return []string{
+		"--set", "sessions.imagePullPolicy=Never",
+		"--set", "sessions.image.repository=" + sessionsRepo,
+		"--set", "sessions.image.digest=" + sessionsDigest,
+		"--set", "sessions.store.filesystem.image.repository=" + storeRepo,
+		"--set", "sessions.store.filesystem.image.digest=" + storeDigest,
+	}
+}
+
+func newTriggerStack(t *testing.T, pool *x509.CertPool) *triggerStack {
+	return &triggerStack{
+		since: time.Now().Add(-time.Minute),
+		api:   portForward(t, "svc/"+sessionsService, sessionsAPIPort),
+		http:  &http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: sessionsDNS}}},
+	}
 }
 
 func (s *triggerStack) fresh(sum session.Summary) bool {
@@ -113,7 +137,31 @@ func (s *triggerStack) instances(t *testing.T, name string) []trigger.Instance {
 	}
 }
 
+// activeInstances counts the trigger's Active instances.
+func (s *triggerStack) activeInstances(t *testing.T, name string) int {
+	t.Helper()
+	n := 0
+	for _, in := range s.instances(t, name) {
+		if in.Mode == v1.TriggerModeActive {
+			n++
+		}
+	}
+	return n
+}
+
+// sessionsOf lists the sessions the named trigger started.
 func (s *triggerStack) sessionsOf(t *testing.T, name string) []session.Summary {
+	t.Helper()
+	return s.sessionsWhere(t, func(sum session.Summary) bool { return sum.Trigger == name })
+}
+
+// sessionsOfAny lists every session whose source is a trigger.
+func (s *triggerStack) sessionsOfAny(t *testing.T) []session.Summary {
+	t.Helper()
+	return s.sessionsWhere(t, func(sum session.Summary) bool { return sum.Source == session.SourceTrigger })
+}
+
+func (s *triggerStack) sessionsWhere(t *testing.T, keep func(session.Summary) bool) []session.Summary {
 	t.Helper()
 	var out []session.Summary
 	token := ""
@@ -134,7 +182,7 @@ func (s *triggerStack) sessionsOf(t *testing.T, name string) []session.Summary {
 			t.Fatal(err)
 		}
 		for _, sum := range page.Sessions {
-			if sum.Trigger == name && s.fresh(sum) {
+			if keep(sum) && s.fresh(sum) {
 				out = append(out, sum)
 			}
 		}
@@ -210,16 +258,9 @@ func setConfig(t *testing.T, edit func(*v1.SREConfigSpec)) {
 func TestTriggerEvaluator_HT17_HT18_HT20_HT25_HS11(t *testing.T) {
 	top := t
 	auditSince := apiserverNow(t)
-	sessionsRepo, sessionsDigest := splitImage(t, sessionsImageEnv)
-	storeRepo, storeDigest := splitImage(t, storeFSImageEnv)
+	imageArgs := sessionsImageArgs(t)
 	restoreChart(t)
-	pool := installSessions(t,
-		"--set", "sessions.imagePullPolicy=Never",
-		"--set", "sessions.image.repository="+sessionsRepo,
-		"--set", "sessions.image.digest="+sessionsDigest,
-		"--set", "sessions.store.filesystem.image.repository="+storeRepo,
-		"--set", "sessions.store.filesystem.image.digest="+storeDigest,
-	)
+	pool := installSessions(t, imageArgs...)
 	ensureEnabledSREConfig(t)
 	grantOperatorVisibility(t)
 	t.Cleanup(func() {
@@ -233,11 +274,7 @@ func TestTriggerEvaluator_HT17_HT18_HT20_HT25_HS11(t *testing.T) {
 	t.Cleanup(func() { _ = admin.Delete(ctx, ns) })
 	t.Cleanup(func() { _ = admin.DeleteAllOf(ctx, &v1.SRETrigger{}) })
 
-	s := &triggerStack{
-		since: time.Now().Add(-time.Minute),
-		api:   portForward(t, "svc/"+sessionsService, sessionsAPIPort),
-		http:  &http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: sessionsDNS}}},
-	}
+	s := newTriggerStack(t, pool)
 	create := func(o client.Object) {
 		t.Helper()
 		if err := admin.Create(ctx, o); err != nil {
@@ -375,12 +412,7 @@ func TestTriggerEvaluator_HT17_HT18_HT20_HT25_HS11(t *testing.T) {
 			}
 		}
 		// status.instances counts the instances of the trigger's current mode.
-		activeCount := 0
-		for _, in := range s.instances(t, "shadow-cm") {
-			if in.Mode == v1.TriggerModeActive {
-				activeCount++
-			}
-		}
+		activeCount := s.activeInstances(t, "shadow-cm")
 		statusLog := time.Time{}
 		eventually(t, "the status to show the instances and the fires of before the restart", 3*time.Minute, func() bool {
 			tr := &v1.SRETrigger{}
@@ -403,9 +435,12 @@ func TestTriggerEvaluator_HT17_HT18_HT20_HT25_HS11(t *testing.T) {
 			st, _ := validCondition(t, "proposal-outcome")
 			return st == "True"
 		})
-		code, body := s.do(t, "POST", "/v1/sessions", map[string]string{"message": "e2e proposal session", "clientRequestId": fmt.Sprintf("e2e-%d", time.Now().UnixNano())})
+		start := func() (int, []byte) {
+			return s.do(t, "POST", "/v1/sessions", map[string]string{"message": "e2e proposal session", "clientRequestId": fmt.Sprintf("e2e-%d", time.Now().UnixNano())})
+		}
+		code, body := start()
 		for deadline := time.Now().Add(90 * time.Second); code == http.StatusServiceUnavailable && time.Now().Before(deadline); time.Sleep(2 * time.Second) {
-			code, body = s.do(t, "POST", "/v1/sessions", map[string]string{"message": "e2e proposal session", "clientRequestId": fmt.Sprintf("e2e-%d", time.Now().UnixNano())})
+			code, body = start()
 		}
 		var started struct{ SessionID string }
 		if code != http.StatusCreated || json.Unmarshal(body, &started) != nil || started.SessionID == "" {
@@ -494,26 +529,6 @@ func TestTriggerEvaluator_HT17_HT18_HT20_HT25_HS11(t *testing.T) {
 			t.Error("the audit log shows no sretriggers/status write by kaddie-sessions, so the check saw none of its writes")
 		}
 	})
-}
-
-// sessionsOfAny lists every session whose source is a trigger.
-func (s *triggerStack) sessionsOfAny(t *testing.T) []session.Summary {
-	t.Helper()
-	code, body := s.do(t, "GET", "/v1/sessions?pageSize=100", nil)
-	if code != http.StatusOK {
-		t.Fatalf("ListSessions: %d %s", code, body)
-	}
-	var page struct{ Sessions []session.Summary }
-	if err := json.Unmarshal(body, &page); err != nil {
-		t.Fatal(err)
-	}
-	var out []session.Summary
-	for _, sum := range page.Sessions {
-		if sum.Source == session.SourceTrigger && s.fresh(sum) {
-			out = append(out, sum)
-		}
-	}
-	return out
 }
 
 func deref(p *int64) any {

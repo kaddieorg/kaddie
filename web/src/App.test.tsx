@@ -22,10 +22,10 @@ describe('routes', () => {
     ['/proposals/fix-web', 'Proposal fix-web'],
     ['/system', 'System'],
     ['/scope', 'Read-scope manager'],
+    ['/triggers', 'Trigger workbench'],
+    ['/triggers/nightly?tab=instances', 'Trigger nightly'],
   ] as const;
   const notInRelease = [
-    ['/triggers', 'Trigger workbench'],
-    ['/triggers/nightly?tab=instances', 'Trigger'],
     ['/resources/apps/v1/deployments/prod/web', 'Resource view'],
     ['/timeline?namespace=prod', 'Agent change timeline'],
     ['/recurrence', 'Recurrence view'],

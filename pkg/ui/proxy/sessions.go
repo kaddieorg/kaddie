@@ -18,8 +18,11 @@ import (
 const (
 	apiSessionsPrefix = "/api/sessions"
 	v1SessionsPrefix  = "/v1/sessions"
-	maxSessionsBody   = 1 << 20
-	maxRejectionBody  = 4 << 10
+
+	apiTriggerInstancesPrefix = "/api/trigger-instances"
+	v1TriggerInstancesPrefix  = "/v1/trigger-instances"
+	maxSessionsBody           = 1 << 20
+	maxRejectionBody          = 4 << 10
 
 	// OutcomeAssertionRejected is the kaddie_ui_auth_total outcome (ui §4.5).
 	OutcomeAssertionRejected = "AssertionRejected"
@@ -30,6 +33,25 @@ var sessionsHeaders = []string{"Accept", "Content-Type", "Last-Event-ID"}
 var reasonToken = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
 
 func (p *Proxy) handleSessions(w http.ResponseWriter, r *http.Request) {
+	suffix := strings.TrimPrefix(r.URL.EscapedPath(), apiSessionsPrefix)
+	p.forwardToSessions(w, r, v1SessionsPrefix+suffix, r.URL.RawQuery)
+}
+
+// handleTriggerInstances serves GET /api/triggers/{name}/instances. The trigger
+// in the path wins over any trigger the browser put in the query.
+func (p *Proxy) handleTriggerInstances(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	q.Set("trigger", r.PathValue("name"))
+	p.forwardToSessions(w, r, v1TriggerInstancesPrefix, q.Encode())
+}
+
+// handleTriggerInstance serves GET /api/trigger-instances/{id}.
+func (p *Proxy) handleTriggerInstance(w http.ResponseWriter, r *http.Request) {
+	suffix := strings.TrimPrefix(r.URL.EscapedPath(), apiTriggerInstancesPrefix)
+	p.forwardToSessions(w, r, v1TriggerInstancesPrefix+suffix, r.URL.RawQuery)
+}
+
+func (p *Proxy) forwardToSessions(w http.ResponseWriter, r *http.Request, path, rawQuery string) {
 	viewer, ok := p.d.Reviewer.Authenticate(w, r)
 	if !ok {
 		return
@@ -46,7 +68,7 @@ func (p *Proxy) handleSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out, err := p.sessionsRequest(w, r, token, assertion)
+	out, err := p.sessionsRequest(w, r, path, rawQuery, token, assertion)
 	if err != nil {
 		server.WriteError(w, r, http.StatusBadGateway, server.CodeUpstreamError, "the request could not be built")
 		return
@@ -81,11 +103,10 @@ func (p *Proxy) handleSessions(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, resp.Body)
 }
 
-func (p *Proxy) sessionsRequest(w http.ResponseWriter, r *http.Request, token, assertion string) (*http.Request, error) {
-	suffix := strings.TrimPrefix(r.URL.EscapedPath(), apiSessionsPrefix)
-	u := p.sessions.Scheme + "://" + p.sessions.Host + v1SessionsPrefix + suffix
-	if r.URL.RawQuery != "" {
-		u += "?" + r.URL.RawQuery
+func (p *Proxy) sessionsRequest(w http.ResponseWriter, r *http.Request, path, rawQuery, token, assertion string) (*http.Request, error) {
+	u := p.sessions.Scheme + "://" + p.sessions.Host + path
+	if rawQuery != "" {
+		u += "?" + rawQuery
 	}
 	var body io.Reader = http.NoBody
 	if r.Body != nil && r.ContentLength != 0 {

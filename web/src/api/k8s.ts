@@ -45,13 +45,34 @@ export interface ProposalList {
   metadata?: { continue?: string };
 }
 
+export interface TriggerCondition {
+  type?: string;
+  status?: string;
+  reason?: string;
+  message?: string;
+}
+
+export interface TriggerSpec {
+  mode?: string;
+  watch?: { apiVersion?: string; resource?: string; when?: string; for?: string; subject?: string; namespaceSelector?: unknown };
+  schedule?: { cron?: string; timezone?: string };
+  webhook?: { path?: string; auth?: { type?: string; secretName?: string }; when?: string; subject?: string; expireAfter?: string };
+  session?: { goal?: string; resume?: string };
+  controls?: { cooldown?: string };
+}
+
 export interface TriggerItem {
-  metadata: { name: string };
-  spec?: { mode?: string };
+  apiVersion?: string;
+  kind?: string;
+  metadata: { name: string; resourceVersion?: string; managedFields?: unknown } & Record<string, unknown>;
+  spec?: TriggerSpec;
   status?: {
+    lastFired?: string;
+    instances?: number;
+    firingInstances?: number;
     firedToday?: number;
     suppressedToday?: Record<string, number>;
-    conditions?: { type?: string; status?: string; reason?: string; message?: string }[];
+    conditions?: TriggerCondition[];
   };
 }
 
@@ -95,6 +116,7 @@ export const AGENT_READ_ROLE = 'kaddie-agent-read';
 export const AGENT_READ_ROLE_PATH = `/api/k8s/apis/rbac.authorization.k8s.io/v1/clusterroles/${AGENT_READ_ROLE}`;
 
 const MERGE_PATCH = 'application/merge-patch+json';
+const TRIGGERS_PATH = `/api/k8s/apis/${KADDIE_GROUP}/${KADDIE_VERSION}/sretriggers`;
 const SRECONFIG_PATH = `/api/k8s/apis/${KADDIE_GROUP}/${KADDIE_VERSION}/sreconfigs/default`;
 
 export interface AccessCheck {
@@ -129,6 +151,18 @@ export const k8sApi = (api: ApiClient) => ({
       query: { limit: 500 },
       ...(signal ? { signal } : {}),
     }),
+
+  getTrigger: (name: string, signal?: AbortSignal) => api.get<TriggerItem>(`${TRIGGERS_PATH}/${seg(name)}`, signal ? { signal } : {}),
+
+  /** The only write the promote and return dialogs make: spec.mode and nothing else. */
+  patchTriggerMode: (name: string, mode: 'Shadow' | 'Active') =>
+    api.patch<TriggerItem>(`${TRIGGERS_PATH}/${seg(name)}`, { spec: { mode } }, MERGE_PATCH),
+
+  putTrigger: (name: string, body: unknown, opts: { dryRun?: boolean } = {}) =>
+    api.put<TriggerItem>(`${TRIGGERS_PATH}/${seg(name)}`, body, opts.dryRun ? { query: { dryRun: 'All' } } : {}),
+
+  createTrigger: (body: unknown, opts: { dryRun?: boolean } = {}) =>
+    api.post<TriggerItem>(TRIGGERS_PATH, body, opts.dryRun ? { query: { dryRun: 'All' } } : {}),
 
   listSystemDeployments: (signal?: AbortSignal) =>
     api.get<{ items: DeploymentItem[] }>(`/api/k8s/apis/apps/v1/namespaces/${SYSTEM_NAMESPACE}/deployments`, signal ? { signal } : {}),

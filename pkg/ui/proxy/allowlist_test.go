@@ -47,6 +47,8 @@ func TestUT27_ClassifyAllowlistTable(t *testing.T) {
 
 		{"GET", kaddie + "/sreconfigs/default", RuleReadKaddie, true},
 		{"GET", kaddie + "/sretriggers", RuleReadKaddie, true},
+		{"GET", kaddie + "/sretriggers/t", RuleReadKaddie, true},
+		{"GET", kaddie + "/sretriggers?watch=true&resourceVersion=1", RuleReadKaddie, true},
 		{"GET", kaddie + "/namespaces/kaddie-system/sreproposals?limit=50&continue=x", RuleReadKaddie, true},
 		{"GET", kaddie + "/namespaces/kaddie-system/sreproposals/p/status", RuleReadKaddie, true},
 		{"GET", "/api/v1/namespaces", RuleRead, true},
@@ -88,6 +90,7 @@ func TestUT27_ClassifyAllowlistTable(t *testing.T) {
 
 		{"POST", kaddie + "/sretriggers?dryRun=All", RuleDryRunEditor, true},
 		{"PUT", kaddie + "/sretriggers/t?dryRun=All", RuleDryRunEditor, true},
+		{"PATCH", kaddie + "/sretriggers/t?dryRun=All&fieldManager=kaddie-ui", RuleDryRunEditor, true},
 		{"PATCH", kaddie + "/sreconfigs/default?dryRun=All&fieldManager=kaddie-ui", RuleDryRunEditor, true},
 		{"DELETE", kaddie + "/sretriggers/t?dryRun=All", RuleDryRunEditor, true},
 		{"PATCH", rbac + "/clusterroles/kaddie-agent-read?dryRun=All", RuleDryRunEditor, true},

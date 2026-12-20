@@ -72,6 +72,27 @@ export interface ListSessionsResponse {
   nextPageToken?: string;
 }
 
+/** The subject of a trigger instance: an object reference, a webhook name, or null for a schedule. */
+export type TriggerInstanceSubject = { apiVersion: string; resource: string; namespace: string; name: string } | string | null;
+
+export interface TriggerInstance {
+  id: string;
+  trigger: string;
+  triggerUID?: string;
+  mode: 'Shadow' | 'Active';
+  source: 'watch' | 'schedule' | 'webhook';
+  subject: TriggerInstanceSubject;
+  currentlyFiring: boolean;
+  lastFired?: string;
+  countFired: number;
+  signal?: unknown;
+}
+
+export interface ListTriggerInstancesResponse {
+  instances: TriggerInstance[];
+  nextPageToken?: string;
+}
+
 export interface GetSessionResponse {
   summary: SessionSummary;
   records: WireRecord[];

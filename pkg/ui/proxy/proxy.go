@@ -79,6 +79,8 @@ func (p *Proxy) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/sessions/{id}", p.handleSessions)
 	mux.HandleFunc("GET /api/sessions/{id}/follow", p.handleSessions)
 	mux.HandleFunc("POST /api/sessions/{id}/messages", p.handleSessions)
+	mux.HandleFunc("GET /api/triggers/{name}/instances", p.handleTriggerInstances)
+	mux.HandleFunc("GET /api/trigger-instances/{id}", p.handleTriggerInstance)
 }
 
 // hopByHop are the headers a proxy must not forward (RFC 9110 §7.6.1).

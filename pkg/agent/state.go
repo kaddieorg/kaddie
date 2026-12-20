@@ -92,8 +92,13 @@ type State struct {
 	Counters  Counters
 	BudgetHit *session.BudgetHitData
 	Assembled *session.ContextAssembledData
-	Ended     bool
-	LastSeq   uint64
+	// Loaded is the run's active set: the deferred tools search_tools loaded,
+	// in load order (kaddie-tools tab §9.5). Compaction never removes one; a
+	// resumed attempt's context_assembled restates it without the tools its
+	// catalog no longer has.
+	Loaded  []string
+	Ended   bool
+	LastSeq uint64
 
 	runningBefore time.Duration
 	attemptStart  time.Time
@@ -219,6 +224,11 @@ func Apply(st State, rec session.Record) State {
 			if ex := st.exchange(d.CallID); ex != nil {
 				ex.Result, ex.ResultSeq = &d, rec.Seq
 			}
+			for _, name := range d.Loaded {
+				if !slices.Contains(st.Loaded, name) {
+					st.Loaded = append(slices.Clip(st.Loaded), name)
+				}
+			}
 			st.pending = ""
 			st.bytesSince += len(rec.Data)
 		}
@@ -229,6 +239,9 @@ func Apply(st State, rec session.Record) State {
 	case session.TypeContextAssembled:
 		if d, ok := decode[session.ContextAssembledData](rec); ok {
 			st.Assembled = &d
+			if d.LoadedTools != nil {
+				st.Loaded = slices.Clone(d.LoadedTools)
+			}
 		}
 	case session.TypeCompaction:
 		if d, ok := decode[session.CompactionData](rec); ok {

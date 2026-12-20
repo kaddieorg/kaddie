@@ -258,8 +258,13 @@ func (r *Run) run(ctx context.Context) error {
 		live.Items = p.Items
 	}
 
+	_, dropped := r.idx.active(r.st.Loaded)
+	if len(dropped) > 0 {
+		r.log.Warn("loaded tools the catalog no longer offers were dropped", "tools", strings.Join(dropped, ","))
+	}
 	source := RunSource(r.st, r.claim.SessionSource)
-	if r.static, err = NewStatic(r.a.prompts, source, r.idx.defs, live, r.a.cfg); err != nil {
+	offer := Offer{Tools: r.idx.defs, Deferred: r.idx.deferredTools(), Notes: toolNotes(r.cat.Unavailable, dropped)}
+	if r.static, err = NewStatic(r.a.prompts, source, offer, live, r.a.cfg); err != nil {
 		return err
 	}
 
@@ -370,6 +375,7 @@ func (r *Run) assembled(ctx context.Context) error {
 		HeaderHash:    HeaderHash(parts.Header),
 		TokenEstimate: EstimateTokens(r.st, parts.Request),
 	}
+	d.LoadedTools, _ = r.idx.active(r.st.Loaded)
 	if r.st.CaseFile != nil {
 		d.CaseFileVersion = r.st.CaseFile.Version
 	}
@@ -625,10 +631,12 @@ func (r *Run) callTool(ctx context.Context, c session.ToolCallRef, wrap bool) er
 	var res session.ToolResultData
 	var extra []Rec
 	var halted error
-	entry := r.idx.byName[c.Name]
+	entry, unloaded := r.idx.lookup(c.Name, r.st.Loaded)
 	metricTool := "unknown"
 
 	switch {
+	case unloaded:
+		res = refused(api.ReasonUnknownTool + ": tool " + c.Name + " is not loaded. Call " + ToolSearchTools + " to find and load it, then call it again.")
 	case entry == nil:
 		res = refused(fmt.Sprintf("There is no tool named %q. The tools you may call are: %s.", cutUTF8(c.Name, 64), r.toolNames()))
 	case wrap && c.Name != ToolUpdateCaseFile:
@@ -676,8 +684,9 @@ func newCallData(c session.ToolCallRef) session.ToolCallData {
 }
 
 func (r *Run) toolNames() string {
-	names := make([]string, len(r.idx.defs))
-	for i, d := range r.idx.defs {
+	offered := OfferedTools(r.st, r.static)
+	names := make([]string, len(offered))
+	for i, d := range offered {
 		names[i] = d.Name
 	}
 	return strings.Join(names, ", ")
@@ -696,7 +705,7 @@ func (r *Run) execute(ctx context.Context, e *toolEntry, call *session.ToolCallD
 		if err != nil {
 			return session.ToolResultData{Outcome: session.ToolOutcomeError, Error: cutUTF8(err.Error(), maxToolErrorMessage)}, nil, true, nil
 		}
-		return session.ToolResultData{Outcome: session.ToolOutcomeOk, Content: out.Content}, out.Records, true, nil
+		return session.ToolResultData{Outcome: session.ToolOutcomeOk, Content: out.Content, Loaded: out.Loaded}, out.Records, true, nil
 	}
 
 	args := c.Arguments

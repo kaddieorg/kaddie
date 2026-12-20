@@ -590,7 +590,7 @@ func TestRenderedPromptsAreReproducibleFromTheStoredRecords(t *testing.T) {
 		defs = append(defs, llm.ToolDef{Name: tl.WireName, Description: tl.Description, InputSchema: tl.InputSchema})
 	}
 	defs = append(defs, h.mem[0].Def, h.mem[1].Def)
-	static, err := NewStatic(set, prompts.SourceHuman, defs, LiveProposals{}, h.cfg)
+	static, err := NewStatic(set, prompts.SourceHuman, Offer{Tools: defs}, LiveProposals{}, h.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -267,7 +267,7 @@ func (s *Source) relist(ctx context.Context) error {
 		}
 		s.mu.Unlock()
 		if ctx.Err() == nil {
-			s.env.Log.Warn("mcp source not listed", "reason", reason, "error", err.Error())
+			s.env.Log.Warn("mcp source not listed", "reason", reason, "error", result.Cut(err.Error(), maxLogBytes))
 		}
 		return err
 	}
@@ -378,7 +378,7 @@ func (s *Source) build(tools []json.RawMessage) registry.Listing {
 				if errors.As(err, &le) {
 					reason = api.AvailOverlayLoosens
 				}
-				s.env.Log.Warn("tool overlay refused", "tool", catalog.DisplayName(s.env.Config.Name, st.Name), "reason", reason, "error", err.Error())
+				s.env.Log.Warn("tool overlay refused", "tool", catalog.DisplayName(s.env.Config.Name, st.Name), "reason", reason, "error", result.Cut(err.Error(), maxLogBytes))
 				l.Unavailable = append(l.Unavailable, registry.Unavailable{Tool: st.Name, Reason: reason})
 				continue
 			}

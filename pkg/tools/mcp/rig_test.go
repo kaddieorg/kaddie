@@ -336,14 +336,25 @@ func grafana(tools ...mock.Tool) mock.Config {
 }
 
 // raw is an MCP server written out by hand, for answers the mock never
-// gives: it answers initialize, accepts notifications and has no GET stream.
-// list answers the nth tools/list (from 1).
+// gives: it answers initialize and accepts notifications. list answers the
+// nth tools/list (from 1). stream, when set, writes the GET stream, which
+// is then held open; without it GET is 405. hangReplies holds every answer
+// the client sends to a server request until the client gives up.
 type raw struct {
-	lists atomic.Int64
-	list  func(n int64, id json.RawMessage, w http.ResponseWriter)
+	lists       atomic.Int64
+	list        func(n int64, id json.RawMessage, w http.ResponseWriter)
+	stream      func(w io.Writer)
+	hangReplies bool
 }
 
 func (s *raw) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	if req.Method == http.MethodGet && s.stream != nil {
+		w.Header().Set("Content-Type", "text/event-stream")
+		s.stream(w)
+		http.NewResponseController(w).Flush()
+		<-req.Context().Done()
+		return
+	}
 	if req.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
@@ -361,6 +372,12 @@ func (s *raw) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","serverInfo":{"name":"raw"},"capabilities":{}}}`, q.ID)
 	case "tools/list":
 		s.list(s.lists.Add(1), q.ID, w)
+	case "":
+		if s.hangReplies {
+			<-req.Context().Done()
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
 	default:
 		w.WriteHeader(http.StatusAccepted)
 	}

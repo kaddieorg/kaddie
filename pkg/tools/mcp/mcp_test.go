@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/pkg/tools/mcp"
@@ -675,11 +678,13 @@ func TestTT16_ADefinitionChangeIsLoggedCountedAndServed(t *testing.T) {
 	if len(c.Unavailable) != 0 {
 		t.Errorf("unavailable %s", unavailable(c))
 	}
-	changed := r.lines("tool definition changed")
-	if len(changed) != 1 {
-		t.Fatalf("definition changed lines %v", changed)
-	}
-	l := changed[0]
+	eventually(t, "the change is logged", func() error {
+		if n := len(r.lines("tool definition changed")); n != 1 {
+			return fmt.Errorf("%d definition changed lines", n)
+		}
+		return nil
+	})
+	l := r.lines("tool definition changed")[0]
 	if l["tool"] != "grafana.a" || l["oldHash"] == l["newHash"] || !strings.Contains(l["diff"].(string), "-Old text.") || !strings.Contains(l["diff"].(string), "+New text.") {
 		t.Errorf("line %v", l)
 	}
@@ -873,5 +878,62 @@ func TestMCP_AMalformedOrRepeatedToolLeavesTheRestOfTheSource(t *testing.T) {
 	}
 	if n := len(r.lines("mcp server listed a tool more than once: the first is kept")); n != 1 {
 		t.Errorf("%d lines about the repeated tool, want 1", n)
+	}
+}
+
+// A server that never takes the refusal of its request doesn't stall the
+// GET stream: each refusal gives up after the source timeout. Each request
+// is counted, and the log line is written at most once a minute per method.
+func TestMCP_RefusalsOnTheStreamTimeOutAndAreLoggedOnce(t *testing.T) {
+	var sent atomic.Bool
+	srv := &raw{
+		hangReplies: true,
+		list: func(n int64, id json.RawMessage, w http.ResponseWriter) {
+			listJSON(w, id, fmt.Sprintf(`{"tools":[{"name":"t%d","inputSchema":{"type":"object"}}]}`, n))
+		},
+		stream: func(w io.Writer) {
+			if sent.Swap(true) {
+				return
+			}
+			for i := range 5 {
+				fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"sampling/createMessage\",\"params\":{}}\n\n", i+1)
+			}
+			fmt.Fprint(w, "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n\n")
+		},
+	}
+	r := newRig(t, mock.Config{}, func(o *options) {
+		o.handler = srv
+		o.source = "    limits: { timeout: 100ms }"
+	})
+	r.await("the change after the refusals is listed", func(c api.Catalog) error {
+		if wires(c.Deferred) != "grafana__t2" {
+			return fmt.Errorf("deferred %s", wires(c.Deferred))
+		}
+		return nil
+	})
+	if v := r.metric("kaddie_tools_mcp_server_requests_refused_total", "source", "grafana", "method", "sampling/createMessage"); v != 5 {
+		t.Errorf("refused_total = %v, want 5", v)
+	}
+	if n := len(r.lines("mcp server request refused")); n != 1 {
+		t.Errorf("%d log lines for 5 refusals within a minute, want 1", n)
+	}
+}
+
+// Text the server controls reaches a log line cut to 1 KiB.
+func TestMCP_ServerTextInLogLinesIsCut(t *testing.T) {
+	srv := &raw{list: func(_ int64, id json.RawMessage, w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"%s"}}`, id, strings.Repeat("é", 50<<10))
+	}}
+	r := newRig(t, mock.Config{}, func(o *options) { o.handler = srv })
+	eventually(t, "the list fails", func() error {
+		if len(r.lines("mcp source not listed")) == 0 {
+			return errors.New("no line yet")
+		}
+		return nil
+	})
+	msg, _ := r.lines("mcp source not listed")[0]["error"].(string)
+	if len(msg) > 1<<10 || !utf8.ValidString(msg) || !strings.HasPrefix(msg, "JSON-RPC error -32603: é") {
+		t.Errorf("error is %d bytes: %.80q", len(msg), msg)
 	}
 }

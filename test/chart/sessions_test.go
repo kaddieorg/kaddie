@@ -548,7 +548,7 @@ func TestSessionsConfigMapMatchesSection4(t *testing.T) {
 		"retentionDays":  nil,
 		"budgets": map[string]any{
 			"run":    map[string]any{"maxAttempts": 3.0, "leaseSeconds": 60.0},
-			"global": map[string]any{"maxConcurrentRuns": 4.0, "triggered": map[string]any{"maxRunsPerDay": 200.0}},
+			"global": map[string]any{"maxConcurrentRuns": 10.0, "triggered": map[string]any{"maxRunsPerDay": 200.0}},
 		},
 		"quotas": map[string]any{"human": map[string]any{"startsPerHour": 20.0}},
 		"webhooks": map[string]any{

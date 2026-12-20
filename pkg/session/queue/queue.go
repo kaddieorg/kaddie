@@ -58,7 +58,7 @@ func (c *Config) defaults() {
 		c.LeaseSeconds = 60
 	}
 	if c.MaxConcurrentRuns <= 0 {
-		c.MaxConcurrentRuns = 4
+		c.MaxConcurrentRuns = 10
 	}
 	if c.ClaimMaxWait <= 0 {
 		c.ClaimMaxWait = 30 * time.Second

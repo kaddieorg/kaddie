@@ -109,7 +109,7 @@ func defaultConfig() *config {
 	c.ProposalRetention.Retention = "720h"
 	c.Budgets.Run.MaxAttempts = 3
 	c.Budgets.Run.LeaseSeconds = 60
-	c.Budgets.Global.MaxConcurrentRuns = 4
+	c.Budgets.Global.MaxConcurrentRuns = 10
 	c.Budgets.Global.Triggered.MaxRunsPerDay = 200
 	c.Quotas.Human.StartsPerHour = 20
 	c.Webhooks.Port = 9443

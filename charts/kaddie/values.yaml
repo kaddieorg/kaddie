@@ -138,7 +138,7 @@ sessions:
   budgets:
     run: { maxAttempts: 3, leaseSeconds: 60 }
     global:
-      maxConcurrentRuns: 4
+      maxConcurrentRuns: 10
       triggered: { maxRunsPerDay: 200 }
   quotas:
     human: { startsPerHour: 20 }

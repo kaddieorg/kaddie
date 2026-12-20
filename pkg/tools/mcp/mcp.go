@@ -20,13 +20,15 @@
 // Run re-lists at start, every RelistInterval, and on
 // notifications/tools/list_changed, which arrives on the optional GET stream
 // (a server answering 405 has none; the interval then does) or inside a POST
-// answer, at most once per ListChangedGap. tools/list is followed across pages up to MaxTools; one that takes
-// more than MaxListPages pages or ListTimeouts source timeouts fails. Every
-// tool the server offers is listed (D24); the installer's tool entries
-// overlay the ones they name (schema.ApplyOverlay), and one naming a tool
-// the server doesn't offer is ToolNotOffered. The registry checks names and schemas,
-// and logs and counts definition changes, since the Listing has
-// LiveDefinitions.
+// answer, at most once per ListChangedGap. tools/list is followed across
+// pages up to MaxTools; one that takes more than MaxListPages pages or
+// ListTimeouts source timeouts fails. Every tool the server offers is listed
+// (D24); the installer's tool entries overlay the ones they name
+// (schema.ApplyOverlay), and one naming a tool the server doesn't offer is
+// ToolNotOffered. A tool that isn't what MCP specifies is unavailable on its
+// own, and a name listed twice keeps its first tool. The registry checks
+// names and schemas, and logs and counts definition changes, since the
+// Listing has LiveDefinitions.
 //
 // Until the first list succeeds the source is Unreachable (or
 // ProtocolUnsupported), retried with a backoff from BackoffMin to
@@ -89,6 +91,8 @@ const (
 	MaxErrorBytes = 4 << 10
 	// MaxSummaryRunes cuts the summary search_tools shows for the source.
 	MaxSummaryRunes = 200
+	// maxLogBytes cuts text the server controls in a log line.
+	maxLogBytes = 1 << 10
 )
 
 // Source is one mcp source.
@@ -282,8 +286,8 @@ type serverTool struct {
 	InputSchema json.RawMessage `json:"inputSchema"`
 }
 
-func (s *Source) listTools(ctx context.Context) ([]serverTool, *session, error) {
-	var tools []serverTool
+func (s *Source) listTools(ctx context.Context) ([]json.RawMessage, *session, error) {
+	var tools []json.RawMessage
 	cursor := ""
 	seen := map[[sha256.Size]byte]bool{}
 	whole := ListTimeouts * s.env.Config.Limits.Timeout
@@ -291,8 +295,8 @@ func (s *Source) listTools(ctx context.Context) ([]serverTool, *session, error) 
 	defer cancel()
 	for pages := 1; ; pages++ {
 		var page struct {
-			Tools      []serverTool `json:"tools"`
-			NextCursor string       `json:"nextCursor"`
+			Tools      []json.RawMessage `json:"tools"`
+			NextCursor string            `json:"nextCursor"`
 		}
 		params := map[string]any{}
 		if cursor != "" {
@@ -330,17 +334,33 @@ func (s *Source) listTools(ctx context.Context) ([]serverTool, *session, error) 
 	return tools, sess, nil
 }
 
-// build applies the installer's overrides to the server's tools.
-func (s *Source) build(tools []serverTool) registry.Listing {
+// build applies the installer's overrides to the server's tools. A tool
+// that isn't what MCP specifies is unavailable on its own: NameInvalid, as
+// "#<position>", when it has no usable name, else SchemaInvalid. A name
+// listed again keeps its first tool.
+func (s *Source) build(tools []json.RawMessage) registry.Listing {
 	overrides := map[string]config.Tool{}
 	for _, t := range s.env.Config.Tools {
 		overrides[t.Name] = t
 	}
 	offered := map[string]bool{}
+	var repeated []string
 	l := registry.Listing{LiveDefinitions: true}
-	for _, st := range tools {
-		if st.Name == "" {
-			s.env.Log.Warn("mcp server offered a tool with no name: left out")
+	for i, raw := range tools {
+		st, reason, err := decodeTool(raw)
+		if offered[st.Name] {
+			repeated = append(repeated, st.Name)
+			continue
+		}
+		if err != nil {
+			name := st.Name
+			if reason == api.AvailNameInvalid {
+				name = fmt.Sprintf("#%d", i+1)
+			} else {
+				offered[name] = true
+			}
+			s.env.Log.Warn("mcp server listed a tool that is not what MCP specifies", "tool", result.Cut(catalog.DisplayName(s.env.Config.Name, name), maxLogBytes), "reason", reason, "error", result.Cut(err.Error(), maxLogBytes))
+			l.Unavailable = append(l.Unavailable, registry.Unavailable{Tool: name, Reason: reason})
 			continue
 		}
 		offered[st.Name] = true
@@ -372,7 +392,28 @@ func (s *Source) build(tools []serverTool) registry.Listing {
 			l.Unavailable = append(l.Unavailable, registry.Unavailable{Tool: ov.Name, Reason: api.AvailToolNotOffered})
 		}
 	}
+	if len(repeated) > 0 {
+		s.env.Log.Warn("mcp server listed a tool more than once: the first is kept", "tools", result.Cut(strings.Join(repeated, ", "), maxLogBytes))
+	}
 	return l
+}
+
+// decodeTool reads one tool of a tools/list page. On an error, reason is
+// NameInvalid when the tool has no usable name, else SchemaInvalid with
+// st.Name set.
+func decodeTool(raw json.RawMessage) (st serverTool, reason string, err error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return st, api.AvailNameInvalid, errors.New("the tool is not a JSON object")
+	}
+	if err := json.Unmarshal(fields["name"], &st.Name); err != nil || st.Name == "" {
+		return serverTool{}, api.AvailNameInvalid, errors.New("the tool's name is not a non-empty string")
+	}
+	name := st.Name
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return serverTool{Name: name}, api.AvailSchemaInvalid, err
+	}
+	return st, "", nil
 }
 
 // summary is what search_tools shows for the source (§9.5): the first line

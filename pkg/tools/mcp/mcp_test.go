@@ -840,3 +840,38 @@ func TestMCP_ListChangedRelistsAreRateLimited(t *testing.T) {
 		return nil
 	})
 }
+
+// A malformed tool in a listing is unavailable on its own, and the rest of
+// the source keeps serving. A tool listed twice is served once.
+func TestMCP_AMalformedOrRepeatedToolLeavesTheRestOfTheSource(t *testing.T) {
+	srv := &raw{list: func(_ int64, id json.RawMessage, w http.ResponseWriter) {
+		listJSON(w, id, `{"tools":[
+			{"name":"good","inputSchema":{"type":"object"}},
+			{"name":"bad","description":{"en":"x"},"inputSchema":{"type":"object"}},
+			{"name":7,"inputSchema":{"type":"object"}},
+			"not a tool",
+			{"name":"flat","inputSchema":"object"},
+			{"name":"good","description":"again","inputSchema":{"type":"object"}},
+			{"name":"bad","description":"fixed","inputSchema":{"type":"object"}}]}`)
+	}}
+	r := newRig(t, mock.Config{}, func(o *options) { o.handler = srv })
+	c := r.listed()
+	if wires(c.Deferred) != "grafana__good" {
+		t.Errorf("deferred %s", wires(c.Deferred))
+	}
+	want := []api.Unavailable{
+		{Source: "grafana", Tool: "bad", Reason: api.AvailSchemaInvalid},
+		{Source: "grafana", Tool: "#3", Reason: api.AvailNameInvalid},
+		{Source: "grafana", Tool: "#4", Reason: api.AvailNameInvalid},
+		{Source: "grafana", Tool: "flat", Reason: api.AvailSchemaInvalid},
+	}
+	if unavailable(c) != fmt.Sprint(want) {
+		t.Errorf("unavailable %s, want %v", unavailable(c), want)
+	}
+	if v := r.metric("kaddie_tools_tool_available", "source", "grafana", "tool", "grafana.good"); v != 1 {
+		t.Errorf("tool_available{grafana.good} = %v", v)
+	}
+	if n := len(r.lines("mcp server listed a tool more than once: the first is kept")); n != 1 {
+		t.Errorf("%d lines about the repeated tool, want 1", n)
+	}
+}

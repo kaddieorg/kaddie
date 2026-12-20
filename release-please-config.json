@@ -8,7 +8,6 @@
   "bootstrap-sha": "55d6790d55c82a837bc6194968342918d4cc4c12",
   "packages": {
     ".": {
-      "release-as": "0.1.0",
       "changelog-path": "CHANGELOG.md",
       "extra-files": [
         { "type": "generic", "path": "charts/kaddie/Chart.yaml" }

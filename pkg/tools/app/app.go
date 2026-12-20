@@ -35,6 +35,7 @@ import (
 	proposalschema "github.com/kaddieorg/kaddie/pkg/proposal/schema"
 	"github.com/kaddieorg/kaddie/pkg/redact"
 	"github.com/kaddieorg/kaddie/pkg/tools/config"
+	httpsource "github.com/kaddieorg/kaddie/pkg/tools/http"
 	"github.com/kaddieorg/kaddie/pkg/tools/kube/discovery"
 	"github.com/kaddieorg/kaddie/pkg/tools/kube/events"
 	"github.com/kaddieorg/kaddie/pkg/tools/kube/logs"
@@ -51,7 +52,7 @@ import (
 // SourceTypes are the external source types this build serves (kaddie-tools
 // tab §7). A config naming any other type is refused at startup and on
 // reload.
-var SourceTypes = registry.Factories{}
+var SourceTypes = registry.Factories{config.TypeHTTP: httpsource.New}
 
 const (
 	// KubeQPS and KubeBurst lift client-go's defaults: discovery runs one

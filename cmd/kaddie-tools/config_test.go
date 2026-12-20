@@ -2,12 +2,16 @@ package main
 
 import (
 	"bytes"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"sigs.k8s.io/yaml"
+
+	"github.com/kaddieorg/kaddie/pkg/tools/app"
+	"github.com/kaddieorg/kaddie/pkg/tools/config"
 )
 
 // chartConfig is what the chart renders into config.yaml, built from
@@ -47,6 +51,15 @@ func writeConfig(t *testing.T, cfg map[string]any) string {
 	return p
 }
 
+// withoutType builds kaddie-tools without one source type for the test.
+func withoutType(t *testing.T, typ config.SourceType) {
+	t.Helper()
+	saved := app.SourceTypes
+	app.SourceTypes = maps.Clone(saved)
+	delete(app.SourceTypes, typ)
+	t.Cleanup(func() { app.SourceTypes = saved })
+}
+
 func startup(t *testing.T, args ...string) (int, string) {
 	t.Helper()
 	var stderr bytes.Buffer
@@ -81,11 +94,22 @@ func TestRun_ExitCodes(t *testing.T) {
 		}
 	})
 	t.Run("a source type this build lacks", func(t *testing.T) {
+		withoutType(t, config.TypeMCP)
 		cfg := chartConfig(t)
 		cfg["sources"] = []any{map[string]any{"name": "grafana", "type": "mcp", "url": "https://grafana.example/mcp"}}
 		code, msg := startup(t, "--config", writeConfig(t, cfg))
 		if code != exitBadConfig || !strings.Contains(msg, "sources[0].type") || !strings.Contains(msg, "not built into") {
 			t.Errorf("exit %d, stderr %q", code, msg)
+		}
+	})
+	t.Run("http is built in", func(t *testing.T) {
+		cfg := chartConfig(t)
+		cfg["sources"] = []any{map[string]any{"name": "catalog", "type": "http", "url": "https://catalog.example/api", "tools": []any{map[string]any{
+			"name": "get", "description": "Returns one service's record from the catalog.", "request": map[string]any{"path": "/s"},
+		}}}}
+		code, msg := startup(t, "--config", writeConfig(t, cfg), "--redaction-key-file", filepath.Join(t.TempDir(), "hmacKey"))
+		if code != exitFailure || strings.Contains(msg, "not built into") {
+			t.Errorf("exit %d, stderr %q: the config should pass and startup stop at the missing key", code, msg)
 		}
 	})
 	t.Run("missing key names the Secret, the file and the command", func(t *testing.T) {

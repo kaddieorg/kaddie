@@ -158,3 +158,38 @@ func TestOwnerTransientFailureIsNotCachedAndIsNotUnreadable(t *testing.T) {
 		t.Fatalf("after recovery: %+v, %v", got, err)
 	}
 }
+
+func TestOwnerReferenceWithAStaleUIDDoesNotResolveToTheObjectOfThatName(t *testing.T) {
+	g, pod := chain()
+	w := &trigger.Walker{Getter: g, TTL: time.Minute}
+	if got, err := w.Owner(context.Background(), podRef, pod); err != nil || got != depRef {
+		t.Fatalf("warm the cache: %+v, %v", got, err)
+	}
+
+	orphanRef := trigger.Ref{APIVersion: "v1", Kind: "Pod", Namespace: "prod", Name: "web-old"}
+	orphan := object("v1", "Pod", "prod", "web-old", "p0", controllerRef("apps/v1", "ReplicaSet", "web-abc", "r0"))
+	for i := range 2 {
+		if got, err := w.Owner(context.Background(), orphanRef, orphan); err != nil || got != orphanRef {
+			t.Fatalf("walk %d: a ReplicaSet named web-abc with UID r1 is not the owner r0: got %+v, %v", i, got, err)
+		}
+	}
+}
+
+func TestForgedOwnerReferencesDoNotPoisonTheCache(t *testing.T) {
+	g, pod := chain()
+	w := &trigger.Walker{Getter: g, TTL: time.Minute}
+
+	forgedRef := trigger.Ref{APIVersion: "v1", Kind: "Pod", Namespace: "prod", Name: "forged"}
+	for _, owner := range []map[string]any{
+		controllerRef("apps/v1", "ReplicaSet", "web-abc", "d1"),
+		controllerRef("apps/v1", "Deployment", "missing", "d1"),
+	} {
+		forged := object("v1", "Pod", "prod", "forged", "f1", owner)
+		if got, err := w.Owner(context.Background(), forgedRef, forged); err != nil || got != forgedRef {
+			t.Fatalf("owner %v claims the Deployment's UID: want the pod itself, got %+v, %v", owner, got, err)
+		}
+		if got, err := w.Owner(context.Background(), podRef, pod); err != nil || got != depRef {
+			t.Fatalf("after a forged owner %v the real chain resolves: want the Deployment, got %+v, %v", owner, got, err)
+		}
+	}
+}

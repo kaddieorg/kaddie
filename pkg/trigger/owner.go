@@ -30,7 +30,14 @@ type Walker struct {
 	Now    func() time.Time
 
 	mu    sync.Mutex
-	cache map[types.UID]hop
+	cache map[cacheKey]hop
+}
+
+// cacheKey holds a readable hop under its object's UID, and an unreadable
+// one under the reference that could not be read.
+type cacheKey struct {
+	uid types.UID
+	ref Ref
 }
 
 type ownerLink struct {
@@ -79,16 +86,19 @@ func (w *Walker) Owner(ctx context.Context, from Ref, object map[string]any) (Re
 
 func (w *Walker) step(ctx context.Context, cur Ref, uid types.UID, obj map[string]any) (hop, error) {
 	if uid != "" {
-		if h, ok := w.cached(uid); ok {
+		if h, ok := w.cached(cacheKey{uid: uid}); ok && sameObject(h.self, cur) {
 			return h, nil
 		}
 	}
 	if obj == nil {
+		if h, ok := w.cached(cacheKey{ref: cur}); ok {
+			return h, nil
+		}
 		got, err := w.Getter.Get(ctx, cur)
 		switch {
 		case errors.Is(err, ErrUnreadable):
 			h := hop{unreadable: true}
-			w.store(uid, h)
+			w.store(cacheKey{ref: cur}, h)
 			return h, nil
 		case err != nil:
 			if errors.Is(err, ErrTransient) {
@@ -97,31 +107,35 @@ func (w *Walker) step(ctx context.Context, cur Ref, uid types.UID, obj map[strin
 			return hop{}, fmt.Errorf("%w: %w", ErrTransient, err)
 		}
 		obj = got
-		if uid == "" {
-			uid = uidOf(obj)
-		}
 	}
 	h := hop{self: selfRef(obj, cur)}
 	h.owner = controllerOf(obj, h.self.Namespace)
-	w.store(uid, h)
+	fetched := uidOf(obj)
+	if fetched != "" {
+		w.store(cacheKey{uid: fetched}, h)
+	}
+	if uid != "" && fetched != uid {
+		return hop{unreadable: true}, nil
+	}
 	return h, nil
 }
 
-func (w *Walker) cached(uid types.UID) (hop, bool) {
+func sameObject(a, b Ref) bool {
+	return a.Kind == b.Kind && a.Namespace == b.Namespace && a.Name == b.Name
+}
+
+func (w *Walker) cached(k cacheKey) (hop, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	h, ok := w.cache[uid]
+	h, ok := w.cache[k]
 	if !ok || !w.now().Before(h.expires) {
-		delete(w.cache, uid)
+		delete(w.cache, k)
 		return hop{}, false
 	}
 	return h, true
 }
 
-func (w *Walker) store(uid types.UID, h hop) {
-	if uid == "" {
-		return
-	}
+func (w *Walker) store(k cacheKey, h hop) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	now := w.now()
@@ -133,10 +147,10 @@ func (w *Walker) store(uid types.UID, h hop) {
 			}
 		}
 		if w.cache == nil || len(w.cache) >= maxOwnerEntries {
-			w.cache = map[types.UID]hop{}
+			w.cache = map[cacheKey]hop{}
 		}
 	}
-	w.cache[uid] = h
+	w.cache[k] = h
 }
 
 func uidOf(obj map[string]any) types.UID {

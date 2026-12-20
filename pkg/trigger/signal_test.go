@@ -105,3 +105,43 @@ func TestProposalOutcomeOf(t *testing.T) {
 		}
 	}
 }
+
+func TestWebhookPayloadCapHoldsForTheStoredBytes(t *testing.T) {
+	storedPayload := func(sig trigger.Signal) json.RawMessage {
+		t.Helper()
+		var stored struct {
+			Payload json.RawMessage `json:"payload"`
+		}
+		if err := json.Unmarshal(sig.JSON(), &stored); err != nil {
+			t.Fatal(err)
+		}
+		return stored.Payload
+	}
+
+	under := []byte(`{"a":"&>` + strings.Repeat("<", trigger.MaxPayloadBytes-11) + `"}`)
+	if len(under) != trigger.MaxPayloadBytes-1 {
+		t.Fatalf("test setup: %d bytes", len(under))
+	}
+	sig := trigger.Signal{Trigger: "am"}.WithWebhook("g1", under)
+	if p := storedPayload(sig); sig.BodyOmitted || !bytes.Equal(p, under) {
+		t.Fatalf("a payload of '<' just under 64 KiB is stored as received: omitted=%v stored %d bytes, received %d", sig.BodyOmitted, len(p), len(under))
+	}
+
+	over := []byte(`{"a":"` + strings.Repeat("<", trigger.MaxPayloadBytes-7) + `"}`)
+	if len(over) != trigger.MaxPayloadBytes+1 {
+		t.Fatalf("test setup: %d bytes", len(over))
+	}
+	sig = trigger.Signal{Trigger: "am"}.WithWebhook("g1", over)
+	if stored := sig.JSON(); !sig.BodyOmitted || sig.Payload != nil || bytes.Contains(stored, []byte("<<<<")) || !bytes.Contains(stored, []byte(`"bodyOmitted":true`)) {
+		t.Fatalf("a payload of '<' just over 64 KiB is dropped: omitted=%v stored=%.200s", sig.BodyOmitted, stored)
+	}
+
+	separators := []byte(`{"a":"` + strings.Repeat("\u2028", (trigger.MaxPayloadBytes-8)/3) + `"}`)
+	if len(separators) > trigger.MaxPayloadBytes {
+		t.Fatalf("test setup: %d bytes", len(separators))
+	}
+	sig = trigger.Signal{Trigger: "am"}.WithWebhook("g1", separators)
+	if p := storedPayload(sig); len(p) > trigger.MaxPayloadBytes || sig.BodyOmitted != (p == nil) {
+		t.Fatalf("U+2028 under 64 KiB as received: omitted=%v stored %d bytes", sig.BodyOmitted, len(p))
+	}
+}

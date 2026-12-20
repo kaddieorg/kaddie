@@ -1,6 +1,7 @@
 package trigger
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"time"
@@ -51,24 +52,33 @@ type Signal struct {
 // JSON is the signal as stored in the signal record and the instance.
 func (s Signal) JSON() json.RawMessage {
 	s.MatchedAt = s.MatchedAt.UTC()
-	b, err := json.Marshal(s)
-	if err != nil {
-		panic("trigger: signal is not JSON: " + err.Error())
-	}
-	return b
+	return encode(s)
 }
 
-// WithWebhook sets the webhook name and payload as received. A payload over
-// MaxPayloadBytes (or one that is not JSON) is dropped, and the signal keeps
-// the name with bodyOmitted, so the fire is never lost.
+func encode(v any) []byte {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		panic("trigger: signal is not JSON: " + err.Error())
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+}
+
+// WithWebhook sets the webhook name and payload as received. A payload that
+// is not JSON, or is over MaxPayloadBytes as received or as stored, is
+// dropped, and the signal keeps the name with bodyOmitted, so the fire is
+// never lost.
 func (s Signal) WithWebhook(name string, raw []byte) Signal {
 	n, _ := json.Marshal(name)
 	s.Subject = n
-	if len(raw) > MaxPayloadBytes || !json.Valid(raw) {
-		s.BodyOmitted = true
-		return s
+	if len(raw) <= MaxPayloadBytes && json.Valid(raw) {
+		if p := encode(json.RawMessage(raw)); len(p) <= MaxPayloadBytes {
+			s.Payload = p
+			return s
+		}
 	}
-	s.Payload = append(json.RawMessage(nil), raw...)
+	s.BodyOmitted = true
 	return s
 }
 

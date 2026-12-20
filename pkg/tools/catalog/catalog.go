@@ -71,6 +71,10 @@ type Entry struct {
 // WireNamePattern is §9.2's rule for every wire name.
 var WireNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
+// MaxNameBytes is the most of a source's tool name the catalog's unavailable
+// list carries.
+const MaxNameBytes = 64
+
 // Catalog is an immutable tool list.
 type Catalog struct {
 	tools       []api.ToolDef

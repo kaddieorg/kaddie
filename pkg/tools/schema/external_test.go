@@ -30,6 +30,8 @@ func TestCompileExternal_CatalogRules(t *testing.T) {
 		"remote $ref":                 {`{"type":"object","properties":{"q":{"$ref":"https://evil.example/s.json"}}}`, false},
 		"does not compile":            {`{"type":"object","properties":{"q":{"type":"nonsense"}}}`, false},
 		"not JSON":                    {`{"type":`, false},
+		"at the size cap":             {`{"type":"object","description":"` + strings.Repeat("d", schema.MaxExternalSchemaBytes-34) + `"}`, true},
+		"over the size cap":           {`{"type":"object","description":"` + strings.Repeat("d", schema.MaxExternalSchemaBytes-33) + `"}`, false},
 	} {
 		_, err := schema.CompileExternal(json.RawMessage(tc.raw))
 		if (err == nil) != tc.ok {

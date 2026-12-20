@@ -70,6 +70,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/tools/config"
 	"github.com/kaddieorg/kaddie/pkg/tools/egress"
 	"github.com/kaddieorg/kaddie/pkg/tools/limits"
+	"github.com/kaddieorg/kaddie/pkg/tools/result"
 	"github.com/kaddieorg/kaddie/pkg/tools/schema"
 )
 
@@ -500,19 +501,26 @@ func (r *Registry) view(rt *runtime, taken map[string]bool) (view, []catalog.Bui
 			return v, nil
 		}
 	}
-	v.unavailable = append(v.unavailable, v.listing.Unavailable...)
+	refuse := func(tool, reason, detail string) {
+		tool = result.Cut(tool, catalog.MaxNameBytes)
+		v.unavailable = append(v.unavailable, Unavailable{Tool: tool, Reason: reason})
+		if detail != "" {
+			v.detail[tool] = detail
+		}
+	}
+	for _, u := range v.listing.Unavailable {
+		refuse(u.Tool, u.Reason, "")
+	}
 	name, lim := rt.cfg.Name, rt.cfg.Limits
 	var out []catalog.Builtin
 	for _, t := range v.listing.Tools {
 		wire := catalog.WireName(name, t.Name)
 		if !catalog.WireNamePattern.MatchString(wire) || taken[wire] {
-			v.unavailable = append(v.unavailable, Unavailable{Tool: t.Name, Reason: api.AvailNameInvalid})
-			v.detail[t.Name] = fmt.Sprintf("the wire name %s is over 64 characters or already taken", wire)
+			refuse(t.Name, api.AvailNameInvalid, result.Cut(fmt.Sprintf("the wire name %s is over 64 characters or already taken", wire), 256))
 			continue
 		}
 		if _, err := schema.CompileExternal(t.InputSchema); err != nil {
-			v.unavailable = append(v.unavailable, Unavailable{Tool: t.Name, Reason: api.AvailSchemaInvalid})
-			v.detail[t.Name] = err.Error()
+			refuse(t.Name, api.AvailSchemaInvalid, err.Error())
 			continue
 		}
 		taken[wire] = true

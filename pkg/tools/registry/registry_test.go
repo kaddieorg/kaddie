@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/pkg/tools/config"
@@ -409,4 +410,40 @@ func TestFactories_CheckNamesTheMissingType(t *testing.T) {
 
 func newGet(ctx context.Context, raw string) (*http.Request, error) {
 	return http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+}
+
+func TestCatalogSize_LargeSchemasAndLongNamesAreBounded(t *testing.T) {
+	f := &fake{}
+	big := `{"type":"object","properties":{"q":{"type":"string","description":"` + strings.Repeat("d", 16<<10) + `"}}}`
+	long := strings.Repeat("é", 100)
+	r := newRig(t, `sources: [ { name: graf, type: mcp, url: "https://graf.example/mcp" } ]`, func(r *rig) {
+		r.listings["graf"] = registry.Listing{Tools: []registry.Tool{
+			tool(f, "huge", "a schema over 16 KiB", big),
+			tool(f, long, "a name far over 64 bytes", objSchema),
+			tool(f, "ok", "fine", objSchema),
+		}}
+	})
+	c := r.catalog()
+	if got := wires(c.Deferred); got != "graf__ok" {
+		t.Errorf("deferred = %s", got)
+	}
+	got := map[string]string{}
+	for _, u := range c.Unavailable {
+		if len(u.Tool) > 64 || !utf8.ValidString(u.Tool) {
+			t.Errorf("unavailable tool name %q: over 64 bytes or cut inside a character", u.Tool)
+		}
+		got[u.Tool] = u.Reason
+	}
+	if got["huge"] != api.AvailSchemaInvalid || got[strings.Repeat("é", 32)] != api.AvailNameInvalid || len(got) != 2 {
+		t.Errorf("unavailable = %v", got)
+	}
+	var detail string
+	for _, l := range r.lines("tool unavailable") {
+		if l["tool"] == "graf.huge" {
+			detail, _ = l["error"].(string)
+		}
+	}
+	if !strings.Contains(detail, "too large") {
+		t.Errorf("the log line for graf.huge says %q, want too large", detail)
+	}
 }

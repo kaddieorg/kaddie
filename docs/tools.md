@@ -430,6 +430,12 @@ run's instructions also name every unavailable source.
 | `SchemaInvalid`, `OverlayLoosens` | A tool | The server or the values change |
 | `NameInvalid` | An `mcp` tool whose wire name is invalid or collides | The server or the values change |
 
+A tool is `SchemaInvalid` when its input schema, overrides applied, is not
+an object schema, uses a `$ref` to another document, doesn't compile, or is
+over 16 KiB as canonical JSON (RFC 8785). The size cap keeps one source from
+growing the tool catalog past what the agent reads. The `tool unavailable`
+log line gives the exact problem.
+
 A source that served and then goes down keeps its tools in the list. Its
 calls fail with `SourceUnavailable`, and `kaddie_tools_source_up` drops to 0.
 An `mcp` source keeps its last good tool list until a re-list succeeds.

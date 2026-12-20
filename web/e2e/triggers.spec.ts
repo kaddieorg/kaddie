@@ -5,7 +5,7 @@ import { expect, expectAccessible, operator, signInAs, test, testCase, waitForTe
 
 const limited = (): string => process.env['KADDIE_LIMITED'] ?? 'limited@example.com';
 
-test('T1 UT21 instances show their counts, promoting asks first and patches only the mode, and each Active instance links to its own sessions', async ({ page }) => {
+test('W1 UT21 instances show their counts, promoting asks first and patches only the mode, and each Active instance links to its own sessions', async ({ page }) => {
   const { name, instances } = testCase<{ name: string; instances: string }>();
   const count = Number(instances);
   await signInAs(page, operator(), `/triggers/${name}?tab=instances`);
@@ -45,7 +45,7 @@ test('T1 UT21 instances show their counts, promoting asks first and patches only
   }
 });
 
-test('T2 UT21 a trigger that is not valid can’t be promoted, and the reason is shown', async ({ page }) => {
+test('W2 UT21 a trigger that is not valid can’t be promoted, and the reason is shown', async ({ page }) => {
   const { name } = testCase<{ name: string }>();
   await signInAs(page, operator(), `/triggers/${name}`);
   await expect(page.getByRole('region', { name: 'Status' })).toContainText('InvalidExpression', { timeout: 60_000 });
@@ -57,7 +57,7 @@ test('T2 UT21 a trigger that is not valid can’t be promoted, and the reason is
   await waitForTest('promote-refused');
 });
 
-test('T3 UT25 without get on sretriggers the workbench names the missing permission', async ({ page }) => {
+test('W3 UT25 without get on sretriggers the workbench names the missing permission', async ({ page }) => {
   await signInAs(page, limited(), '/triggers');
   const alert = page.locator('#main').getByRole('alert').filter({ hasText: /You lack/ }).first();
   await expect(alert).toContainText(/list on sretriggers\.kaddie\.org/);

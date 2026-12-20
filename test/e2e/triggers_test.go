@@ -418,10 +418,12 @@ func TestTriggerEvaluator_HT17_HT18_HT20_HT25_HS11(t *testing.T) {
 		}
 		before := inputs(started.SessionID)
 
+		planted := map[string]bool{}
 		for _, sid := range []string{started.SessionID, "ses_deleted_by_retention"} {
 			p := newAPIProposal()
 			p.Spec.SessionID = sid
 			create(p)
+			planted[p.Name] = true
 			p.Status.Execution = &v1.ExecutionStatus{Phase: "Executed", ActedBy: operatorEmail, ActedAt: &metav1.Time{Time: time.Now()}}
 			if err := operator(t).Status().Update(ctx, p); err != nil {
 				t.Fatal(err)
@@ -435,8 +437,14 @@ func TestTriggerEvaluator_HT17_HT18_HT20_HT25_HS11(t *testing.T) {
 			}
 			return tr.Status.SuppressedToday["SessionGone"] >= 1
 		})
-		if n := len(s.instances(t, "proposal-outcome")); n != 1 {
-			t.Fatalf("%d proposal-outcome instances, want only the live session's", n)
+		n := 0
+		for _, in := range s.instances(t, "proposal-outcome") {
+			if in.Subject.Object != nil && planted[in.Subject.Object.Name] {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Fatalf("%d proposal-outcome instances for the two planted proposals, want only the live session's", n)
 		}
 		deleteAllProposals(t)
 	})

@@ -167,8 +167,12 @@ func TestTT19_RequestIsBuiltAsSection73Says(t *testing.T) {
 			"/api/teams/sre/web%20services?active=false&env=staging&limit=3&match%5B%5D=up%7Bjob%3D%22api%22%7D&ratio=0.25&tag=x+y&tier=1&tier=2&tier=2&view=owners"},
 		{"an empty array sends no key", "catalog__search", `{"team":"sre","tier":[],"tag":[]}`,
 			"/api/teams/sre/web%20services?env=prod&limit=10&view=owners"},
-		{"numbers are written plainly", "catalog__search", `{"team":"sre","limit":1e3,"ratio":2.50,"active":true}`,
-			"/api/teams/sre/web%20services?active=true&env=prod&limit=1000&ratio=2.5&tag=a&tag=b&view=owners"},
+		{"numbers are written plainly", "catalog__search", `{"team":"sre","limit":1e3,"ratio":2.5e-1,"active":true}`,
+			"/api/teams/sre/web%20services?active=true&env=prod&limit=1000&ratio=0.25&tag=a&tag=b&view=owners"},
+		{"a decimal keeps the model's text", "catalog__search", `{"team":"sre","ratio":-0.12345678901234567890123,"limit":123456789012345678901}`,
+			"/api/teams/sre/web%20services?env=prod&limit=123456789012345678901&ratio=-0.12345678901234567890123&tag=a&tag=b&view=owners"},
+		{"trailing zeros stay", "catalog__search", `{"team":"sre","ratio":2.50}`,
+			"/api/teams/sre/web%20services?env=prod&limit=10&ratio=2.50&tag=a&tag=b&view=owners"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -221,6 +225,8 @@ func TestTT19_ResponsesAreShapedAsSection73Says(t *testing.T) {
 		{"no content type", reply(200, "", "x"), want{reason: api.ReasonUnsupportedContentType}},
 		{"4xx: HttpStatus with the code and the first 1 KiB", reply(404, "text/plain", longBody),
 			want{reason: api.ReasonHTTPStatus, message: []string{"404", longBody[:httpsource.MaxErrorBody]}, notInMessage: "TAIL"}},
+		{"the excerpt is cut on a UTF-8 boundary", reply(500, "text/plain", strings.Repeat("a", httpsource.MaxErrorBody-1)+"é"),
+			want{reason: api.ReasonHTTPStatus, retryable: true, message: []string{"500: " + strings.Repeat("a", httpsource.MaxErrorBody-1)}, notInMessage: "\uFFFD"}},
 		{"5xx is retryable", reply(503, "application/json", `{"error":"overloaded"}`),
 			want{reason: api.ReasonHTTPStatus, retryable: true, message: []string{"503", `{"error":"overloaded"}`}}},
 		{"401: SourceAuthFailed without the body", reply(401, "text/plain", "token canary-body expired"),
@@ -550,5 +556,30 @@ sources:
 	var ce *config.Error
 	if !errors.As(err, &ce) || ce.Path != "sources[0]" || !strings.Contains(err.Error(), "tool get") {
 		t.Errorf("err = %v, want a config error naming the source and tool", err)
+	}
+}
+
+// A call that leaves out arguments is a call with {}, as the schema check
+// reads it.
+func TestHTTP_MissingArgumentsAreAnEmptyObject(t *testing.T) {
+	r := newRig(t, `
+sources:
+  - name: cat
+    type: http
+    url: %[1]s
+    tools:
+      - name: list
+        description: Lists every service in the catalog, optionally by team.
+        inputs: { team: { type: string, maxLength: 20 } }
+        request: { path: /services, queryParams: { team: { input: team } } }
+`)
+	for _, args := range []string{"", "null", "{}"} {
+		if _, err := r.call(t, "cat__list", args); err != nil {
+			t.Errorf("arguments %q: %v", args, err)
+			continue
+		}
+		if got := r.last().uri; got != "/services" {
+			t.Errorf("arguments %q: request %s", args, got)
+		}
 	}
 }

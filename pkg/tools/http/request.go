@@ -139,7 +139,9 @@ func (tg target) values(input string, args map[string]json.RawMessage) ([]string
 	return out, nil
 }
 
-var plainInteger = regexp.MustCompile(`^-?[0-9]+$`)
+// plainDecimal is a JSON number without an exponent, which goes out as the
+// model wrote it.
+var plainDecimal = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
 
 func scalar(v any) (string, error) {
 	switch x := v.(type) {
@@ -148,7 +150,7 @@ func scalar(v any) (string, error) {
 	case bool:
 		return strconv.FormatBool(x), nil
 	case json.Number:
-		if plainInteger.MatchString(x.String()) {
+		if plainDecimal.MatchString(x.String()) {
 			return x.String(), nil
 		}
 		f, err := x.Float64()

@@ -10,6 +10,7 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -94,6 +95,9 @@ func newEndpoint(env registry.Env, t config.Tool) (*endpoint, error) {
 
 func (e *endpoint) handle(ctx context.Context, c catalog.Call) (catalog.Result, error) {
 	var args map[string]json.RawMessage
+	if len(bytes.TrimSpace(c.Args)) == 0 {
+		c.Args = json.RawMessage(`{}`)
+	}
 	if err := json.Unmarshal(c.Args, &args); err != nil {
 		return catalog.Result{}, api.NewError(api.ReasonInvalidArguments, "the arguments are not a JSON object")
 	}

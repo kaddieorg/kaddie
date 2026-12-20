@@ -1,0 +1,315 @@
+package config_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"sigs.k8s.io/yaml"
+
+	"github.com/kaddieorg/kaddie/pkg/tools/config"
+)
+
+// chartConfig is what the chart renders into config.yaml from values.yaml
+// (templates/kaddie-tools/_helpers.tpl).
+func chartConfig(t *testing.T) map[string]any {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "charts", "kaddie", "values.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var values struct {
+		AgentRead map[string]any `json:"agentRead"`
+		Proposals map[string]any `json:"proposals"`
+		Tools     map[string]any `json:"tools"`
+	}
+	if err := yaml.Unmarshal(raw, &values); err != nil {
+		t.Fatal(err)
+	}
+	return map[string]any{
+		"defaults":  values.Tools["defaults"],
+		"sources":   values.Tools["sources"],
+		"agentRead": map[string]any{"ownership": values.AgentRead["ownership"]},
+		"proposals": map[string]any{"expirySeconds": values.Proposals["expirySeconds"]},
+	}
+}
+
+func parse(t *testing.T, doc string) (*config.Config, error) {
+	t.Helper()
+	return config.Parse([]byte(doc))
+}
+
+func mustParse(t *testing.T, doc string) *config.Config {
+	t.Helper()
+	c, err := parse(t, doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestParse_AcceptsWhatTheChartRenders(t *testing.T) {
+	b, err := yaml.Marshal(chartConfig(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Parse(b)
+	if err != nil {
+		t.Fatalf("the chart's default config is refused: %v", err)
+	}
+	want := config.Limits{Timeout: 10 * time.Second, MaxConcurrent: 4, CallsPerMinute: 60, MaxResultBytes: 65536, MaxResponseBytes: 8388608, MaxArgumentBytes: 16384}
+	if c.Defaults != want || c.ClusterDomain != "cluster.local" || c.AgentRead.Ownership != "cluster" || c.Proposals.Expiry != 0 {
+		t.Fatalf("config = %+v", c)
+	}
+}
+
+func TestParse_EmptyFileIsTheDefaults(t *testing.T) {
+	c := mustParse(t, "")
+	if c.Defaults.MaxResultBytes != 65536 || len(c.Sources) != 0 {
+		t.Fatalf("config = %+v", c)
+	}
+}
+
+// full is the contract's shape: both source types with every field.
+const full = `
+clusterDomain: cluster.local
+defaults: { limits: { timeout: 10s, maxConcurrent: 4, callsPerMinute: 60, maxResultBytes: 65536, maxResponseBytes: 8388608, maxArgumentBytes: 16384 } }
+agentRead: { ownership: cluster }
+proposals: { expirySeconds: 3600 }
+sources:
+  - name: catalog
+    type: http
+    enabled: true
+    url: https://catalog.internal/api
+    secretDir: /var/run/secrets/kaddie/sources/catalog
+    auth: { type: none }
+    headers: { X-API-Key: { secretKey: apiKey }, X-Client: { value: kaddie } }
+    tls:
+      caFile: /var/run/secrets/kaddie/sources/catalog-ca/ca.crt
+      clientCertDir: /var/run/secrets/kaddie/sources/catalog-client
+    limits: { timeout: 15s, maxConcurrent: 2, callsPerMinute: 30, maxResultBytes: 131072, maxResponseBytes: 1048576, maxArgumentBytes: 4096 }
+    tools:
+      - name: get_service_owner
+        description: Find the owning team, on-call rotation and runbook URL for a service.
+        inputs:
+          service: { type: string, maxLength: 63, pattern: "^[a-z0-9-]+$" }
+          env: { type: string, enum: [prod, staging], default: prod }
+          tags: { type: array, items: { type: string }, maxItems: 5 }
+        required: [service]
+        request:
+          path: /services/{service}
+          pathParams: { service: { input: service } }
+          queryParams: { view: { value: owners }, env: { input: env }, "tag[]": { input: tags } }
+  - name: grafana
+    type: mcp
+    enabled: false
+    url: http://grafana-mcp.monitoring.svc:8000/mcp
+    secretDir: /var/run/secrets/kaddie/sources/grafana
+    auth: { type: bearer, keys: { token: token } }
+    limits: { timeout: 10s, maxConcurrent: 4, callsPerMinute: 60, maxResultBytes: 65536, maxResponseBytes: 8388608, maxArgumentBytes: 16384 }
+    tools:
+      - name: query_loki_logs
+        inputs: { logql: { maxLength: 2000 }, limit: { maximum: 500 } }
+      - name: search_dashboards
+        description: Search Grafana dashboards by title.
+`
+
+func TestParse_TheContractShape(t *testing.T) {
+	c := mustParse(t, full)
+	if c.Proposals.Expiry != time.Hour || len(c.Sources) != 2 {
+		t.Fatalf("config = %+v", c)
+	}
+	cat, graf := c.Sources[0], c.Sources[1]
+	if cat.Type != config.TypeHTTP || !cat.Enabled || cat.URL.String() != "https://catalog.internal/api" || cat.Limits.Timeout != 15*time.Second || cat.Limits.MaxResultBytes != 131072 {
+		t.Errorf("catalog = %+v", cat)
+	}
+	if cat.Headers["X-API-Key"].SecretKey != "apiKey" || *cat.Headers["X-Client"].Value != "kaddie" || cat.TLS.ClientCertDir == "" {
+		t.Errorf("catalog headers/tls = %+v %+v", cat.Headers, cat.TLS)
+	}
+	tool := cat.Tools[0]
+	if tool.Request.PathParams["service"].Input != "service" || *tool.Request.QueryParams["view"].Value != "owners" || tool.Request.QueryParams["tag[]"].Input != "tags" {
+		t.Errorf("request = %+v", tool.Request)
+	}
+	if graf.Type != config.TypeMCP || graf.Enabled || graf.Auth.Type != config.AuthBearer || graf.Auth.Keys["token"] != "token" || len(graf.Tools) != 2 || graf.Tools[1].Description == "" {
+		t.Errorf("grafana = %+v", graf)
+	}
+}
+
+func TestParse_SourceLimitsInheritTheDefaults(t *testing.T) {
+	c := mustParse(t, `
+defaults: { limits: { timeout: 20s, callsPerMinute: 10 } }
+sources:
+  - { name: a, type: mcp, url: https://a.example, limits: { maxConcurrent: 1 } }
+`)
+	got := c.Sources[0].Limits
+	if got.Timeout != 20*time.Second || got.CallsPerMinute != 10 || got.MaxConcurrent != 1 || got.MaxResultBytes != 65536 {
+		t.Fatalf("limits = %+v", got)
+	}
+	if !c.Sources[0].Enabled || c.Sources[0].Auth.Type != config.AuthNone {
+		t.Fatalf("source = %+v", c.Sources[0])
+	}
+}
+
+// httpTool is a valid http source whose one tool's fields the cases replace.
+func httpSource(tool string) string {
+	return `
+sources:
+  - name: cat
+    type: http
+    url: https://cat.example
+    tools:
+      - ` + tool
+}
+
+const okTool = `{ name: get, description: "Returns the owner of one service by name.", inputs: { svc: { type: string } }, required: [svc], request: { path: "/s/{svc}", pathParams: { svc: { input: svc } } } }`
+
+func TestTT5_StructuralRefusalsNameTheKey(t *testing.T) {
+	tests := []struct {
+		name, doc, path, want string
+	}{
+		{"unknown top-level key", `surprise: true`, "surprise", "not a known key"},
+		{"unknown nested key", `defaults: { limits: { timout: 5s } }`, "defaults.limits.timout", "not a known key"},
+		{"unknown source key", `sources: [ { name: a, type: mcp, url: "https://a.example", secret: x } ]`, "sources[0].secret", "not a known key"},
+		{"credentialsSecret alias", `sources: [ { name: a, type: mcp, url: "https://a.example", credentialsSecret: x } ]`, "sources[0].credentialsSecret", "not a known key"},
+		{"wrong type", `defaults: { limits: { maxConcurrent: four } }`, "defaults.limits.maxConcurrent", "int"},
+		{"wrong type in a list", `sources: [ { name: a, type: mcp, url: "https://a.example", enabled: maybe } ]`, "sources[0].enabled", "bool"},
+		{"duplicate key", "proposals: {expirySeconds: 1}\nproposals: {expirySeconds: 2}", "(file)", "already set"},
+		{"timeout not a duration", `defaults: { limits: { timeout: ten } }`, "defaults.limits.timeout", "duration"},
+		{"timeout not positive", `defaults: { limits: { timeout: 0s } }`, "defaults.limits.timeout", "positive"},
+		{"no concurrency", `defaults: { limits: { maxConcurrent: 0 } }`, "defaults.limits.maxConcurrent", "at least 1"},
+		{"no rate", `defaults: { limits: { callsPerMinute: 0 } }`, "defaults.limits.callsPerMinute", "at least 1"},
+		{"result cap under the marker", `defaults: { limits: { maxResultBytes: 100 } }`, "defaults.limits.maxResultBytes", "at least 1024"},
+		{"no response cap", `defaults: { limits: { maxResponseBytes: 0 } }`, "defaults.limits.maxResponseBytes", "at least 1"},
+		{"no argument cap", `defaults: { limits: { maxArgumentBytes: 0 } }`, "defaults.limits.maxArgumentBytes", "at least 1"},
+		{"source limit", `sources: [ { name: a, type: mcp, url: "https://a.example", limits: { timeout: -1s } } ]`, "sources[0].limits.timeout", "positive"},
+		{"unknown ownership", `agentRead: { ownership: both }`, "agentRead.ownership", "cluster or git"},
+		{"git ownership before T12.10", `agentRead: { ownership: git }`, "agentRead.ownership", "T12.10"},
+		{"negative expiry", `proposals: { expirySeconds: -1 }`, "proposals.expirySeconds", "negative"},
+		{"bad cluster domain", `clusterDomain: "Cluster Local"`, "clusterDomain", "DNS name"},
+
+		{"bad source name", `sources: [ { name: Grafana_1, type: mcp, url: "https://a.example" } ]`, "sources[0].name", "must match"},
+		{"source name too long", `sources: [ { name: abcdefghijklmnopqrstuvwxy, type: mcp, url: "https://a.example" } ]`, "sources[0].name", "must match"},
+		{"duplicate source name", `sources: [ { name: a, type: mcp, url: "https://a.example" }, { name: a, type: mcp, url: "https://b.example" } ]`, "sources[1].name", "unique"},
+		{"unknown type", `sources: [ { name: a, type: ftp, url: "https://a.example" } ]`, "sources[0].type", "mcp or http"},
+		{"git before v2", `sources: [ { name: a, type: git, url: "https://a.example" } ]`, "sources[0].type", "v2"},
+		{"prometheus withdrawn", `sources: [ { name: a, type: prometheus, url: "https://a.example" } ]`, "sources[0].type", "http source"},
+
+		{"no url", `sources: [ { name: a, type: mcp } ]`, "sources[0].url", "required"},
+		{"not a url scheme", `sources: [ { name: a, type: mcp, url: "ftp://a.example" } ]`, "sources[0].url", "https://"},
+		{"no host", `sources: [ { name: a, type: mcp, url: "https:///x" } ]`, "sources[0].url", "no host"},
+		{"userinfo", `sources: [ { name: a, type: mcp, url: "https://u:p@a.example" } ]`, "sources[0].url", "userinfo"},
+		{"query", `sources: [ { name: a, type: mcp, url: "https://a.example/x?y=1" } ]`, "sources[0].url", "query"},
+		{"fragment", `sources: [ { name: a, type: mcp, url: "https://a.example/x#y" } ]`, "sources[0].url", "fragment"},
+		{"TT14 http outside the cluster", `sources: [ { name: a, type: mcp, url: "http://grafana.example.com/mcp" } ]`, "sources[0].url", "outside the cluster"},
+		{"http to another cluster domain", `sources: [ { name: a, type: mcp, url: "http://g.monitoring.svc.other.local/mcp" } ]`, "sources[0].url", "outside the cluster"},
+
+		{"relative secretDir", `sources: [ { name: a, type: mcp, url: "https://a.example", secretDir: "secrets/a" } ]`, "sources[0].secretDir", "absolute"},
+		{"oauth2 before v1.2", `sources: [ { name: a, type: mcp, url: "https://a.example", auth: { type: oauth2 } } ]`, "sources[0].auth.type", "v1.2"},
+		{"unknown auth", `sources: [ { name: a, type: mcp, url: "https://a.example", auth: { type: digest } } ]`, "sources[0].auth.type", "none, bearer or basic"},
+		{"bearer without token key", `sources: [ { name: a, type: mcp, url: "https://a.example", secretDir: /s, auth: { type: bearer, keys: { password: p } } } ]`, "sources[0].auth.keys", "token"},
+		{"basic missing password", `sources: [ { name: a, type: mcp, url: "https://a.example", secretDir: /s, auth: { type: basic, keys: { username: u } } } ]`, "sources[0].auth.keys", "password and username"},
+		{"none with keys", `sources: [ { name: a, type: mcp, url: "https://a.example", auth: { type: none, keys: { token: t } } } ]`, "sources[0].auth.keys", "no keys"},
+		{"auth key without a secret", `sources: [ { name: a, type: mcp, url: "https://a.example", auth: { type: bearer, keys: { token: token } } } ]`, "sources[0].auth.keys.token", "no secret"},
+		{"bad secret key name", `sources: [ { name: a, type: mcp, url: "https://a.example", secretDir: /s, auth: { type: bearer, keys: { token: "a/b" } } } ]`, "sources[0].auth.keys.token", "Secret key name"},
+
+		{"Authorization header", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { authorization: { value: x } } } ]`, "sources[0].headers.authorization", "auth"},
+		{"Host header", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { Host: { value: x } } } ]`, "sources[0].headers.Host", "may not"},
+		{"Content-Length header", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { Content-Length: { value: "1" } } } ]`, "sources[0].headers.Content-Length", "may not"},
+		{"Transfer-Encoding header", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { Transfer-Encoding: { value: x } } } ]`, "sources[0].headers.Transfer-Encoding", "may not"},
+		{"Connection header", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { Connection: { value: x } } } ]`, "sources[0].headers.Connection", "may not"},
+		{"Mcp header", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { MCP-Session-Id: { value: x } } } ]`, "sources[0].headers.MCP-Session-Id", "Mcp-*"},
+		{"header with both", `sources: [ { name: a, type: mcp, url: "https://a.example", secretDir: /s, headers: { X-A: { value: x, secretKey: k } } } ]`, "sources[0].headers.X-A", "exactly one"},
+		{"header with neither", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { X-A: {} } } ]`, "sources[0].headers.X-A", "exactly one"},
+		{"header secret without a secret", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { X-A: { secretKey: k } } } ]`, "sources[0].headers.X-A.secretKey", "no secret"},
+		{"header value with newline", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { X-A: { value: "a\nb" } } } ]`, "sources[0].headers.X-A.value", "control"},
+		{"bad header name", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { "X A": { value: x } } } ]`, "sources[0].headers.X A", "header name"},
+		{"mount collision with a CA dir", `sources: [ { name: foo, type: mcp, url: "https://a.example", tls: { caFile: /var/run/secrets/kaddie/sources/foo-ca/ca.crt } }, { name: foo-ca, type: mcp, url: "https://b.example", secretDir: /var/run/secrets/kaddie/sources/foo-ca } ]`, "sources[1].secretDir", "\"foo-ca\" and \"foo\""},
+		{"nested mounts", `sources: [ { name: a, type: mcp, url: "https://a.example", secretDir: /s/a } , { name: b, type: mcp, url: "https://b.example", tls: { clientCertDir: /s/a/client } } ]`, "sources[1].tls.clientCertDir", "overlaps sources[0].secretDir"},
+		{"relative caFile", `sources: [ { name: a, type: mcp, url: "https://a.example", tls: { caFile: ca.crt } } ]`, "sources[0].tls.caFile", "absolute"},
+
+		{"mcp override with request", `sources: [ { name: a, type: mcp, url: "https://a.example", tools: [ { name: t, request: { path: /x } } ] } ]`, "sources[0].tools[0].request", "no request"},
+		{"mcp override with required", `sources: [ { name: a, type: mcp, url: "https://a.example", tools: [ { name: t, required: [x] } ] } ]`, "sources[0].tools[0].required", "no required"},
+		{"mcp override without a name", `sources: [ { name: a, type: mcp, url: "https://a.example", tools: [ { description: x } ] } ]`, "sources[0].tools[0].name", "required"},
+		{"mcp overrides naming one tool twice", `sources: [ { name: a, type: mcp, url: "https://a.example", tools: [ { name: t }, { name: t } ] } ]`, "sources[0].tools[1].name", "unique"},
+
+		{"http short description", httpSource(`{ name: get, description: "Too short.", request: { path: /x } }`), "sources[0].tools[0].description", "at least 20"},
+		{"http without a request", httpSource(`{ name: get, description: "Returns the owner of one service by name." }`), "sources[0].tools[0].request", "required"},
+		{"http without a name", httpSource(`{ description: "Returns the owner of one service by name.", request: { path: /x } }`), "sources[0].tools[0].name", "required"},
+		{"TT5 placeholder without a pathParams entry", httpSource(`{ name: get, description: "Returns the owner of one service by name.", inputs: { svc: { type: string } }, required: [svc], request: { path: "/s/{svc}", queryParams: { s: { input: svc } } } }`), "sources[0].tools[0].request.pathParams", "{svc}"},
+		{"pathParams entry not in the path", httpSource(`{ name: get, description: "Returns the owner of one service by name.", inputs: { svc: { type: string } }, required: [svc], request: { path: "/s", pathParams: { svc: { input: svc } } } }`), "sources[0].tools[0].request.pathParams.svc", "no placeholder"},
+		{"path input not required", httpSource(`{ name: get, description: "Returns the owner of one service by name.", inputs: { svc: { type: string } }, request: { path: "/s/{svc}", pathParams: { svc: { input: svc } } } }`), "sources[0].tools[0].request.pathParams.svc.input", "required"},
+		{"array in a path segment", httpSource(`{ name: get, description: "Returns the owner of one service by name.", inputs: { svc: { type: array, items: { type: string }, maxItems: 2 } }, required: [svc], request: { path: "/s/{svc}", pathParams: { svc: { input: svc } } } }`), "sources[0].tools[0].request.pathParams.svc.input", "array"},
+		{"unused input", httpSource(`{ name: get, description: "Returns the owner of one service by name.", inputs: { svc: { type: string }, extra: { type: string } }, required: [svc], request: { path: "/s/{svc}", pathParams: { svc: { input: svc } } } }`), "sources[0].tools[0].inputs.extra", "not used"},
+		{"undeclared reference", httpSource(`{ name: get, description: "Returns the owner of one service by name.", request: { path: "/s", queryParams: { q: { input: nope } } } }`), "sources[0].tools[0].request.queryParams.q.input", "not one of the tool's inputs"},
+		{"ref with both", httpSource(`{ name: get, description: "Returns the owner of one service by name.", request: { path: "/s", queryParams: { q: { value: x, input: why } } } }`), "sources[0].tools[0].request.queryParams.q", "exactly one"},
+		{"required names no input", httpSource(`{ name: get, description: "Returns the owner of one service by name.", required: [x], request: { path: "/s" } }`), "sources[0].tools[0].required[0]", "not one of"},
+		{"path without a slash", httpSource(`{ name: get, description: "Returns the owner of one service by name.", request: { path: "s" } }`), "sources[0].tools[0].request.path", "start with /"},
+		{"path with a query", httpSource(`{ name: get, description: "Returns the owner of one service by name.", request: { path: "/s?x=1" } }`), "sources[0].tools[0].request.path", "queryParams"},
+		{"unbalanced brace", httpSource(`{ name: get, description: "Returns the owner of one service by name.", request: { path: "/s/{x" } }`), "sources[0].tools[0].request.path", "unbalanced"},
+		{"object input", httpSource(`{ name: get, description: "Returns the owner of one service by name.", inputs: { o: { type: object } }, request: { path: "/s", queryParams: { o: { input: o } } } }`), "sources[0].tools[0].inputs.o.type", "string, integer"},
+		{"array of numbers", httpSource(`{ name: get, description: "Returns the owner of one service by name.", inputs: { o: { type: array, items: { type: number }, maxItems: 3 } }, request: { path: "/s", queryParams: { o: { input: o } } } }`), "sources[0].tools[0].inputs.o.items", "strings or integers"},
+		{"array over 20", httpSource(`{ name: get, description: "Returns the owner of one service by name.", inputs: { o: { type: array, items: { type: string }, maxItems: 21 } }, request: { path: "/s", queryParams: { o: { input: o } } } }`), "sources[0].tools[0].inputs.o.maxItems", "at most 20"},
+		{"array without maxItems", httpSource(`{ name: get, description: "Returns the owner of one service by name.", inputs: { o: { type: array, items: { type: string } } }, request: { path: "/s", queryParams: { o: { input: o } } } }`), "sources[0].tools[0].inputs.o.maxItems", "at most 20"},
+		{"TT5 wire name over 64", httpSource(`{ name: ` + strings.Repeat("x", 60) + `, description: "Returns the owner of one service by name.", request: { path: "/s" } }`), "sources[0].tools[0].name", "64"},
+		{"TT5 two equal wire names", httpSource(okTool + "\n      - " + okTool), "sources[0].tools[1].name", "unique"},
+		{"equal after mapping", httpSource(strings.Replace(okTool, "name: get", "name: a.b", 1) + "\n      - " + strings.Replace(okTool, "name: get", "name: a/b", 1)), "sources[0].tools[1].name", "cat__a-b"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := parse(t, tt.doc)
+			var ce *config.Error
+			if !errors.As(err, &ce) {
+				t.Fatalf("err = %v, want a *config.Error", err)
+			}
+			if ce.Path != tt.path || !strings.Contains(ce.Error(), tt.want) {
+				t.Errorf("err = %q at %q, want %q naming %q", ce.Error(), ce.Path, tt.want, tt.path)
+			}
+		})
+	}
+}
+
+func TestParse_InClusterHTTP(t *testing.T) {
+	for _, u := range []string{"http://grafana-mcp.monitoring.svc:8000/mcp", "http://grafana-mcp.monitoring.svc.cluster.local/mcp", "https://grafana.example.com"} {
+		if _, err := parse(t, `sources: [ { name: a, type: mcp, url: "`+u+`" } ]`); err != nil {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	if _, err := parse(t, "clusterDomain: k8s.example\nsources: [ { name: a, type: mcp, url: \"http://g.ns.svc.k8s.example/mcp\" } ]"); err != nil {
+		t.Errorf("a custom cluster domain: %v", err)
+	}
+}
+
+func TestParse_MCPToolProblemsAreNotStructural(t *testing.T) {
+	// An mcp override's wire name over 64 characters or an overlay that
+	// loosens is the registry's to report at run time.
+	c := mustParse(t, `sources: [ { name: a, type: mcp, url: "https://a.example", tools: [ { name: `+strings.Repeat("x", 70)+`, inputs: { q: { maxLength: -5 } } } ] } ]`)
+	if len(c.Sources[0].Tools) != 1 {
+		t.Fatalf("tools = %+v", c.Sources[0].Tools)
+	}
+}
+
+func TestLoad(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(p, []byte("proposals: { expirySeconds: 60 }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := config.Load(p)
+	if err != nil || f.Config.Proposals.Expiry != time.Minute || f.Path != p || f.Hash == [32]byte{} {
+		t.Fatalf("Load = %+v, %v", f, err)
+	}
+	if _, err := config.Load(filepath.Join(dir, "absent.yaml")); err == nil || !strings.Contains(err.Error(), "ConfigMap kaddie-tools") {
+		t.Errorf("a missing file: %v", err)
+	}
+	if err := os.WriteFile(p, []byte("sources: [ { name: A } ]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = config.Load(p)
+	var ce *config.Error
+	if !errors.As(err, &ce) || !strings.Contains(err.Error(), p) {
+		t.Errorf("a structural error: %v", err)
+	}
+}

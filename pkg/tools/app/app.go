@@ -44,6 +44,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/tools/kube/proposals"
 	"github.com/kaddieorg/kaddie/pkg/tools/kube/protections"
 	"github.com/kaddieorg/kaddie/pkg/tools/kube/topology"
+	"github.com/kaddieorg/kaddie/pkg/tools/mcp"
 	"github.com/kaddieorg/kaddie/pkg/tools/propose"
 	"github.com/kaddieorg/kaddie/pkg/tools/registry"
 	"github.com/kaddieorg/kaddie/pkg/tools/server"
@@ -52,7 +53,10 @@ import (
 // SourceTypes are the external source types this build serves (kaddie-tools
 // tab §7). A config naming any other type is refused at startup and on
 // reload.
-var SourceTypes = registry.Factories{config.TypeHTTP: httpsource.New}
+var SourceTypes = registry.Factories{
+	config.TypeHTTP: httpsource.New,
+	config.TypeMCP:  mcp.New,
+}
 
 const (
 	// KubeQPS and KubeBurst lift client-go's defaults: discovery runs one

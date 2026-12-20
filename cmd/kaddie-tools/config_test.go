@@ -8,6 +8,9 @@ import (
 	"testing"
 
 	"sigs.k8s.io/yaml"
+
+	"github.com/kaddieorg/kaddie/pkg/tools/app"
+	"github.com/kaddieorg/kaddie/pkg/tools/registry"
 )
 
 // chartConfig is what the chart renders into config.yaml, built from
@@ -81,6 +84,9 @@ func TestRun_ExitCodes(t *testing.T) {
 		}
 	})
 	t.Run("a source type this build lacks", func(t *testing.T) {
+		built := app.SourceTypes
+		app.SourceTypes = registry.Factories{}
+		t.Cleanup(func() { app.SourceTypes = built })
 		cfg := chartConfig(t)
 		cfg["sources"] = []any{map[string]any{"name": "grafana", "type": "mcp", "url": "https://grafana.example/mcp"}}
 		code, msg := startup(t, "--config", writeConfig(t, cfg))

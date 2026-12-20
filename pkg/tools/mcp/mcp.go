@@ -1,0 +1,449 @@
+// Package mcp is the mcp source type (kaddie-tools tab §7.2, D24, D27): a
+// small MCP client over Streamable HTTP, written by hand on the source's
+// egress client, that uses only initialize, tools/list and tools/call.
+//
+// # Session
+//
+// kaddie-tools offers protocol revision ProtocolOffered and accepts any of
+// ProtocolsAccepted; a server answering another, or refusing POST as one
+// that only speaks the old HTTP+SSE transport does, makes the source
+// ProtocolUnsupported. It declares no client capabilities, sends the
+// initialized notification, then carries Mcp-Session-Id (when the server
+// issues one) and MCP-Protocol-Version on every request, with the source's
+// credential. A 404 to the session's id re-initializes once. Answers come as
+// JSON or as an SSE stream. Every request the server sends the client
+// (sampling, elicitation, roots, anything) is answered with JSON-RPC error
+// -32601 and counted in kaddie_tools_mcp_server_requests_refused_total.
+//
+// # Tool list
+//
+// Run re-lists at start, every RelistInterval, and on
+// notifications/tools/list_changed, which arrives on the optional GET stream
+// (a server answering 405 has none; the interval then does) or inside a POST
+// answer. tools/list is followed across pages up to MaxTools. Every tool the
+// server offers is listed (D24); the installer's tool entries overlay the
+// ones they name (schema.ApplyOverlay), and one naming a tool the server
+// doesn't offer is ToolNotOffered. The registry checks names and schemas,
+// and logs and counts definition changes, since the Listing has
+// LiveDefinitions.
+//
+// Until the first list succeeds the source is Unreachable (or
+// ProtocolUnsupported), retried with a backoff from BackoffMin to
+// BackoffMax. A source that has listed keeps its last good list when the
+// server goes away; Up is false and its calls fail SourceUnavailable until a
+// re-list succeeds.
+//
+// # Calls
+//
+// tools/call carries the validated arguments plus the overlay's fixed
+// values. Text content is joined with newlines; structuredContent, as
+// compact JSON, is used only when there is no text; any other content is
+// dropped with a one-line note. isError becomes ToolError with the text, cut
+// at MaxErrorBytes. Nothing in a result or definition is ever fetched.
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	"github.com/kaddieorg/kaddie/pkg/tools/api"
+	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
+	"github.com/kaddieorg/kaddie/pkg/tools/config"
+	"github.com/kaddieorg/kaddie/pkg/tools/registry"
+	"github.com/kaddieorg/kaddie/pkg/tools/schema"
+)
+
+// ProtocolOffered is the revision kaddie-tools asks for at initialize.
+const ProtocolOffered = "2025-06-18"
+
+// ProtocolsAccepted are the revisions a server may answer.
+var ProtocolsAccepted = []string{"2025-03-26", "2025-06-18", "2025-11-25"}
+
+const (
+	RelistInterval = 5 * time.Minute
+	BackoffMin     = 5 * time.Second
+	BackoffMax     = 5 * time.Minute
+	// MaxTools is the most tools one server's list may hold.
+	MaxTools = 1000
+	// MaxErrorBytes cuts an isError result's text.
+	MaxErrorBytes = 4 << 10
+	// MaxSummaryRunes cuts the summary search_tools shows for the source.
+	MaxSummaryRunes = 200
+)
+
+// Source is one mcp source.
+type Source struct {
+	env  registry.Env
+	conn *conn
+
+	relistEvery, backoffMin, backoffMax time.Duration
+
+	wake chan struct{}
+	up   atomic.Bool
+
+	mu      sync.Mutex
+	listing registry.Listing
+	served  bool
+}
+
+// New is the mcp Factory.
+func New(env registry.Env) (registry.Source, error) {
+	return newSource(env, RelistInterval, BackoffMin, BackoffMax), nil
+}
+
+func newSource(env registry.Env, relist, backoffMin, backoffMax time.Duration) *Source {
+	s := &Source{
+		env: env, relistEvery: relist, backoffMin: backoffMin, backoffMax: backoffMax,
+		wake:    make(chan struct{}, 1),
+		listing: registry.Listing{Unavailable: []registry.Unavailable{{Reason: api.AvailUnreachable}}, LiveDefinitions: true},
+	}
+	s.conn = &conn{env: env, maxResp: env.Config.Limits.MaxResponseBytes, listChanged: s.poke}
+	return s
+}
+
+func (s *Source) List() registry.Listing {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.listing
+}
+
+func (s *Source) Up() bool { return s.up.Load() }
+
+func (s *Source) poke() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Run re-lists until ctx ends, calling changed after every attempt.
+func (s *Source) Run(ctx context.Context, changed func()) {
+	go s.listen(ctx)
+	defer func() {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		s.conn.close(cctx)
+	}()
+	failures := 0
+	for {
+		wait := s.relistEvery
+		if err := s.relist(ctx); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			failures++
+			wait = min(s.backoffMin<<min(failures-1, 30), s.backoffMax)
+		} else {
+			failures = 0
+		}
+		changed()
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		case <-s.wake:
+			t.Stop()
+		}
+	}
+}
+
+// listen keeps the GET stream open while the server has one. A stream that
+// fails is retried with the backoff; one that served restarts it.
+func (s *Source) listen(ctx context.Context) {
+	delay := s.backoffMin
+	for {
+		wait := s.backoffMin
+		if sess := s.conn.current(); sess != nil {
+			switch status, _ := s.conn.stream(ctx, sess); status {
+			case 405:
+				s.env.Log.Info("mcp server has no GET stream: list changes are seen at the next re-list", "every", s.relistEvery.String())
+				return
+			case 200:
+				delay = s.backoffMin
+			case 404:
+				if sess.id != "" {
+					s.conn.drop(sess)
+					s.poke()
+				}
+				fallthrough
+			default:
+				wait, delay = delay, min(delay*2, s.backoffMax)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
+}
+
+// relist lists the tools and publishes the listing. A failure keeps the
+// last good listing, if there is one.
+func (s *Source) relist(ctx context.Context) error {
+	tools, sess, err := s.listTools(ctx)
+	if err != nil {
+		s.up.Store(false)
+		reason := api.AvailUnreachable
+		if errors.Is(err, errProtocol) {
+			reason = api.AvailProtocolUnsupported
+		}
+		s.mu.Lock()
+		if !s.served {
+			s.listing = registry.Listing{Unavailable: []registry.Unavailable{{Reason: reason}}, LiveDefinitions: true}
+		}
+		s.mu.Unlock()
+		if ctx.Err() == nil {
+			s.env.Log.Warn("mcp source not listed", "reason", reason, "error", err.Error())
+		}
+		return err
+	}
+	l := s.build(tools)
+	l.Protocol, l.Summary = sess.protocol, summary(sess.init)
+	s.mu.Lock()
+	s.listing, s.served = l, true
+	s.mu.Unlock()
+	s.up.Store(true)
+	return nil
+}
+
+type serverTool struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	InputSchema json.RawMessage `json:"inputSchema"`
+}
+
+func (s *Source) listTools(ctx context.Context) ([]serverTool, *session, error) {
+	var tools []serverTool
+	cursor := ""
+	seen := map[string]bool{}
+	for {
+		var page struct {
+			Tools      []serverTool `json:"tools"`
+			NextCursor string       `json:"nextCursor"`
+		}
+		params := map[string]any{}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		rctx, cancel := context.WithTimeout(ctx, s.env.Config.Limits.Timeout)
+		err := s.conn.call(rctx, "tools/list", params, &page)
+		cancel()
+		if err != nil {
+			return nil, nil, err
+		}
+		tools = append(tools, page.Tools...)
+		if len(tools) > MaxTools {
+			s.env.Log.Warn("mcp server offers more tools than kaddie-tools indexes", "max", MaxTools)
+			tools = tools[:MaxTools]
+			break
+		}
+		if page.NextCursor == "" || seen[page.NextCursor] {
+			break
+		}
+		seen[page.NextCursor] = true
+		cursor = page.NextCursor
+	}
+	sess := s.conn.current()
+	if sess == nil {
+		return nil, nil, &transportError{errors.New("the session ended while listing")}
+	}
+	return tools, sess, nil
+}
+
+// build applies the installer's overrides to the server's tools.
+func (s *Source) build(tools []serverTool) registry.Listing {
+	overrides := map[string]config.Tool{}
+	for _, t := range s.env.Config.Tools {
+		overrides[t.Name] = t
+	}
+	offered := map[string]bool{}
+	l := registry.Listing{LiveDefinitions: true}
+	for _, st := range tools {
+		if st.Name == "" {
+			s.env.Log.Warn("mcp server offered a tool with no name: left out")
+			continue
+		}
+		offered[st.Name] = true
+		t := registry.Tool{Name: st.Name, Description: st.Description, InputSchema: st.InputSchema}
+		var fixed map[string]json.RawMessage
+		if ov, ok := overrides[st.Name]; ok {
+			t.Overridden = true
+			if ov.Description != "" {
+				t.Description = ov.Description
+			}
+			o, err := schema.ApplyOverlay(st.InputSchema, ov.Inputs)
+			if err != nil {
+				reason := api.AvailSchemaInvalid
+				var le *schema.LoosensError
+				if errors.As(err, &le) {
+					reason = api.AvailOverlayLoosens
+				}
+				s.env.Log.Warn("tool overlay refused", "tool", catalog.DisplayName(s.env.Config.Name, st.Name), "reason", reason, "error", err.Error())
+				l.Unavailable = append(l.Unavailable, registry.Unavailable{Tool: st.Name, Reason: reason})
+				continue
+			}
+			t.InputSchema, t.Overlaid, fixed = o.Schema, o.Changed, o.Fixed
+		}
+		t.Handle = s.handler(st.Name, fixed)
+		l.Tools = append(l.Tools, t)
+	}
+	for _, ov := range s.env.Config.Tools {
+		if !offered[ov.Name] {
+			l.Unavailable = append(l.Unavailable, registry.Unavailable{Tool: ov.Name, Reason: api.AvailToolNotOffered})
+		}
+	}
+	return l
+}
+
+// summary is what search_tools shows for the source (§9.5): the first line
+// of the instructions, else the server's title, else its name.
+func summary(r initResult) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(r.Instructions), "\n")
+	for _, s := range []string{line, r.ServerInfo.Title, r.ServerInfo.Name} {
+		if s = strings.TrimSpace(s); s != "" {
+			if utf8.RuneCountInString(s) > MaxSummaryRunes {
+				s = string([]rune(s)[:MaxSummaryRunes])
+			}
+			return s
+		}
+	}
+	return ""
+}
+
+func (s *Source) handler(name string, fixed map[string]json.RawMessage) catalog.Handler {
+	return func(ctx context.Context, c catalog.Call) (catalog.Result, error) {
+		args := map[string]json.RawMessage{}
+		if len(c.Args) > 0 && string(c.Args) != "null" {
+			if err := json.Unmarshal(c.Args, &args); err != nil {
+				return catalog.Result{}, api.NewError(api.ReasonInvalidArguments, "arguments must be a JSON object")
+			}
+		}
+		for k, v := range fixed {
+			args[k] = v
+		}
+		var res callResult
+		if err := s.conn.call(ctx, "tools/call", map[string]any{"name": name, "arguments": args}, &res); err != nil {
+			return catalog.Result{}, s.callError(ctx, err)
+		}
+		return shape(res)
+	}
+}
+
+func (s *Source) callError(ctx context.Context, err error) error {
+	var ae *api.Error
+	var re *rpcError
+	var te *transportError
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.As(err, &ae):
+		return ae
+	case errors.As(err, &re):
+		return api.NewError(api.ReasonToolError, cut(fmt.Sprintf("the MCP server refused the call: %s", re.Message), MaxErrorBytes))
+	case errors.As(err, &te):
+		s.up.Store(false)
+		s.poke()
+		return sourceUnavailable(s.env.Config.Name, api.AvailUnreachable)
+	case errors.Is(err, errProtocol):
+		return sourceUnavailable(s.env.Config.Name, api.AvailProtocolUnsupported)
+	}
+	return api.NewError(api.ReasonToolError, cut("the MCP server's answer could not be read: "+err.Error(), MaxErrorBytes))
+}
+
+func sourceUnavailable(source, reason string) *api.Error {
+	e := api.NewError(api.ReasonSourceUnavailable, "tool source "+source+" is unavailable: "+reason)
+	e.Details = map[string]any{"reason": reason}
+	return e
+}
+
+type callResult struct {
+	Content []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"content"`
+	StructuredContent json.RawMessage `json:"structuredContent"`
+	IsError           bool            `json:"isError"`
+}
+
+// droppedKinds are the content types a note names; anything else is "other".
+var droppedKinds = []string{"image", "audio", "resource_link", "resource"}
+
+// shape turns a tools/call result into what the model gets (§7.2).
+func shape(res callResult) (catalog.Result, error) {
+	var texts []string
+	dropped := map[string]int{}
+	var order []string
+	for _, c := range res.Content {
+		if c.Type == "text" {
+			texts = append(texts, c.Text)
+			continue
+		}
+		kind := "other"
+		for _, k := range droppedKinds {
+			if c.Type == k {
+				kind = k
+			}
+		}
+		if dropped[kind] == 0 {
+			order = append(order, kind)
+		}
+		dropped[kind]++
+	}
+	content, contentType := strings.Join(texts, "\n"), "text/plain"
+	structured := len(res.StructuredContent) > 0 && string(res.StructuredContent) != "null"
+	if len(texts) == 0 && structured {
+		if compact, err := compactJSON(res.StructuredContent); err == nil {
+			content, contentType = compact, "application/json"
+		}
+	}
+	if res.IsError {
+		if content == "" {
+			content = "the tool reported an error and gave no text"
+		}
+		return catalog.Result{}, api.NewError(api.ReasonToolError, cut(content, MaxErrorBytes))
+	}
+	if len(order) > 0 {
+		var parts []string
+		n := 0
+		for _, k := range order {
+			parts = append(parts, fmt.Sprintf("%d %s", dropped[k], k))
+			n += dropped[k]
+		}
+		note := fmt.Sprintf("[kaddie-tools dropped %d non-text content item(s): %s]", n, strings.Join(parts, ", "))
+		if content != "" {
+			content += "\n"
+		}
+		content, contentType = content+note, "text/plain"
+	}
+	return catalog.Result{ContentType: contentType, Content: content}, nil
+}
+
+func compactJSON(raw json.RawMessage) (string, error) {
+	var b bytes.Buffer
+	if err := json.Compact(&b, raw); err != nil {
+		return "", err
+	}
+	return b.String(), nil
+}
+
+// cut shortens s to at most n bytes at a UTF-8 boundary.
+func cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}

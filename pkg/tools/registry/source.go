@@ -98,7 +98,7 @@ type Factories map[config.SourceType]Factory
 func (f Factories) Check(c *config.Config) error {
 	for i, s := range c.Sources {
 		if f[s.Type] == nil {
-			return &config.Error{Path: fmt.Sprintf("sources[%d].type", i), Problem: fmt.Sprintf("source type %s is not built into this kaddie-tools (it arrives with T9.2 for http and T9.3 for mcp)", s.Type)}
+			return &config.Error{Path: fmt.Sprintf("sources[%d].type", i), Problem: fmt.Sprintf("source type %s is not built into this kaddie-tools", s.Type)}
 		}
 	}
 	return nil

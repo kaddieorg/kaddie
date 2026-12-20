@@ -173,7 +173,7 @@ func TestHT18_ProposalOutcomeRetriesOnError(t *testing.T) {
 	}
 }
 
-func TestProposalOutcomeWhenMatchesEveryOutcomeAndNoOpenProposal(t *testing.T) {
+func TestHT18_ProposalOutcomeWhenMatchesEveryOutcomeAndNoOpenProposal(t *testing.T) {
 	comp, err := trigger.Compile(ProposalOutcomeSpec(), trigger.Limits{CostLimit: 1_000_000, Timeout: time.Second})
 	if err != nil {
 		t.Fatal(err)

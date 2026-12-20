@@ -58,7 +58,6 @@ func (e *Evaluator) fire(ts *tstate, r fireReq, now time.Time) outcome {
 	ts.counters.fired++
 	last := now
 	ts.counters.lastFired = &last
-	ts.status.dirty = true
 	e.cfg.Metrics.fired(ts.name, ts.mode)
 	return outcome{}
 }
@@ -89,7 +88,6 @@ func (e *Evaluator) startOrResume(ts *tstate, r fireReq, fire int, raw []byte) t
 
 func (e *Evaluator) count(ts *tstate, reason trigger.Suppression) {
 	ts.counters.suppressed[reason]++
-	ts.status.dirty = true
 	e.cfg.Metrics.suppressed(ts.name, reason)
 }
 

@@ -49,6 +49,10 @@ type Loop struct {
 // moves only when both finish cleanly, so a pass that keeps failing shows as a
 // stale timestamp.
 func (l *Loop) Once(ctx context.Context) error {
+	now := time.Now
+	if l.Now != nil {
+		now = l.Now
+	}
 	var errs []error
 	if l.Sessions != nil {
 		if _, err := l.Sessions.Run(ctx); err != nil {
@@ -61,20 +65,12 @@ func (l *Loop) Once(ctx context.Context) error {
 		}
 	}
 	if l.Instances != nil {
-		now := time.Now
-		if l.Now != nil {
-			now = l.Now
-		}
 		if _, err := l.Instances.PruneInstances(ctx, now()); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	err := errors.Join(errs...)
 	if err == nil && ctx.Err() == nil && l.LastRun != nil {
-		now := time.Now
-		if l.Now != nil {
-			now = l.Now
-		}
 		l.LastRun.Set(float64(now().Unix()))
 	}
 	return err

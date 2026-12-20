@@ -51,25 +51,16 @@ func NewAuthorizer(cfg AuthorizerConfig) *Authorizer {
 // Allow checks verb (create, get, list or delete) on sresessions for id. A
 // denial is ErrForbidden; a review that cannot be made is ErrAuthorizerUnavailable.
 func (z *Authorizer) Allow(ctx context.Context, id Identity, verb string) error {
-	attrs := authzv1.ResourceAttributes{Group: ResourceGroup, Resource: ResourceSessions, Verb: verb}
-	allowed, err := z.review(ctx, id, attrs)
-	if err != nil {
-		return err
-	}
-	if !allowed {
-		e := reject(ErrForbidden, "sar_denied")
-		z.cfg.Metrics.Count(MethodSAR, OutcomeRejected)
-		z.audit.denied("sar_denied", e, "actor", "human:"+id.Username, "resource", ResourceSessions, "verb", verb)
-		return e
-	}
-	z.cfg.Metrics.Count(MethodSAR, OutcomeOK)
-	return nil
+	return z.allow(ctx, id, authzv1.ResourceAttributes{Group: ResourceGroup, Resource: ResourceSessions, Verb: verb})
 }
 
 // AllowTrigger checks get on the sretriggers object named name for id: the
 // second review a trigger instance read needs (Session Store §9.3).
 func (z *Authorizer) AllowTrigger(ctx context.Context, id Identity, name string) error {
-	attrs := authzv1.ResourceAttributes{Group: ResourceGroup, Resource: ResourceTriggers, Verb: "get", Name: name}
+	return z.allow(ctx, id, authzv1.ResourceAttributes{Group: ResourceGroup, Resource: ResourceTriggers, Verb: "get", Name: name})
+}
+
+func (z *Authorizer) allow(ctx context.Context, id Identity, attrs authzv1.ResourceAttributes) error {
 	allowed, err := z.review(ctx, id, attrs)
 	if err != nil {
 		return err
@@ -77,7 +68,7 @@ func (z *Authorizer) AllowTrigger(ctx context.Context, id Identity, name string)
 	if !allowed {
 		e := reject(ErrForbidden, "sar_denied")
 		z.cfg.Metrics.Count(MethodSAR, OutcomeRejected)
-		z.audit.denied("sar_denied", e, "actor", "human:"+id.Username, "resource", ResourceTriggers, "verb", "get")
+		z.audit.denied("sar_denied", e, "actor", "human:"+id.Username, "resource", attrs.Resource, "verb", attrs.Verb)
 		return e
 	}
 	z.cfg.Metrics.Count(MethodSAR, OutcomeOK)

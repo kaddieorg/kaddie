@@ -8,7 +8,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/trigger"
 )
 
-// Lookup answers the webhook listener: the target of a path, only while its
+// LookupWebhook answers the webhook listener: the target of a path, only while its
 // trigger is Valid. It is safe to call from any goroutine.
 func (e *Evaluator) LookupWebhook(path string) (WebhookTarget, bool) {
 	t, ok := (*e.webhooks.Load())[path]

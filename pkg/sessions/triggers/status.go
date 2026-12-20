@@ -28,7 +28,6 @@ type counters struct {
 }
 
 type statusState struct {
-	dirty bool
 	force bool
 	at    time.Time
 }
@@ -39,7 +38,6 @@ func (e *Evaluator) rollDay(now time.Time) {
 		if ts.counters.day != day {
 			ts.counters.day, ts.counters.fired = day, 0
 			clear(ts.counters.suppressed)
-			ts.status.dirty = true
 		}
 	}
 }
@@ -102,7 +100,7 @@ func (e *Evaluator) flushStatus(ts *tstate, now time.Time) {
 	}
 	st := e.buildStatus(ts)
 	if equality.Semantic.DeepEqual(st, ts.obj.Status) {
-		ts.status.dirty, ts.status.force = false, false
+		ts.status.force = false
 		return
 	}
 	if !ts.status.force && now.Sub(ts.status.at) < e.cfg.StatusMinInterval {
@@ -117,5 +115,5 @@ func (e *Evaluator) flushStatus(ts *tstate, now time.Time) {
 		return
 	}
 	ts.obj = res
-	ts.status.dirty, ts.status.force = false, false
+	ts.status.force = false
 }

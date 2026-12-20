@@ -63,9 +63,6 @@ func (w *Walker) now() time.Time {
 // `from`. It never returns an object body.
 func (w *Walker) Owner(ctx context.Context, from Ref, object map[string]any) (Ref, error) {
 	cur, uid, obj := from, uidOf(object), object
-	if obj == nil {
-		uid = ""
-	}
 	last := from
 	for range maxOwnerHops {
 		h, err := w.step(ctx, cur, uid, obj)

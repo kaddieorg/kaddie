@@ -247,9 +247,7 @@ func (e *Evaluator) leave(ts *tstate, id string, uid types.UID) {
 		return
 	}
 	delete(ts.members, id)
-	if e.running() {
-		e.clearInstance(id)
-	}
+	e.clearInstance(id)
 }
 
 // resolve computes the match's subject and instance ID. It reports whether

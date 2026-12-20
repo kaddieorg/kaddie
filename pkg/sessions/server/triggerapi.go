@@ -86,8 +86,7 @@ func (a *triggerAPI) list(w http.ResponseWriter, r *http.Request, p authn.Princi
 	maxReviews := a.s.Read.withDefaults().MaxAccessReviews
 	out := triggerList{Instances: []trigger.Instance{}}
 	var last *triggers.Row
-	for i := range rows {
-		row := rows[i]
+	for i, row := range rows {
 		if len(out.Instances) == size {
 			if last != nil {
 				out.NextPageToken = encodeTriggerToken(*last, fp)

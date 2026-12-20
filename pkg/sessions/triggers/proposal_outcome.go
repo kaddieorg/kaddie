@@ -36,7 +36,7 @@ func ProposalOutcomeSpec() v1alpha1.SRETriggerSpec {
 			When:       "(has(object.status.execution) && has(object.status.execution.phase)) || (has(object.status.approval) && object.status.approval.phase == 'Dismissed') || (has(object.status.render) && object.status.render.phase == 'Failed') || (has(object.status.pr) && object.status.pr.state in ['Merged', 'Closed']) || has(object.status.pushFailure)",
 		},
 		Session: v1alpha1.TriggerSession{
-			Resume: "ProposalSession",
+			Resume: resumeProposalSession,
 			Goal:   "A proposal from this session has an outcome, was dismissed by an operator, or couldn't be pushed, so no PR was opened. Check whether the problem is resolved. If it isn't, investigate further; if it couldn't be pushed, read the reason before redrafting.",
 		},
 		Controls: &v1alpha1.TriggerControls{Cooldown: "10m"},

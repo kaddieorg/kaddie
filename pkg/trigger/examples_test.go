@@ -86,7 +86,7 @@ func TestHT16_ExampleTriggersHaveTheSourcesAndNoiseControlsTheDocsSay(t *testing
 		"rollout-stuck":     {trigger.SourceWatch, time.Hour, 5 * time.Minute, false},
 		"node-not-ready":    {trigger.SourceWatch, time.Hour, 5 * time.Minute, false},
 		"crashloop":         {trigger.SourceWatch, time.Hour, 0, true},
-		"failed-scheduling": {trigger.SourceWatch, time.Hour, 0, true},
+		"failed-scheduling": {trigger.SourceWatch, time.Hour, 10 * time.Minute, true},
 		"job-failed":        {trigger.SourceWatch, time.Hour, 0, true},
 		"cert-manager":      {trigger.SourceWatch, 6 * time.Hour, 10 * time.Minute, false},
 		"argocd":            {trigger.SourceWatch, time.Hour, 10 * time.Minute, false},
@@ -100,7 +100,7 @@ func TestHT16_ExampleTriggersHaveTheSourcesAndNoiseControlsTheDocsSay(t *testing
 		}
 	}
 	if tr := loadExample(t, "alertmanager"); tr.Spec.Webhook.Path != "alertmanager" ||
-		tr.Spec.Webhook.Auth.Type != "HMAC" || tr.Spec.Webhook.Auth.SecretName != "kaddie-webhook-alertmanager" ||
+		tr.Spec.Webhook.Auth.Type != "Bearer" || tr.Spec.Webhook.Auth.SecretName != "kaddie-webhook-alertmanager" ||
 		tr.Spec.Webhook.Subject != "payload.groupKey" || tr.Spec.Webhook.ExpireAfter != "24h" {
 		t.Errorf("alertmanager webhook: %+v", tr.Spec.Webhook)
 	}
@@ -134,13 +134,8 @@ func crashingPod(restarts int64, waiting string) map[string]any {
 	}}}
 }
 
-func event(reason string, first, last time.Time) map[string]any {
-	return map[string]any{
-		"reason":         reason,
-		"involvedObject": map[string]any{"apiVersion": "v1", "kind": "Pod", "namespace": "prod", "name": "web-1"},
-		"firstTimestamp": first.UTC().Format(time.RFC3339),
-		"lastTimestamp":  last.UTC().Format(time.RFC3339),
-	}
+func unschedulablePod(typ, status, reason string) map[string]any {
+	return map[string]any{"status": map[string]any{"phase": "Pending", "conditions": []any{cond("Initialized", "True", ""), cond(typ, status, reason)}}}
 }
 
 func TestHT16_ExampleWatchTriggersMatchTheObjectsTheyAreFor(t *testing.T) {
@@ -166,11 +161,11 @@ func TestHT16_ExampleWatchTriggersMatchTheObjectsTheyAreFor(t *testing.T) {
 		{"crashloop", "many restarts, other wait", crashingPod(9, "ImagePullBackOff"), false},
 		{"crashloop", "pending pod", map[string]any{"status": map[string]any{"phase": "Pending"}}, false},
 
-		{"failed-scheduling", "repeated for 15 minutes and still going", event("FailedScheduling", now.Add(-15*time.Minute), now.Add(-time.Minute)), true},
-		{"failed-scheduling", "first seen 3 minutes ago", event("FailedScheduling", now.Add(-3*time.Minute), now.Add(-time.Minute)), false},
-		{"failed-scheduling", "stopped 20 minutes ago", event("FailedScheduling", now.Add(-2*time.Hour), now.Add(-20*time.Minute)), false},
-		{"failed-scheduling", "another reason", event("Scheduled", now.Add(-15*time.Minute), now.Add(-time.Minute)), false},
-		{"failed-scheduling", "no timestamps", map[string]any{"reason": "FailedScheduling", "involvedObject": map[string]any{"kind": "Pod"}}, false},
+		{"failed-scheduling", "unschedulable", unschedulablePod("PodScheduled", "False", "Unschedulable"), true},
+		{"failed-scheduling", "scheduled", unschedulablePod("PodScheduled", "True", ""), false},
+		{"failed-scheduling", "not scheduled for another reason", unschedulablePod("PodScheduled", "False", "SchedulerError"), false},
+		{"failed-scheduling", "other condition false", unschedulablePod("Ready", "False", "Unschedulable"), false},
+		{"failed-scheduling", "no status yet", map[string]any{}, false},
 
 		{"job-failed", "failed", withConditions(cond("Failed", "True", "BackoffLimitExceeded")), true},
 		{"job-failed", "complete", withConditions(cond("Complete", "True", "")), false},
@@ -232,10 +227,9 @@ func TestHT16_ExampleSubjectsFollowTheOwnerSoOneWorkloadIsOneInstance(t *testing
 		t.Errorf("crashloop: the pod's subject is %+v, %v; want its Deployment", got, err)
 	}
 
-	ev := event("FailedScheduling", time.Now().Add(-time.Hour), time.Now())
-	got, err = compiledExample(t, "failed-scheduling").WatchSubject(context.Background(), ev, w)
+	got, err = compiledExample(t, "failed-scheduling").WatchSubject(context.Background(), pod, w)
 	if err != nil || got != depRef {
-		t.Errorf("failed-scheduling: the event's subject is %+v, %v; want the involved pod's Deployment", got, err)
+		t.Errorf("failed-scheduling: the pod's subject is %+v, %v; want its Deployment", got, err)
 	}
 
 	cronJob := trigger.Ref{APIVersion: "batch/v1", Kind: "CronJob", Namespace: "prod", Name: "nightly"}

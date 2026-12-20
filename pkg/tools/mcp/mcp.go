@@ -20,7 +20,7 @@
 // Run re-lists at start, every RelistInterval, and on
 // notifications/tools/list_changed, which arrives on the optional GET stream
 // (a server answering 405 has none; the interval then does) or inside a POST
-// answer. tools/list is followed across pages up to MaxTools; one that takes
+// answer, at most once per ListChangedGap. tools/list is followed across pages up to MaxTools; one that takes
 // more than MaxListPages pages or ListTimeouts source timeouts fails. Every
 // tool the server offers is listed (D24); the installer's tool entries
 // overlay the ones they name (schema.ApplyOverlay), and one naming a tool
@@ -75,6 +75,9 @@ const (
 	RelistInterval = 5 * time.Minute
 	BackoffMin     = 5 * time.Second
 	BackoffMax     = 5 * time.Minute
+	// ListChangedGap is the least time between the starts of two re-lists
+	// when the second is one list_changed (or a failed call) asks for.
+	ListChangedGap = 10 * time.Second
 	// MaxTools is the most tools one server's list may hold.
 	MaxTools = 1000
 	// MaxListPages is the most pages one tools/list may take, and
@@ -94,7 +97,9 @@ type Source struct {
 	conn *conn
 	timing
 
-	wake chan struct{}
+	// wake asks for a re-list, no sooner than listChangedGap after the last;
+	// now asks for one at once.
+	wake, now chan struct{}
 	// reset makes the next re-list start the backoff over.
 	reset atomic.Bool
 	up    atomic.Bool
@@ -106,18 +111,19 @@ type Source struct {
 
 // timing is when a Source re-lists.
 type timing struct {
-	relistEvery, backoffMin, backoffMax time.Duration
+	relistEvery, backoffMin, backoffMax, listChangedGap time.Duration
 }
 
 // New is the mcp Factory.
 func New(env registry.Env) (registry.Source, error) {
-	return newSource(env, timing{relistEvery: RelistInterval, backoffMin: BackoffMin, backoffMax: BackoffMax}), nil
+	return newSource(env, timing{relistEvery: RelistInterval, backoffMin: BackoffMin, backoffMax: BackoffMax, listChangedGap: ListChangedGap}), nil
 }
 
 func newSource(env registry.Env, t timing) *Source {
 	s := &Source{
 		env: env, timing: t,
 		wake:    make(chan struct{}, 1),
+		now:     make(chan struct{}, 1),
 		listing: registry.Listing{Unavailable: []registry.Unavailable{{Reason: api.AvailUnreachable}}, LiveDefinitions: true},
 	}
 	s.conn = &conn{env: env, maxResp: env.Config.Limits.MaxResponseBytes, listChanged: s.poke}
@@ -143,7 +149,10 @@ func (s *Source) poke() {
 // back.
 func (s *Source) Wake() {
 	s.reset.Store(true)
-	s.poke()
+	select {
+	case s.now <- struct{}{}:
+	default:
+	}
 }
 
 // Run re-lists until ctx ends, calling changed after every attempt.
@@ -156,10 +165,14 @@ func (s *Source) Run(ctx context.Context, changed func()) {
 	}()
 	failures := 0
 	for {
-		wait := s.relistEvery
+		select {
+		case <-s.wake:
+		default:
+		}
 		if s.reset.Swap(false) {
 			failures = 0
 		}
+		started, wait := time.Now(), s.relistEvery
 		if err := s.relist(ctx); err != nil {
 			if ctx.Err() != nil {
 				return
@@ -170,16 +183,37 @@ func (s *Source) Run(ctx context.Context, changed func()) {
 			failures = 0
 		}
 		changed()
-		t := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			t.Stop()
+		if !s.sleep(ctx, wait, started) {
 			return
-		case <-t.C:
-		case <-s.wake:
-			t.Stop()
 		}
 	}
+}
+
+// sleep waits for the next re-list: after wait, on a Wake, or on a poke but
+// no sooner than listChangedGap after started. Pokes in the meantime are
+// coalesced into that one re-list. It reports false once ctx ends.
+func (s *Source) sleep(ctx context.Context, wait time.Duration, started time.Time) bool {
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	case <-s.now:
+		return true
+	case <-s.wake:
+	}
+	gap := time.NewTimer(time.Until(started.Add(s.listChangedGap)))
+	defer gap.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+	case <-s.now:
+	case <-gap.C:
+	}
+	return true
 }
 
 // listen keeps the GET stream open while the server has one. A stream that

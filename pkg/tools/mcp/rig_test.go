@@ -53,6 +53,7 @@ type options struct {
 	// source is YAML added to the source entry, indented four spaces.
 	source                         string
 	relist, backoffMin, backoffMax time.Duration
+	listChangedGap                 time.Duration
 	files                          map[string]string
 	down                           bool
 	// handler, when set, answers in place of the mock.
@@ -110,7 +111,7 @@ sources:
 	}
 	r.reg, err = registry.New(registry.Options{
 		File:      &config.File{Config: cfgFile},
-		Types:     registry.Factories{config.TypeMCP: mcp.NewForTest(mcp.Timing{Relist: o.relist, BackoffMin: o.backoffMin, BackoffMax: o.backoffMax})},
+		Types:     registry.Factories{config.TypeMCP: mcp.NewForTest(mcp.Timing{Relist: o.relist, BackoffMin: o.backoffMin, BackoffMax: o.backoffMax, ListChangedGap: o.listChangedGap})},
 		Log:       slog.New(slog.NewJSONHandler(r.logs, nil)),
 		Metrics:   m,
 		NewClient: func(c egress.Config) (*egress.Client, error) { c.AllowLoopback = true; return egress.New(c) },

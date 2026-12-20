@@ -817,3 +817,26 @@ func TestMCP_AnSSEEventWithEmptyDataIsIgnored(t *testing.T) {
 		t.Errorf("deferred %s", wires(c.Deferred))
 	}
 }
+
+// A server that announces a change in every tools/list answer gets at most
+// one re-list per gap, and a change announced during the gap still gets
+// its re-list after it.
+func TestMCP_ListChangedRelistsAreRateLimited(t *testing.T) {
+	srv := &raw{list: func(n int64, id json.RawMessage, w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n\n")
+		fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"t%d\",\"inputSchema\":{\"type\":\"object\"}}]}}\n\n", id, n)
+	}}
+	r := newRig(t, mock.Config{}, func(o *options) { o.handler, o.listChangedGap = srv, 250*time.Millisecond })
+	r.listed()
+	time.Sleep(time.Second)
+	if n := srv.lists.Load(); n < 3 || n > 6 {
+		t.Errorf("%d tools/list in about a second with a 250ms gap, want 3 to 6", n)
+	}
+	r.await("the change announced in the last answer is listed", func(c api.Catalog) error {
+		if want := fmt.Sprintf("grafana__t%d", srv.lists.Load()); wires(c.Deferred) != want || srv.lists.Load() < 6 {
+			return fmt.Errorf("deferred %s, want %s", wires(c.Deferred), want)
+		}
+		return nil
+	})
+}

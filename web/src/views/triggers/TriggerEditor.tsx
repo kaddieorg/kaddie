@@ -69,9 +69,12 @@ export type TriggerEditorProps = { onSaved: () => void } & ({ create: true } | {
 
 export function TriggerEditor(props: TriggerEditorProps) {
   const k8s = useK8sApi();
-  const live = props.create ? null : props.trigger;
+  const [base, setBase] = useState<TriggerItem | null>(props.create ? null : props.trigger);
+  /** The resource version this editor's own apply replaced: a read still at it is older than the base. */
+  const [replaced, setReplaced] = useState<string | undefined>(undefined);
+  const prop = props.create ? null : props.trigger;
+  const live = prop && replaced !== undefined && prop.metadata.resourceVersion === replaced ? base : prop;
   const [source, setSource] = useState<TriggerSource>('watch');
-  const [base, setBase] = useState<TriggerItem | null>(live);
   const [text, setText] = useState(() => (live ? triggerToYaml(live) : EXAMPLES.watch));
   const [problem, setProblem] = useState<string | null>(null);
   const [checked, setChecked] = useState<Checked | null>(null);
@@ -167,8 +170,11 @@ export function TriggerEditor(props: TriggerEditorProps) {
     setError(null);
     setNotice(null);
     try {
-      if (live) load(await k8s.putTrigger(checked.name, atLiveVersion(checked.submitted)));
-      else await k8s.createTrigger(checked.submitted);
+      if (live) {
+        const before = live.metadata.resourceVersion;
+        load(await k8s.putTrigger(checked.name, atLiveVersion(checked.submitted)));
+        setReplaced(before);
+      } else await k8s.createTrigger(checked.submitted);
       setChecked(null);
       setNotice({ text: live ? 'The trigger was applied. Its Valid condition appears below when kaddie-sessions has evaluated it.' : 'The trigger was created in the mode you set.', name: checked.name });
       props.onSaved();

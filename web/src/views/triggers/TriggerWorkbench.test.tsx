@@ -385,6 +385,35 @@ describe('the YAML editor and Create (UT21)', () => {
     expect((server.trigger.spec as { controls: { cooldown: string } }).controls.cooldown).toBe('2h');
   });
 
+  it('after Apply the editor shows the applied YAML while the re-read is pending and after it lands', async () => {
+    const { b, server } = versioned('crashloop');
+    const area = await editorText();
+    fireEvent.change(area, { target: { value: area.value.replace('cooldown: 1h', 'cooldown: 2h') } });
+    await dryRunNow();
+
+    let release = () => {};
+    b.on(
+      'GET',
+      triggerPath('crashloop'),
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ ...server.trigger, metadata: { ...server.trigger.metadata, resourceVersion: server.rv } });
+        }),
+    );
+    const reads = b.callsTo('GET', triggerPath('crashloop')).length;
+    fireEvent.click(screen.getByRole('button', { name: 'Apply trigger' }));
+    await screen.findByText(/The trigger was applied/);
+    await waitFor(() => expect(b.callsTo('GET', triggerPath('crashloop')).length).toBeGreaterThan(reads));
+    expect((await editorText()).value).toContain('cooldown: 2h');
+    expect((await editorText()).value).not.toContain('cooldown: 1h');
+
+    act(() => release());
+    const spec = await screen.findByRole('region', { name: 'Spec YAML' });
+    await waitFor(() => expect(spec.textContent).toContain('cooldown: 2h'));
+    expect((await editorText()).value).toContain('cooldown: 2h');
+    expect(screen.queryByRole('button', { name: 'Reload the live trigger' })).toBeNull();
+  });
+
   it('someone else’s change while you edit keeps your edit and offers to reload the live trigger', async () => {
     const { server } = versioned('crashloop');
     const area = await editorText();

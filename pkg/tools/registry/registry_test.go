@@ -447,3 +447,41 @@ func TestCatalogSize_LargeSchemasAndLongNamesAreBounded(t *testing.T) {
 		t.Errorf("the log line for graf.huge says %q, want too large", detail)
 	}
 }
+
+func TestDefinitionChange_TooLargeToDiffIsStillLoggedAndCounted(t *testing.T) {
+	enum := func(first int) string {
+		var b strings.Builder
+		for i := range 4000 {
+			fmt.Fprintf(&b, ",%d", first+i%90)
+		}
+		return `{"type":"object","properties":{"n":{"type":"integer","enum":[` + b.String()[1:] + `]}}}`
+	}
+	f := &fake{}
+	r := newRig(t, `sources: [ { name: graf, type: mcp, url: "https://graf.example/mcp" } ]`, func(r *rig) {
+		r.listings["graf"] = registry.Listing{Tools: []registry.Tool{tool(f, "q", "Query logs.", enum(10))}}
+	})
+	r.run()
+	src := r.fake("graf")
+	eventually(t, "the source runs", func() error {
+		src.mu.Lock()
+		defer src.mu.Unlock()
+		if src.changed == nil {
+			return errors.New("not yet")
+		}
+		return nil
+	})
+	src.set(registry.Listing{LiveDefinitions: true, Tools: []registry.Tool{tool(src, "q", "Query logs.", enum(11))}})
+	eventually(t, "the change is logged", func() error {
+		if len(r.lines("tool definition changed")) == 0 {
+			return errors.New("no line")
+		}
+		return nil
+	})
+	l := r.lines("tool definition changed")[0]
+	if l["diff"] != "too large to diff" || l["oldHash"] == l["newHash"] || !strings.HasPrefix(l["newHash"].(string), "sha256:") {
+		t.Errorf("line = %v", l)
+	}
+	if v, _ := r.metric("kaddie_tools_definition_changed_total", "source", "graf", "tool", "graf.q"); v != 1 {
+		t.Errorf("definition_changed_total = %v", v)
+	}
+}

@@ -492,7 +492,8 @@ read or send out. By adding one, you accept these risks:
   who controls it can change a tool's description into an instruction, or
   widen its schema. The next run sees the change. kaddie-tools puts a fixed
   line in front of every external description, cuts descriptions at 2 KiB,
-  and logs every change with a diff. Override the description of any tool
+  and logs every change with a diff, or with both definition hashes when
+  either side is over 32 KiB. Override the description of any tool
   from a server you don't run.
 - **Free text leaves the cluster.** A string input with no `maxLength` can
   carry up to `maxArgumentBytes` of LLM-chosen text to a source in one call.

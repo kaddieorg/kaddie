@@ -1,0 +1,211 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"os"
+	"slices"
+	"testing"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/yaml"
+
+	v1 "github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
+	"github.com/kaddieorg/kaddie/pkg/trigger"
+	"github.com/kaddieorg/kaddie/test/internal/testutil"
+)
+
+const crashNamespace = "e2e-trig-crash"
+
+func exampleTrigger(t *testing.T, name string) *v1.SRETrigger {
+	t.Helper()
+	raw, err := os.ReadFile(testutil.Path("docs", "triggers", name+".yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := &v1.SRETrigger{}
+	if err := yaml.UnmarshalStrict(raw, tr); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	return tr
+}
+
+func TestHT16_HT18_ExampleTriggersAndTheChartsProposalOutcome(t *testing.T) {
+	imageArgs := sessionsImageArgs(t)
+	restoreChart(t)
+	pool := installSessions(t, imageArgs...)
+	ensureEnabledSREConfig(t)
+	grantOperatorVisibility(t)
+	s := newTriggerStack(t, pool)
+
+	t.Run("HT18 kaddie-sessions creates proposal-outcome Active, labelled as its own, and it is Valid", func(t *testing.T) {
+		tr := &v1.SRETrigger{}
+		eventually(t, "kaddie-sessions to create proposal-outcome", 2*time.Minute, func() bool {
+			return admin.Get(ctx, client.ObjectKey{Name: "proposal-outcome"}, tr) == nil
+		})
+		if tr.Spec.Mode != v1.TriggerModeActive || tr.Spec.Session.Resume != "ProposalSession" ||
+			tr.Labels["app.kubernetes.io/managed-by"] != "kaddie-sessions" {
+			t.Errorf("proposal-outcome: mode %q, resume %q, labels %v", tr.Spec.Mode, tr.Spec.Session.Resume, tr.Labels)
+		}
+		eventually(t, "proposal-outcome to be Valid", 2*time.Minute, func() bool {
+			st, _ := validCondition(t, "proposal-outcome")
+			return st == "True"
+		})
+	})
+
+	examples := []string{
+		"rollout-stuck", "node-not-ready", "crashloop", "daily-digest", "alertmanager",
+		"failed-scheduling", "job-failed", "cert-manager", "argocd", "flux",
+	}
+	for _, name := range examples {
+		tr := exampleTrigger(t, name)
+		t.Cleanup(func() { deleteIfPresent(t, tr) })
+		if err := admin.Create(ctx, tr); err != nil && !apierrors.IsAlreadyExists(err) {
+			t.Fatalf("applying docs/triggers/%s.yaml: %v", name, err)
+		}
+	}
+
+	t.Run("HT16 each example reads what the shipped role allows and is Valid, the rest say why not", func(t *testing.T) {
+		want := map[string][]string{
+			"rollout-stuck":     {"True"},
+			"node-not-ready":    {"True"},
+			"crashloop":         {"True"},
+			"daily-digest":      {"True"},
+			"failed-scheduling": {"True"},
+			"job-failed":        {"True"},
+			"alertmanager":      {"False", "WebhooksDisabled", "SecretNotMounted"},
+			"cert-manager":      {"False", "Unreadable"},
+			"argocd":            {"False", "Unreadable"},
+			"flux":              {"False", "Unreadable"},
+		}
+		for name, w := range want {
+			eventually(t, name+" to be "+w[0], 3*time.Minute, func() bool {
+				st, reason := validCondition(t, name)
+				return st == w[0] && (len(w) == 1 || slices.Contains(w[1:], reason))
+			})
+		}
+	})
+
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: crashNamespace}}
+	if err := admin.Create(ctx, ns); err != nil && !apierrors.IsAlreadyExists(err) {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { deleteIfPresent(t, ns) })
+	replicas := int32(2)
+	labels := map[string]string{"app": "crasher"}
+	dep := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "crasher", Namespace: crashNamespace},
+		Spec: appsv1.DeploymentSpec{
+			Replicas: &replicas,
+			Selector: &metav1.LabelSelector{MatchLabels: labels},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				Spec: corev1.PodSpec{
+					TerminationGracePeriodSeconds: new(int64),
+					Containers: []corev1.Container{{
+						Name: "app", Image: "busybox:1.36", Command: []string{"sh", "-c", "exit 1"},
+					}},
+				},
+			},
+		},
+	}
+	if err := admin.Create(ctx, dep); err != nil {
+		t.Fatal(err)
+	}
+	stuck := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "unschedulable", Namespace: crashNamespace},
+		Spec: appsv1.DeploymentSpec{
+			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "unschedulable"}},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "unschedulable"}},
+				Spec: corev1.PodSpec{
+					NodeSelector:                  map[string]string{"kaddie.org/e2e-no-such-node": "true"},
+					TerminationGracePeriodSeconds: new(int64),
+					Containers:                    []corev1.Container{{Name: "app", Image: "busybox:1.36", Command: []string{"sleep", "3600"}}},
+				},
+			},
+		},
+	}
+	if err := admin.Create(ctx, stuck); err != nil {
+		t.Fatal(err)
+	}
+	rollout := stuckRollout()
+	if err := admin.Create(ctx, rollout); err != nil {
+		t.Fatal(err)
+	}
+	job := failingJob()
+	if err := admin.Create(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	node := plantNotReadyNode(t)
+
+	t.Run("HT16 failed-scheduling, with its for shortened to 30s and promoted to Active, starts one session for the Deployment after for", func(t *testing.T) {
+		s.promoteExample(t, "failed-scheduling", "30s", inCrashNamespace("deployments", "unschedulable"))
+	})
+
+	t.Run("HT16 job-failed, rollout-stuck and node-not-ready promoted to Active each start one session for their object", func(t *testing.T) {
+		t.Run("job-failed for a Job that failed", func(t *testing.T) {
+			t.Parallel()
+			eventually(t, "the Job to fail", 2*time.Minute, func() bool { return jobFailed(t, job.Name) })
+			s.promoteExample(t, "job-failed", "", inCrashNamespace("jobs", job.Name))
+		})
+		t.Run("rollout-stuck, its for shortened from 5m to 30s, for a Deployment past its progress deadline", func(t *testing.T) {
+			t.Parallel()
+			eventually(t, "the rollout to pass its progress deadline", 2*time.Minute, func() bool { return rolloutPastDeadline(t, rollout.Name) })
+			s.promoteExample(t, "rollout-stuck", "30s", inCrashNamespace("deployments", rollout.Name))
+		})
+		t.Run("node-not-ready, its for shortened from 5m to 30s, for a Node that is not Ready", func(t *testing.T) {
+			t.Parallel()
+			eventually(t, "the Node to be not Ready", time.Minute, func() bool { return nodeNotReady(t, node.Name) })
+			s.promoteExample(t, "node-not-ready", "30s", trigger.ObjectSubject{Resource: "nodes", Name: node.Name})
+		})
+	})
+
+	t.Run("HT16 a crashlooping Deployment makes one Shadow crashloop instance and starts no session", func(t *testing.T) {
+		// The kubelet backs off 10 s, 20 s, 40 s and on: five restarts take
+		// about five and a half minutes.
+		const restarts = 5
+		eventually(t, "both pods to be in CrashLoopBackOff after 5 restarts", 12*time.Minute, func() bool {
+			var pods corev1.PodList
+			if err := admin.List(ctx, &pods, client.InNamespace(crashNamespace), client.MatchingLabels(labels)); err != nil {
+				return false
+			}
+			looping := 0
+			for _, p := range pods.Items {
+				for _, cs := range p.Status.ContainerStatuses {
+					if cs.RestartCount >= restarts && cs.State.Waiting != nil && cs.State.Waiting.Reason == "CrashLoopBackOff" {
+						looping++
+					}
+				}
+			}
+			return looping == int(replicas)
+		})
+		eventually(t, "the crashloop Shadow instance to fire", 2*time.Minute, func() bool {
+			in := s.instances(t, "crashloop")
+			return len(in) >= 1 && in[0].CurrentlyFiring
+		})
+
+		stays(t, "one crashloop instance for the Deployment and no session", 30*time.Second, func() bool {
+			in := s.instances(t, "crashloop")
+			return len(in) == 1 && s.instanceOn(t, "crashloop", v1.TriggerModeShadow, inCrashNamespace("deployments", "crasher")) != nil &&
+				len(s.sessionsOf(t, "crashloop")) == 0
+		})
+	})
+
+	t.Run("HT16 crashloop promoted to Active starts one session for the crashlooping Deployment", func(t *testing.T) {
+		tr := exampleTrigger(t, "crashloop")
+		tr.Spec.Mode = v1.TriggerModeActive
+		apply(t, tr)
+		eventually(t, "an Active crashloop instance for the Deployment and its session", 3*time.Minute, func() bool {
+			return s.oneSessionOn(t, "crashloop", inCrashNamespace("deployments", "crasher"))
+		})
+		stays(t, "one Active crashloop instance and one session", 30*time.Second, func() bool {
+			return s.activeInstances(t, "crashloop") == 1 && s.oneSessionOn(t, "crashloop", inCrashNamespace("deployments", "crasher"))
+		})
+	})
+}

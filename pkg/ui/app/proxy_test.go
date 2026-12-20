@@ -212,6 +212,54 @@ func TestProxy_SessionsProxyReachesTheV1RoutesOfEachVerb(t *testing.T) {
 	}
 }
 
+func TestUT21_TriggerInstanceRoutesReachTheV1RoutesWithTheViewerAssertion(t *testing.T) {
+	r := newRig(t, rigOpts{})
+	auth := r.viewer()
+	uiToken := r.WriteSessionsToken("kaddie-sessions", "the-ui-token")
+	for _, c := range []struct{ path, wantPath, wantQuery string }{
+		{"/api/triggers/crashloop/instances?firing=true&pageSize=5", "/v1/trigger-instances", "firing=true&pageSize=5&trigger=crashloop"},
+		{"/api/triggers/crashloop/instances?trigger=other", "/v1/trigger-instances", "trigger=crashloop"},
+		{"/api/triggers/a%2Fb/instances", "/v1/trigger-instances", "trigger=a%2Fb"},
+		{"/api/trigger-instances/tri_0123?x=1", "/v1/trigger-instances/tri_0123", "x=1"},
+	} {
+		r.Sessions.log = &requestLog{}
+		if resp, body := r.Do("GET", c.path, "", append(auth, "Cookie: sid=abc")...); resp.StatusCode != http.StatusOK {
+			t.Errorf("GET %s = %d %s", c.path, resp.StatusCode, body)
+			continue
+		}
+		got := r.Sessions.log.all()
+		if len(got) != 1 || got[0].Path != c.wantPath || got[0].Query != c.wantQuery {
+			t.Errorf("GET %s reached kaddie-sessions as %+v, want %s?%s", c.path, got, c.wantPath, c.wantQuery)
+			continue
+		}
+		s := got[0]
+		if s.Header.Get("Authorization") != "Bearer "+uiToken || s.Header.Get("Cookie") != "" || strings.Contains(flatten(got), viewerToken) {
+			t.Errorf("GET %s forwarded the viewer's credentials or lost kaddie-ui's token", c.path)
+		}
+		id, err := kauthn.DecodeAssertion(s.Header.Get("Kaddie-Assertion"))
+		if err != nil || id.Username != alice.Username {
+			t.Errorf("GET %s assertion = %+v, %v; want alice", c.path, id, err)
+		}
+	}
+}
+
+func TestUT21_TriggerInstanceRoutesAreReadOnly(t *testing.T) {
+	r := newRig(t, rigOpts{})
+	auth := r.viewer()
+	for _, c := range []struct{ method, path string }{
+		{"POST", "/api/triggers/t/instances"},
+		{"DELETE", "/api/trigger-instances/tri_1"},
+		{"PUT", "/api/trigger-instances/tri_1"},
+		{"GET", "/api/trigger-instances"},
+	} {
+		r.Sessions.log = &requestLog{}
+		resp, _ := r.Do(c.method, c.path, `{}`, auth...)
+		if resp.StatusCode == http.StatusOK || len(r.Sessions.log.all()) != 0 {
+			t.Errorf("%s %s = %d with %d upstream calls, want a refusal that reaches nothing", c.method, c.path, resp.StatusCode, len(r.Sessions.log.all()))
+		}
+	}
+}
+
 func TestProxy_SessionsProxyReadsTheRotatedToken(t *testing.T) {
 	r := newRig(t, rigOpts{})
 	auth := r.viewer()

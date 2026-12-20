@@ -21,12 +21,19 @@ func NewLastRunGauge() prometheus.Gauge {
 	})
 }
 
+// InstancePruner deletes the trigger instances retention no longer keeps.
+type InstancePruner interface {
+	PruneInstances(ctx context.Context, now time.Time) (int, error)
+}
+
 // Loop is the one retention loop of the leader (Session Store §14): every
 // Interval it runs the session pass and then the proposal pass. It does not
 // look at the kill switch, so it runs in Halted too (Session Store O5).
 type Loop struct {
 	Sessions  *Sessions
 	Proposals *Proposals
+	// Instances prunes trigger instances (Session Store §15.6); nil skips it.
+	Instances InstancePruner
 	// Interval is proposalRetention.interval; zero or less means
 	// DefaultInterval.
 	Interval time.Duration
@@ -42,6 +49,10 @@ type Loop struct {
 // moves only when both finish cleanly, so a pass that keeps failing shows as a
 // stale timestamp.
 func (l *Loop) Once(ctx context.Context) error {
+	now := time.Now
+	if l.Now != nil {
+		now = l.Now
+	}
 	var errs []error
 	if l.Sessions != nil {
 		if _, err := l.Sessions.Run(ctx); err != nil {
@@ -53,12 +64,13 @@ func (l *Loop) Once(ctx context.Context) error {
 			errs = append(errs, err)
 		}
 	}
+	if l.Instances != nil {
+		if _, err := l.Instances.PruneInstances(ctx, now()); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	err := errors.Join(errs...)
 	if err == nil && ctx.Err() == nil && l.LastRun != nil {
-		now := time.Now
-		if l.Now != nil {
-			now = l.Now
-		}
 		l.LastRun.Set(float64(now().Unix()))
 	}
 	return err

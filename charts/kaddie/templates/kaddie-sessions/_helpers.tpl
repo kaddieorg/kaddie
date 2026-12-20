@@ -35,7 +35,12 @@ app.kubernetes.io/name: kaddie-sessions
 {{- fail (printf "sessions.replicas is %d: it must be 1, because v1 has no standby forwarding and a second replica would answer every request NotLeader; several replicas arrive with T11.8 (v1.2)" (int $s.replicas)) -}}
 {{- end -}}
 {{- if $s.webhooks.enabled -}}
-{{- fail "sessions.webhooks.enabled is true, but the v1 kaddie-sessions binary has no webhook listener: webhooks arrive with T8.4 (v1.1)" -}}
+{{- if or (eq (int $s.webhooks.port) (int $s.api.port)) (eq (int $s.webhooks.port) (int (include "kaddie.metricsPort" .))) -}}
+{{- fail (printf "sessions.webhooks.port is %v, which the API or the probes use: the webhook listener needs a port of its own" $s.webhooks.port) -}}
+{{- end -}}
+{{- if ne (len $s.webhooks.secrets) (len (uniq $s.webhooks.secrets)) -}}
+{{- fail (printf "sessions.webhooks.secrets lists a Secret twice: %v" $s.webhooks.secrets) -}}
+{{- end -}}
 {{- end -}}
 {{- if not (kindIs "invalid" $s.retentionDays) -}}
 {{- if or (lt (int $s.retentionDays) 1) (gt (int $s.retentionDays) 3650) -}}
@@ -56,6 +61,11 @@ app.kubernetes.io/name: kaddie-sessions
 {{/* The mount path of every volume of the pod but store-socket. */}}
 {{- define "kaddie.sessions.mountPaths" -}}
 {{- $paths := dict "config" "/etc/kaddie-sessions" "sa-token" "/var/run/secrets/kubernetes.io/serviceaccount" "tls" "/var/run/secrets/kaddie/tls" -}}
+{{- if .Values.sessions.webhooks.enabled -}}
+{{- range .Values.sessions.webhooks.secrets -}}
+{{- $_ := set $paths (printf "webhook-%s" .) (printf "/var/run/secrets/kaddie/webhooks/%s" .) -}}
+{{- end -}}
+{{- end -}}
 {{- if eq .Values.sessions.store.driver "custom" -}}
 {{- $_ := set $paths "store-credentials" "/var/run/secrets/kaddie/store" -}}
 {{- else -}}

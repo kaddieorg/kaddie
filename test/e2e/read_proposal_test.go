@@ -258,10 +258,13 @@ func (c *toolsCaller) waitStatus(t *testing.T, ids api.IDs, resource, want strin
 	}
 }
 
+// The API server refuses a ClusterRole update that holds any rule its author
+// doesn't, and the chart grants no escalate, so executing a read proposal
+// needs an operator who can already read everything the resulting role does.
 func grantOperatorRead(t *testing.T, resources ...string) {
 	t.Helper()
-	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: readTypesRole},
-		Rules: []rbacv1.PolicyRule{{APIGroups: []string{e2eCRDGroup}, Resources: resources, Verbs: []string{"get", "list", "watch"}}}}
+	rules := append(agentReadRules(t), rbacv1.PolicyRule{APIGroups: []string{e2eCRDGroup}, Resources: resources, Verbs: []string{"get", "list", "watch"}})
+	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: readTypesRole}, Rules: rules}
 	crb := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: readTypesRole},
 		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: readTypesRole},
 		Subjects: []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: "Group", Name: operatorGroup}}}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -23,7 +24,10 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/sessions/quota"
 	"github.com/kaddieorg/kaddie/pkg/sessions/rebuild"
 	"github.com/kaddieorg/kaddie/pkg/sessions/retention"
+	"github.com/kaddieorg/kaddie/pkg/sessions/triggers"
+	"github.com/kaddieorg/kaddie/pkg/sessions/webhooks"
 	"github.com/kaddieorg/kaddie/pkg/sessionstore"
+	"github.com/kaddieorg/kaddie/pkg/trigger"
 )
 
 // Reasons a process stops leading, for the leader.lost audit event and the
@@ -64,6 +68,25 @@ type AppConfig struct {
 
 	// Read holds api.follow and api.list; zero fields take the defaults.
 	Read ReadConfig
+
+	Triggers TriggersConfig
+}
+
+// TriggersConfig is the triggers and webhooks sections of config.yaml the
+// evaluator runs on. Zero values take the evaluator's defaults.
+type TriggersConfig struct {
+	CELCostLimit           uint64
+	CELTimeout, Resync     time.Duration
+	StatusMinInterval      time.Duration
+	MaxInstancesPerTrigger int
+	// ProposalOutcomeEnabled is triggers.proposalOutcome.enabled.
+	ProposalOutcomeEnabled bool
+	WebhooksEnabled        bool
+	WebhookSecrets         []string
+	// WebhookRateLimitPerMinute is webhooks.rateLimitPerMinute. WebhookSecretsDir
+	// is where the Secrets are mounted; empty means webhooks.SecretsDir.
+	WebhookRateLimitPerMinute int
+	WebhookSecretsDir         string
 }
 
 // Deps are the things the App needs from outside the process.
@@ -72,6 +95,9 @@ type Deps struct {
 	// Kube serves the Lease. Control reads and watches SREConfig.
 	Kube    kubernetes.Interface
 	Control client.WithWatch
+	// Dynamic reads whatever a trigger watches. Nil disables the trigger
+	// evaluator.
+	Dynamic dynamic.Interface
 
 	TokenReviewer  authn.TokenReviewer
 	AccessReviewer authn.AccessReviewer
@@ -83,6 +109,9 @@ type Deps struct {
 	API   net.Listener
 	TLS   *tls.Config
 	Probe net.Listener
+	// Webhooks is the listener for the webhook port, wrapped in the same TLS
+	// config. Nil, with webhooks disabled, means no webhook server exists.
+	Webhooks net.Listener
 
 	Log *slog.Logger
 	// Exit is called once, at the moment the process must stop because it can
@@ -107,6 +136,10 @@ type App struct {
 	runner  ha.Runner
 	seconds prometheus.Histogram
 	cleanup *retention.Loop
+	trig    *triggers.Evaluator
+	trigInf *triggers.KubeInformers
+	outcome *triggers.ProposalOutcome
+	hooks   *webhooks.Handler
 
 	fatalOnce sync.Once
 	fatalCh   chan struct{}
@@ -163,7 +196,12 @@ func NewApp(cfg AppConfig, d Deps) (*App, error) {
 
 	a.mode = killswitch.New(killswitch.Config{
 		Client: d.Control, Now: d.Now, Mode: gauge, Logger: d.Log,
-		OnChange: func() { a.sched.Wake() },
+		OnChange: func() {
+			a.sched.Wake()
+			if a.trig != nil {
+				a.trig.Wake()
+			}
+		},
 	})
 	a.journal = journal.New(journal.Config{
 		Store: d.Store, Now: d.Now, AppendTimeout: cfg.AppendTimeout, SummaryInterval: cfg.SummaryInterval,
@@ -184,6 +222,30 @@ func NewApp(cfg AppConfig, d Deps) (*App, error) {
 		Interval: cfg.RetentionInterval, LastRun: lastRun, Now: d.Now, Log: d.Log,
 	}
 
+	if d.Dynamic != nil {
+		tm := triggers.NewMetrics()
+		if err := tm.Register(d.Registry); err != nil {
+			return nil, fmt.Errorf("register metrics: %w", err)
+		}
+		disc := &triggers.KubeDiscovery{Client: d.Kube.Discovery(), Now: d.Now}
+		a.trigInf = &triggers.KubeInformers{Client: d.Dynamic}
+		a.trig = triggers.New(triggers.Config{
+			Sessions: triggers.QueueSessions{Sched: a.sched}, Store: triggers.SessionStoreInstances{Store: d.Store}, Gate: a.mode,
+			Discovery: disc, Access: triggers.KubeAccess{Client: d.Kube}, Informers: a.trigInf,
+			Status: triggers.KubeStatus{Client: d.Control}, Owners: triggers.KubeOwners{Dynamic: d.Dynamic, Discovery: disc},
+			Limits: trigger.Limits{CostLimit: cfg.Triggers.CELCostLimit, Timeout: cfg.Triggers.CELTimeout},
+			Resync: cfg.Triggers.Resync, StatusMinInterval: cfg.Triggers.StatusMinInterval,
+			MaxInstancesPerTrigger: cfg.Triggers.MaxInstancesPerTrigger,
+			WebhooksEnabled:        cfg.Triggers.WebhooksEnabled, WebhookSecrets: cfg.Triggers.WebhookSecrets,
+			Now: d.Now, Metrics: tm, Log: d.Log,
+		})
+		a.cleanup.Instances = a.trig
+	}
+
+	if d.Control != nil {
+		a.outcome = &triggers.ProposalOutcome{Client: d.Control, Enabled: cfg.Triggers.ProposalOutcomeEnabled, Log: d.Log}
+	}
+
 	a.quota = quota.New(cfg.StartsPerHour, d.Now)
 	a.srv = New(Config{
 		Quota: a.quota, Store: d.Store,
@@ -197,6 +259,23 @@ func NewApp(cfg AppConfig, d Deps) (*App, error) {
 		Now:  d.Now,
 		Read: cfg.Read,
 	})
+	if a.trig != nil {
+		a.srv.Triggers = a.trig
+	}
+	if d.Webhooks != nil {
+		if a.trig == nil {
+			return nil, errors.New("a webhook listener needs the trigger evaluator, which needs a dynamic client")
+		}
+		wm := webhooks.NewMetrics()
+		if err := wm.Register(d.Registry); err != nil {
+			return nil, fmt.Errorf("register metrics: %w", err)
+		}
+		a.hooks = webhooks.New(webhooks.Config{
+			Evaluator: a.trig, RateLimitPerMinute: cfg.Triggers.WebhookRateLimitPerMinute, SecretsDir: cfg.Triggers.WebhookSecretsDir,
+			Serving: func() bool { return a.life.Phase() == PhaseServing },
+			Metrics: wm, Log: d.Log, Now: d.Now,
+		})
+	}
 
 	if cfg.ElectLeader {
 		a.runner = ha.NewElector(ha.Config{
@@ -255,6 +334,26 @@ func (a *App) lead(ctx context.Context) {
 	done := make(chan struct{})
 	a.sweepStop, a.sweepDone = stop, done
 	var work sync.WaitGroup
+	defer func() {
+		go func() {
+			work.Wait()
+			close(done)
+		}()
+	}()
+	if a.trig != nil {
+		if err := a.trig.Load(ctx); err != nil {
+			stop()
+			a.fatal(err)
+			return
+		}
+	}
+	if a.outcome != nil {
+		work.Add(1)
+		go func() {
+			defer work.Done()
+			a.outcome.Run(sweepCtx)
+		}()
+	}
 	work.Add(2)
 	go func() {
 		defer work.Done()
@@ -264,10 +363,23 @@ func (a *App) lead(ctx context.Context) {
 		defer work.Done()
 		a.cleanup.Run(sweepCtx)
 	}()
-	go func() {
-		work.Wait()
-		close(done)
-	}()
+	if a.trig != nil {
+		work.Add(1)
+		go func() {
+			defer work.Done()
+			a.trig.Run(sweepCtx)
+		}()
+		stopFeed, err := triggers.WatchTriggers(a.trigInf, a.cfg.Triggers.Resync, a.trig)
+		if err != nil {
+			stop()
+			a.fatal(err)
+			return
+		}
+		go func() {
+			<-sweepCtx.Done()
+			stopFeed()
+		}()
+	}
 	if a.life.Phase() == PhaseRebuilding {
 		a.life.Set(PhaseServing)
 	}
@@ -283,6 +395,11 @@ func (a *App) stopSweeper() {
 		<-done
 	}
 }
+
+const (
+	webhookReadTimeout = 30 * time.Second
+	webhookIdleTimeout = 60 * time.Second
+)
 
 // Run serves until ctx ends (SIGTERM), then hands over as Session Store §3.6
 // describes, and returns nil. It returns an error at once, without handing
@@ -303,6 +420,18 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	go serve(api, apiL)
 	go serve(probes, a.deps.Probe)
+	var hooks *http.Server
+	if a.hooks != nil {
+		hooks = &http.Server{
+			Handler: a.hooks, ReadHeaderTimeout: 10 * time.Second, ErrorLog: httpLog,
+			ReadTimeout: webhookReadTimeout, IdleTimeout: webhookIdleTimeout,
+		}
+		hooksL := a.deps.Webhooks
+		if a.deps.TLS != nil {
+			hooksL = tls.NewListener(hooksL, a.deps.TLS)
+		}
+		go serve(hooks, hooksL)
+	}
 
 	electCtx, stopElection := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopElection()
@@ -321,24 +450,32 @@ func (a *App) Run(ctx context.Context) error {
 
 	select {
 	case <-ctx.Done():
-		return a.handover(api, probes, stopElection, electDone)
+		return a.handover(api, hooks, probes, stopElection, electDone)
 	case <-a.fatalCh:
 	case err := <-serveErr:
 		a.fatal(err)
 	}
 	_ = api.Close()
+	closeIf(hooks)
 	_ = probes.Close()
 	stopElection()
 	<-electDone
 	return a.fatalErr
 }
 
-func (a *App) handover(api, probes *http.Server, stopElection context.CancelFunc, electDone <-chan struct{}) error {
+func closeIf(s *http.Server) {
+	if s != nil {
+		_ = s.Close()
+	}
+}
+
+func (a *App) handover(api, hooks, probes *http.Server, stopElection context.CancelFunc, electDone <-chan struct{}) error {
 	a.life.SetShuttingDown()
 	select {
 	case <-time.After(a.cfg.DrainDelay):
 	case <-a.fatalCh:
 		_ = api.Close()
+		closeIf(hooks)
 		_ = probes.Close()
 		return a.fatalErr
 	}
@@ -352,6 +489,12 @@ func (a *App) handover(api, probes *http.Server, stopElection context.CancelFunc
 	if err := api.Shutdown(shut); err != nil {
 		a.log.Warn("in-flight requests did not finish in time", "error", err)
 		_ = api.Close()
+	}
+	if hooks != nil {
+		if err := hooks.Shutdown(shut); err != nil {
+			a.log.Warn("in-flight webhook requests did not finish in time", "error", err)
+			_ = hooks.Close()
+		}
 	}
 
 	flush, cancelFlush := context.WithTimeout(context.Background(), a.cfg.InflightTimeout)

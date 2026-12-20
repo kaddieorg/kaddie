@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"path/filepath"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -28,6 +30,10 @@ func buildDeps(ctx context.Context, st *settings, log *slog.Logger) (server.Deps
 	kube, err := kubernetes.NewForConfig(restCfg)
 	if err != nil {
 		return server.Deps{}, nil, fmt.Errorf("kube client: %w", err)
+	}
+	dyn, err := dynamic.NewForConfig(restCfg)
+	if err != nil {
+		return server.Deps{}, nil, fmt.Errorf("dynamic client: %w", err)
 	}
 	scheme := runtime.NewScheme()
 	if err := v1alpha1.AddToScheme(scheme); err != nil {
@@ -60,13 +66,23 @@ func buildDeps(ctx context.Context, st *settings, log *slog.Logger) (server.Deps
 		return server.Deps{}, nil, err
 	}
 
+	var hooksL net.Listener
+	if st.Triggers.WebhooksEnabled {
+		if hooksL, err = listen(st.WebhookPort); err != nil {
+			_ = store.Close()
+			_ = apiL.Close()
+			_ = probeL.Close()
+			return server.Deps{}, nil, err
+		}
+	}
+
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return server.Deps{
-		Store: store, Kube: kube, Control: control,
+		Store: store, Kube: kube, Control: control, Dynamic: dyn,
 		TokenReviewer: authn.NewKubeTokenReviewer(kube), AccessReviewer: authn.NewKubeAccessReviewer(kube),
 		Registry: reg,
-		API:      apiL, TLS: tlsCfg,
+		API:      apiL, TLS: tlsCfg, Webhooks: hooksL,
 		Probe: probeL, Log: log,
 	}, func() { _ = store.Close() }, nil
 }

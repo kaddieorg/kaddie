@@ -1,0 +1,17 @@
+apiVersion: kaddie.org/v1alpha1
+kind: SRETrigger
+metadata:
+  name: failed-scheduling
+spec:
+  mode: Shadow
+  watch:
+    apiVersion: v1
+    resource: pods
+    when: "has(object.status) && has(object.status.conditions) && object.status.conditions.exists(c, c.type == 'PodScheduled' && c.status == 'False' && c.reason == 'Unschedulable')"
+    for: 10m
+    subject: owner(object)
+  session:
+    goal: "A pod can't be scheduled and it has stayed that way for over 10 minutes. Find out what blocks it (resources, taints, affinity, volumes or quota) and propose a fix if one is safe."
+    resume: None
+  controls:
+    cooldown: 1h

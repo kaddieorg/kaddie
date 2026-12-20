@@ -10,6 +10,7 @@ import { ProposalList, ProposalReview } from './views/proposals';
 import { ScopeView } from './views/scope';
 import { SessionList, SessionView } from './views/sessions';
 import { Runbook, SystemView } from './views/system';
+import { TriggerList, TriggerView } from './views/triggers';
 
 export function App({ reconnectDelay }: { reconnectDelay?: (attempt: number) => number } = {}) {
   return (
@@ -29,6 +30,8 @@ export function App({ reconnectDelay }: { reconnectDelay?: (attempt: number) => 
           <Route path="proposals" element={<ProposalList />} />
           <Route path="proposals/:name" element={<ProposalReview />} />
           <Route path="scope" element={<ScopeView />} />
+          <Route path="triggers" element={<TriggerList />} />
+          <Route path="triggers/:name" element={<TriggerView />} />
           <Route path="system" element={<SystemView />} />
           <Route path="system/runbook" element={<Runbook />} />
           {NOT_IN_RELEASE.map((r) => (

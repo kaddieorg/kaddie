@@ -56,6 +56,7 @@ type Switch struct {
 
 	mu          sync.Mutex
 	mode        v1alpha1.Mode
+	paused      bool
 	known       bool
 	confirmedAt time.Time
 	flight      *flight
@@ -99,17 +100,29 @@ func effective(cfg *v1alpha1.SREConfig) v1alpha1.Mode {
 // caller whose ctx ends while it waits gets Halted with ctx's error, and the
 // shared read goes on for everyone else.
 func (s *Switch) Mode(ctx context.Context) (v1alpha1.Mode, error) {
+	m, _, err := s.State(ctx)
+	return m, err
+}
+
+// TriggersRunning reports whether the trigger evaluator may run; a failed read answers false.
+func (s *Switch) TriggersRunning(ctx context.Context) bool {
+	m, paused, err := s.State(ctx)
+	return err == nil && m != v1alpha1.ModeHalted && !paused
+}
+
+// State is Mode and the triggersPaused flag, read together.
+func (s *Switch) State(ctx context.Context) (v1alpha1.Mode, bool, error) {
 	s.mu.Lock()
 	fresh := s.known && s.cfg.Now().Sub(s.confirmedAt) <= s.cfg.MaxAge
 	s.mu.Unlock()
 	if !fresh {
 		if err := s.Refresh(ctx); err != nil {
-			return v1alpha1.ModeHalted, err
+			return v1alpha1.ModeHalted, true, err
 		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.mode, nil
+	return s.mode, s.paused, nil
 }
 
 // Halted implements queue.ModeSource. The error says the live read failed;
@@ -172,21 +185,26 @@ func (s *Switch) observe(cfg *v1alpha1.SREConfig, confirmed bool) {
 	} else {
 		s.known = false
 	}
-	changed := s.setLocked(effective(cfg))
+	changed := s.setLocked(effective(cfg), cfg != nil && cfg.Spec.TriggersPaused)
 	s.mu.Unlock()
 	if changed && s.cfg.OnChange != nil {
 		s.cfg.OnChange()
 	}
 }
 
-func (s *Switch) setLocked(m v1alpha1.Mode) bool {
-	if s.mode == m {
+func (s *Switch) setLocked(m v1alpha1.Mode, paused bool) bool {
+	if s.mode == m && s.paused == paused {
 		return false
 	}
-	prev := s.mode
-	s.mode = m
-	s.publishGauge(m)
-	s.log.Info("control mode changed", "from", string(prev), "to", string(m))
+	prev, prevPaused := s.mode, s.paused
+	s.mode, s.paused = m, paused
+	if prev != m {
+		s.publishGauge(m)
+		s.log.Info("control mode changed", "from", string(prev), "to", string(m))
+	}
+	if prevPaused != paused {
+		s.log.Info("triggersPaused changed", "from", prevPaused, "to", paused)
+	}
 	return true
 }
 

@@ -307,3 +307,43 @@ func waitFor(t *testing.T, cond func() bool) {
 	}
 	t.Fatal("condition not reached")
 }
+
+func TestTriggersRunning_FollowsModeAndTriggersPausedAndWakesOnTheFlag(t *testing.T) {
+	r := newRig(t, v1alpha1.ModeEnabled)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.sw.Watch(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	waitFor(t, func() bool { return testutil.ToFloat64(modeGauge(r, "Enabled")) == 1 })
+
+	if !r.sw.TriggersRunning(ctx) {
+		t.Fatal("Enabled with triggersPaused unset must run triggers")
+	}
+	setPaused := func(paused bool) {
+		var cfg v1alpha1.SREConfig
+		if err := r.kube.Get(ctx, client.ObjectKey{Name: "default"}, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		cfg.Spec.TriggersPaused = paused
+		if err := r.kube.Update(ctx, &cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wakes := r.wakes.Load()
+	setPaused(true)
+	waitFor(t, func() bool { return r.wakes.Load() > wakes })
+	if r.sw.TriggersRunning(ctx) {
+		t.Fatal("triggersPaused must stop triggers")
+	}
+	if halted(t, r) {
+		t.Fatal("triggersPaused must not halt humans or the agent")
+	}
+	wakes = r.wakes.Load()
+	setPaused(false)
+	waitFor(t, func() bool { return r.wakes.Load() > wakes })
+	if !r.sw.TriggersRunning(ctx) {
+		t.Fatal("clearing triggersPaused resumes triggers")
+	}
+	r.setMode(t, v1alpha1.ModeHalted)
+	waitFor(t, func() bool { return !r.sw.TriggersRunning(ctx) })
+}

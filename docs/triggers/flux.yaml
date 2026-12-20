@@ -1,0 +1,16 @@
+apiVersion: kaddie.org/v1alpha1
+kind: SRETrigger
+metadata:
+  name: flux
+spec:
+  mode: Shadow
+  watch:
+    apiVersion: kustomize.toolkit.fluxcd.io/v1
+    resource: kustomizations
+    when: "has(object.status) && has(object.status.conditions) && object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'False')"
+    for: 10m
+  session:
+    goal: "A Flux Kustomization failed to reconcile. Read its status message and the objects it applies to find out why, and propose a fix if one is safe."
+    resume: None
+  controls:
+    cooldown: 1h

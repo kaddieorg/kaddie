@@ -1,0 +1,16 @@
+apiVersion: kaddie.org/v1alpha1
+kind: SRETrigger
+metadata:
+  name: rollout-stuck
+spec:
+  mode: Shadow
+  watch:
+    apiVersion: apps/v1
+    resource: deployments
+    when: "has(object.status) && has(object.status.conditions) && object.status.conditions.exists(c, c.type == 'Progressing' && c.reason == 'ProgressDeadlineExceeded')"
+    for: 5m
+  session:
+    goal: "Diagnose why this rollout is stuck and propose a fix if one is safe."
+    resume: None
+  controls:
+    cooldown: 1h

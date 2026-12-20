@@ -79,6 +79,12 @@ sessions:
     kubeAPIServer:
       cidrs: [0.0.0.0/0]
       ports: [443, 6443]
+    # Namespace of the ingress controller allowed to reach the webhook port,
+    # when sessions.webhooks.enabled. Senders reach kaddie-sessions only
+    # through your ingress.
+    ingressNamespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: ingress-nginx
 
   # Rendered verbatim into /etc/kaddie-sessions/config.yaml (Session Store §4).
   api:
@@ -132,15 +138,24 @@ sessions:
   budgets:
     run: { maxAttempts: 3, leaseSeconds: 60 }
     global:
-      maxConcurrentRuns: 4
+      maxConcurrentRuns: 10
       triggered: { maxRunsPerDay: 200 }
   quotas:
     human: { startsPerHour: 20 }
-  # Must stay disabled: webhooks arrive with T8.4 (v1.1).
+  # Webhook triggers (harness §7.3). Off by default: when false no listener
+  # runs, no Service or NetworkPolicy rule exists, and every webhook trigger is
+  # Valid: False. When true, kaddie-sessions serves POST /webhooks/<path> on
+  # its own port with the API's TLS certificate.
   webhooks:
     enabled: false
     port: 9443
+    # Per webhook path, as a token bucket.
     rateLimitPerMinute: 60
+    # The Secrets kaddie-sessions mounts at /var/run/secrets/kaddie/webhooks/<name>:
+    # key token (Bearer) or hmacKey (HMAC). A webhook trigger may name only
+    # these. You create each one: the install notes print the commands. A
+    # Secret that doesn't exist yet is mounted empty and every request to its
+    # paths is refused until it does.
     secrets: [kaddie-webhook-alertmanager]
   proposalRetention:
     interval: 15m
@@ -151,6 +166,14 @@ sessions:
     resync: 60s
     statusMinInterval: 10s
     maxInstancesPerTrigger: 10000
+    # The one trigger Kaddie installs: it resumes the session that made a
+    # proposal once the proposal has an outcome. kaddie-sessions creates it
+    # when it becomes leader (the chart renders no SRETrigger, so a fresh
+    # helm install doesn't need the CRDs first). false removes it, if
+    # kaddie-sessions created it. The ten example triggers are in
+    # docs/triggers; you apply those yourself.
+    proposalOutcome:
+      enabled: true
 
   # Context handling of every agent run (harness §4.6.6), rendered into
   # kaddie-agent's config: one policy for every session (H1).

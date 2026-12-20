@@ -49,6 +49,9 @@ spec:
               valueFrom: { fieldRef: { fieldPath: status.podIP } }
           ports:
             - { name: api, containerPort: {{ $s.api.port }} }
+            {{- if $s.webhooks.enabled }}
+            - { name: webhooks, containerPort: {{ $s.webhooks.port }} }
+            {{- end }}
             - { name: metrics, containerPort: {{ include "kaddie.metricsPort" . }} }
           readinessProbe:
             httpGet: { path: /readyz, port: metrics }
@@ -66,6 +69,11 @@ spec:
             - { name: store-socket, mountPath: {{ dir $s.store.socket }} }
             - { name: sa-token, mountPath: {{ index $paths "sa-token" }}, readOnly: true }
             - { name: tls, mountPath: {{ $paths.tls }}, readOnly: true }
+            {{- if $s.webhooks.enabled }}
+            {{- range $s.webhooks.secrets }}
+            - { name: webhook-{{ . }}, mountPath: {{ index $paths (printf "webhook-%s" .) }}, readOnly: true }
+            {{- end }}
+            {{- end }}
         - name: store-driver
           {{- if $custom }}
           image: {{ include "kaddie.sessions.imageRef" (dict "name" "sessions.store.custom.image" "image" $s.store.custom.image) }}
@@ -116,4 +124,11 @@ spec:
         {{- end }}
         - name: tls
           secret: { secretName: kaddie-sessions-tls }
+        {{- if $s.webhooks.enabled }}
+        {{- /* optional: a Secret the installer hasn't created yet must not keep the whole pod in ContainerCreating. Its directory stays empty, the listener refuses every request to its paths, and the kubelet fills the directory in once the Secret exists. */}}
+        {{- range $s.webhooks.secrets }}
+        - name: webhook-{{ . }}
+          secret: { secretName: {{ . }}, optional: true }
+        {{- end }}
+        {{- end }}
 {{- end }}

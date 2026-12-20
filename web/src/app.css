@@ -163,6 +163,9 @@ main:focus { outline: none; }
 .actions .action, .action { display: inline-block; margin: 0.25rem 0.5rem 0.25rem 0; }
 .kill-switch-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .yaml-editor { font-family: ui-monospace, Menlo, Consolas, monospace; width: 100%; box-sizing: border-box; }
+.tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--line); margin: 0.75rem 0; }
+.tab { padding: 0.4rem 0.8rem; border: 1px solid transparent; border-bottom: 0; text-decoration: none; }
+.tab-current { border-color: var(--line); background: var(--panel); color: var(--fg); font-weight: 600; }
 .dialog-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: flex; align-items: center; justify-content: center; z-index: 50; }
 .dialog { background: #fff; color: var(--fg); max-width: 40rem; width: calc(100% - 2rem); max-height: 90vh; overflow: auto; padding: 1rem 1.25rem; border-radius: 6px; border: 2px solid var(--fg); }
 .dialog:focus { outline: none; }

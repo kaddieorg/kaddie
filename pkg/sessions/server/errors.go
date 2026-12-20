@@ -15,6 +15,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/sessions/agentwire"
 	"github.com/kaddieorg/kaddie/pkg/sessions/journal"
 	"github.com/kaddieorg/kaddie/pkg/sessions/quota"
+	"github.com/kaddieorg/kaddie/pkg/sessions/triggers"
 )
 
 // ErrNotLeader and ErrNotReady are what the lifecycle gate answers: this
@@ -62,6 +63,7 @@ var errorTable = []rule{
 	{target: ErrNotLeader, code: CodeNotLeader, status: http.StatusServiceUnavailable, retryable: true, retryAfter: true},
 	{target: journal.ErrLostLeadership, code: CodeNotLeader, status: http.StatusServiceUnavailable, retryable: true, retryAfter: true},
 	{target: ErrNotReady, code: CodeNotReady, status: http.StatusServiceUnavailable, retryable: true, retryAfter: true},
+	{target: triggers.ErrNotRunning, code: CodeNotReady, status: http.StatusServiceUnavailable, retryable: true, retryAfter: true},
 	{target: authn.ErrUnauthenticated, code: CodeUnauthenticated, status: http.StatusUnauthorized},
 	{target: authn.ErrVisibilityDenied, code: CodeVisibilityDenied, status: http.StatusForbidden},
 	{target: authn.ErrForbidden, code: CodeForbidden, status: http.StatusForbidden},

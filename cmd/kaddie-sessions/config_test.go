@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -91,7 +92,8 @@ func TestConfig_EmptyFileTakesTheSpecDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *got != *want {
+	want.Triggers.WebhookSecrets = nil
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("empty file resolves to %+v, want the chart defaults %+v", *got, *want)
 	}
 }
@@ -120,6 +122,13 @@ func TestConfig_EachOutOfRangeValueExitsNonZeroNamingTheKey(t *testing.T) {
 		{"bad retention interval", "proposalRetention.interval", "0s"},
 		{"bad proposal retention", "proposalRetention.retention", "forever"},
 		{"negative expiry", "proposals.expirySeconds", -1},
+		{"no CEL cost limit", "triggers.celCostLimit", 0},
+		{"bad CEL timeout", "triggers.celTimeout", "fast"},
+		{"resync over a minute", "triggers.resync", "2m"},
+		{"zero status interval", "triggers.statusMinInterval", "0s"},
+		{"no instance cap", "triggers.maxInstancesPerTrigger", 0},
+		{"webhook port out of range", "webhooks.port", 0},
+		{"no webhook rate limit", "webhooks.rateLimitPerMinute", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := chartConfig(t)
@@ -188,5 +197,22 @@ func TestRun_ValidConfigOutsideAClusterFailsToStartWithoutPanicking(t *testing.T
 	code := run([]string{"--config", writeConfig(t, chartConfig(t))}, &stderr)
 	if code != 1 || !strings.Contains(stderr.String(), "in-cluster") {
 		t.Fatalf("code %d stderr %q", code, stderr.String())
+	}
+}
+
+func TestConfig_EnabledWebhooksNeedAPortOfTheirOwn(t *testing.T) {
+	for name, port := range map[string]int{"the API port": 8443, "the probe port": 9090} {
+		cfg := chartConfig(t)
+		set(cfg, "webhooks.enabled", true)
+		set(cfg, "webhooks.port", port)
+		if _, err := loadSettings(writeConfig(t, cfg)); err == nil || !strings.Contains(err.Error(), "webhooks.port") {
+			t.Errorf("webhooks on %s: error %v, want one naming webhooks.port", name, err)
+		}
+	}
+	cfg := chartConfig(t)
+	set(cfg, "webhooks.enabled", true)
+	st, err := loadSettings(writeConfig(t, cfg))
+	if err != nil || st.WebhookPort != 9443 || st.Triggers.WebhookRateLimitPerMinute != 60 {
+		t.Errorf("default port: %+v, %v", st, err)
 	}
 }

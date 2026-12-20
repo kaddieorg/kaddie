@@ -1,0 +1,16 @@
+apiVersion: kaddie.org/v1alpha1
+kind: SRETrigger
+metadata:
+  name: cert-manager
+spec:
+  mode: Shadow
+  watch:
+    apiVersion: cert-manager.io/v1
+    resource: certificates
+    when: "has(object.status) && has(object.status.conditions) && object.status.conditions.exists(c, c.type == 'Ready' && c.status != 'True')"
+    for: 10m
+  session:
+    goal: "A certificate is not Ready. Follow its CertificateRequest, Order and Challenge to find out why, and propose a fix if one is safe."
+    resume: None
+  controls:
+    cooldown: 6h

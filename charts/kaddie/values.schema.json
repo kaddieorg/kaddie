@@ -182,6 +182,9 @@
                   }
                 }
               }
+            },
+            "ingressNamespaceSelector": {
+              "type": "object"
             }
           }
         },
@@ -456,6 +459,15 @@
             "maxInstancesPerTrigger": {
               "type": "integer",
               "minimum": 1
+            },
+            "proposalOutcome": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                }
+              }
             }
           }
         },

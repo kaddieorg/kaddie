@@ -91,6 +91,8 @@ func TestInstallNotes_ListExactlytheSecretsTheDeploymentsMount(t *testing.T) {
 		"tls-existing":     {"--set", "tls.mode=existing"},
 		"ui-tls-existing":  withPodTLS("--set", "tls.mode=existing"),
 		"ui-tls-ingress":   withUI("--set", "tls.mode=existing"),
+		"webhooks":         {"--set", "sessions.webhooks.enabled=true", "--set", "sessions.webhooks.secrets={alerts,grafana}"},
+		"webhooks-off":     {"--set", "sessions.webhooks.secrets={alerts}"},
 		"names-changed":    {"--set", "agent.llmSecretName=llm", "--set", "tools.redactionKeySecretName=redact"},
 		"custom-store": {"--set", "sessions.store.driver=custom", "--set", "sessions.store.custom.image.repository=example.com/store",
 			"--set", "sessions.store.custom.image.digest=sha256:" + zeros64, "--set", "sessions.store.custom.secretName=store-creds"},

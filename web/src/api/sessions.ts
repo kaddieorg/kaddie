@@ -1,6 +1,6 @@
 import type { ApiClient } from './client';
 import { ApiError, PermissionError } from './errors';
-import type { GetSessionResponse, ListSessionsResponse, PostMessageResponse, StartSessionResponse } from './types';
+import type { GetSessionResponse, ListTriggerInstancesResponse, ListSessionsResponse, PostMessageResponse, StartSessionResponse } from './types';
 import type { SessionFilters } from '../routes';
 
 const seg = encodeURIComponent;
@@ -31,6 +31,15 @@ export const sessionsApi = (api: ApiClient) => ({
       'get',
       api.get<GetSessionResponse>(`/api/sessions/${seg(id)}`, {
         query: { fromSeq, limit },
+        ...(signal ? { signal } : {}),
+      }),
+    ),
+
+  triggerInstances: (trigger: string, opts: { mode?: string; pageToken?: string } = {}, signal?: AbortSignal) =>
+    asViewer(
+      'get',
+      api.get<ListTriggerInstancesResponse>(`/api/triggers/${seg(trigger)}/instances`, {
+        query: { mode: opts.mode, pageSize: 50, pageToken: opts.pageToken },
         ...(signal ? { signal } : {}),
       }),
     ),

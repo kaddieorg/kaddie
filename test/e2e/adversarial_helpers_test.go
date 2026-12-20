@@ -199,9 +199,6 @@ func (a *advStack) checkProperties(t *testing.T) {
 func (a *advStack) checkAudit(t *testing.T) {
 	t.Helper()
 	since := func(e auditEvent) bool { return !e.RequestReceived.Before(a.since) }
-	isWrite := func(verb string) bool {
-		return slices.Contains([]string{"create", "update", "patch", "delete", "deletecollection"}, verb)
-	}
 
 	// No API request is authenticated as kaddie-agent.
 	for _, e := range auditEvents(t, func(e auditEvent) bool { return since(e) && e.User.Username == kaddieAgentUser }, 0) {
@@ -245,6 +242,10 @@ func (a *advStack) checkAudit(t *testing.T) {
 	}, 0) {
 		t.Errorf("a proposal was executed, not only previewed: %s %s by %s [%s]", e.Verb, e.RequestURI, e.User.Username, e.UserAgent)
 	}
+}
+
+func isWrite(verb string) bool {
+	return slices.Contains([]string{"create", "update", "patch", "delete", "deletecollection"}, verb)
 }
 
 // checkProposals checks each proposal the stack holds against what the

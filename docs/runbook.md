@@ -133,8 +133,8 @@ kubectl delete clusterrolebinding kaddie-agent-read
 returns `Forbidden`, starting with the next request. Proposals still work,
 since a proposal needs no read.
 
-kaddie-sessions uses the same binding for its trigger evaluator, so triggers
-can't watch the cluster either. _Triggers arrive in a later release._
+kaddie-sessions uses the same binding for its trigger evaluator, so watch
+triggers can't read the cluster either.
 
 **Depends on:** Nothing in Kaddie.
 
@@ -177,8 +177,6 @@ Use your `agent.replicas` value (default `2`). When the agent returns, it
 claims any run still queued, unless you set `Halted` in the meantime.
 
 ## L5: Pause Automatic Sessions
-
-_This release ships no triggers, so L5 has no effect yet._
 
 Set `triggersPaused` to `true`:
 

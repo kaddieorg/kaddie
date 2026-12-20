@@ -1,0 +1,16 @@
+apiVersion: kaddie.org/v1alpha1
+kind: SRETrigger
+metadata:
+  name: argocd
+spec:
+  mode: Shadow
+  watch:
+    apiVersion: argoproj.io/v1alpha1
+    resource: applications
+    when: "has(object.status) && has(object.status.health) && object.status.health.status == 'Degraded'"
+    for: 10m
+  session:
+    goal: "An Argo CD application is Degraded. Find which of its resources is unhealthy and why, and propose a fix if one is safe."
+    resume: None
+  controls:
+    cooldown: 1h

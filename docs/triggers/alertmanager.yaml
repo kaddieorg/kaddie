@@ -1,0 +1,19 @@
+apiVersion: kaddie.org/v1alpha1
+kind: SRETrigger
+metadata:
+  name: alertmanager                                    # Example trigger for an Alertmanager receiver (docs/triggers); operators apply it.
+spec:
+  mode: Shadow                                          # Written in Shadow, so it only records what it would do until promoted.
+  webhook:
+    path: alertmanager
+    auth:
+      type: Bearer                                        # Authorization: Bearer <token>, which Alertmanager sends through http_config.authorization; HMAC (X-Kaddie-Signature) is the alternative for senders that can sign.
+      secretName: kaddie-webhook-alertmanager            # Secret in kaddie-system holding the bearer token under key token.
+    when: "payload.status == 'firing' && payload.commonLabels.severity in ['critical', 'warning']"
+    subject: payload.groupKey
+    expireAfter: 24h
+  session:
+    goal: "An alert fired. Confirm it from cluster state and metrics, find the cause and propose a fix if one is safe."
+    resume: None
+  controls:
+    cooldown: 30m

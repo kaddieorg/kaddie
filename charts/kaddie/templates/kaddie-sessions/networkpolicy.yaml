@@ -27,6 +27,14 @@ spec:
         - {{ toYaml $sessionsPods | nindent 10 | trim }}
       ports:
         - { protocol: TCP, port: {{ $s.api.port }} }
+    {{- if $s.webhooks.enabled }}
+    - from:
+        - namespaceSelector:
+            {{- toYaml $s.networkPolicy.ingressNamespaceSelector | nindent 12 }}
+        - {{ toYaml $sessionsPods | nindent 10 | trim }}
+      ports:
+        - { protocol: TCP, port: {{ $s.webhooks.port }} }
+    {{- end }}
     {{- include "kaddie.networkPolicy.metricsIngress" . | nindent 4 }}
   egress:
     - to:
@@ -51,6 +59,9 @@ spec:
         - {{ toYaml $sessionsPods | nindent 10 | trim }}
       ports:
         - { protocol: TCP, port: {{ $s.api.port }} }
+        {{- if $s.webhooks.enabled }}
+        - { protocol: TCP, port: {{ $s.webhooks.port }} }
+        {{- end }}
 {{- if eq $s.store.driver "custom" }}
 {{- with $s.store.custom.egress }}
     {{- toYaml . | nindent 4 }}

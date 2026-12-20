@@ -139,6 +139,16 @@ rules. Anything the read-role rule (base §5.4.4) would flag is refused. */}}
   verbs: [update, patch]
 {{- end -}}
 
+{{- define "kaddie.rules.trigger-seed" -}}
+- apiGroups: [kaddie.org]
+  resources: [sretriggers]
+  verbs: [create]
+- apiGroups: [kaddie.org]
+  resources: [sretriggers]
+  resourceNames: [proposal-outcome]
+  verbs: [delete]
+{{- end -}}
+
 {{- define "kaddie.rules.config-create" -}}
 - apiGroups: [kaddie.org]
   resources: [sreconfigs]

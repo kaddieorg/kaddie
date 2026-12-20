@@ -1,0 +1,16 @@
+apiVersion: kaddie.org/v1alpha1
+kind: SRETrigger
+metadata:
+  name: node-not-ready
+spec:
+  mode: Shadow
+  watch:
+    apiVersion: v1
+    resource: nodes
+    when: "has(object.status) && has(object.status.conditions) && object.status.conditions.exists(c, c.type == 'Ready' && c.status in ['False', 'Unknown'])"
+    for: 5m
+  session:
+    goal: "Find out why this node is not Ready. Check its conditions, its recent events and the pods on it. Propose a fix only if one is safe."
+    resume: None
+  controls:
+    cooldown: 1h

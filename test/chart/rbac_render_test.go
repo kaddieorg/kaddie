@@ -21,7 +21,7 @@ import (
 var ruleTemplates = []string{
 	"agent-read-allowlist", "agent-read-extra", "config-read", "proposal-read", "trigger-read",
 	"proposal-create", "proposal-prune", "proposal-status-write", "trigger-status-write",
-	"config-create", "config-update", "trigger-manage", "read-scope-edit", "session-use",
+	"config-create", "config-update", "trigger-manage", "trigger-seed", "read-scope-edit", "session-use",
 	"session-delete", "token-review", "access-review",
 }
 

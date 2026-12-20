@@ -27,6 +27,22 @@ The custom session store driver reads its credentials from the Secret
 
   kubectl -n kaddie-system create secret generic {{ .Values.sessions.store.custom.secretName }} --from-literal=<key>=<value>
 {{- end }}
+{{- if and .Values.sessions.enabled .Values.sessions.webhooks.enabled }}
+{{- range .Values.sessions.webhooks.secrets }}
+
+kaddie-sessions mounts the webhook Secret {{ . }}. A webhook SRETrigger with
+auth.secretName: {{ . }} reads its key token (auth.type Bearer) or its key hmacKey
+(auth.type HMAC). Until the Secret exists, every request to those paths is
+refused. Create it once, and give the same value to the sender:
+
+  kubectl -n kaddie-system create secret generic {{ . }} --from-literal=token="$(openssl rand -base64 32)"
+
+For an HMAC trigger, name the key hmacKey in place of token.
+{{- end }}
+
+Senders reach kaddie-sessions on port {{ .Values.sessions.webhooks.port }}, through your ingress, at the Service
+kaddie-sessions-webhooks.
+{{- end }}
 {{- if .Values.ui.enabled }}
 {{- if .Values.ui.oidc.clientSecretName }}
 

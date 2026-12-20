@@ -1,7 +1,9 @@
 default	create authentication.k8s.io/tokenreviews
 default	create authorization.k8s.io/subjectaccessreviews
 default	create coordination.k8s.io/leases
+default	create kaddie.org/sretriggers
 default	delete kaddie.org/sreproposals
+default	delete kaddie.org/sretriggers[proposal-outcome]
 default	get admissionregistration.k8s.io/mutatingwebhookconfigurations
 default	get admissionregistration.k8s.io/validatingadmissionpolicies
 default	get admissionregistration.k8s.io/validatingadmissionpolicybindings
@@ -157,7 +159,9 @@ default	watch storage.k8s.io/volumeattachments
 kaddie-system	create authentication.k8s.io/tokenreviews
 kaddie-system	create authorization.k8s.io/subjectaccessreviews
 kaddie-system	create coordination.k8s.io/leases
+kaddie-system	create kaddie.org/sretriggers
 kaddie-system	delete kaddie.org/sreproposals
+kaddie-system	delete kaddie.org/sretriggers[proposal-outcome]
 kaddie-system	get admissionregistration.k8s.io/mutatingwebhookconfigurations
 kaddie-system	get admissionregistration.k8s.io/validatingadmissionpolicies
 kaddie-system	get admissionregistration.k8s.io/validatingadmissionpolicybindings

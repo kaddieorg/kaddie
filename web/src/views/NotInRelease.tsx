@@ -20,8 +20,6 @@ export function NotInRelease({ title }: { title: string }) {
 }
 
 export const NOT_IN_RELEASE: readonly { path: string; title: string }[] = [
-  { path: 'triggers', title: 'Trigger workbench' },
-  { path: 'triggers/:name', title: 'Trigger' },
   { path: 'resources/:group/:version/:resource/:namespace/:name', title: 'Resource view' },
   { path: 'timeline', title: 'Agent change timeline' },
   { path: 'recurrence', title: 'Recurrence view' },

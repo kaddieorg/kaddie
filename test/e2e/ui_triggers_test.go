@@ -85,7 +85,7 @@ func TestUT21_TriggerWorkbench(t *testing.T) {
 	})
 
 	t.Run("T2 UT21 an invalid trigger can't be promoted", func(t *testing.T) {
-		st.playwrightCase(t, "e2e/triggers.spec.ts", "T2", func(string) {
+		st.playwrightCase(t, "e2e/triggers.spec.ts", `\bT2\b`, func(string) {
 			var live v1.SRETrigger
 			if err := admin.Get(ctx, client.ObjectKey{Name: invalid.Name}, &live); err != nil {
 				t.Error(err)
@@ -96,7 +96,7 @@ func TestUT21_TriggerWorkbench(t *testing.T) {
 	})
 
 	t.Run("T3 UT25 a viewer without get on sretriggers sees the permission named", func(t *testing.T) {
-		st.playwrightCase(t, "e2e/triggers.spec.ts", "T3", nil)
+		st.playwrightCase(t, "e2e/triggers.spec.ts", `\bT3\b`, nil)
 	})
 
 	t.Run("T1 UT21 instances, the promote dialog and the sessions each instance started", func(t *testing.T) {
@@ -105,7 +105,7 @@ func TestUT21_TriggerWorkbench(t *testing.T) {
 			t.Fatal(err)
 		}
 		st.mock.push(t, textStep("Both config maps look fine."), textStep("Both config maps look fine."))
-		st.playwrightCase(t, "e2e/triggers.spec.ts", "T1", nil,
+		st.playwrightCase(t, "e2e/triggers.spec.ts", `\bT1\b`, nil,
 			caseEnv(t, map[string]string{"name": good.Name, "instances": fmt.Sprint(instances)}))
 		var live v1.SRETrigger
 		if err := admin.Get(ctx, client.ObjectKey{Name: good.Name}, &live); err != nil {

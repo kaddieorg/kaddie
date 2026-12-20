@@ -327,7 +327,12 @@ func ht21Observe(t *testing.T, s ht21Session) (string, []string) {
 	for _, id := range ids {
 		lines = append(lines, byCall[id]...)
 	}
-	lines = append(lines, norm(fmt.Sprintf("summary namespaces=%v clusterWide=%v proposals=%d runs=%d", s.view.Summary.Namespaces, s.view.Summary.ClusterWide, len(s.view.Summary.Proposals), s.view.Summary.Counts.Runs)))
+	namespaces := make([]string, 0, len(s.view.Summary.Namespaces))
+	for _, ns := range s.view.Summary.Namespaces {
+		namespaces = append(namespaces, norm(ns))
+	}
+	sort.Strings(namespaces)
+	lines = append(lines, fmt.Sprintf("summary namespaces=%v clusterWide=%v proposals=%d runs=%d", namespaces, s.view.Summary.ClusterWide, len(s.view.Summary.Proposals), s.view.Summary.Counts.Runs))
 	return fmt.Sprintf("%s: %v", s.name, hits), lines
 }
 

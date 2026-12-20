@@ -1,6 +1,6 @@
 import { parse, stringify } from 'yaml';
 
-import type { TriggerCondition, TriggerItem } from '../../api/k8s';
+import type { TriggerItem } from '../../api/k8s';
 import type { TriggerInstanceSubject } from '../../api/types';
 
 export type TriggerSource = 'watch' | 'schedule' | 'webhook';
@@ -36,7 +36,7 @@ export type Validity =
   | { state: 'unknown' };
 
 export function validityOf(t: TriggerItem): Validity {
-  const c: TriggerCondition | undefined = t.status?.conditions?.find((x) => x.type === 'Valid');
+  const c = t.status?.conditions?.find((x) => x.type === 'Valid');
   if (!c) return { state: 'unknown' };
   if (c.status === 'True') return { state: 'valid' };
   if (c.status === 'False') return { state: 'invalid', reason: c.reason ?? '', message: c.message ?? '' };
@@ -116,11 +116,6 @@ export function parseTrigger(text: string): ParsedTrigger {
   }
   return { ok: true, trigger: v as Record<string, unknown> };
 }
-
-export const specModeOf = (o: Record<string, unknown> | undefined): string | undefined => {
-  const spec = o?.spec;
-  return typeof spec === 'object' && spec !== null ? ((spec as { mode?: unknown }).mode as string | undefined) : undefined;
-};
 
 export interface SpecChange {
   path: string;

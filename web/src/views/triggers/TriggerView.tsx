@@ -4,7 +4,6 @@ import { stringify } from 'yaml';
 
 import { ApiError } from '../../api/errors';
 import type { TriggerItem } from '../../api/k8s';
-import type { SessionSummary } from '../../api/types';
 import { AppLink } from '../../components/AppLink';
 import { ErrorNotice } from '../../components/ErrorNotice';
 import { useSreMode } from '../../components/ModeBanner';
@@ -13,6 +12,7 @@ import { Text } from '../../components/Text';
 import { formatInt, formatTime } from '../../format';
 import { routes } from '../../routes';
 import { useServices } from '../../services';
+import { useLoad } from '../system/useLoad';
 import { InstancesSection } from './Instances';
 import { PromoteDialog, ReturnDialog } from './ModeDialogs';
 import { firingCount, modeOf, promoteVerdict, sourceDetail, sourceOf, suppressionText, triggerPermission, UNREADABLE, validityOf } from './model';
@@ -156,15 +156,7 @@ function StatusSection({ trigger }: { trigger: TriggerItem }) {
 
 function SessionsSection({ name }: { name: string }) {
   const { sessions } = useServices();
-  const [state, setState] = useState<{ status: 'loading' } | { status: 'ready'; items: SessionSummary[] } | { status: 'error'; error: ApiError }>({ status: 'loading' });
-  useEffect(() => {
-    const ctl = new AbortController();
-    sessions.list({ trigger: name }, undefined, ctl.signal).then(
-      (r) => !ctl.signal.aborted && setState({ status: 'ready', items: r.sessions }),
-      (e: unknown) => !ctl.signal.aborted && setState({ status: 'error', error: e instanceof ApiError ? e : new ApiError(0, 'Unknown', 'the read failed') }),
-    );
-    return () => ctl.abort();
-  }, [sessions, name]);
+  const { state } = useLoad(useCallback(async (signal: AbortSignal) => (await sessions.list({ trigger: name }, undefined, signal)).sessions, [sessions, name]));
   return (
     <section aria-label="Sessions">
       <h2>Sessions</h2>
@@ -173,8 +165,8 @@ function SessionsSection({ name }: { name: string }) {
       </p>
       {state.status === 'loading' ? <p aria-busy="true">Reading sessions…</p> : null}
       {state.status === 'error' ? <ErrorNotice error={state.error} doing="list this trigger’s sessions" /> : null}
-      {state.status === 'ready' && state.items.length === 0 ? <p className="muted">This trigger has started no session. A Shadow trigger never does.</p> : null}
-      {state.status === 'ready' && state.items.length > 0 ? (
+      {state.status === 'ready' && state.value.length === 0 ? <p className="muted">This trigger has started no session. A Shadow trigger never does.</p> : null}
+      {state.status === 'ready' && state.value.length > 0 ? (
         <table className="result-table">
           <caption className="visually-hidden">Sessions started by the trigger</caption>
           <thead>
@@ -185,7 +177,7 @@ function SessionsSection({ name }: { name: string }) {
             </tr>
           </thead>
           <tbody>
-            {state.items.map((s) => (
+            {state.value.map((s) => (
               <tr key={s.id}>
                 <th scope="row">
                   <AppLink to={routes.session(s.id)}>
@@ -218,6 +210,7 @@ export function TriggerView() {
 
   const trigger = state.status === 'ready' ? state.trigger : null;
   const current = trigger ? modeOf(trigger) : 'Shadow';
+  const verdict = trigger ? promoteVerdict(trigger) : null;
   const paused = mode.state.status === 'ready' && mode.state.triggersPaused;
 
   const done = (what: string) => {
@@ -259,27 +252,23 @@ export function TriggerView() {
             </p>
           ) : null}
           <div className="action">
-            {current === 'Shadow' ? (
-              <PermissionGate check={triggerPermission('patch', name)}>
-                {(g) => (
+            <PermissionGate check={triggerPermission('patch', name)}>
+              {(g) =>
+                current === 'Shadow' ? (
                   <button type="button" className="primary" disabled={g.disabled} aria-describedby={g.describedBy} onClick={() => setDialog('promote')}>
                     Promote to Active
                   </button>
-                )}
-              </PermissionGate>
-            ) : (
-              <PermissionGate check={triggerPermission('patch', name)}>
-                {(g) => (
+                ) : (
                   <button type="button" disabled={g.disabled} aria-describedby={g.describedBy} onClick={() => setDialog('return')}>
                     Return to Shadow
                   </button>
-                )}
-              </PermissionGate>
-            )}
+                )
+              }
+            </PermissionGate>
           </div>
-          {current === 'Shadow' && !promoteVerdict(trigger).ok ? (
+          {current === 'Shadow' && verdict && !verdict.ok ? (
             <p role="note" className="muted">
-              Can’t be promoted yet: <Text value={(promoteVerdict(trigger) as { reason: string }).reason} />
+              Can’t be promoted yet: <Text value={verdict.reason} />
             </p>
           ) : null}
 

@@ -11,9 +11,9 @@ import { routes } from '../../routes';
 import { useSessionsApi } from '../../services';
 import { signalText, subjectView, type TriggerMode } from './model';
 
-export type InstancesState = { status: 'loading' } | { status: 'error'; error: ApiError } | { status: 'ready'; items: TriggerInstance[]; next: string | undefined };
+type InstancesState = { status: 'loading' } | { status: 'error'; error: ApiError } | { status: 'ready'; items: TriggerInstance[]; next: string | undefined };
 
-export function useInstances(trigger: string, mode: TriggerMode) {
+function useInstances(trigger: string, mode: TriggerMode) {
   const sessions = useSessionsApi();
   const [state, setState] = useState<InstancesState>({ status: 'loading' });
   const [more, setMore] = useState(false);
@@ -65,7 +65,7 @@ function Subject({ instance }: { instance: TriggerInstance }) {
   return <ObjectRef apiGroup={s.apiGroup} version={s.version} resource={s.resource} namespace={s.namespace} name={s.name} />;
 }
 
-export function InstancesTable({ instances, mode }: { instances: TriggerInstance[]; mode: TriggerMode }) {
+function InstancesTable({ instances, mode }: { instances: TriggerInstance[]; mode: TriggerMode }) {
   if (instances.length === 0) {
     return <p className="muted">This trigger has no instance in {mode} yet. An instance appears the first time something matches.</p>;
   }

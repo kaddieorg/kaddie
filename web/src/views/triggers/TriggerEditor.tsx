@@ -11,10 +11,10 @@ import { useK8sApi } from '../../services';
 import {
   diffTrigger,
   EXAMPLES,
+  modeOf,
   parseTrigger,
   SOURCE_NOTES,
   SOURCES,
-  specModeOf,
   triggerPermission,
   triggerToYaml,
   type SpecChange,
@@ -33,10 +33,10 @@ interface Checked {
 const json = (v: unknown): string => JSON.stringify(v) ?? '';
 const asApiError = (e: unknown, what: string): ApiError => (e instanceof ApiError ? e : new ApiError(0, 'Unknown', `${what} failed`));
 
-export const PROMOTE_ONLY_IN_DIALOG =
+const PROMOTE_ONLY_IN_DIALOG =
   'This would make the trigger Active. Only the Promote dialog does that, because promoting starts a session for every condition that holds now. Save it as Shadow, then promote it.';
 
-export function SpecDiff({ changes }: { changes: SpecChange[] }) {
+function SpecDiff({ changes }: { changes: SpecChange[] }) {
   if (changes.length === 0) return <p className="muted">The dry run changes no field.</p>;
   return (
     <table className="diff-table">
@@ -65,7 +65,7 @@ export function SpecDiff({ changes }: { changes: SpecChange[] }) {
   );
 }
 
-export type TriggerEditorProps = { onSaved: () => void } & ({ create: true } | { create?: false; trigger: TriggerItem });
+type TriggerEditorProps = { onSaved: () => void } & ({ create: true } | { create?: false; trigger: TriggerItem });
 
 export function TriggerEditor(props: TriggerEditorProps) {
   const k8s = useK8sApi();
@@ -145,8 +145,7 @@ export function TriggerEditor(props: TriggerEditorProps) {
     setBusy(true);
     try {
       const result = live ? await k8s.putTrigger(name, atLiveVersion(parsed.trigger), { dryRun: true }) : await k8s.createTrigger(parsed.trigger, { dryRun: true });
-      const after = specModeOf(result as unknown as Record<string, unknown>);
-      const becomesActive = (after ?? 'Shadow') === 'Active' && (live === null || (live.spec?.mode ?? 'Shadow') !== 'Active');
+      const becomesActive = modeOf(result) === 'Active' && (live === null || modeOf(live) === 'Shadow');
       setChecked({
         text,
         submitted: parsed.trigger,

@@ -5,9 +5,9 @@ import type { TriggerItem } from '../../api/k8s';
 import { Dialog } from '../../components/Dialog';
 import { ErrorNotice } from '../../components/ErrorNotice';
 import { Text } from '../../components/Text';
-import { useK8sApi } from '../../services';
 import { formatInt } from '../../format';
-import { promoteVerdict } from './model';
+import { useK8sApi } from '../../services';
+import { promoteVerdict, type TriggerMode } from './model';
 
 interface Props {
   trigger: TriggerItem;
@@ -16,7 +16,7 @@ interface Props {
   onDone: () => void;
 }
 
-function useModePatch(name: string, mode: 'Shadow' | 'Active', onDone: () => void) {
+function useModePatch(name: string, mode: TriggerMode, onDone: () => void) {
   const k8s = useK8sApi();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);

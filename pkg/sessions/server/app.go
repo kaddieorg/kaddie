@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -23,7 +24,9 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/sessions/quota"
 	"github.com/kaddieorg/kaddie/pkg/sessions/rebuild"
 	"github.com/kaddieorg/kaddie/pkg/sessions/retention"
+	"github.com/kaddieorg/kaddie/pkg/sessions/triggers"
 	"github.com/kaddieorg/kaddie/pkg/sessionstore"
+	"github.com/kaddieorg/kaddie/pkg/trigger"
 )
 
 // Reasons a process stops leading, for the leader.lost audit event and the
@@ -64,6 +67,19 @@ type AppConfig struct {
 
 	// Read holds api.follow and api.list; zero fields take the defaults.
 	Read ReadConfig
+
+	Triggers TriggersConfig
+}
+
+// TriggersConfig is the triggers and webhooks sections of config.yaml the
+// evaluator runs on. Zero values take the evaluator's defaults.
+type TriggersConfig struct {
+	CELCostLimit           uint64
+	CELTimeout, Resync     time.Duration
+	StatusMinInterval      time.Duration
+	MaxInstancesPerTrigger int
+	WebhooksEnabled        bool
+	WebhookSecrets         []string
 }
 
 // Deps are the things the App needs from outside the process.
@@ -72,6 +88,9 @@ type Deps struct {
 	// Kube serves the Lease. Control reads and watches SREConfig.
 	Kube    kubernetes.Interface
 	Control client.WithWatch
+	// Dynamic reads whatever a trigger watches. Nil disables the trigger
+	// evaluator.
+	Dynamic dynamic.Interface
 
 	TokenReviewer  authn.TokenReviewer
 	AccessReviewer authn.AccessReviewer
@@ -107,6 +126,8 @@ type App struct {
 	runner  ha.Runner
 	seconds prometheus.Histogram
 	cleanup *retention.Loop
+	trig    *triggers.Evaluator
+	trigInf *triggers.KubeInformers
 
 	fatalOnce sync.Once
 	fatalCh   chan struct{}
@@ -163,7 +184,12 @@ func NewApp(cfg AppConfig, d Deps) (*App, error) {
 
 	a.mode = killswitch.New(killswitch.Config{
 		Client: d.Control, Now: d.Now, Mode: gauge, Logger: d.Log,
-		OnChange: func() { a.sched.Wake() },
+		OnChange: func() {
+			a.sched.Wake()
+			if a.trig != nil {
+				a.trig.Wake()
+			}
+		},
 	})
 	a.journal = journal.New(journal.Config{
 		Store: d.Store, Now: d.Now, AppendTimeout: cfg.AppendTimeout, SummaryInterval: cfg.SummaryInterval,
@@ -184,6 +210,26 @@ func NewApp(cfg AppConfig, d Deps) (*App, error) {
 		Interval: cfg.RetentionInterval, LastRun: lastRun, Now: d.Now, Log: d.Log,
 	}
 
+	if d.Dynamic != nil {
+		tm := triggers.NewMetrics()
+		if err := tm.Register(d.Registry); err != nil {
+			return nil, fmt.Errorf("register metrics: %w", err)
+		}
+		disc := &triggers.KubeDiscovery{Client: d.Kube.Discovery(), Now: d.Now}
+		a.trigInf = &triggers.KubeInformers{Client: d.Dynamic}
+		a.trig = triggers.New(triggers.Config{
+			Sessions: triggers.QueueSessions{Sched: a.sched}, Store: triggers.SessionStoreInstances{Store: d.Store}, Gate: a.mode,
+			Discovery: disc, Access: triggers.KubeAccess{Client: d.Kube}, Informers: a.trigInf,
+			Status: triggers.KubeStatus{Client: d.Control}, Owners: triggers.KubeOwners{Dynamic: d.Dynamic, Discovery: disc},
+			Limits: trigger.Limits{CostLimit: cfg.Triggers.CELCostLimit, Timeout: cfg.Triggers.CELTimeout},
+			Resync: cfg.Triggers.Resync, StatusMinInterval: cfg.Triggers.StatusMinInterval,
+			MaxInstancesPerTrigger: cfg.Triggers.MaxInstancesPerTrigger,
+			WebhooksEnabled:        cfg.Triggers.WebhooksEnabled, WebhookSecrets: cfg.Triggers.WebhookSecrets,
+			Now: d.Now, Metrics: tm, Log: d.Log,
+		})
+		a.cleanup.Instances = a.trig
+	}
+
 	a.quota = quota.New(cfg.StartsPerHour, d.Now)
 	a.srv = New(Config{
 		Quota: a.quota, Store: d.Store,
@@ -197,6 +243,9 @@ func NewApp(cfg AppConfig, d Deps) (*App, error) {
 		Now:  d.Now,
 		Read: cfg.Read,
 	})
+	if a.trig != nil {
+		a.srv.Triggers = a.trig
+	}
 
 	if cfg.ElectLeader {
 		a.runner = ha.NewElector(ha.Config{
@@ -254,6 +303,12 @@ func (a *App) lead(ctx context.Context) {
 	sweepCtx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
 	a.sweepStop, a.sweepDone = stop, done
+	if a.trig != nil {
+		if err := a.trig.Load(ctx); err != nil {
+			a.fatal(err)
+			return
+		}
+	}
 	var work sync.WaitGroup
 	work.Add(2)
 	go func() {
@@ -264,6 +319,22 @@ func (a *App) lead(ctx context.Context) {
 		defer work.Done()
 		a.cleanup.Run(sweepCtx)
 	}()
+	if a.trig != nil {
+		work.Add(1)
+		go func() {
+			defer work.Done()
+			a.trig.Run(sweepCtx)
+		}()
+		stopFeed, err := triggers.WatchTriggers(a.trigInf, a.cfg.Triggers.Resync, a.trig)
+		if err != nil {
+			a.fatal(err)
+			return
+		}
+		go func() {
+			<-sweepCtx.Done()
+			stopFeed()
+		}()
+	}
 	go func() {
 		work.Wait()
 		close(done)

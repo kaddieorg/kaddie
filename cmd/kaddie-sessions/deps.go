@@ -9,6 +9,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -28,6 +29,10 @@ func buildDeps(ctx context.Context, st *settings, log *slog.Logger) (server.Deps
 	kube, err := kubernetes.NewForConfig(restCfg)
 	if err != nil {
 		return server.Deps{}, nil, fmt.Errorf("kube client: %w", err)
+	}
+	dyn, err := dynamic.NewForConfig(restCfg)
+	if err != nil {
+		return server.Deps{}, nil, fmt.Errorf("dynamic client: %w", err)
 	}
 	scheme := runtime.NewScheme()
 	if err := v1alpha1.AddToScheme(scheme); err != nil {
@@ -63,7 +68,7 @@ func buildDeps(ctx context.Context, st *settings, log *slog.Logger) (server.Deps
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return server.Deps{
-		Store: store, Kube: kube, Control: control,
+		Store: store, Kube: kube, Control: control, Dynamic: dyn,
 		TokenReviewer: authn.NewKubeTokenReviewer(kube), AccessReviewer: authn.NewKubeAccessReviewer(kube),
 		Registry: reg,
 		API:      apiL, TLS: tlsCfg,

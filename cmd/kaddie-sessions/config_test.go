@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -91,7 +92,8 @@ func TestConfig_EmptyFileTakesTheSpecDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *got != *want {
+	want.Triggers.WebhookSecrets = nil
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("empty file resolves to %+v, want the chart defaults %+v", *got, *want)
 	}
 }
@@ -120,6 +122,13 @@ func TestConfig_EachOutOfRangeValueExitsNonZeroNamingTheKey(t *testing.T) {
 		{"bad retention interval", "proposalRetention.interval", "0s"},
 		{"bad proposal retention", "proposalRetention.retention", "forever"},
 		{"negative expiry", "proposals.expirySeconds", -1},
+		{"no CEL cost limit", "triggers.celCostLimit", 0},
+		{"bad CEL timeout", "triggers.celTimeout", "fast"},
+		{"resync over a minute", "triggers.resync", "2m"},
+		{"zero status interval", "triggers.statusMinInterval", "0s"},
+		{"no instance cap", "triggers.maxInstancesPerTrigger", 0},
+		{"webhook port out of range", "webhooks.port", 0},
+		{"no webhook rate limit", "webhooks.rateLimitPerMinute", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := chartConfig(t)

@@ -42,6 +42,8 @@ type Config struct {
 	Store sessionstore.Store
 	// Read holds api.follow and api.list; zero fields take the defaults.
 	Read ReadConfig
+	// Triggers serves the trigger instance routes; nil means they answer 404.
+	Triggers TriggerInstances
 }
 
 // Server routes /v1 requests. Route files read its Config through the

@@ -100,7 +100,7 @@ func serve(ctx context.Context, st *settings, f flags, log *slog.Logger) error {
 		MaxConcurrentRuns: st.MaxConcurrentRuns, MaxTriggerRunsPerDay: st.MaxTriggerRunsPerDay, StartsPerHour: st.StartsPerHour,
 		RetentionDays: st.RetentionDays, RetentionInterval: st.RetentionInterval,
 		ProposalRetention: st.ProposalRetention, ProposalExpiry: st.ProposalExpiry,
-		Read: st.Read,
+		Read: st.Read, Triggers: st.Triggers,
 	}, deps)
 	if err != nil {
 		return err

@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"time"
@@ -12,14 +10,6 @@ import (
 
 	"github.com/kaddieorg/kaddie/pkg/sessions/server"
 )
-
-type acceptedUnread[T any] struct{ fields T }
-
-func (a *acceptedUnread[T]) UnmarshalJSON(data []byte) error {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	return dec.Decode(&a.fields)
-}
 
 type webhooksSection struct {
 	Enabled            bool     `json:"enabled"`
@@ -83,7 +73,7 @@ type config struct {
 			StartsPerHour int `json:"startsPerHour"`
 		} `json:"human"`
 	} `json:"quotas"`
-	Webhooks  acceptedUnread[webhooksSection] `json:"webhooks"`
+	Webhooks  webhooksSection `json:"webhooks"`
 	Proposals struct {
 		ExpirySeconds int `json:"expirySeconds"`
 	} `json:"proposals"`
@@ -91,7 +81,7 @@ type config struct {
 		Interval  string `json:"interval"`
 		Retention string `json:"retention"`
 	} `json:"proposalRetention"`
-	Triggers acceptedUnread[triggersSection] `json:"triggers"`
+	Triggers triggersSection `json:"triggers"`
 }
 
 func defaultConfig() *config {
@@ -119,6 +109,13 @@ func defaultConfig() *config {
 	c.Budgets.Global.MaxConcurrentRuns = 4
 	c.Budgets.Global.Triggered.MaxRunsPerDay = 200
 	c.Quotas.Human.StartsPerHour = 20
+	c.Webhooks.Port = 9443
+	c.Webhooks.RateLimitPerMinute = 60
+	c.Triggers.CELCostLimit = 1_000_000
+	c.Triggers.CELTimeout = "100ms"
+	c.Triggers.Resync = "60s"
+	c.Triggers.StatusMinInterval = "10s"
+	c.Triggers.MaxInstancesPerTrigger = 10000
 	return &c
 }
 
@@ -136,6 +133,8 @@ type settings struct {
 	RetentionInterval, ProposalRetention, ProposalExpiry time.Duration
 
 	Read server.ReadConfig
+
+	Triggers server.TriggersConfig
 }
 
 type configError struct{ key, problem string }
@@ -174,6 +173,9 @@ func (c *config) resolve() (*settings, error) {
 		{"caches.accessReviewTTL", c.Caches.AccessReviewTTL, &s.AccessReviewTTL},
 		{"proposalRetention.interval", c.ProposalRetention.Interval, &s.RetentionInterval},
 		{"proposalRetention.retention", c.ProposalRetention.Retention, &s.ProposalRetention},
+		{"triggers.celTimeout", c.Triggers.CELTimeout, &s.Triggers.CELTimeout},
+		{"triggers.resync", c.Triggers.Resync, &s.Triggers.Resync},
+		{"triggers.statusMinInterval", c.Triggers.StatusMinInterval, &s.Triggers.StatusMinInterval},
 		{"leaderElection.leaseDuration", c.LeaderElection.LeaseDuration, &s.LeaseDuration},
 		{"leaderElection.renewDeadline", c.LeaderElection.RenewDeadline, &s.RenewDeadline},
 		{"leaderElection.retryPeriod", c.LeaderElection.RetryPeriod, &s.RetryPeriod},
@@ -204,6 +206,26 @@ func (c *config) resolve() (*settings, error) {
 	case c.Budgets.Global.Triggered.MaxRunsPerDay < 0:
 		return nil, bad("budgets.global.triggered.maxRunsPerDay", "must not be negative, got %d", c.Budgets.Global.Triggered.MaxRunsPerDay)
 	}
+	switch {
+	case c.Triggers.CELCostLimit < 1:
+		return nil, bad("triggers.celCostLimit", "must be at least 1, got %d", c.Triggers.CELCostLimit)
+	case s.Triggers.Resync > time.Minute:
+		return nil, bad("triggers.resync", "must be at most 1m because harness 7.3 evaluates at least every minute, got %s", c.Triggers.Resync)
+	case c.Triggers.MaxInstancesPerTrigger < 1:
+		return nil, bad("triggers.maxInstancesPerTrigger", "must be at least 1, got %d", c.Triggers.MaxInstancesPerTrigger)
+	case c.Webhooks.Port < 1 || c.Webhooks.Port > 65535:
+		return nil, bad("webhooks.port", "must be 1-65535, got %d", c.Webhooks.Port)
+	case c.Webhooks.RateLimitPerMinute < 1:
+		return nil, bad("webhooks.rateLimitPerMinute", "must be at least 1, got %d", c.Webhooks.RateLimitPerMinute)
+	}
+	for _, name := range c.Webhooks.Secrets {
+		if name == "" {
+			return nil, bad("webhooks.secrets", "must not contain an empty name")
+		}
+	}
+	s.Triggers.CELCostLimit = uint64(c.Triggers.CELCostLimit)
+	s.Triggers.MaxInstancesPerTrigger = c.Triggers.MaxInstancesPerTrigger
+	s.Triggers.WebhooksEnabled, s.Triggers.WebhookSecrets = c.Webhooks.Enabled, c.Webhooks.Secrets
 	if c.RetentionDays != nil {
 		if d := *c.RetentionDays; d < 1 || d > 3650 {
 			return nil, bad("retentionDays", "must be 1-3650 when set, got %d", d)

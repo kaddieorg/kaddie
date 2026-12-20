@@ -17,6 +17,7 @@ const (
 	// evaluates for session operations; no CRD backs it.
 	ResourceGroup    = "kaddie.org"
 	ResourceSessions = "sresessions"
+	ResourceTriggers = "sretriggers"
 )
 
 // AccessReviewer makes one SubjectAccessReview and reports whether it allowed
@@ -59,6 +60,24 @@ func (z *Authorizer) Allow(ctx context.Context, id Identity, verb string) error 
 		e := reject(ErrForbidden, "sar_denied")
 		z.cfg.Metrics.Count(MethodSAR, OutcomeRejected)
 		z.audit.denied("sar_denied", e, "actor", "human:"+id.Username, "resource", ResourceSessions, "verb", verb)
+		return e
+	}
+	z.cfg.Metrics.Count(MethodSAR, OutcomeOK)
+	return nil
+}
+
+// AllowTrigger checks get on the sretriggers object named name for id: the
+// second review a trigger instance read needs (Session Store §9.3).
+func (z *Authorizer) AllowTrigger(ctx context.Context, id Identity, name string) error {
+	attrs := authzv1.ResourceAttributes{Group: ResourceGroup, Resource: ResourceTriggers, Verb: "get", Name: name}
+	allowed, err := z.review(ctx, id, attrs)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		e := reject(ErrForbidden, "sar_denied")
+		z.cfg.Metrics.Count(MethodSAR, OutcomeRejected)
+		z.audit.denied("sar_denied", e, "actor", "human:"+id.Username, "resource", ResourceTriggers, "verb", "get")
 		return e
 	}
 	z.cfg.Metrics.Count(MethodSAR, OutcomeOK)

@@ -187,9 +187,13 @@ func checkDial(address string, allowLoopback bool) error {
 	return nil
 }
 
+// metadata are the cloud metadata servers' addresses that aren't link-local.
 var metadata = []netip.Addr{
 	netip.MustParseAddr("169.254.169.254"),
-	netip.MustParseAddr("fd00:ec2::254"),
+	netip.MustParseAddr("fd00:ec2::254"),      // AWS
+	netip.MustParseAddr("fd20:ce::254"),       // GCE
+	netip.MustParseAddr("fd00:c1::a9fe:a9fe"), // OCI
+	netip.MustParseAddr("64:ff9b::a9fe:a9fe"), // 169.254.169.254 through NAT64
 }
 
 // refused is §10.1's address rule: loopback, unspecified, link-local and

@@ -471,8 +471,11 @@ read or send out. By adding one, you accept these risks:
 - **No egress NetworkPolicy.** The kaddie-tools NetworkPolicy limits only
   ingress. kaddie-tools' own code keeps calls on configured origins: it
   checks each address when it connects, refuses loopback, link-local and
-  cloud metadata addresses, follows redirects only to the same origin and
-  ignores `HTTP_PROXY`. Code execution in kaddie-tools, a bug in those
+  cloud metadata addresses (`169.254.169.254`, `fd00:ec2::254`,
+  `fd20:ce::254`, `fd00:c1::a9fe:a9fe` and `64:ff9b::a9fe:a9fe`), follows
+  redirects only to the same origin and ignores `HTTP_PROXY`. Every refused
+  address is logged as `destination refused` and counted in
+  `kaddie_tools_rejected_total{reason="Destination"}`. Code execution in kaddie-tools, a bug in those
   checks, or a compromised dependency could reach any host. At stake are
   every tool credential, the cluster reads the agent may make, and the
   redaction key. For a network backstop, apply your own egress

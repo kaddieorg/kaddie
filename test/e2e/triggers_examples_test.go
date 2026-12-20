@@ -18,7 +18,6 @@ import (
 	"sigs.k8s.io/yaml"
 
 	v1 "github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
-	"github.com/kaddieorg/kaddie/pkg/session"
 	"github.com/kaddieorg/kaddie/pkg/trigger"
 	"github.com/kaddieorg/kaddie/test/internal/testutil"
 )
@@ -42,11 +41,11 @@ func exampleTrigger(t *testing.T, name string) *v1.SRETrigger {
 // TestHT16_HT18_ExampleTriggersAndTheChartsProposalOutcome installs the
 // chart with its defaults and checks what an operator gets: the one trigger
 // kaddie-sessions installs at startup, then the ten examples in docs/triggers applied in
-// Shadow, then crashloop and failed-scheduling promoted to Active on a planted
-// condition. It does not run the whole of HT16: rollout-stuck, node-not-ready
-// and job-failed are not planted here, the evaluator's cooldown, 200-pod and
-// restart behavior is TestHT16_* in pkg/sessions/triggers, and the matching of
-// each example's `when` is TestHT16_* in pkg/trigger.
+// Shadow, then crashloop, failed-scheduling, job-failed, rollout-stuck and
+// node-not-ready promoted to Active on a planted condition. It does not run the
+// whole of HT16: the evaluator's cooldown, 200-pod and restart behavior is
+// TestHT16_* in pkg/sessions/triggers, and the matching of each example's
+// `when` is TestHT16_* in pkg/trigger.
 func TestHT16_HT18_ExampleTriggersAndTheChartsProposalOutcome(t *testing.T) {
 	sessionsRepo, sessionsDigest := splitImage(t, sessionsImageEnv)
 	storeRepo, storeDigest := splitImage(t, storeFSImageEnv)
@@ -164,49 +163,38 @@ func TestHT16_HT18_ExampleTriggersAndTheChartsProposalOutcome(t *testing.T) {
 	if err := admin.Create(ctx, stuck); err != nil {
 		t.Fatal(err)
 	}
-
-	// onDeployment finds the trigger's instance in mode keyed on the named
-	// Deployment.
-	onDeployment := func(t *testing.T, trig string, mode v1.TriggerMode, name string) *trigger.Instance {
-		t.Helper()
-		for _, in := range s.instances(t, trig) {
-			o := in.Subject.Object
-			if in.Mode == mode && o != nil && o.Resource == "deployments" && o.Namespace == crashNamespace && o.Name == name {
-				return &in
-			}
-		}
-		return nil
+	rollout := stuckRollout()
+	if err := admin.Create(ctx, rollout); err != nil {
+		t.Fatal(err)
 	}
-	// oneSession holds when the trigger has started exactly one session, and
-	// that session is the Active instance's.
-	oneSession := func(t *testing.T, trig, name string) bool {
-		t.Helper()
-		in := onDeployment(t, trig, v1.TriggerModeActive, name)
-		ss := s.sessionsOf(t, trig)
-		return in != nil && len(ss) == 1 && ss[0].TriggerInstance == in.ID && ss[0].Source == session.SourceTrigger
+	job := failingJob()
+	if err := admin.Create(ctx, job); err != nil {
+		t.Fatal(err)
 	}
+	node := plantNotReadyNode(t)
 
 	t.Run("HT16 failed-scheduling, with its for shortened to 30s and promoted to Active, starts one session for the Deployment after for", func(t *testing.T) {
 		// The shipped for is 10 minutes. This applies the example as shipped
 		// except for 30s and Active, so the run takes a minute, not ten.
-		tr := exampleTrigger(t, "failed-scheduling")
-		tr.Spec.Watch.For = "30s"
-		tr.Spec.Mode = v1.TriggerModeActive
-		apply(t, tr)
-		stays(t, "no failed-scheduling session before for has passed", 15*time.Second, func() bool {
-			return len(s.sessionsOf(t, "failed-scheduling")) == 0
+		s.promoteExample(t, "failed-scheduling", "30s", inCrashNamespace("deployments", "unschedulable"))
+	})
+
+	// These run while the crashlooping pods build up their restarts.
+	t.Run("HT16 job-failed, rollout-stuck and node-not-ready promoted to Active each start one session for their object", func(t *testing.T) {
+		t.Run("job-failed for a Job that failed", func(t *testing.T) {
+			t.Parallel()
+			eventually(t, "the Job to fail", 2*time.Minute, func() bool { return jobFailed(t, job.Name) })
+			s.promoteExample(t, "job-failed", "", inCrashNamespace("jobs", job.Name))
 		})
-		eventually(t, "an Active failed-scheduling instance for the Deployment and its session", 3*time.Minute, func() bool {
-			return oneSession(t, "failed-scheduling", "unschedulable")
+		t.Run("rollout-stuck, its for shortened from 5m to 30s, for a Deployment past its progress deadline", func(t *testing.T) {
+			t.Parallel()
+			eventually(t, "the rollout to pass its progress deadline", 2*time.Minute, func() bool { return rolloutPastDeadline(t, rollout.Name) })
+			s.promoteExample(t, "rollout-stuck", "30s", inCrashNamespace("deployments", rollout.Name))
 		})
-		stays(t, "one Active failed-scheduling instance and one session", 20*time.Second, func() bool {
-			active := 0
-			for _, in := range s.instances(t, "failed-scheduling") {
-				if in.Mode == v1.TriggerModeActive {
-					active++
-				}
-			}
-			return active == 1 && oneSession(t, "failed-scheduling", "unschedulable")
+		t.Run("node-not-ready, its for shortened from 5m to 30s, for a Node that is not Ready", func(t *testing.T) {
+			t.Parallel()
+			eventually(t, "the Node to be not Ready", time.Minute, func() bool { return nodeNotReady(t, node.Name) })
+			s.promoteExample(t, "node-not-ready", "30s", trigger.ObjectSubject{Resource: "nodes", Name: node.Name})
 		})
 	})
 
@@ -237,7 +225,7 @@ func TestHT16_HT18_ExampleTriggersAndTheChartsProposalOutcome(t *testing.T) {
 		// Two pods of one Deployment: one instance, keyed on the Deployment.
 		stays(t, "one crashloop instance for the Deployment and no session", 30*time.Second, func() bool {
 			in := s.instances(t, "crashloop")
-			return len(in) == 1 && onDeployment(t, "crashloop", v1.TriggerModeShadow, "crasher") != nil &&
+			return len(in) == 1 && s.instanceOn(t, "crashloop", v1.TriggerModeShadow, inCrashNamespace("deployments", "crasher")) != nil &&
 				len(s.sessionsOf(t, "crashloop")) == 0
 		})
 	})
@@ -247,7 +235,7 @@ func TestHT16_HT18_ExampleTriggersAndTheChartsProposalOutcome(t *testing.T) {
 		tr.Spec.Mode = v1.TriggerModeActive
 		apply(t, tr)
 		eventually(t, "an Active crashloop instance for the Deployment and its session", 3*time.Minute, func() bool {
-			return oneSession(t, "crashloop", "crasher")
+			return s.oneSessionOn(t, "crashloop", inCrashNamespace("deployments", "crasher"))
 		})
 		// The pods keep restarting; the 1 h cooldown holds any re-fire back.
 		stays(t, "one Active crashloop instance and one session", 30*time.Second, func() bool {
@@ -257,7 +245,7 @@ func TestHT16_HT18_ExampleTriggersAndTheChartsProposalOutcome(t *testing.T) {
 					active++
 				}
 			}
-			return active == 1 && oneSession(t, "crashloop", "crasher")
+			return active == 1 && s.oneSessionOn(t, "crashloop", inCrashNamespace("deployments", "crasher"))
 		})
 	})
 }

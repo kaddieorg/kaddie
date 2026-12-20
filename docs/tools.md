@@ -59,8 +59,16 @@ not add the source.
 5. **Read the result** in the log lines and metrics (see
    [Read the result](#read-the-result)).
    `kaddie_tools_source_up{source="<name>"}` must be 1, and so must each
-   `kaddie_tools_tool_available` for the source.
+   `kaddie_tools_tool_available` for the source. For an `mcp` source this
+   means the server answered. For an `http` source it means only that the
+   configuration and the credential are good: kaddie-tools doesn't contact
+   the backend until a call.
 6. **Try it.** Start a session and ask the agent to use one of the new tools.
+   The call is counted in
+   `kaddie_tools_calls_total{source="<name>",outcome="Ok"}`. A call that
+   fails is counted with `outcome="Error"`, its reason is in
+   `kaddie_tools_rejected_total{source="<name>"}`, and the `source request
+   failed` log line gives the cause.
 
 The install notes list each source's Secret, the keys it must hold and the
 command that creates it. Print them again with
@@ -417,7 +425,9 @@ kubectl -n kaddie-system logs deploy/kaddie-tools | jq 'select(.msg | test("^(so
 
 The same facts are in the metrics `kaddie_tools_source_up`,
 `kaddie_tools_tool_available` and `kaddie_tools_config_reload_failed`. Each
-run's instructions also name every unavailable source.
+run's instructions also name every unavailable source. These facts come
+from the configuration, the mounted files and, for `mcp`, the server's
+answers. They don't show whether an `http` backend answers: only calls do.
 
 | Reason | Applies to | Clears when |
 | --- | --- | --- |
@@ -434,13 +444,22 @@ A tool is `SchemaInvalid` when its input schema, overrides applied, is not
 an object schema, uses a `$ref` to another document, doesn't compile, or is
 over 16 KiB as canonical JSON (RFC 8785). A schema is read as JSON Schema
 2020-12 unless its `$schema` declares 2019-09 or draft-07, which are read
-under that draft. Any other declared dialect is `SchemaInvalid`. The size cap keeps one source from
-growing the tool catalog past what the agent reads. The `tool unavailable`
-log line gives the exact problem.
+under that draft. Any other declared dialect is `SchemaInvalid`. The size
+cap keeps one source from growing the tool catalog past what the agent
+reads. The `tool unavailable` log line gives the exact problem.
 
 A source that served and then goes down keeps its tools in the list. Its
-calls fail with `SourceUnavailable`, and `kaddie_tools_source_up` drops to 0.
-An `mcp` source keeps its last good tool list until a re-list succeeds.
+calls fail with `SourceUnavailable`. For an `mcp` source,
+`kaddie_tools_source_up` drops to 0, and the source keeps its last good tool
+list until a re-list succeeds. For an `http` source,
+`kaddie_tools_source_up` stays 1, because it tracks only the configuration
+and the credential. An `http` backend that doesn't answer shows up in its
+calls instead: they fail with `SourceUnavailable` and the detail
+`Unreachable`, they are counted in
+`kaddie_tools_calls_total{outcome="Error"}` and
+`kaddie_tools_rejected_total{reason="SourceUnavailable"}`, and each one logs
+`source request failed`. An HTTP error status is `HttpStatus`, and a refused
+credential is `SourceAuthFailed`.
 kaddie-tools' readiness never depends on a source.
 
 ## Limits

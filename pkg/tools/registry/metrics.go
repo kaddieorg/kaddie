@@ -31,7 +31,7 @@ type Metrics struct {
 func NewMetrics(rejected *prometheus.CounterVec) *Metrics {
 	return &Metrics{
 		SourceUp: prometheus.NewGaugeVec(prometheus.GaugeOpts{
-			Name: "kaddie_tools_source_up", Help: "1 while the source is served and answers, else 0.",
+			Name: "kaddie_tools_source_up", Help: "1 while the source is configured, its credential mounted and, for mcp, its server answering, else 0.",
 		}, []string{"source"}),
 		ToolAvailable: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "kaddie_tools_tool_available", Help: "1 while the tool (display name) is in the catalog, 0 while it is listed unavailable.",

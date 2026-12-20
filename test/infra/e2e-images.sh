@@ -9,11 +9,12 @@
 #
 # Images: kaddie-sessions, kaddie-store-fs, kaddie-tools, kaddie-agent and
 # kaddie-ui (build/Dockerfile through `make image`; kaddie-ui builds the SPA
-# first), and the test-only mock LLM (test/e2e/mockllm/Dockerfile) and mutating
-# webhook (test/mocks/mutatingwebhook/Dockerfile) and recording proxy
-# (test/e2e/capture). COMPONENTS narrows the set, for example
-# COMPONENTS="kaddie-agent mockllm" after changing only the agent. NO_BUILD=1
-# skips the builds and loads what is already tagged.
+# first), and the test-only mock LLM (test/e2e/mockllm/Dockerfile), mutating
+# webhook (test/mocks/mutatingwebhook/Dockerfile), mock MCP server and HTTP API
+# (test/mocks/mcp/Dockerfile) and recording proxy (test/e2e/capture).
+# COMPONENTS narrows the set, for example COMPONENTS="kaddie-agent mockllm"
+# after changing only the agent. NO_BUILD=1 skips the builds and loads what is
+# already tagged.
 set -euo pipefail
 
 CLUSTER="${KIND_CLUSTER:-kaddie-e2e}"
@@ -21,7 +22,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REPO="${IMAGE_REPO:-ghcr.io/kaddieorg}"
 TAG="${IMAGE_TAG:-e2e}"
 NODE="$CLUSTER-control-plane"
-COMPONENTS="${COMPONENTS:-kaddie-sessions kaddie-store-fs kaddie-tools kaddie-agent kaddie-ui mockllm mockwebhook capture}"
+COMPONENTS="${COMPONENTS:-kaddie-sessions kaddie-store-fs kaddie-tools kaddie-agent kaddie-ui mockllm mockwebhook mockmcp capture}"
 
 cd "$ROOT"
 env_name() {
@@ -33,6 +34,7 @@ env_name() {
     kaddie-ui) echo KADDIE_UI_IMAGE ;;
     mockllm) echo KADDIE_MOCKLLM_IMAGE ;;
     mockwebhook) echo KADDIE_MOCKWEBHOOK_IMAGE ;;
+    mockmcp) echo KADDIE_MOCKMCP_IMAGE ;;
     capture) echo KADDIE_CAPTURE_IMAGE ;;
   esac
 }
@@ -53,6 +55,7 @@ for c in $COMPONENTS; do
   name="$c"
   [ "$c" = mockllm ] && name="kaddie-mockllm"
   [ "$c" = mockwebhook ] && name="kaddie-mockwebhook"
+  [ "$c" = mockmcp ] && name="kaddie-mockmcp"
   [ "$c" = capture ] && name="kaddie-capture"
   if [ -z "${NO_BUILD:-}" ]; then
     echo "e2e-images: building $c" >&2
@@ -62,6 +65,8 @@ for c in $COMPONENTS; do
       docker build -q -f test/e2e/capture/Dockerfile -t "$REPO/$name:$TAG" . >&2
     elif [ "$c" = mockwebhook ]; then
       docker build -q -f test/mocks/mutatingwebhook/Dockerfile -t "$REPO/$name:$TAG" . >&2
+    elif [ "$c" = mockmcp ]; then
+      docker build -q -f test/mocks/mcp/Dockerfile -t "$REPO/$name:$TAG" . >&2
     elif [ "$c" = kaddie-agent ]; then
       # The e2e agent also carries the inverted prompt set of HT37, which only
       # this tag compiles in; the HT37 test selects it in the agent ConfigMap.

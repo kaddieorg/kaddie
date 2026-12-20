@@ -33,12 +33,14 @@ type fakeEvaluator struct {
 	mu        sync.Mutex
 	targets   map[string]triggers.WebhookTarget
 	delivered []delivery
+	lookups   int
 	err       error
 }
 
 func (f *fakeEvaluator) LookupWebhook(path string) (triggers.WebhookTarget, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.lookups++
 	t, ok := f.targets[path]
 	return t, ok
 }
@@ -385,8 +387,17 @@ func TestHT19_StandbyAnswersNotLeaderBeforeLookingAnythingUp(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "1" {
 		t.Errorf("status %d, Retry-After %q, want 503 and 1", rec.Code, rec.Header().Get("Retry-After"))
 	}
+	if rec := f.do("POST", "/webhooks/unknown", strings.NewReader(`{}`), bearer("s3cret-token")); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("an unknown path on a standby: %d, want 503", rec.Code)
+	}
 	if rec := f.do("GET", "/webhooks/bearer", nil, nil); rec.Code != http.StatusNotFound {
 		t.Errorf("a GET on a standby: %d, want 404", rec.Code)
+	}
+	f.eval.mu.Lock()
+	lookups := f.eval.lookups
+	f.eval.mu.Unlock()
+	if lookups != 0 {
+		t.Errorf("a standby looked up %d webhooks, want none", lookups)
 	}
 	f.serving = true
 	if rec := f.do("POST", "/webhooks/bearer", strings.NewReader(`{}`), bearer("s3cret-token")); rec.Code != http.StatusAccepted {

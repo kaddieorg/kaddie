@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/yaml"
 )
 
 var webhooksOn = []string{"--set=sessions.webhooks.enabled=true", "--set=sessions.webhooks.secrets={alerts,grafana}"}
@@ -131,8 +132,17 @@ func TestHT20_WebhooksPortFollowsTheValue(t *testing.T) {
 	}
 	cm := find(objs, "ConfigMap", "kaddie-sessions")
 	raw, _, _ := unstructured.NestedString(cm.Object, "data", "config.yaml")
-	if !strings.Contains(raw, "port: 9555") || !strings.Contains(raw, "enabled: true") {
-		t.Errorf("config.yaml lacks the webhooks section:\n%s", raw)
+	var cfg struct {
+		Webhooks struct {
+			Enabled bool  `json:"enabled"`
+			Port    int64 `json:"port"`
+		} `json:"webhooks"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Webhooks.Enabled || cfg.Webhooks.Port != 9555 {
+		t.Errorf("config webhooks = %+v, want enabled on 9555", cfg.Webhooks)
 	}
 }
 

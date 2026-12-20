@@ -124,43 +124,16 @@ func (h *Handler) serve(r *http.Request) (int, Outcome) {
 		return http.StatusTooManyRequests, OutcomeRateLimited
 	}
 
-	var body []byte
-	read := false
-	switch target.AuthType {
-	case AuthBearer:
-		if st, oc := h.bearer(r, target); st != 0 {
-			return st, oc
-		}
-	case AuthHMAC:
-		sig, ok := parseSignature(r.Header.Get(SignatureHeader))
-		if !ok {
-			return http.StatusUnauthorized, OutcomeUnauthorized
-		}
-		key, err := h.secret(target.SecretName, HMACKeyKey)
-		if err != nil {
-			return h.unreadable(target, err)
-		}
-		var st int
-		var oc Outcome
-		if body, st, oc = readBody(r); st != 0 {
-			return st, oc
-		}
-		read = true
-		mac := hmac.New(sha256.New, key)
-		mac.Write(body)
-		if !hmac.Equal(mac.Sum(nil), sig) {
-			return http.StatusUnauthorized, OutcomeUnauthorized
-		}
-	default:
-		h.log.Warn("webhook trigger has an unknown auth type", "trigger", target.Trigger, "authType", string(target.AuthType))
-		return http.StatusUnauthorized, OutcomeUnauthorized
+	bodyAuthentic, st, oc := h.authenticate(r, target)
+	if st != 0 {
+		return st, oc
 	}
-	if !read {
-		var st int
-		var oc Outcome
-		if body, st, oc = readBody(r); st != 0 {
-			return st, oc
-		}
+	body, st, oc := readBody(r)
+	if st != 0 {
+		return st, oc
+	}
+	if !bodyAuthentic(body) {
+		return http.StatusUnauthorized, OutcomeUnauthorized
 	}
 
 	var payload map[string]any
@@ -176,8 +149,40 @@ func (h *Handler) serve(r *http.Request) (int, Outcome) {
 	return http.StatusAccepted, OutcomeAccepted
 }
 
-// bearer checks the Authorization header against the token before the body
-// is touched. It returns a zero status when the request is authenticated.
+// authenticate checks everything it can before the body is read, and returns
+// a zero status and the check the body must still pass. A bearer request is
+// authenticated by its header alone; an HMAC one is only once its body's MAC
+// matches.
+func (h *Handler) authenticate(r *http.Request, t triggers.WebhookTarget) (func(body []byte) bool, int, Outcome) {
+	switch t.AuthType {
+	case AuthBearer:
+		if st, oc := h.bearer(r, t); st != 0 {
+			return nil, st, oc
+		}
+		return func([]byte) bool { return true }, 0, ""
+	case AuthHMAC:
+		sig, ok := parseSignature(r.Header.Get(SignatureHeader))
+		if !ok {
+			return nil, http.StatusUnauthorized, OutcomeUnauthorized
+		}
+		key, err := h.secret(t.SecretName, HMACKeyKey)
+		if err != nil {
+			st, oc := h.unreadable(t, err)
+			return nil, st, oc
+		}
+		return func(body []byte) bool {
+			mac := hmac.New(sha256.New, key)
+			mac.Write(body)
+			return hmac.Equal(mac.Sum(nil), sig)
+		}, 0, ""
+	default:
+		h.log.Warn("webhook trigger has an unknown auth type", "trigger", t.Trigger, "authType", string(t.AuthType))
+		return nil, http.StatusUnauthorized, OutcomeUnauthorized
+	}
+}
+
+// bearer checks the Authorization header against the token. It returns a
+// zero status when the request is authenticated.
 func (h *Handler) bearer(r *http.Request, t triggers.WebhookTarget) (int, Outcome) {
 	token, err := h.secret(t.SecretName, TokenKey)
 	if err != nil {

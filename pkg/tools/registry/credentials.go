@@ -92,15 +92,15 @@ func readKeys(dir string, keys []string) (map[string]string, string) {
 }
 
 // openMounted opens a mounted Secret directory. An optional Secret volume
-// whose Secret doesn't exist is an empty directory, so empty counts as not
-// mounted.
+// whose Secret doesn't exist holds only kubelet's own ..-prefixed entries, so
+// a directory with no other entry counts as not mounted.
 func openMounted(dir string) (*os.Root, string) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, api.AvailSecretNotMounted
 	}
 	entries, err := fs.ReadDir(root.FS(), ".")
-	if err != nil || len(entries) == 0 {
+	if err != nil || !slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return !strings.HasPrefix(e.Name(), "..") }) {
 		_ = root.Close()
 		return nil, api.AvailSecretNotMounted
 	}

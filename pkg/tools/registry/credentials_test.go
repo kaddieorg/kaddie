@@ -177,9 +177,7 @@ func TestTT6_TT7_TT8_CredentialsReachTheSourceAndRotateWithoutARestart(t *testin
 	mountSecret(t, filepath.Join(dir, "cat"), map[string][]byte{"token": []byte("canary-tok-1"), "apiKey": []byte("canary-key-1\n")})
 	mountSecret(t, filepath.Join(dir, "cat-client"), map[string][]byte{"tls.crt": crt1, "tls.key": key1})
 	mountSecret(t, filepath.Join(dir, "basic"), map[string][]byte{"user": []byte("ops"), "pass": []byte("canary-pass")})
-	if err := os.MkdirAll(filepath.Join(dir, "late"), 0o700); err != nil { // an optional Secret volume whose Secret is missing
-		t.Fatal(err)
-	}
+	mountSecret(t, filepath.Join(dir, "late"), nil) // kubelet's optional Secret volume whose Secret is missing
 	r := newRig(t, fmt.Sprintf(credentialsDoc, mock.URL, dir, httpTools("t"), httpTools("t"), httpTools("t")))
 	r.run()
 

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/kaddieorg/kaddie/pkg/sessions/ha"
 	"github.com/kaddieorg/kaddie/pkg/sessions/server"

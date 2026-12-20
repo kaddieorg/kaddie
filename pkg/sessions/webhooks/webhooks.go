@@ -226,7 +226,12 @@ func (h *Handler) secret(name, key string) ([]byte, error) {
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
 		return nil, errors.New("invalid Secret name")
 	}
-	b, err := os.ReadFile(filepath.Join(h.cfg.SecretsDir, name, key)) //nolint:gosec // name is checked above to be one path element; key is a constant
+	root, err := os.OpenRoot(h.cfg.SecretsDir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	b, err := root.ReadFile(filepath.Join(name, key))
 	if err != nil {
 		return nil, err
 	}

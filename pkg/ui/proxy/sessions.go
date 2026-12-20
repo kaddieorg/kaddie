@@ -37,15 +37,12 @@ func (p *Proxy) handleSessions(w http.ResponseWriter, r *http.Request) {
 	p.forwardToSessions(w, r, v1SessionsPrefix+suffix, r.URL.RawQuery)
 }
 
-// handleTriggerInstances serves GET /api/triggers/{name}/instances. The trigger
-// in the path wins over any trigger the browser put in the query.
 func (p *Proxy) handleTriggerInstances(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	q.Set("trigger", r.PathValue("name"))
 	p.forwardToSessions(w, r, v1TriggerInstancesPrefix, q.Encode())
 }
 
-// handleTriggerInstance serves GET /api/trigger-instances/{id}.
 func (p *Proxy) handleTriggerInstance(w http.ResponseWriter, r *http.Request) {
 	suffix := strings.TrimPrefix(r.URL.EscapedPath(), apiTriggerInstancesPrefix)
 	p.forwardToSessions(w, r, v1TriggerInstancesPrefix+suffix, r.URL.RawQuery)

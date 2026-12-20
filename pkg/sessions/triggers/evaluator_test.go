@@ -158,7 +158,7 @@ func TestHT16_RestartFiresNothingForAStillFiringInstanceAndClearsOneThatCleared(
 	}
 
 	e.cluster.apply(podsGVR, pod("web-2", "p2", 0))
-	e.restart()
+	e.failover()
 	e.install(tr)
 	e.advance(time.Minute)
 
@@ -260,7 +260,7 @@ func TestHT18_ProposalOutcomeResumesAnySessionIgnoresDeletedOnesAndNothingAfterR
 		t.Fatalf("SessionGone counted once, got %+v", st.SuppressedToday)
 	}
 
-	e.restart()
+	e.failover()
 	e.sessions.gone["ses_deleted"] = true
 	e.install(tr)
 	e.advance(time.Hour)
@@ -378,7 +378,7 @@ func TestHS11_InstancesSurviveATakeoverAndTheCapCountsInstanceLimit(t *testing.T
 		t.Fatalf("status %+v", st)
 	}
 
-	e.restart()
+	e.failover()
 	e.install(watchTrigger("crashloop", v1alpha1.TriggerModeActive, "v1", "pods", crashing))
 	e.advance(time.Minute)
 	if e.sessions.startCount() != 0 {
@@ -514,8 +514,6 @@ func TestNamespaceSelectorWaitsForTheNamespaceLabelsAndNeverFiresTwice(t *testin
 		t.Fatalf("only the pod in the selected namespace fires, once its labels are known: %d sessions, %+v", e.sessions.startCount(), in)
 	}
 
-	// A spec change that is not the mode reinstalls the trigger: the pods
-	// arrive again before the namespaces watch has sent any labels.
 	edited := tr.DeepCopy()
 	edited.Spec.Controls = &v1alpha1.TriggerControls{Cooldown: "1m"}
 	edited.ResourceVersion = "2"
@@ -568,8 +566,6 @@ func TestPruneKeepsAnInstanceThatFiresWhileThePassRuns(t *testing.T) {
 					e.cluster.apply(podsGVR, pod(name, uid, 9))
 				}
 			}
-			// The fire lands before the next deletion, wherever that
-			// deletion runs.
 			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 			defer cancel()
 			_ = e.ev.Settle(ctx)
@@ -609,9 +605,7 @@ func TestLookupReadsOneInstanceByID(t *testing.T) {
 	}
 }
 
-// UT21, harness §7.5: recreating a trigger starts new instances, so a
-// listing by name shows the live trigger's, and a deleted one's until a
-// trigger of that name exists again.
+// UT21, harness §7.5.
 func TestUT21_ListingByNameShowsOnlyTheLiveTriggersInstances(t *testing.T) {
 	e := newEnv(t)
 	e.install(watchTrigger("crashloop", v1alpha1.TriggerModeShadow, "v1", "pods", crashing))
@@ -636,8 +630,7 @@ func TestUT21_ListingByNameShowsOnlyTheLiveTriggersInstances(t *testing.T) {
 	}
 }
 
-// T8.3: with no SREConfig the kill switch reads Halted, so a fresh install
-// fires nothing and writes nothing until an operator enables kaddie.
+// T8.3.
 func TestFreshInstallWithNoSREConfigFiresAndWritesNothing(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := v1alpha1.AddToScheme(scheme); err != nil {

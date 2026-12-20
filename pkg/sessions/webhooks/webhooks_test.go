@@ -231,7 +231,6 @@ func TestHT19_SecretNameCannotEscapeTheMount(t *testing.T) {
 	}
 }
 
-// countingBody is a request body that counts the bytes read from it.
 type countingBody struct {
 	n, total int
 }
@@ -279,8 +278,6 @@ func TestHT19_UnauthenticatedHugeBodyIsNotRead(t *testing.T) {
 	}{
 		{"bearer with a bad token reads nothing", "bearer", bearer("bad"), 0},
 		{"hmac without a signature reads nothing", "signed", nil, 0},
-		// An HMAC body can only be authenticated once read, so it is read up
-		// to the cap and one byte more, and no further.
 		{"hmac with a signature reads the cap and one byte", "signed", map[string]string{SignatureHeader: sign("hmac-key", "x")}, MaxBodyBytes + 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -340,7 +337,7 @@ func TestHT19_RateLimitPerPath(t *testing.T) {
 	if got := post("signed"); got != http.StatusAccepted {
 		t.Errorf("another path is limited by the first one: %d", got)
 	}
-	f.now = f.now.Add(21 * time.Second) // 3 per minute refills one token in 20 s
+	f.now = f.now.Add(21 * time.Second)
 	if got := post("bearer"); got != http.StatusAccepted {
 		t.Errorf("after the refill: %d, want 202", got)
 	}
@@ -469,15 +466,15 @@ func TestHT19_MetricsCountEachOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	ok := func() { f.do("POST", "/webhooks/bearer", strings.NewReader(`{}`), bearer("s3cret-token")) }
-	ok()                                                           // accepted
-	ok()                                                           // accepted
-	ok()                                                           // rate limited
-	f.do("POST", "/webhooks/signed", strings.NewReader(`{}`), nil) // unauthorized
-	f.do("POST", "/webhooks/nope", strings.NewReader(`{}`), nil)   // not found
+	ok()
+	ok()
+	ok()
+	f.do("POST", "/webhooks/signed", strings.NewReader(`{}`), nil)
+	f.do("POST", "/webhooks/nope", strings.NewReader(`{}`), nil)
 	big := bytes.NewReader(make([]byte, MaxBodyBytes+1))
-	f.do("POST", "/webhooks/signed", big, map[string]string{SignatureHeader: sign("hmac-key", "")}) // too large
+	f.do("POST", "/webhooks/signed", big, map[string]string{SignatureHeader: sign("hmac-key", "")})
 	f.serving = false
-	f.do("POST", "/webhooks/bearer", strings.NewReader(`{}`), nil) // not leader
+	f.do("POST", "/webhooks/bearer", strings.NewReader(`{}`), nil)
 	want := map[Outcome]float64{
 		OutcomeAccepted: 2, OutcomeRateLimited: 1, OutcomeUnauthorized: 1, OutcomeNotFound: 1, OutcomeTooLarge: 1, OutcomeNotLeader: 1,
 		OutcomeBadRequest: 0, OutcomeDeliverFailed: 0, OutcomeSecretUnavailable: 0,

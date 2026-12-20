@@ -1,8 +1,4 @@
-// Package trigger is the pure core of the trigger evaluator (harness §7,
-// Session Store §15): CEL environments, `for` holds, subjects and instance
-// IDs, instance transitions, signals and cron schedules. It never talks to
-// the API server; the evaluator in pkg/sessions/triggers supplies reads
-// through the interfaces declared here.
+// Package trigger is the pure core of the trigger evaluator (harness §7, Session Store §15).
 package trigger
 
 import (
@@ -63,12 +59,10 @@ func invalidf(reason InvalidReason, cause error, format string, args ...any) *In
 
 var (
 	// ErrOverLimit is an expression that ran past the cost limit or the
-	// timeout. It always arrives wrapped in an InvalidError, so the trigger
-	// is invalid rather than slow.
+	// timeout. It always arrives wrapped in an InvalidError.
 	ErrOverLimit = errors.New("expression exceeded the cost limit or timeout")
 	// ErrTransient is an owner lookup that failed for a reason that says
-	// nothing about the trigger (not a 403 or 404). The evaluation is
-	// skipped and retried on the next event or resync.
+	// nothing about the trigger (not a 403 or 404).
 	ErrTransient = errors.New("transient lookup failure")
 	// ErrUnreadable is a 403 or 404 on a lookup: the object is not there or
 	// not readable with the agent's role.

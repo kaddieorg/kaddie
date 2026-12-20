@@ -11,9 +11,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/sessions/journal"
 )
 
-// QueueSessions is the in-process Sessions: the same kill-switch and
-// triggered.maxRunsPerDay checks as a human request, and nothing more
-// granted for being in-process (harness §7.9).
+// QueueSessions is the in-process Sessions (harness §7.9).
 type QueueSessions struct{ Sched *queue.Scheduler }
 
 func requestID(instanceID string, fire int) string { return instanceID + "/" + strconv.Itoa(fire) }

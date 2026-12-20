@@ -14,7 +14,6 @@ import (
 
 const resumeProposalSession v1alpha1.ResumeMode = "ProposalSession"
 
-// tstate is everything the loop knows about one SRETrigger.
 type tstate struct {
 	name string
 	uid  types.UID
@@ -29,16 +28,14 @@ type tstate struct {
 	checked  bool
 	active   bool
 
-	res     Resource
-	gen     int
-	stop    func()
-	synced  bool
-	matched map[types.UID]*match
-	members map[string]map[types.UID]struct{}
-	pending int
-	// awaiting are objects that arrived before their namespace's labels.
-	// They hold back the sweep like pending matches.
-	awaiting map[types.UID]*unstructured.Unstructured
+	res              Resource
+	gen              int
+	stop             func()
+	synced           bool
+	matched          map[types.UID]*match
+	members          map[string]map[types.UID]struct{}
+	pending          int
+	awaitingNSLabels map[types.UID]*unstructured.Unstructured
 
 	next time.Time
 
@@ -50,21 +47,18 @@ func newState(obj *v1alpha1.SRETrigger) *tstate {
 	return &tstate{
 		name: obj.Name, uid: obj.UID, obj: obj, spec: obj.Spec, mode: normalMode(obj.Spec),
 		matched: map[types.UID]*match{}, members: map[string]map[types.UID]struct{}{},
-		awaiting: map[types.UID]*unstructured.Unstructured{},
-		counters: counters{suppressed: map[trigger.Suppression]int64{}},
+		awaitingNSLabels: map[types.UID]*unstructured.Unstructured{},
+		counters:         counters{suppressed: map[trigger.Suppression]int64{}},
 	}
 }
 
-// match is one object whose `when` holds.
 type match struct {
-	uid     types.UID
-	obj     map[string]any
-	subject *trigger.Subject
-	picked  *trigger.Ref
-	id      string
-	// suppressed is the reason last counted for this object, so a fire held
-	// back and retried every tick is counted once.
-	suppressed trigger.Suppression
+	uid         types.UID
+	obj         map[string]any
+	subject     *trigger.Subject
+	picked      *trigger.Ref
+	id          string
+	lastCounted trigger.Suppression
 }
 
 func selectorOf(s *v1alpha1.NamespaceSelector) (labels.Selector, error) {

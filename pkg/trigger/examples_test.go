@@ -15,16 +15,12 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/trigger"
 )
 
-// exampleNames are the ten example triggers in docs/triggers, each applied
-// by the operator and none installed by the chart (harness §7.8).
+// / exampleNames are the example triggers in docs/triggers (harness §7.8).
 var exampleNames = []string{
 	"alertmanager", "argocd", "cert-manager", "crashloop", "daily-digest",
 	"failed-scheduling", "flux", "job-failed", "node-not-ready", "rollout-stuck",
 }
 
-// chartLimits are the chart's defaults for triggers.celCostLimit and
-// triggers.celTimeout, so an example that compiles here compiles in a
-// default install.
 var chartLimits = trigger.Limits{CostLimit: 1000000, Timeout: 100 * time.Millisecond}
 
 func loadExample(t *testing.T, name string) v1alpha1.SRETrigger {
@@ -104,7 +100,6 @@ func TestHT16_ExampleTriggersHaveTheSourcesAndNoiseControlsTheDocsSay(t *testing
 		tr.Spec.Webhook.Subject != "payload.groupKey" || tr.Spec.Webhook.ExpireAfter != "24h" {
 		t.Errorf("alertmanager webhook: %+v", tr.Spec.Webhook)
 	}
-	// 2026-12-18 is a Friday: the digest after it is Monday 08:00 UTC.
 	c := compiledExample(t, "daily-digest")
 	fri := time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC)
 	if got, want := c.Schedule.Next(fri.Add(-time.Minute)), fri; !got.Equal(want) {

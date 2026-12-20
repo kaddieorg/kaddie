@@ -79,9 +79,7 @@ type TriggersConfig struct {
 	CELTimeout, Resync     time.Duration
 	StatusMinInterval      time.Duration
 	MaxInstancesPerTrigger int
-	// ProposalOutcomeEnabled is triggers.proposalOutcome.enabled: the leader
-	// creates the proposal-outcome SRETrigger when true and removes the one it
-	// created when false.
+	// ProposalOutcomeEnabled is triggers.proposalOutcome.enabled.
 	ProposalOutcomeEnabled bool
 	WebhooksEnabled        bool
 	WebhookSecrets         []string
@@ -350,8 +348,6 @@ func (a *App) lead(ctx context.Context) {
 		}
 	}
 	if a.outcome != nil {
-		// In the background, ahead of the evaluator: a failure retries on a
-		// backoff and never holds up serving.
 		work.Add(1)
 		go func() {
 			defer work.Done()
@@ -400,10 +396,6 @@ func (a *App) stopSweeper() {
 	}
 }
 
-// The webhook listener faces senders outside the cluster. A whole request,
-// headers and a body of at most 64 KiB, gets 30 s, ample on any link a
-// sender uses, so a trickled body cannot hold a connection. A keep-alive
-// connection idle for 60 s is closed.
 const (
 	webhookReadTimeout = 30 * time.Second
 	webhookIdleTimeout = 60 * time.Second

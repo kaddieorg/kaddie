@@ -211,9 +211,6 @@ func isCostError(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "cost limit exceeded")
 }
 
-// run evaluates prg under the timeout. A parent ctx that ends is returned
-// as itself; an expression that runs past the limits is an InvalidError
-// wrapping ErrOverLimit; any other failure is an evalFailure.
 func (c *Compiled) run(ctx context.Context, prg cel.Program, vars map[string]any) (ref.Val, error) {
 	tctx, cancel := context.WithTimeout(ctx, c.timeout())
 	defer cancel()
@@ -306,7 +303,7 @@ func (c *Compiled) WatchSubject(ctx context.Context, object map[string]any, owne
 }
 
 // WebhookSubject evaluates the subject over a payload. A result that is
-// missing, not a string, empty or over 253 characters is ok=false
+// missing, not a string, empty or over MaxWebhookNameLength is ok=false
 // (suppression MissingName).
 func (c *Compiled) WebhookSubject(ctx context.Context, payload map[string]any) (string, bool) {
 	val, err := c.run(ctx, c.subject, map[string]any{"payload": payload})
@@ -344,7 +341,6 @@ func refOf(m map[string]any) (Ref, bool) {
 	return r, r.APIVersion != "" && r.Kind != "" && r.Name != ""
 }
 
-// deadline is a timeout that can be paused while owner() reads.
 type deadline struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -380,8 +376,6 @@ func (d *deadline) stop() {
 	d.cancel()
 }
 
-// ownerCall carries the per-evaluation state of the owner() function. A
-// Compiled holds one and serializes evaluations on it.
 type ownerCall struct {
 	ctx       context.Context
 	resolver  OwnerResolver

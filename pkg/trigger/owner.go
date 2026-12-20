@@ -33,8 +33,6 @@ type Walker struct {
 	cache map[cacheKey]hop
 }
 
-// cacheKey holds a readable hop under its object's UID, and an unreadable
-// one under the reference that could not be read.
 type cacheKey struct {
 	uid types.UID
 	ref Ref

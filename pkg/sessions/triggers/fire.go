@@ -9,23 +9,17 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/trigger"
 )
 
-// fireReq is one match asking its instance to fire.
 type fireReq struct {
-	id      string
-	subject trigger.Subject
-	sig     trigger.Signal
-	// resume and sessionID are set for resume: ProposalSession.
+	id        string
+	subject   trigger.Subject
+	sig       trigger.Signal
 	resume    bool
 	sessionID string
 }
 
-// outcome is what a fire did: nothing special (fired, or already firing), or
-// the reason it started nothing.
 type outcome struct{ suppressed trigger.Suppression }
 
-// fire applies the decision order of Session Store §15.5 after the kill
-// switch: instance lookup, InstanceLimit, already firing, cooldown, then
-// Shadow (record) or Active (start or resume), then the instance write.
+// fire applies the decision order of Session Store §15.5.
 func (e *Evaluator) fire(ts *tstate, r fireReq, now time.Time) outcome {
 	in := e.instance(r.id)
 	if in == nil && e.idx.count(ts.uid, ts.mode) >= e.cfg.MaxInstancesPerTrigger {
@@ -91,8 +85,6 @@ func (e *Evaluator) count(ts *tstate, reason trigger.Suppression) {
 	e.cfg.Metrics.suppressed(ts.name, reason)
 }
 
-// clearInstance writes currentlyFiring: false for an instance that is
-// firing, and nothing else.
 func (e *Evaluator) clearInstance(id string) {
 	in := e.idx.firing(id)
 	if in == nil || !e.running() {

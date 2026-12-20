@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"time"
 
-	// The zone database is embedded so a distroless image can load any zone.
 	_ "time/tzdata"
 
 	"github.com/robfig/cron/v3"

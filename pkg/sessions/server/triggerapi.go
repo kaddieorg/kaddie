@@ -40,9 +40,7 @@ func (s *Server) triggerRoutes() []Route {
 	}
 }
 
-// readable is the rest of Session Store §9.3 for one instance: get on its
-// sretrigger, then visibility on its subject's namespace, cluster-wide for
-// a webhook, a schedule and a cluster-scoped subject.
+// readable checks the rest of Session Store §9.3 for one instance.
 func (a *triggerAPI) readable(ctx context.Context, p authn.Principal, r triggers.Row) error {
 	if err := a.s.Authz.AllowTrigger(ctx, *p.Human, r.Trigger); err != nil {
 		return err

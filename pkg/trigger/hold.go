@@ -12,9 +12,8 @@ type HoldKey struct {
 	Object  types.UID
 }
 
-// Holds tracks, in memory only, since when each object's condition has held
-// (Session Store §15.2). It is not safe for concurrent use; the evaluator's
-// loop owns it.
+// Holds tracks since when each object's condition has held (Session Store
+// §15.2). It is not safe for concurrent use.
 type Holds struct{ since map[HoldKey]time.Time }
 
 // Observe records one evaluation. A true result keeps the first time it was
@@ -34,7 +33,7 @@ func (h *Holds) Observe(k HoldKey, held bool, now time.Time) (since time.Time, h
 	return now, true
 }
 
-// Forget drops one hold, for a deleted object.
+// Forget drops one hold.
 func (h *Holds) Forget(k HoldKey) { delete(h.since, k) }
 
 // ForgetTrigger drops every hold of one trigger.

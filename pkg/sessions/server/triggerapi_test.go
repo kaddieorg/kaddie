@@ -157,8 +157,6 @@ func TestTriggerInstanceRoutesNeedBothReviewsAndTheSubjectsVisibility(t *testing
 		t.Fatalf("unknown ID: %d", r.Status)
 	}
 
-	// carol may get every sretrigger and see every namespace, but has no get
-	// on sresessions.
 	if r, _ := list("carol", nil); r.Status != http.StatusForbidden || r.code(t) != "Forbidden" {
 		t.Fatalf("listing without get on sresessions: %d %s", r.Status, r.Body)
 	}

@@ -8,16 +8,15 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/trigger"
 )
 
-// LookupWebhook answers the webhook listener: the target of a path, only while its
-// trigger is Valid. It is safe to call from any goroutine.
+// LookupWebhook returns the target of a path while its trigger is Valid. It is
+// safe to call from any goroutine.
 func (e *Evaluator) LookupWebhook(path string) (WebhookTarget, bool) {
 	t, ok := (*e.webhooks.Load())[path]
 	return t, ok
 }
 
 // Deliver hands one authenticated webhook delivery to the loop. payload is
-// the parsed body and raw the bytes as received. The caller answers 202
-// whatever happens next.
+// the parsed body and raw the bytes as received.
 func (e *Evaluator) Deliver(ctx context.Context, path string, payload map[string]any, raw []byte) error {
 	return e.post(ctx, func() { e.deliver(path, payload, raw) })
 }
@@ -54,8 +53,6 @@ func (e *Evaluator) pathTaken(ts *tstate) bool {
 	return false
 }
 
-// revalidateWebhooks re-checks every other trigger sharing ts's path, since
-// a duplicate makes both invalid.
 func (e *Evaluator) revalidateWebhooks(ts *tstate) {
 	if path := webhookPath(ts.spec); path != "" {
 		e.revalidatePath(path, ts)
@@ -109,9 +106,6 @@ func (e *Evaluator) deliver(path string, payload map[string]any, raw []byte) {
 	}
 }
 
-// expire clears the firing instances of a webhook trigger that fired
-// expireAfter ago and that no delivery has cleared, and those a mode change
-// left behind while the kill switch kept it from clearing them.
 func (e *Evaluator) expire(ts *tstate, now time.Time) {
 	e.clearOtherMode(ts)
 	for _, id := range e.idx.firingIDs(ts.uid, ts.mode) {

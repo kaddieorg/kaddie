@@ -44,7 +44,7 @@ func getOutcome(t *testing.T, c client.Client) (*v1alpha1.SRETrigger, error) {
 	return &tr, err
 }
 
-// T8.3: the embedded spec is the spec's text.
+// T8.3.
 func TestHT18_ProposalOutcomeSpecEqualsTheFixture(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "test", "fixtures", "yaml-samples", "crds", "sretrigger-watch-proposal-outcome.yaml"))
 	if err != nil {
@@ -113,7 +113,6 @@ func TestHT18_ProposalOutcomeDisabledDeletesOnlyTheLabelledOne(t *testing.T) {
 			}
 		})
 	}
-	// Nothing to delete is success.
 	if err := newOutcome(outcomeClient(t, interceptor.Funcs{}), false).Reconcile(context.Background()); err != nil {
 		t.Errorf("missing trigger while disabled: %v", err)
 	}

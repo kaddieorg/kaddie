@@ -24,9 +24,7 @@ const (
 	retryMax = time.Minute
 )
 
-// ProposalOutcomeSpec is the spec of the proposal-outcome trigger, the text
-// of test/fixtures/yaml-samples/crds/sretrigger-watch-proposal-outcome.yaml
-// (harness 7.4). A test keeps the two equal.
+// ProposalOutcomeSpec is the spec of the proposal-outcome trigger (harness §7.4).
 func ProposalOutcomeSpec() v1alpha1.SRETriggerSpec {
 	return v1alpha1.SRETriggerSpec{
 		Mode: v1alpha1.TriggerModeActive,
@@ -44,21 +42,16 @@ func ProposalOutcomeSpec() v1alpha1.SRETriggerSpec {
 }
 
 // ProposalOutcome keeps the proposal-outcome trigger in step with
-// triggers.proposalOutcome.enabled. It creates the trigger when it is
-// missing and never updates it, so an operator's edits survive. When
-// disabled it deletes the trigger only if it carries the managed-by label
-// kaddie-sessions put on it.
+// triggers.proposalOutcome.enabled.
 type ProposalOutcome struct {
 	Client  client.Client
 	Enabled bool
 	Log     *slog.Logger
-	// Retry is the first wait after a failure; it doubles up to a minute.
-	// Zero means one second.
+	// Retry is the first wait after a failure; zero means one second.
 	Retry time.Duration
 }
 
-// Run reconciles until it succeeds or ctx ends, retrying failures on a
-// backoff. It runs in the background: a failure never blocks serving.
+// Run reconciles until it succeeds or ctx ends, retrying failures on a backoff.
 func (p *ProposalOutcome) Run(ctx context.Context) {
 	wait := p.Retry
 	if wait <= 0 {

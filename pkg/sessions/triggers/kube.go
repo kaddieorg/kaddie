@@ -30,8 +30,7 @@ const (
 	discoveryTTL = 30 * time.Second
 )
 
-// KubeDiscovery maps names to resources through the API server's discovery
-// documents, cached briefly.
+// KubeDiscovery maps names to resources through the API server's discovery documents.
 type KubeDiscovery struct {
 	Client discovery.DiscoveryInterface
 	Now    func() time.Time
@@ -94,8 +93,7 @@ func (d *KubeDiscovery) ResourceOfKind(ctx context.Context, apiVersion, kind str
 	return d.find(apiVersion, func(r metav1.APIResource) bool { return r.Kind == kind })
 }
 
-// KubeAccess asks the API server with SelfSubjectAccessReviews, each under
-// its own deadline, since the evaluator's loop waits for the answer.
+// KubeAccess asks the API server with SelfSubjectAccessReviews.
 type KubeAccess struct{ Client kubernetes.Interface }
 
 func (a KubeAccess) CanListWatch(ctx context.Context, gvr schema.GroupVersionResource) (bool, error) {
@@ -166,8 +164,7 @@ func (k KubeStatus) UpdateStatus(ctx context.Context, t *v1alpha1.SRETrigger) (*
 	return t, nil
 }
 
-// KubeInformers runs shared dynamic informers, one per resource, stopped
-// when their last handler goes.
+// KubeInformers runs shared dynamic informers, one per resource.
 type KubeInformers struct {
 	Client dynamic.Interface
 

@@ -7,8 +7,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/trigger"
 )
 
-// Metrics counts what the evaluator decided. The full trigger metric set is
-// T11.6; these two are what the evaluator needs on its own.
+// Metrics counts what the evaluator decided (T11.6).
 type Metrics struct {
 	fires        *prometheus.CounterVec
 	suppressions *prometheus.CounterVec

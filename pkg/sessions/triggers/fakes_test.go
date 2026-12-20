@@ -210,7 +210,6 @@ var (
 	namespacesGVR  = schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
 )
 
-// fakeCluster is discovery, access, informers and owner reads in one.
 type fakeCluster struct {
 	mu        sync.Mutex
 	resources map[string]triggers.Resource
@@ -311,7 +310,6 @@ func (c *fakeCluster) activeHandlers(gvr schema.GroupVersionResource) int {
 	return n
 }
 
-// apply creates or updates an object and tells every live handler.
 func (c *fakeCluster) apply(gvr schema.GroupVersionResource, obj map[string]any) {
 	u := &unstructured.Unstructured{Object: obj}
 	c.mu.Lock()
@@ -335,8 +333,6 @@ func (c *fakeCluster) apply(gvr schema.GroupVersionResource, obj map[string]any)
 	}
 }
 
-// Get serves owner(): the objects the cluster has applied, readable unless
-// denied by kind.
 func (c *fakeCluster) Get(_ context.Context, ref trigger.Ref) (map[string]any, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -417,8 +413,7 @@ func (e *env) stop() {
 	<-e.done
 }
 
-// restart is a failover: a new evaluator on the same store and cluster.
-func (e *env) restart() {
+func (e *env) failover() {
 	e.stop()
 	e.sessions.mu.Lock()
 	e.sessions.starts, e.sessions.resumes = nil, nil
@@ -442,7 +437,6 @@ func (e *env) advance(d time.Duration) {
 	e.tick()
 }
 
-// install delivers the trigger as the SRETrigger informer would.
 func (e *env) install(t *v1alpha1.SRETrigger) {
 	e.ev.TriggerChanged(t)
 	e.ev.TriggersSynced()

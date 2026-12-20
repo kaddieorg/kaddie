@@ -13,8 +13,6 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/trigger"
 )
 
-// watchHandler delivers one trigger generation's informer events to the
-// loop. A generation that has been replaced is ignored.
 type watchHandler struct {
 	e    *Evaluator
 	name string
@@ -103,11 +101,9 @@ func (h nsHandler) set(o *unstructured.Unstructured) {
 	})
 }
 
-// recheckAwaiting evaluates again the objects that arrived before their
-// namespace's labels.
 func (e *Evaluator) recheckAwaiting(pick func(*unstructured.Unstructured) bool) {
 	for _, ts := range e.triggers {
-		for _, o := range ts.awaiting {
+		for _, o := range ts.awaitingNSLabels {
 			if !ts.active {
 				break
 			}
@@ -143,9 +139,6 @@ func (e *Evaluator) releaseNamespaces() {
 	clear(e.nsLabels)
 }
 
-// selected applies the namespaceSelector. known is false while the labels
-// of the object's namespace have not arrived and the namespace list has not
-// been seen whole.
 func (e *Evaluator) selected(ts *tstate, obj *unstructured.Unstructured) (selected, known bool) {
 	if ts.selector == nil {
 		return true, true
@@ -161,20 +154,19 @@ func (e *Evaluator) selected(ts *tstate, obj *unstructured.Unstructured) (select
 	return ts.selector.Matches(lbls), true
 }
 
-// onObject evaluates `when` for one add, update, resync or delete.
 func (e *Evaluator) onObject(ts *tstate, obj *unstructured.Unstructured, deleted bool) {
 	uid := obj.GetUID()
 	if deleted {
-		delete(ts.awaiting, uid)
+		delete(ts.awaitingNSLabels, uid)
 		e.unmatch(ts, uid)
 		return
 	}
 	sel, known := e.selected(ts, obj)
 	if !known {
-		ts.awaiting[uid] = obj
+		ts.awaitingNSLabels[uid] = obj
 		return
 	}
-	delete(ts.awaiting, uid)
+	delete(ts.awaitingNSLabels, uid)
 	now := e.now()
 	held := false
 	if sel {
@@ -198,7 +190,7 @@ func (e *Evaluator) onObject(ts *tstate, obj *unstructured.Unstructured, deleted
 		ts.matched[uid] = m
 		ts.pending++
 	}
-	m.obj = retain(obj)
+	m.obj = withoutManagedFields(obj)
 	if m.subject == nil {
 		e.resolve(ts, m)
 	}
@@ -207,9 +199,7 @@ func (e *Evaluator) onObject(ts *tstate, obj *unstructured.Unstructured, deleted
 	}
 }
 
-// retain keeps a matched object for the signal and the subject, without its
-// managed fields.
-func retain(obj *unstructured.Unstructured) map[string]any {
+func withoutManagedFields(obj *unstructured.Unstructured) map[string]any {
 	c := obj.DeepCopy()
 	c.SetManagedFields(nil)
 	return c.Object
@@ -238,8 +228,7 @@ func (e *Evaluator) join(ts *tstate, id string, uid types.UID) {
 	set[uid] = struct{}{}
 }
 
-// leave removes an object from an instance's members and clears the
-// instance when none is left (harness §7.5).
+// leave removes an object from an instance's members (harness §7.5).
 func (e *Evaluator) leave(ts *tstate, id string, uid types.UID) {
 	set := ts.members[id]
 	delete(set, uid)
@@ -250,8 +239,6 @@ func (e *Evaluator) leave(ts *tstate, id string, uid types.UID) {
 	e.clearInstance(id)
 }
 
-// resolve computes the match's subject and instance ID. It reports whether
-// the match has one; a transient owner failure leaves it for the next try.
 func (e *Evaluator) resolve(ts *tstate, m *match) bool {
 	sub, picked, err := e.subjectOf(ts, m.obj)
 	if err != nil {
@@ -272,8 +259,6 @@ func (e *Evaluator) resolve(ts *tstate, m *match) bool {
 	return true
 }
 
-// subjectOf is the instance subject of a matched object: the object itself,
-// or what the trigger's subject expression picked, mapped to its resource.
 func (e *Evaluator) subjectOf(ts *tstate, obj map[string]any) (trigger.Subject, *trigger.Ref, error) {
 	u := unstructured.Unstructured{Object: obj}
 	if !ts.comp.HasSubject() {
@@ -307,9 +292,7 @@ func (e *Evaluator) subjectOf(ts *tstate, obj map[string]any) (trigger.Subject, 
 	return sub, &ref, nil
 }
 
-// settle does the work that follows any change to what is matched: fires
-// the holds that have reached `for`, then clears firing instances nothing
-// matches (the first evaluation after a takeover, HS11).
+// settle runs after any change to what is matched (HS11).
 func (e *Evaluator) settle(ts *tstate, now time.Time) {
 	if !ts.active || ts.comp.Source != trigger.SourceWatch || !e.running() {
 		return
@@ -327,7 +310,7 @@ func (e *Evaluator) settle(ts *tstate, now time.Time) {
 }
 
 func (e *Evaluator) sweep(ts *tstate) {
-	if !ts.active || !ts.synced || ts.pending > 0 || len(ts.awaiting) > 0 || (ts.selector != nil && !e.nsSynced) {
+	if !ts.active || !ts.synced || ts.pending > 0 || len(ts.awaitingNSLabels) > 0 || (ts.selector != nil && !e.nsSynced) {
 		return
 	}
 	for _, id := range e.idx.firingIDs(ts.uid, ts.mode) {
@@ -338,7 +321,6 @@ func (e *Evaluator) sweep(ts *tstate) {
 	e.clearOtherMode(ts)
 }
 
-// tryFire fires the match's instance once the hold has reached `for`.
 func (e *Evaluator) tryFire(ts *tstate, m *match, since, now time.Time) {
 	if now.Sub(since) < ts.comp.For || !e.running() {
 		return
@@ -347,7 +329,7 @@ func (e *Evaluator) tryFire(ts *tstate, m *match, since, now time.Time) {
 		return
 	}
 	if e.idx.isFiring(m.id) {
-		m.suppressed = ""
+		m.lastCounted = ""
 		return
 	}
 	if ts.comp.HasSubject() && !e.resolve(ts, m) {
@@ -363,11 +345,11 @@ func (e *Evaluator) tryFire(ts *tstate, m *match, since, now time.Time) {
 
 func (e *Evaluator) note(ts *tstate, m *match, o outcome) {
 	if o.suppressed == "" {
-		m.suppressed = ""
+		m.lastCounted = ""
 		return
 	}
-	if m.suppressed != o.suppressed {
-		m.suppressed = o.suppressed
+	if m.lastCounted != o.suppressed {
+		m.lastCounted = o.suppressed
 		e.count(ts, o.suppressed)
 	}
 }

@@ -1,7 +1,4 @@
-// Package webhooks is the HTTP side of webhook triggers (Session Store §15.4):
-// the handler of kaddie-sessions' dedicated webhook port. It authenticates a
-// delivery against the trigger's mounted Secret and hands the parsed payload
-// to the evaluator, which owns everything after that.
+// Package webhooks is the HTTP side of webhook triggers (Session Store §15.4).
 package webhooks
 
 import (
@@ -62,9 +59,7 @@ type Config struct {
 	RateLimitPerMinute int
 	// SecretsDir defaults to SecretsDir.
 	SecretsDir string
-	// Serving reports whether this process leads and is ready. A standby (or
-	// a process still rebuilding, or draining) answers 503 with Retry-After,
-	// as the session API does. Nil means always serving.
+	// Serving reports whether this process leads and is ready; nil means always serving.
 	Serving func() bool
 	Metrics *Metrics
 	Log     *slog.Logger
@@ -106,8 +101,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(status)
 }
 
-// serve answers with a bare status: the response is never an oracle for the
-// controls behind it (§15.4), so no request gets a body.
+// serve answers with a bare status (§15.4).
 func (h *Handler) serve(r *http.Request) (int, Outcome) {
 	path, ok := strings.CutPrefix(r.URL.Path, pathPrefix)
 	if !ok || path == "" || strings.Contains(path, "/") || r.Method != http.MethodPost {
@@ -141,18 +135,12 @@ func (h *Handler) serve(r *http.Request) (int, Outcome) {
 		return http.StatusBadRequest, OutcomeBadRequest
 	}
 	if err := h.cfg.Evaluator.Deliver(r.Context(), path, payload, body); err != nil {
-		// The sender still gets 202: a refusal here (Halted, a stopping
-		// loop) must not tell it anything about the controls.
 		h.log.Warn("webhook delivery not queued", "trigger", target.Trigger, "error", err.Error())
 		return http.StatusAccepted, OutcomeDeliverFailed
 	}
 	return http.StatusAccepted, OutcomeAccepted
 }
 
-// authenticate checks everything it can before the body is read, and returns
-// a zero status and the check the body must still pass. A bearer request is
-// authenticated by its header alone; an HMAC one is only once its body's MAC
-// matches.
 func (h *Handler) authenticate(r *http.Request, t triggers.WebhookTarget) (func(body []byte) bool, int, Outcome) {
 	switch t.AuthType {
 	case AuthBearer:
@@ -181,8 +169,6 @@ func (h *Handler) authenticate(r *http.Request, t triggers.WebhookTarget) (func(
 	}
 }
 
-// bearer checks the Authorization header against the token. It returns a
-// zero status when the request is authenticated.
 func (h *Handler) bearer(r *http.Request, t triggers.WebhookTarget) (int, Outcome) {
 	token, err := h.secret(t.SecretName, TokenKey)
 	if err != nil {
@@ -202,9 +188,6 @@ func (h *Handler) bearer(r *http.Request, t triggers.WebhookTarget) (int, Outcom
 	return 0, ""
 }
 
-// unreadable is a Secret that is listed but absent or empty: nothing can
-// authenticate, so every request is refused like an unauthenticated one, and
-// the operator finds the reason in the log and the metric.
 func (h *Handler) unreadable(t triggers.WebhookTarget, err error) (int, Outcome) {
 	h.log.Warn("webhook Secret is not usable", "trigger", t.Trigger, "secret", t.SecretName, "error", err.Error())
 	return http.StatusUnauthorized, OutcomeSecretUnavailable
@@ -217,16 +200,12 @@ func equalConstantTime(a, b []byte) bool {
 	return subtle.ConstantTimeCompare(ha[:], hb[:]) == 1 && len(b) > 0
 }
 
-// parseSignature reads "sha256=<hex>" (the prefix is optional) into the MAC
-// bytes.
 func parseSignature(v string) ([]byte, bool) {
 	v = strings.TrimPrefix(strings.TrimSpace(v), "sha256=")
 	sig, err := hex.DecodeString(v)
 	return sig, err == nil && len(sig) == sha256.Size
 }
 
-// readBody reads at most MaxBodyBytes; one more byte means 413. It never
-// reads the rest of an oversize body.
 func readBody(r *http.Request) ([]byte, int, Outcome) {
 	if r.ContentLength > MaxBodyBytes {
 		return nil, http.StatusRequestEntityTooLarge, OutcomeTooLarge
@@ -241,10 +220,8 @@ func readBody(r *http.Request) ([]byte, int, Outcome) {
 	return body, 0, ""
 }
 
-// secret reads <dir>/<name>/<key>. It reads the file on every request, so a
-// rotated Secret takes effect when the kubelet refreshes the mount (about a
-// minute) with no restart and no cache to expire. The cost is one small read
-// per request that already passed the path lookup and the rate limit.
+// secret reads the file on every request: the kubelet updates a Secret volume
+// in place when the Secret changes, so a rotation needs no restart.
 func (h *Handler) secret(name, key string) ([]byte, error) {
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
 		return nil, errors.New("invalid Secret name")

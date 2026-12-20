@@ -25,9 +25,6 @@ type countKey struct {
 	mode v1alpha1.TriggerMode
 }
 
-// index is what the leader keeps of every instance: the whole document
-// while it is firing, and otherwise everything but its signal, which no
-// decision reads.
 type index struct {
 	byID    map[string]*trigger.Instance
 	counts  map[countKey]int
@@ -93,9 +90,7 @@ func (x *index) firingIDs(uid types.UID, mode v1alpha1.TriggerMode) []string {
 	return ids
 }
 
-// Load reads every stored instance (rebuild step 7): firing ones whole, the
-// others without their signal. Every one counts against
-// maxInstancesPerTrigger.
+// Load reads every stored instance (rebuild step 7).
 func (e *Evaluator) Load(ctx context.Context) error {
 	all, err := e.cfg.Store.List(ctx)
 	if err != nil {
@@ -109,7 +104,6 @@ func (e *Evaluator) Load(ctx context.Context) error {
 	return nil
 }
 
-// instance is the state of one instance as decisions need it, from memory.
 func (e *Evaluator) instance(id string) *trigger.Instance {
 	in := e.idx.byID[id]
 	if in == nil {
@@ -119,9 +113,6 @@ func (e *Evaluator) instance(id string) *trigger.Instance {
 	return &c
 }
 
-// put records an instance in memory and writes it. A failed write is
-// retried every tick, and meanwhile the memory answer stands, so a session
-// is not started twice for it.
 func (e *Evaluator) put(in trigger.Instance) {
 	e.idx.set(in)
 	if err := e.cfg.Store.Put(e.ctx, in); err != nil {
@@ -140,12 +131,7 @@ func (e *Evaluator) retryUnwritten() {
 	}
 }
 
-// PruneInstances deletes the instances retention no longer keeps: a
-// non-firing one 30 days after lastFired, and one of a deleted trigger 30
-// days after lastFired, firing or not. It does nothing until the SRETrigger
-// list has been seen, so no live trigger's instances look orphaned. Each
-// instance is checked again and deleted on the loop, so one that fires
-// meanwhile is kept.
+// PruneInstances deletes the instances retention no longer keeps (D13).
 func (e *Evaluator) PruneInstances(ctx context.Context, now time.Time) (int, error) {
 	ids, err := call(ctx, e, func() []string {
 		if !e.triggersSynced {
@@ -207,8 +193,7 @@ func (e *Evaluator) live(uid types.UID) bool {
 	return false
 }
 
-// Row is one instance in a listing: enough to filter, order and authorize
-// it without reading its document.
+// Row is one instance in a listing.
 type Row struct {
 	ID        string
 	Trigger   string
@@ -229,10 +214,9 @@ type Query struct {
 	Firing string
 }
 
-// Rows returns the instances matching q, firing first, then newest
-// lastFired first, then by ID. A trigger name means the live trigger of
-// that name, since recreating a trigger starts new instances (harness §7.5);
-// with none live, it means every earlier trigger of that name.
+// Rows returns the instances matching q in CompareRows order. A trigger name
+// means the live trigger of that name, or every earlier one when none is live
+// (harness §7.5).
 func (e *Evaluator) Rows(ctx context.Context, q Query) ([]Row, error) {
 	return call(ctx, e, func() []Row {
 		var uid types.UID
@@ -320,8 +304,7 @@ func (e *Evaluator) Lookup(ctx context.Context, id string) (Row, bool, error) {
 	return v.r, v.ok, err
 }
 
-// SessionStoreInstances keeps trigger instances as tri_ documents in the
-// session store, replaced whole and outside any chain (§15.6).
+// SessionStoreInstances keeps trigger instances as tri_ documents in the session store (§15.6).
 type SessionStoreInstances struct{ Store sessionstore.Store }
 
 func (s SessionStoreInstances) Put(ctx context.Context, in trigger.Instance) error {

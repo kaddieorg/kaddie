@@ -54,8 +54,7 @@ func (z *Authorizer) Allow(ctx context.Context, id Identity, verb string) error 
 	return z.allow(ctx, id, authzv1.ResourceAttributes{Group: ResourceGroup, Resource: ResourceSessions, Verb: verb})
 }
 
-// AllowTrigger checks get on the sretriggers object named name for id: the
-// second review a trigger instance read needs (Session Store §9.3).
+// AllowTrigger checks get on the sretriggers object named name for id (Session Store §9.3).
 func (z *Authorizer) AllowTrigger(ctx context.Context, id Identity, name string) error {
 	return z.allow(ctx, id, authzv1.ResourceAttributes{Group: ResourceGroup, Resource: ResourceTriggers, Verb: "get", Name: name})
 }

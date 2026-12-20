@@ -104,8 +104,7 @@ func (s *Switch) Mode(ctx context.Context) (v1alpha1.Mode, error) {
 	return m, err
 }
 
-// TriggersRunning reports whether the trigger evaluator may evaluate and
-// write: not Halted and not triggersPaused. A failed read answers false.
+// TriggersRunning reports whether the trigger evaluator may run; a failed read answers false.
 func (s *Switch) TriggersRunning(ctx context.Context) bool {
 	m, paused, err := s.State(ctx)
 	return err == nil && m != v1alpha1.ModeHalted && !paused

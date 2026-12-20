@@ -15,11 +15,9 @@ const (
 	conditionType = "Valid"
 )
 
-// FieldOwner is the field manager of sretriggers/status writes. A new leader
-// finds today's counters under it (rebuildCounters).
+// FieldOwner is the field manager of sretriggers/status writes.
 const FieldOwner = statusManager
 
-// counters are today's numbers of one trigger.
 type counters struct {
 	day        string
 	fired      int64
@@ -42,10 +40,6 @@ func (e *Evaluator) rollDay(now time.Time) {
 	}
 }
 
-// restoreCounters rebuilds today's counters from the status a previous
-// leader wrote, but only when the managedFields entry of kaddie-sessions on
-// the status subresource was written today (UTC): older numbers are
-// yesterday's.
 func (e *Evaluator) restoreCounters(ts *tstate, obj *v1alpha1.SRETrigger, now time.Time) {
 	ts.counters.day = now.UTC().Format(time.DateOnly)
 	if obj.Status.LastFired != nil {
@@ -91,9 +85,6 @@ func (e *Evaluator) buildStatus(ts *tstate) v1alpha1.SRETriggerStatus {
 	return st
 }
 
-// flushStatus writes sretriggers/status at most once per statusMinInterval,
-// and at once when Valid changed. A failed write (a conflict, say) is tried
-// again after the interval with the object the informer delivers.
 func (e *Evaluator) flushStatus(ts *tstate, now time.Time) {
 	if e.cfg.Status == nil || ts.obj == nil {
 		return

@@ -36,8 +36,7 @@ type Config struct {
 	Access    Access
 	Informers Informers
 	Status    StatusWriter
-	// Owners reads the objects owner() walks through.
-	Owners trigger.ObjectGetter
+	Owners    trigger.ObjectGetter
 
 	Limits                 trigger.Limits
 	Resync                 time.Duration
@@ -74,9 +73,7 @@ func (c *Config) defaults() {
 	}
 }
 
-// Evaluator is the trigger evaluator. One goroutine, started by Run, owns
-// every field below the line; the methods that other goroutines call post to
-// it.
+// Evaluator is the trigger evaluator.
 type Evaluator struct {
 	cfg Config
 	log *slog.Logger
@@ -87,7 +84,6 @@ type Evaluator struct {
 
 	webhooks atomic.Pointer[map[string]WebhookTarget]
 
-	// Owned by the loop.
 	triggers       map[string]*tstate
 	holds          trigger.Holds
 	idx            *index
@@ -184,16 +180,13 @@ func (e *Evaluator) Settle(ctx context.Context) error {
 	return err
 }
 
-// Tick runs the periodic work now and waits for it: holds reaching `for`,
-// schedule times, webhook expiry, sweeps and the status flush.
+// Tick runs the periodic work now and waits for it.
 func (e *Evaluator) Tick(ctx context.Context) error {
 	_, err := call(ctx, e, func() struct{} { e.tick(); return struct{}{} })
 	return err
 }
 
-// Wake asks for the periodic work soon, without waiting. The kill switch
-// calls it when the mode or triggersPaused changes, so evaluation resumes
-// within seconds rather than at the next tick.
+// Wake asks for the periodic work soon, without waiting.
 func (e *Evaluator) Wake() {
 	select {
 	case e.in <- e.tick:
@@ -287,7 +280,6 @@ func (e *Evaluator) removeTrigger(ts *tstate) {
 	}
 }
 
-// install compiles the spec, then checks everything else validity needs.
 func (e *Evaluator) install(ts *tstate) {
 	ts.comp, ts.compErr = trigger.Compile(ts.spec, e.cfg.Limits)
 	ts.selector = nil
@@ -297,8 +289,7 @@ func (e *Evaluator) install(ts *tstate) {
 	e.revalidate(ts)
 }
 
-// revalidate sets the Valid condition and starts or stops what depends on
-// it (Session Store §15.1).
+// revalidate implements Session Store §15.1.
 func (e *Evaluator) revalidate(ts *tstate) {
 	inv := e.check(ts)
 	changed := !ts.checked || !sameInvalid(ts.inv, inv)
@@ -376,7 +367,6 @@ func discoveryProblem(err error) string {
 	return "discovery failed: " + errText(err)
 }
 
-// maxErrText bounds the error text a condition message carries.
 const maxErrText = 300
 
 func errText(err error) string {
@@ -410,13 +400,12 @@ func (e *Evaluator) deactivate(ts *tstate) {
 	ts.matched = map[types.UID]*match{}
 	ts.members = map[string]map[types.UID]struct{}{}
 	ts.pending = 0
-	ts.awaiting = map[types.UID]*unstructured.Unstructured{}
+	ts.awaitingNSLabels = map[types.UID]*unstructured.Unstructured{}
 	ts.next = time.Time{}
 	e.publishWebhooks()
 }
 
-// changeMode moves a trigger to its new mode. Holds survive, so a condition
-// that already holds fires in the new mode's instances (HT17).
+// changeMode moves a trigger to its new mode (HT17).
 func (e *Evaluator) changeMode(ts *tstate) {
 	ts.status.force = true
 	if !ts.active {
@@ -436,8 +425,6 @@ func (e *Evaluator) changeMode(ts *tstate) {
 	e.settle(ts, e.now())
 }
 
-// clearOtherMode clears the firing instances a promotion or demotion left
-// behind: the trigger no longer evaluates them, so none can clear itself.
 func (e *Evaluator) clearOtherMode(ts *tstate) {
 	other := v1alpha1.TriggerModeShadow
 	if ts.mode == v1alpha1.TriggerModeShadow {
@@ -448,8 +435,6 @@ func (e *Evaluator) clearOtherMode(ts *tstate) {
 	}
 }
 
-// tick is the periodic work: holds, schedules, expiry, sweeps, the retry of
-// unwritten instances and the status flush.
 func (e *Evaluator) tick() {
 	now := e.now()
 	e.rollDay(now)

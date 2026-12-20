@@ -13,8 +13,7 @@ import (
 const MaxPayloadBytes = 64 << 10
 
 // ObjectRef is a watched object's reference. A signal holds this and never
-// the object's body (harness §7.7). APIGroup and Kind are what
-// session.Summary folds into the session's objects.
+// the object's body (harness §7.7).
 type ObjectRef struct {
 	APIVersion      string `json:"apiVersion"`
 	APIGroup        string `json:"apiGroup"`
@@ -75,8 +74,7 @@ func marshal(v any) ([]byte, error) {
 
 // WithWebhook sets the webhook name and payload as received. A payload that
 // is not JSON, or is over MaxPayloadBytes as received or as stored, is
-// dropped, and the signal keeps the name with bodyOmitted, so the fire is
-// never lost.
+// dropped, and the signal keeps the name with bodyOmitted.
 func (s Signal) WithWebhook(name string, raw []byte) Signal {
 	n, _ := json.Marshal(name)
 	s.Subject = n

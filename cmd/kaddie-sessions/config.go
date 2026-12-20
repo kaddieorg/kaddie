@@ -24,6 +24,9 @@ type triggersSection struct {
 	Resync                 string `json:"resync"`
 	StatusMinInterval      string `json:"statusMinInterval"`
 	MaxInstancesPerTrigger int    `json:"maxInstancesPerTrigger"`
+	ProposalOutcome        struct {
+		Enabled bool `json:"enabled"`
+	} `json:"proposalOutcome"`
 }
 
 type config struct {
@@ -116,6 +119,7 @@ func defaultConfig() *config {
 	c.Triggers.Resync = "60s"
 	c.Triggers.StatusMinInterval = "10s"
 	c.Triggers.MaxInstancesPerTrigger = 10000
+	c.Triggers.ProposalOutcome.Enabled = true
 	return &c
 }
 
@@ -225,6 +229,7 @@ func (c *config) resolve() (*settings, error) {
 	}
 	s.Triggers.CELCostLimit = uint64(c.Triggers.CELCostLimit)
 	s.Triggers.MaxInstancesPerTrigger = c.Triggers.MaxInstancesPerTrigger
+	s.Triggers.ProposalOutcomeEnabled = c.Triggers.ProposalOutcome.Enabled
 	s.Triggers.WebhooksEnabled, s.Triggers.WebhookSecrets = c.Webhooks.Enabled, c.Webhooks.Secrets
 	s.Triggers.WebhookRateLimitPerMinute = c.Webhooks.RateLimitPerMinute
 	s.WebhookPort = c.Webhooks.Port

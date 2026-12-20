@@ -394,9 +394,9 @@ func TestTriggerEvaluator_HT17_HT18_HT20_HT25_HS11(t *testing.T) {
 	})
 
 	t.Run("HT18 an outcome resumes the proposal's session and a deleted session is skipped", func(t *testing.T) {
-		// The chart installs proposal-outcome: this runs the trigger an
+		// kaddie-sessions installs proposal-outcome: this runs the trigger an
 		// operator gets, not one the test wrote.
-		eventually(t, "the chart's proposal-outcome to be Valid", 2*time.Minute, func() bool {
+		eventually(t, "kaddie-sessions' proposal-outcome to be Valid", 2*time.Minute, func() bool {
 			st, _ := validCondition(t, "proposal-outcome")
 			return st == "True"
 		})

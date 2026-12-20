@@ -166,9 +166,12 @@ sessions:
     resync: 60s
     statusMinInterval: 10s
     maxInstancesPerTrigger: 10000
-    # The one trigger the chart installs: it resumes the session that made a
-    # proposal once the proposal has an outcome. false leaves it out. The ten
-    # example triggers are in docs/triggers; you apply those yourself.
+    # The one trigger Kaddie installs: it resumes the session that made a
+    # proposal once the proposal has an outcome. kaddie-sessions creates it
+    # when it becomes leader (the chart renders no SRETrigger, so a fresh
+    # helm install doesn't need the CRDs first). false removes it, if
+    # kaddie-sessions created it. The ten example triggers are in
+    # docs/triggers; you apply those yourself.
     proposalOutcome:
       enabled: true
 

@@ -79,6 +79,10 @@ type TriggersConfig struct {
 	CELTimeout, Resync     time.Duration
 	StatusMinInterval      time.Duration
 	MaxInstancesPerTrigger int
+	// ProposalOutcomeEnabled is triggers.proposalOutcome.enabled: the leader
+	// creates the proposal-outcome SRETrigger when true and removes the one it
+	// created when false.
+	ProposalOutcomeEnabled bool
 	WebhooksEnabled        bool
 	WebhookSecrets         []string
 	// WebhookRateLimitPerMinute is webhooks.rateLimitPerMinute. WebhookSecretsDir
@@ -136,6 +140,7 @@ type App struct {
 	cleanup *retention.Loop
 	trig    *triggers.Evaluator
 	trigInf *triggers.KubeInformers
+	outcome *triggers.ProposalOutcome
 	hooks   *webhooks.Handler
 
 	fatalOnce sync.Once
@@ -239,6 +244,10 @@ func NewApp(cfg AppConfig, d Deps) (*App, error) {
 		a.cleanup.Instances = a.trig
 	}
 
+	if d.Control != nil {
+		a.outcome = &triggers.ProposalOutcome{Client: d.Control, Enabled: cfg.Triggers.ProposalOutcomeEnabled, Log: d.Log}
+	}
+
 	a.quota = quota.New(cfg.StartsPerHour, d.Now)
 	a.srv = New(Config{
 		Quota: a.quota, Store: d.Store,
@@ -333,6 +342,15 @@ func (a *App) lead(ctx context.Context) {
 		}
 	}
 	var work sync.WaitGroup
+	if a.outcome != nil {
+		// In the background, ahead of the evaluator: a failure retries on a
+		// backoff and never holds up serving.
+		work.Add(1)
+		go func() {
+			defer work.Done()
+			a.outcome.Run(sweepCtx)
+		}()
+	}
 	work.Add(2)
 	go func() {
 		defer work.Done()

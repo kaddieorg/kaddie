@@ -560,6 +560,7 @@ func TestSessionsConfigMapMatchesSection4(t *testing.T) {
 		"triggers": map[string]any{
 			"celCostLimit": 1000000.0, "celTimeout": "100ms", "resync": "60s",
 			"statusMinInterval": "10s", "maxInstancesPerTrigger": 10000.0,
+			"proposalOutcome": map[string]any{"enabled": true},
 		},
 	}
 	if got := load(); !reflect.DeepEqual(got, want) {
@@ -598,7 +599,6 @@ func TestSessionsEnabledGatesOnlyTheWorkload(t *testing.T) {
 		{"NetworkPolicy", "kaddie-sessions"},
 		{"PersistentVolumeClaim", "kaddie-sessions-store"},
 		{"Certificate", "kaddie-sessions-tls"},
-		{"SRETrigger", "proposal-outcome"}, // nothing evaluates it without the workload
 	}
 	on := render(t, chartDir)
 	off := render(t, chartDir, "--set", "sessions.enabled=false")

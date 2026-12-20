@@ -39,7 +39,7 @@ func exampleTrigger(t *testing.T, name string) *v1.SRETrigger {
 
 // TestHT16_HT18_ExampleTriggersAndTheChartsProposalOutcome installs the
 // chart with its defaults and checks what an operator gets: the one trigger
-// the chart installs, then the ten examples in docs/triggers applied in
+// kaddie-sessions installs at startup, then the ten examples in docs/triggers applied in
 // Shadow. It does not run the whole of HT16: the evaluator's firing, `for`,
 // cooldown and restart behavior is TestHT16_* in pkg/sessions/triggers, and
 // the matching of each example's `when` is TestHT16_* in pkg/trigger.
@@ -62,13 +62,14 @@ func TestHT16_HT18_ExampleTriggersAndTheChartsProposalOutcome(t *testing.T) {
 		http:  &http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: sessionsDNS}}},
 	}
 
-	t.Run("HT18 the chart installs proposal-outcome Active, owned by Helm, and it is Valid", func(t *testing.T) {
+	t.Run("HT18 kaddie-sessions creates proposal-outcome Active, labelled as its own, and it is Valid", func(t *testing.T) {
+		// The chart renders no SRETrigger: the leader creates this one.
 		tr := &v1.SRETrigger{}
-		if err := admin.Get(ctx, client.ObjectKey{Name: "proposal-outcome"}, tr); err != nil {
-			t.Fatalf("the chart installed no proposal-outcome: %v", err)
-		}
+		eventually(t, "kaddie-sessions to create proposal-outcome", 2*time.Minute, func() bool {
+			return admin.Get(ctx, client.ObjectKey{Name: "proposal-outcome"}, tr) == nil
+		})
 		if tr.Spec.Mode != v1.TriggerModeActive || tr.Spec.Session.Resume != "ProposalSession" ||
-			tr.Labels["app.kubernetes.io/managed-by"] != "Helm" {
+			tr.Labels["app.kubernetes.io/managed-by"] != "kaddie-sessions" {
 			t.Errorf("proposal-outcome: mode %q, resume %q, labels %v", tr.Spec.Mode, tr.Spec.Session.Resume, tr.Labels)
 		}
 		eventually(t, "proposal-outcome to be Valid", 2*time.Minute, func() bool {
@@ -141,6 +142,25 @@ func TestHT16_HT18_ExampleTriggersAndTheChartsProposalOutcome(t *testing.T) {
 		if err := admin.Create(ctx, dep); err != nil {
 			t.Fatal(err)
 		}
+		// A Deployment whose pod no node can take: failed-scheduling watches
+		// the pod's PodScheduled condition and holds it for 10 minutes.
+		stuck := &appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{Name: "unschedulable", Namespace: crashNamespace},
+			Spec: appsv1.DeploymentSpec{
+				Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "unschedulable"}},
+				Template: corev1.PodTemplateSpec{
+					ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "unschedulable"}},
+					Spec: corev1.PodSpec{
+						NodeSelector:                  map[string]string{"kaddie.org/e2e-no-such-node": "true"},
+						TerminationGracePeriodSeconds: new(int64),
+						Containers:                    []corev1.Container{{Name: "app", Image: "busybox:1.36", Command: []string{"sleep", "3600"}}},
+					},
+				},
+			},
+		}
+		if err := admin.Create(ctx, stuck); err != nil {
+			t.Fatal(err)
+		}
 
 		// The kubelet backs off 10 s, 20 s, 40 s and on: five restarts take
 		// about five and a half minutes.
@@ -172,6 +192,18 @@ func TestHT16_HT18_ExampleTriggersAndTheChartsProposalOutcome(t *testing.T) {
 				in[0].Subject.Object != nil && in[0].Subject.Object.Resource == "deployments" &&
 				in[0].Subject.Object.Namespace == crashNamespace && in[0].Subject.Object.Name == "crasher" &&
 				len(s.sessionsOf(t, "crashloop")) == 0
+		})
+
+		eventually(t, "the failed-scheduling instance to fire after its 10 minute for", 12*time.Minute, func() bool {
+			in := s.instances(t, "failed-scheduling")
+			return len(in) >= 1 && in[0].CurrentlyFiring
+		})
+		stays(t, "one failed-scheduling instance keyed on the Deployment and no session", 20*time.Second, func() bool {
+			in := s.instances(t, "failed-scheduling")
+			return len(in) == 1 && in[0].Mode == v1.TriggerModeShadow &&
+				in[0].Subject.Object != nil && in[0].Subject.Object.Resource == "deployments" &&
+				in[0].Subject.Object.Namespace == crashNamespace && in[0].Subject.Object.Name == "unschedulable" &&
+				len(s.sessionsOf(t, "failed-scheduling")) == 0
 		})
 	})
 }

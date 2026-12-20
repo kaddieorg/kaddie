@@ -16,7 +16,7 @@ Rules the checker enforces:
   `TestCRD_T8_...`) is listed in that ID's row.
 - An ID claimed by a task in "Tasks done" is not `unclaimed`.
 
-Tasks done: T0.1, T0.2, T0.3, T1.1, T1.2, T1.3, T1.4, T1.5, T1.6, T2.1, T2.2, T2.3, T2.4, T2.5, T2.6, T2.7, T3.1, T3.2, T4.1, T4.2, T4.3, T5.1, T5.2, T5.3, T5.4, T5.5, T5.6, T5.7, T6.1, T6.2, T6.3, T6.4, T6.5, T6.6, T6.7, T6.8, T6.9, T6.10, T6.11, T7.1, T7.2, T8.1, T8.2, T8.3, T8.4
+Tasks done: T0.1, T0.2, T0.3, T1.1, T1.2, T1.3, T1.4, T1.5, T1.6, T2.1, T2.2, T2.3, T2.4, T2.5, T2.6, T2.7, T3.1, T3.2, T4.1, T4.2, T4.3, T5.1, T5.2, T5.3, T5.4, T5.5, T5.6, T5.7, T6.1, T6.2, T6.3, T6.4, T6.5, T6.6, T6.7, T6.8, T6.9, T6.10, T6.11, T7.1, T7.2, T8.1, T8.2, T8.3, T8.4, T8.5, T8.6
 
 | ID | Spec | Summary | Planned task(s) | Release | Implemented by |
 | --- | --- | --- | --- | --- | --- |
@@ -172,7 +172,7 @@ Tasks done: T0.1, T0.2, T0.3, T1.1, T1.2, T1.3, T1.4, T1.5, T1.6, T2.1, T2.2, T2
 | UT18 | ui | A 17 KiB message is refused client-side and server-side; posting during a run shows the queueing explanation. | T6.8 | v1 | test/e2e/ui_sessions_test.go:TestUT14_UT15_UT16_UT17_UT18_SessionsInTheBrowser |
 | UT19 | ui | `Halted`: history loads, the composer and start controls are disabled with the reason, Execute is absent; `... | T6.8 | v1 | test/envtest/ui_exec_test.go:TestT19_UT19_DismissIsAllowedWhenPausedAndOnHighRisk, test/envtest/ui_exec_test.go:TestT19_UT19_DismissRefusals, test/e2e/ui_review_test.go:TestUT6_UT7_UT10_UT19_T17_T18_ReviewAndSystemViewsInTheBrowser |
 | UT20 | ui | Inbox: a trigger-started session's finished run, an actionable proposal and a high-risk proposal each appea... | T10.3 | v1.2 | unclaimed |
-| UT21 | ui | Trigger workbench: a trigger's instances list each subject with `currentlyFiring`, `countFired` and `lastFi... | T8.5 | v1.1 | test/e2e/ui_triggers_test.go:TestUT21_TriggerWorkbench, pkg/ui/app/proxy_test.go:TestUT21_TriggerInstanceRoutesReachTheV1RoutesWithTheViewerAssertion, pkg/ui/app/proxy_test.go:TestUT21_TriggerInstanceRoutesAreReadOnly |
+| UT21 | ui | Trigger workbench: a trigger's instances list each subject with `currentlyFiring`, `countFired` and `lastFi... | T8.5 | v1.1 | test/e2e/ui_triggers_test.go:TestUT21_TriggerWorkbench, pkg/ui/app/proxy_test.go:TestUT21_TriggerInstanceRoutesReachTheV1RoutesWithTheViewerAssertion, pkg/ui/app/proxy_test.go:TestUT21_TriggerInstanceRoutesAreReadOnly, pkg/sessions/triggers/evaluator_test.go:TestUT21_ListingByNameShowsOnlyTheLiveTriggersInstances |
 | UT22 | ui | Stateless deployment: with two kaddie-ui replicas behind a load balancer, and then with kaddie-ui running o... | T11.7 | v1.2 | unclaimed |
 | UT23 | ui | User state: saved filters and pins written in one browser appear in another after sign-in; a user never rec... | T10.1 | v1.2 | unclaimed |
 | UT24 | ui | Scale: a 10 000-record, 64 MiB session opens, scrolls and follows; a namespace with 5 000 pods lists with p... | T11.7 | v1.2 | unclaimed |

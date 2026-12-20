@@ -230,12 +230,18 @@ type Query struct {
 }
 
 // Rows returns the instances matching q, firing first, then newest
-// lastFired first, then by ID.
+// lastFired first, then by ID. A trigger name means the live trigger of
+// that name, since recreating a trigger starts new instances (harness §7.5);
+// with none live, it means every earlier trigger of that name.
 func (e *Evaluator) Rows(ctx context.Context, q Query) ([]Row, error) {
 	return call(ctx, e, func() []Row {
+		var uid types.UID
+		if ts, ok := e.triggers[q.Trigger]; ok && q.Trigger != "" {
+			uid = ts.uid
+		}
 		var rows []Row
 		for _, in := range e.idx.byID {
-			if (q.Trigger != "" && in.Trigger != q.Trigger) || (q.Mode != "" && in.Mode != q.Mode) ||
+			if (q.Trigger != "" && in.Trigger != q.Trigger) || (uid != "" && in.TriggerUID != uid) || (q.Mode != "" && in.Mode != q.Mode) ||
 				(q.Firing != "" && (q.Firing == "true") != in.CurrentlyFiring) {
 				continue
 			}

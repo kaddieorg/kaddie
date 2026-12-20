@@ -15,6 +15,7 @@ import (
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	"github.com/kaddieorg/kaddie/pkg/killswitch"
+	"github.com/kaddieorg/kaddie/pkg/sessions/triggers"
 	"github.com/kaddieorg/kaddie/pkg/trigger"
 )
 
@@ -605,6 +606,33 @@ func TestLookupReadsOneInstanceByID(t *testing.T) {
 	}
 	if _, ok, err := e.ev.Lookup(context.Background(), "tri_nope"); ok || err != nil {
 		t.Fatalf("unknown ID: %v %v", ok, err)
+	}
+}
+
+// UT21, harness §7.5: recreating a trigger starts new instances, so a
+// listing by name shows the live trigger's, and a deleted one's until a
+// trigger of that name exists again.
+func TestUT21_ListingByNameShowsOnlyTheLiveTriggersInstances(t *testing.T) {
+	e := newEnv(t)
+	e.install(watchTrigger("crashloop", v1alpha1.TriggerModeShadow, "v1", "pods", crashing))
+	e.cluster.apply(podsGVR, pod("web-1", "p1", 9))
+	e.tick()
+	old := e.onlyInstance()
+
+	e.ev.TriggerDeleted("crashloop", "uid-crashloop")
+	e.tick()
+	rows, err := e.ev.Rows(context.Background(), triggers.Query{Trigger: "crashloop"})
+	if err != nil || len(rows) != 1 || rows[0].ID != old.ID {
+		t.Fatalf("after the delete, the deleted trigger's instances: %+v %v", rows, err)
+	}
+
+	again := watchTrigger("crashloop", v1alpha1.TriggerModeShadow, "v1", "pods", crashing)
+	again.UID = "uid-crashloop-2"
+	e.install(again)
+	e.tick()
+	rows, err = e.ev.Rows(context.Background(), triggers.Query{Trigger: "crashloop"})
+	if err != nil || len(rows) != 1 || rows[0].ID == old.ID {
+		t.Fatalf("after the recreate, only the new trigger's instance: %+v %v", rows, err)
 	}
 }
 

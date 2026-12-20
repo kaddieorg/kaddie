@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/kaddieorg/kaddie/pkg/llm"
 	"github.com/kaddieorg/kaddie/pkg/session"
 )
 
@@ -24,7 +23,7 @@ func (r *Run) manageContext(ctx context.Context) (stop bool, err error) {
 	if usable <= 0 || r.st.Counters.Turns == 0 {
 		return false, nil
 	}
-	estimate := func() int64 { return EstimateTokens(r.st, llm.Request{}) }
+	estimate := func() int64 { return EstimateTokens(r.st, r.static) }
 
 	if tokens := estimate(); over(tokens, cfg.ClearAt, usable) {
 		if plan := PlanClearing(r.st, cfg.KeepRecentToolResults); len(plan.Seqs) > 0 {

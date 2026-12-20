@@ -94,6 +94,11 @@ func TestInstallNotes_ListExactlytheSecretsTheDeploymentsMount(t *testing.T) {
 		"webhooks":         {"--set", "sessions.webhooks.enabled=true", "--set", "sessions.webhooks.secrets={alerts,grafana}"},
 		"webhooks-off":     {"--set", "sessions.webhooks.secrets={alerts}"},
 		"names-changed":    {"--set", "agent.llmSecretName=llm", "--set", "tools.redactionKeySecretName=redact"},
+		"tool-sources": {"--set-json", `tools.sources=[
+			{"name":"a","type":"mcp","url":"https://a.example.com","secret":"a-token","auth":{"type":"bearer","keys":{"token":"token"}},
+			 "tls":{"caSecret":"a-ca","clientCertSecret":"a-client"}},
+			{"name":"b","type":"mcp","url":"https://b.example.com","secret":"a-token","tls":{"caConfigMap":"b-ca","clientCertSecret":"a-ca"}},
+			{"name":"c","type":"mcp","url":"https://c.example.com"}]`},
 		"custom-store": {"--set", "sessions.store.driver=custom", "--set", "sessions.store.custom.image.repository=example.com/store",
 			"--set", "sessions.store.custom.image.digest=sha256:" + zeros64, "--set", "sessions.store.custom.secretName=store-creds"},
 	}

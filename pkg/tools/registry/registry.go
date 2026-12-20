@@ -1,0 +1,668 @@
+// Package registry is kaddie-tools' source registry (kaddie-tools tab §4.4,
+// §6.5, §8, §9, §14.2): it builds one runtime per configured source, turns
+// what each source serves into catalog entries, and keeps the catalog
+// current as the config, the credentials and the sources' tool lists change.
+//
+// # Source types
+//
+// A source type (http, mcp) plugs in as a Factory, keyed by
+// config.SourceType in a Factories map. A Factory gets an Env (the source's
+// config, its egress client, its credentials, a logger and the metrics) and
+// returns a Source. A Source reports its tools as plain data in a Listing:
+// each Tool's source-local name, description, effective input schema and
+// handler, plus the tools (or, with an empty Tool name, the whole source) it
+// could not serve and why.
+//
+// The registry does everything the types share:
+//   - the wire name (catalog.WireName) and display name (catalog.DisplayName);
+//   - §9.3's leading description line and 2 KiB cut (catalog.ExternalDescription);
+//   - §9.4's schema check (schema.CompileExternal): a failing tool is
+//     unavailable with SchemaInvalid, never the whole source;
+//   - a wire name that breaks §9.2 or repeats one already in the catalog:
+//     that tool is unavailable with NameInvalid;
+//   - each entry's Timeout, MaxResultBytes and MaxArgumentBytes from the
+//     source's limits, and Deferred for mcp;
+//   - wrapping each handler: the source must be available (else
+//     SourceUnavailable with the reason in details.reason), then the source's
+//     limiter (§10.3), and the result carries no attribution (D22);
+//   - the definition hash and, for a Listing with LiveDefinitions, the
+//     logged and counted definition changes (D20);
+//   - the §6.5 log lines and the source and tool gauges.
+//
+// A Source calls the changed func Run gives it after it re-lists; the
+// registry then rebuilds the catalog and logs that source's lines.
+//
+// # Catalog order
+//
+// Built-ins in code order, then sources in config order. A source's tools
+// keep its order: non-deferred ones go to tools, deferred (mcp) ones to
+// deferred. Each available deferred source gets a summary in sources. Every
+// unserved source or tool is in unavailable. The Store is replaced on every
+// change.
+//
+// # Reload
+//
+// Run polls the config file every 5 s by content hash, since the kubelet
+// swaps a symlink rather than writing the file. A valid change applies at
+// once; sources whose config is unchanged keep their runtime, so a session a
+// source holds survives. An invalid one leaves the previous config in force,
+// is logged, and holds kaddie_tools_config_reload_failed at 1 until a valid
+// config loads. Credentials and CA bundles are re-read every 30 s. Readiness
+// never depends on any of this (D17).
+package registry
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"sync/atomic"
+	"time"
+
+	"github.com/kaddieorg/kaddie/pkg/session"
+	"github.com/kaddieorg/kaddie/pkg/tools/api"
+	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
+	"github.com/kaddieorg/kaddie/pkg/tools/config"
+	"github.com/kaddieorg/kaddie/pkg/tools/egress"
+	"github.com/kaddieorg/kaddie/pkg/tools/limits"
+	"github.com/kaddieorg/kaddie/pkg/tools/schema"
+)
+
+const (
+	ReloadInterval     = 5 * time.Second
+	CredentialInterval = 30 * time.Second
+)
+
+type Options struct {
+	// File is the config as loaded at startup; Run polls File.Path, unless
+	// it is empty.
+	File     *config.File
+	Builtins []catalog.Builtin
+	Types    Factories
+	Log      *slog.Logger
+	Metrics  *Metrics
+	// NewClient builds each source's egress client; nil means egress.New.
+	NewClient func(egress.Config) (*egress.Client, error)
+	// ReloadInterval and CredentialInterval default to the constants.
+	ReloadInterval     time.Duration
+	CredentialInterval time.Duration
+}
+
+type Registry struct {
+	opts  Options
+	store *catalog.Store
+	wake  chan struct{}
+
+	// Only the goroutine running Run touches these after New.
+	ctx      context.Context
+	cfg      *config.Config
+	runtimes []*runtime
+	seen     [sha256.Size]byte
+	series   map[[2]string]bool
+	known    map[string][]string
+}
+
+type runtime struct {
+	index   int
+	cfg     config.Source
+	key     string
+	limiter *limits.Limiter
+	creds   *Credentials
+	client  *egress.Client
+	ca      []byte
+	// reason is a fixed catalog-level reason: Disabled or CAInvalid.
+	reason string
+	src    Source
+	cancel context.CancelFunc
+	dirty  atomic.Bool
+	// defs and summary are the last listing's, for LiveDefinitions.
+	defs    map[string]served
+	summary string
+}
+
+// New builds the runtimes and the first catalog, and logs the §6.5 lines.
+// Nothing runs until Run. A source type's Factory error is a *config.Error.
+func New(o Options) (*Registry, error) {
+	if o.Log == nil {
+		o.Log = slog.Default()
+	}
+	if o.Metrics == nil {
+		o.Metrics = NewMetrics(nil)
+	}
+	if o.NewClient == nil {
+		o.NewClient = egress.New
+	}
+	o.ReloadInterval = cmp.Or(o.ReloadInterval, ReloadInterval)
+	o.CredentialInterval = cmp.Or(o.CredentialInterval, CredentialInterval)
+	r := &Registry{opts: o, wake: make(chan struct{}, 1), series: map[[2]string]bool{}, known: map[string][]string{}}
+	if err := o.Types.Check(o.File.Config); err != nil {
+		return nil, err
+	}
+	rts, _, _, err := r.build(o.File.Config, nil)
+	if err != nil {
+		return nil, err
+	}
+	r.cfg, r.runtimes, r.seen = o.File.Config, rts, o.File.Hash
+	if err := r.rebuild(func(*runtime) bool { return true }); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// Store holds the catalog the server serves.
+func (r *Registry) Store() *catalog.Store { return r.store }
+
+// Run starts the sources and keeps the catalog current until ctx ends.
+func (r *Registry) Run(ctx context.Context) {
+	r.ctx = ctx
+	for _, rt := range r.runtimes {
+		r.start(rt)
+	}
+	var reloadC <-chan time.Time
+	if r.opts.File.Path != "" {
+		reload := time.NewTicker(r.opts.ReloadInterval)
+		defer reload.Stop()
+		reloadC = reload.C
+	}
+	creds := time.NewTicker(r.opts.CredentialInterval)
+	defer creds.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			for _, rt := range r.runtimes {
+				stop(rt)
+			}
+			return
+		case <-reloadC:
+			r.reload()
+		case <-creds.C:
+			r.refresh()
+		case <-r.wake:
+			r.relisted()
+		}
+	}
+}
+
+func (r *Registry) poke() {
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (r *Registry) start(rt *runtime) {
+	if rt.src == nil || r.ctx == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(r.ctx)
+	rt.cancel = cancel
+	go rt.src.Run(ctx, func() {
+		rt.dirty.Store(true)
+		r.poke()
+	})
+}
+
+func stop(rt *runtime) {
+	if rt.cancel != nil {
+		rt.cancel()
+	}
+}
+
+// build makes the runtimes of cfg, reusing those of prev whose source config
+// is unchanged. created are new, dropped are prev's that cfg no longer uses.
+func (r *Registry) build(cfg *config.Config, prev []*runtime) (rts, created, dropped []*runtime, err error) {
+	byKey := map[string]*runtime{}
+	for _, rt := range prev {
+		byKey[rt.key] = rt
+	}
+	for i, s := range cfg.Sources {
+		key := runtimeKey(cfg.ClusterDomain, s)
+		if old, ok := byKey[key]; ok {
+			delete(byKey, key)
+			old.index = i
+			rts = append(rts, old)
+			continue
+		}
+		rt, err := r.newRuntime(i, s, cfg.ClusterDomain)
+		if err != nil {
+			for _, c := range created {
+				stop(c)
+			}
+			return nil, nil, nil, err
+		}
+		rts = append(rts, rt)
+		created = append(created, rt)
+	}
+	for _, rt := range prev {
+		if _, unused := byKey[rt.key]; unused {
+			dropped = append(dropped, rt)
+		}
+	}
+	return rts, created, dropped, nil
+}
+
+// runtimeKey is equal for two sources exactly when their runtimes would be.
+func runtimeKey(clusterDomain string, s config.Source) string {
+	b, _ := json.Marshal(struct {
+		ClusterDomain, URL string
+		Source             config.Source
+	}{clusterDomain, s.URL.String(), s})
+	return string(b)
+}
+
+func (r *Registry) newRuntime(i int, s config.Source, clusterDomain string) (*runtime, error) {
+	rt := &runtime{index: i, cfg: s, key: runtimeKey(clusterDomain, s), limiter: limits.New(s.Limits.MaxConcurrent, s.Limits.CallsPerMinute)}
+	if !s.Enabled {
+		rt.reason = api.AvailDisabled
+		return rt, nil
+	}
+	rt.creds = newCredentials(s)
+	if s.TLS.CAFile != "" {
+		ca, err := os.ReadFile(s.TLS.CAFile)
+		if err != nil {
+			rt.reason = api.AvailCAInvalid
+			return rt, nil
+		}
+		rt.ca = ca
+	}
+	ecfg := egress.Config{URL: s.URL, ClusterDomain: clusterDomain, CA: rt.ca, OnRefused: r.onRefused(s.Name)}
+	if s.TLS.ClientCertDir != "" {
+		ecfg.ClientCert = rt.creds.ClientCert
+	}
+	client, err := r.opts.NewClient(ecfg)
+	if errors.Is(err, egress.ErrCAInvalid) {
+		rt.reason = api.AvailCAInvalid
+		return rt, nil
+	}
+	if err != nil {
+		return nil, &config.Error{Path: fmt.Sprintf("sources[%d].url", i), Problem: err.Error()}
+	}
+	src, err := r.opts.Types[s.Type](Env{
+		Config: s, HTTP: client, Creds: rt.creds, Metrics: r.opts.Metrics,
+		Log: r.opts.Log.With("source", s.Name),
+	})
+	if err != nil {
+		return nil, &config.Error{Path: fmt.Sprintf("sources[%d]", i), Problem: err.Error()}
+	}
+	rt.src, rt.client = src, client
+	return rt, nil
+}
+
+type inCallKey struct{}
+
+// onRefused logs a dial-time refusal. One made during a call is counted by
+// the server, from the Destination error the call returns.
+func (r *Registry) onRefused(source string) func(context.Context, string) {
+	return func(ctx context.Context, addr string) {
+		r.opts.Log.Warn("destination refused", "source", source, "address", addr)
+		if ctx.Value(inCallKey{}) == nil && r.opts.Metrics.Rejected != nil {
+			r.opts.Metrics.Rejected.WithLabelValues(source, api.ReasonDestination).Inc()
+		}
+	}
+}
+
+// wrap is §10.2 steps 4 and 6 around a source's handler.
+func (rt *runtime) wrap(h catalog.Handler) catalog.Handler {
+	return func(ctx context.Context, c catalog.Call) (catalog.Result, error) {
+		reason := rt.creds.Reason()
+		if reason == "" && !rt.src.Up() {
+			reason = api.AvailUnreachable
+		}
+		if reason != "" {
+			return catalog.Result{}, sourceUnavailable(rt.cfg.Name, reason)
+		}
+		release, e := rt.limiter.Acquire(ctx)
+		if e != nil {
+			return catalog.Result{}, e
+		}
+		defer release()
+		res, err := h(context.WithValue(ctx, inCallKey{}, true), c)
+		res.Attribution = api.Attribution{Namespaces: []string{}, Objects: []session.ObjectRef{}}
+		return res, err
+	}
+}
+
+func (r *Registry) reload() {
+	path := r.opts.File.Path
+	data, err := os.ReadFile(path) //nolint:gosec // G304: the path is the --config flag, set by the operator.
+	if err != nil {
+		r.seen = [sha256.Size]byte{}
+		r.reject(err)
+		return
+	}
+	h := sha256.Sum256(data)
+	if h == r.seen {
+		return
+	}
+	r.seen = h
+	cfg, err := config.Parse(data)
+	if err == nil {
+		err = r.opts.Types.Check(cfg)
+	}
+	if err != nil {
+		r.reject(err)
+		return
+	}
+	rts, created, dropped, err := r.build(cfg, r.runtimes)
+	if err != nil {
+		r.reject(err)
+		return
+	}
+	prev := r.cfg
+	r.cfg, r.runtimes = cfg, rts
+	for _, rt := range dropped {
+		stop(rt)
+	}
+	for _, rt := range created {
+		r.start(rt)
+	}
+	if prev.AgentRead != cfg.AgentRead || prev.Proposals != cfg.Proposals {
+		r.opts.Log.Warn("config agentRead and proposals take effect at the next restart", "file", path)
+	}
+	if err := r.rebuild(func(*runtime) bool { return true }); err != nil {
+		r.opts.Log.Error("tools catalog not rebuilt", "error", err.Error())
+	}
+	r.opts.Metrics.ConfigReloads.WithLabelValues(ReloadApplied).Inc()
+	r.opts.Metrics.ConfigReloadFailed.Set(0)
+	r.opts.Log.Info("config reloaded", "file", path, "sources", len(cfg.Sources))
+}
+
+func (r *Registry) reject(err error) {
+	r.opts.Metrics.ConfigReloads.WithLabelValues(ReloadRejected).Inc()
+	r.opts.Metrics.ConfigReloadFailed.Set(1)
+	r.opts.Log.Error("config reload rejected: the previous config stays in force", "file", r.opts.File.Path, "error", err.Error())
+}
+
+// refresh re-reads every source's credential and CA bundle. A changed CA
+// rebuilds the source's runtime; a changed availability rebuilds the catalog.
+func (r *Registry) refresh() {
+	changed := false
+	for i, rt := range r.runtimes {
+		if rt.cfg.Enabled && rt.cfg.TLS.CAFile != "" {
+			ca, _ := os.ReadFile(rt.cfg.TLS.CAFile)
+			if !bytes.Equal(ca, rt.ca) {
+				nrt, err := r.newRuntime(rt.index, rt.cfg, r.cfg.ClusterDomain)
+				if err != nil {
+					r.opts.Log.Error("source not rebuilt after its CA bundle changed", "source", rt.cfg.Name, "error", err.Error())
+					continue
+				}
+				stop(rt)
+				r.runtimes[i] = nrt
+				r.start(nrt)
+				nrt.dirty.Store(true)
+				changed = true
+				continue
+			}
+		}
+		if rt.creds == nil {
+			continue
+		}
+		reasonChanged, certChanged := rt.creds.refresh()
+		if certChanged && rt.client != nil {
+			rt.client.CloseIdleConnections()
+		}
+		if reasonChanged {
+			rt.dirty.Store(true)
+			changed = true
+		}
+	}
+	if changed {
+		r.relisted()
+	}
+}
+
+// relisted rebuilds the catalog and logs the lines of each source that
+// changed since the last rebuild.
+func (r *Registry) relisted() {
+	dirty := map[*runtime]bool{}
+	for _, rt := range r.runtimes {
+		if rt.dirty.Swap(false) {
+			dirty[rt] = true
+		}
+	}
+	if err := r.rebuild(func(rt *runtime) bool { return dirty[rt] }); err != nil {
+		r.opts.Log.Error("tools catalog not rebuilt", "error", err.Error())
+	}
+}
+
+// view is one source as a rebuild found it.
+type view struct {
+	rt          *runtime
+	reason      string
+	listing     Listing
+	tools       []served
+	overridden  map[string]bool
+	unavailable []Unavailable
+	detail      map[string]string
+	cut         []string
+}
+
+// rebuild makes the catalog from the built-ins and every runtime, replaces
+// the store, sets the gauges, and logs definition changes and the §6.5 lines
+// of the sources logged selects.
+func (r *Registry) rebuild(logged func(*runtime) bool) error {
+	d := r.cfg.Defaults
+	entries := make([]catalog.Builtin, 0, len(r.opts.Builtins))
+	taken := map[string]bool{}
+	for _, b := range r.opts.Builtins {
+		b.Timeout = cmp.Or(b.Timeout, d.Timeout)
+		b.MaxResultBytes = cmp.Or(b.MaxResultBytes, d.MaxResultBytes)
+		b.MaxArgumentBytes = cmp.Or(b.MaxArgumentBytes, d.MaxArgumentBytes)
+		entries = append(entries, b)
+		taken[b.Def.WireName] = true
+	}
+	var summaries []api.SourceSummary
+	var unavailable []api.Unavailable
+	views := make([]view, 0, len(r.runtimes))
+	for _, rt := range r.runtimes {
+		v, tools := r.view(rt, taken)
+		entries = append(entries, tools...)
+		if v.reason != "" {
+			unavailable = append(unavailable, api.Unavailable{Source: rt.cfg.Name, Reason: v.reason})
+		} else if rt.cfg.Type == config.TypeMCP {
+			summaries = append(summaries, api.SourceSummary{Name: rt.cfg.Name, Summary: v.listing.Summary})
+		}
+		for _, u := range v.unavailable {
+			unavailable = append(unavailable, api.Unavailable{Source: rt.cfg.Name, Tool: u.Tool, Reason: u.Reason})
+		}
+		views = append(views, v)
+	}
+	cat, err := catalog.New(entries, summaries, unavailable)
+	if err != nil {
+		return err
+	}
+	if r.store == nil {
+		r.store = catalog.NewStore(cat)
+	} else {
+		r.store.Replace(cat)
+	}
+	r.observe(views, logged)
+	return nil
+}
+
+func (r *Registry) view(rt *runtime, taken map[string]bool) (view, []catalog.Builtin) {
+	v := view{rt: rt, reason: rt.reason, overridden: map[string]bool{}, detail: map[string]string{}}
+	if v.reason == "" {
+		v.reason = rt.creds.Reason()
+	}
+	if v.reason != "" {
+		return v, nil
+	}
+	v.listing = rt.src.List()
+	for _, u := range v.listing.Unavailable {
+		if u.Tool == "" {
+			v.reason = u.Reason
+			return v, nil
+		}
+	}
+	v.unavailable = append(v.unavailable, v.listing.Unavailable...)
+	name, lim := rt.cfg.Name, rt.cfg.Limits
+	var out []catalog.Builtin
+	for _, t := range v.listing.Tools {
+		wire := catalog.WireName(name, t.Name)
+		if !catalog.WireNamePattern.MatchString(wire) || taken[wire] {
+			v.unavailable = append(v.unavailable, Unavailable{Tool: t.Name, Reason: api.AvailNameInvalid})
+			v.detail[t.Name] = fmt.Sprintf("the wire name %s is over 64 characters or already taken", wire)
+			continue
+		}
+		if _, err := schema.CompileExternal(t.InputSchema); err != nil {
+			v.unavailable = append(v.unavailable, Unavailable{Tool: t.Name, Reason: api.AvailSchemaInvalid})
+			v.detail[t.Name] = err.Error()
+			continue
+		}
+		taken[wire] = true
+		desc, cut := catalog.ExternalDescription(name, t.Description)
+		display := catalog.DisplayName(name, t.Name)
+		if cut {
+			v.cut = append(v.cut, display)
+		}
+		s := served{display: display, wire: wire, description: desc, schema: t.InputSchema, hash: definitionHash(wire, desc, t.InputSchema)}
+		v.tools = append(v.tools, s)
+		if t.Overridden {
+			v.overridden[wire] = true
+		}
+		out = append(out, catalog.Builtin{
+			Def: api.ToolDef{
+				WireName: wire, DisplayName: display, Source: name, Kind: api.KindExternal,
+				Description: desc, InputSchema: t.InputSchema,
+			},
+			Handle:           rt.wrap(t.Handle),
+			MaxArgumentBytes: lim.MaxArgumentBytes,
+			Timeout:          lim.Timeout,
+			MaxResultBytes:   lim.MaxResultBytes,
+			Deferred:         rt.cfg.Type == config.TypeMCP,
+		})
+	}
+	return v, out
+}
+
+// observe sets the gauges, logs definition changes, and logs the §6.5 lines
+// of the sources logged selects.
+func (r *Registry) observe(views []view, logged func(*runtime) bool) {
+	m := r.opts.Metrics
+	series := map[[2]string]bool{}
+	sources := map[string]bool{}
+	for _, v := range views {
+		name := v.rt.cfg.Name
+		sources[name] = true
+		up := 0.0
+		if v.reason == "" && v.rt.src.Up() {
+			up = 1
+		}
+		m.SourceUp.WithLabelValues(name).Set(up)
+
+		var known []string
+		set := func(tool string, val float64) {
+			series[[2]string{name, tool}] = true
+			m.ToolAvailable.WithLabelValues(name, tool).Set(val)
+			known = append(known, tool)
+		}
+		if v.reason != "" {
+			for _, tool := range r.known[name] {
+				set(tool, 0)
+			}
+		}
+		for _, t := range v.tools {
+			set(t.display, 1)
+		}
+		for _, u := range v.unavailable {
+			set(catalog.DisplayName(name, u.Tool), 0)
+		}
+		r.known[name] = known
+
+		if v.reason == "" && v.listing.LiveDefinitions {
+			r.definitionChanges(v)
+		}
+		if logged(v.rt) {
+			r.logLines(v)
+		}
+	}
+	for s := range r.series {
+		if !series[s] {
+			m.ToolAvailable.DeleteLabelValues(s[0], s[1])
+		}
+	}
+	r.series = series
+	for name := range r.known {
+		if !sources[name] {
+			delete(r.known, name)
+			m.SourceUp.DeleteLabelValues(name)
+		}
+	}
+}
+
+func (r *Registry) definitionChanges(v view) {
+	rt := v.rt
+	defs := make(map[string]served, len(v.tools))
+	for _, t := range v.tools {
+		defs[t.wire] = t
+		old, had := rt.defs[t.wire]
+		if !had || old.hash == t.hash {
+			continue
+		}
+		r.opts.Metrics.DefinitionChanged.WithLabelValues(rt.cfg.Name, t.display).Inc()
+		r.opts.Log.Warn("tool definition changed", "source", rt.cfg.Name, "tool", t.display, "wire", t.wire,
+			"oldHash", old.hash, "newHash", t.hash, "diff", definitionDiff(old, t))
+	}
+	rt.defs = defs
+	if rt.summary != "" && rt.summary != v.listing.Summary {
+		r.opts.Log.Warn("source summary changed", "source", rt.cfg.Name, "old", rt.summary, "new", v.listing.Summary)
+	}
+	rt.summary = v.listing.Summary
+}
+
+// logLines are §6.5's lines for one source: the source, then each served
+// http tool and each overridden mcp tool, then each unavailable tool.
+func (r *Registry) logLines(v view) {
+	log, rt := r.opts.Log, v.rt
+	name, typ := rt.cfg.Name, string(rt.cfg.Type)
+	if v.reason != "" {
+		log.Warn("source unavailable", "source", name, "type", typ, "reason", v.reason)
+		return
+	}
+	deferred := rt.cfg.Type == config.TypeMCP
+	attrs := []any{"source", name, "type", typ, "up", rt.src.Up()}
+	if v.listing.Protocol != "" {
+		attrs = append(attrs, "protocol", v.listing.Protocol)
+	}
+	if deferred {
+		offered := len(v.tools)
+		for _, u := range v.unavailable {
+			if u.Reason != api.AvailToolNotOffered {
+				offered++
+			}
+		}
+		attrs = append(attrs, "offered", offered, "indexed", len(v.tools), "overrides", len(rt.cfg.Tools))
+	} else {
+		attrs = append(attrs, "tools", len(v.tools))
+	}
+	log.Info("source ready", attrs...)
+	overlaid := map[string][]string{}
+	for _, t := range v.listing.Tools {
+		overlaid[catalog.WireName(name, t.Name)] = t.Overlaid
+	}
+	for _, t := range v.tools {
+		msg := "tool available"
+		if v.overridden[t.wire] {
+			msg = "tool overridden"
+		} else if deferred {
+			continue
+		}
+		log.Info(msg, "tool", t.display, "wire", t.wire, "params", params(t.schema, overlaid[t.wire]), "definitionHash", t.hash)
+	}
+	for _, d := range v.cut {
+		log.Info("tool description cut", "tool", d, "maxBytes", catalog.MaxDescriptionBytes)
+	}
+	for _, u := range v.unavailable {
+		attrs := []any{"tool", catalog.DisplayName(name, u.Tool), "reason", u.Reason}
+		if d := v.detail[u.Tool]; d != "" {
+			attrs = append(attrs, "error", d)
+		}
+		log.Warn("tool unavailable", attrs...)
+	}
+}

@@ -69,6 +69,12 @@ var V1 = map[Component][]Metric{
 		m("kaddie_tools_redaction_failures_total", "counter"),
 		m("kaddie_tools_payloads_dropped_total", "counter"),
 		m("kaddie_agent_reads_forbidden_total", "counter", "resource"),
+		m("kaddie_tools_source_up", "gauge", "source"),
+		m("kaddie_tools_tool_available", "gauge", "source", "tool"),
+		m("kaddie_tools_definition_changed_total", "counter", "source", "tool"),
+		m("kaddie_tools_mcp_server_requests_refused_total", "counter", "source", "method"),
+		m("kaddie_tools_config_reloads_total", "counter", "outcome"),
+		m("kaddie_tools_config_reload_failed", "gauge"),
 		m("kaddie_control_mode", "gauge", "mode"),
 	},
 	UI: {
@@ -103,13 +109,7 @@ var Later = map[string]string{
 	"kaddie_sessions_trigger_instances":         "T8.2 (triggers)",
 	"kaddie_sessions_forwarded_total":           "T11.8 (standby forwarding)",
 
-	"kaddie_tools_definition_changed_total":          "T9.3 (mcp source)",
-	"kaddie_tools_source_up":                         "T9.1 (external sources)",
-	"kaddie_tools_tool_available":                    "T9.1 (external sources)",
-	"kaddie_tools_mcp_server_requests_refused_total": "T9.3 (mcp source)",
-	"kaddie_tools_config_reloads_total":              "T9.1 (config reload)",
-	"kaddie_tools_config_reload_failed":              "T9.1 (config reload)",
-	"kaddie_tools_token_refresh_total":               "v1.2 (source token refresh)",
+	"kaddie_tools_token_refresh_total": "v1.2 (source token refresh)",
 }
 
 // Forbidden are label names no metric may carry: they hold a person, a

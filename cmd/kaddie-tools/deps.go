@@ -12,7 +12,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/kaddieorg/kaddie/pkg/tools/app"
-	"github.com/kaddieorg/kaddie/pkg/tools/server"
+	"github.com/kaddieorg/kaddie/pkg/tools/config"
 )
 
 const (
@@ -29,14 +29,13 @@ func newAPIServer(addr string, h http.Handler, tlsCfg *tls.Config) *http.Server 
 	}
 }
 
-func serve(ctx context.Context, st *settings, f flags, key []byte, tlsCfg *tls.Config, log *slog.Logger) error {
+func serve(ctx context.Context, file *config.File, f flags, key []byte, tlsCfg *tls.Config, log *slog.Logger) error {
 	restCfg, err := rest.InClusterConfig()
 	if err != nil {
 		return fmt.Errorf("in-cluster kube config: %w", err)
 	}
 	a, err := app.New(app.Config{
-		Rest: restCfg, Key: key, Namespace: f.namespace, Log: log, ProposalExpiry: st.ProposalExpiry,
-		Limits: server.Limits{MaxResultBytes: st.MaxResultBytes, MaxArgumentBytes: st.MaxArgumentBytes, Timeout: st.Timeout},
+		Rest: restCfg, Key: key, Namespace: f.namespace, Log: log, Tools: file,
 		ExtraReady: func() error {
 			if _, err := tlsCfg.GetCertificate(nil); err != nil {
 				return errors.New("the TLS key pair is not readable")

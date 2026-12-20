@@ -11,6 +11,7 @@ linters:
   enable:
     - bodyclose
     - errorlint
+    - forbidigo
     - gocritic
     - gosec
     - misspell
@@ -26,6 +27,17 @@ linters:
       rules:
         - name: exported
           disabled: true
+    forbidigo:
+      analyze-types: true
+      forbid:
+        # kaddie-tools has one HTTP client, pkg/tools/egress: with no egress
+        # NetworkPolicy its destination rules are the only ones (kaddie-tools
+        # tab §10.1, D16). Scoped to pkg/tools and cmd/kaddie-tools below.
+        - pattern: ^http\.(Client|Transport|DefaultClient|DefaultTransport|Get|Head|Post|PostForm)$
+          pkg: ^net/http$
+          msg: "kaddie-tools sends HTTP only through pkg/tools/egress (§10.1, D16): take the source's *egress.Client (registry.Env.HTTP) instead of building a client or transport"
+        - pattern: AllowLoopback
+          msg: "AllowLoopback lets kaddie-tools dial loopback addresses: set it in _test.go files only"
     gosec:
       excludes:
         # Tests and test infrastructure shell out to kubectl, helm, kind and docker.
@@ -37,7 +49,14 @@ linters:
       - std-error-handling
     rules:
       - path: _test\.go
-        linters: [gosec, unparam]
+        linters: [gosec, unparam, forbidigo]
+      # The HTTP-client rule covers kaddie-tools only; egress itself builds
+      # the one client and defines AllowLoopback.
+      - path-except: ^(pkg/tools|cmd/kaddie-tools)/
+        linters: [forbidigo]
+        text: pkg/tools/egress
+      - path: ^pkg/tools/egress/egress\.go$
+        linters: [forbidigo]
       - path: ^test/
         linters: [gosec]
       # Offsets and lengths in the driver and wire code are bounded by the

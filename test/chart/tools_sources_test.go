@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
 
+	"github.com/kaddieorg/kaddie/pkg/tools/config"
 	"github.com/kaddieorg/kaddie/test/internal/testutil"
 )
 
@@ -395,6 +396,22 @@ func TestToolsSourceRefusals(t *testing.T) {
 		{"http:// to a .svc host of another cluster domain", `[{"name":"g","type":"mcp","url":"http://m.ns.svc.other.local/mcp"}]`,
 			[]string{"tools.sources[0] (g).url", ".svc.cluster.local"}},
 		{"bad duration", `[{"name":"g",` + mcp + `,"limits":{"timeout":"ten seconds"}}]`, []string{"/tools/sources/0/limits/timeout"}},
+		{"zero timeout", `[{"name":"g",` + mcp + `,"limits":{"timeout":"0s"}}]`, []string{"/tools/sources/0/limits/timeout"}},
+		{"zero timeout in another unit", `[{"name":"g",` + mcp + `,"limits":{"timeout":"0.0m0ms"}}]`, []string{"/tools/sources/0/limits/timeout"}},
+		{"header value with a control character", `[{"name":"g",` + mcp + `,"headers":{"X-A":{"value":"a\nb"}}}]`,
+			[]string{"/tools/sources/0/headers/X-A/value"}},
+		{"mcp overrides equal once mapped", `[{"name":"g",` + mcp + `,"tools":[{"name":"a.b"},{"name":"a-b"}]}]`,
+			[]string{"tools.sources[0] (g).tools[1]", "tools[0]", "g__a-b"}},
+		{"http description under 20 characters once trimmed", `[{"name":"h",` + http + `,"tools":[{"name":"t","description":"  short desc         ","request":{"path":"/"}}]}]`,
+			[]string{"tools.sources[0] (h).tools[0] (t).description", "20"}},
+		{"array input in a path segment", tool(`"inputs":{"ids":{"type":"array","items":{"type":"string"},"maxItems":3}},"required":["ids"],"request":{"path":"/items/{ids}","pathParams":{"ids":{"input":"ids"}}}`),
+			[]string{"tools.sources[0] (h).tools[0] (t).request.pathParams.ids", "array"}},
+		{"empty path constant", tool(`"request":{"path":"/s/{v}","pathParams":{"v":{"value":""}}}`),
+			[]string{"tools.sources[0] (h).tools[0] (t).request.pathParams.v", `""`}},
+		{"dot path constant", tool(`"request":{"path":"/s/{v}","pathParams":{"v":{"value":"."}}}`),
+			[]string{"tools.sources[0] (h).tools[0] (t).request.pathParams.v", `"."`}},
+		{"dot-dot path constant", tool(`"request":{"path":"/s/{v}","pathParams":{"v":{"value":".."}}}`),
+			[]string{"tools.sources[0] (h).tools[0] (t).request.pathParams.v", `".."`}},
 		{"result cap under 1 KiB", `[{"name":"g",` + mcp + `,"limits":{"maxResultBytes":100}}]`, []string{"/tools/sources/0/limits/maxResultBytes"}},
 		{"Authorization header", `[{"name":"g",` + mcp + `,"headers":{"Authorization":{"value":"x"}}}]`,
 			[]string{"/tools/sources/0/headers/Authorization", "put a credential in auth"}},
@@ -464,9 +481,13 @@ func TestToolsSourceRefusals(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) { refused(t, sources(tc.sources), tc.want...) })
 	}
+	t.Run("zero default timeout", func(t *testing.T) {
+		refused(t, []string{"--set", "tools.defaults.limits.timeout=0ms"}, "/tools/defaults/limits/timeout")
+	})
 }
 
-// TestToolsSourcesThatRender: values at the edges of the rules render.
+// TestToolsSourcesThatRender: values at the edges of the rules render, and
+// kaddie-tools parses the config.yaml they render.
 func TestToolsSourcesThatRender(t *testing.T) {
 	for name, args := range map[string][]string{
 		"http:// to .svc": sources(`[{"name":"a","type":"mcp","url":"http://a.ns.svc:8000/mcp"}]`),
@@ -484,6 +505,13 @@ func TestToolsSourcesThatRender(t *testing.T) {
 			 "queryParams":{"id[]":{"input":"ids"}}}}]}]`),
 		"secret without auth, empty clientCertSecret": sources(`[{"name":"a","type":"mcp","url":"https://m.example.com","secret":"s",
 			"headers":{"X-K":{"secretKey":"k"}},"tls":{"clientCertSecret":"","caSecret":""}}]`),
+		"durations that aren't zero": sources(`[{"name":"a","type":"mcp","url":"https://m.example.com","limits":{"timeout":"0.5s"}},
+			{"name":"b","type":"mcp","url":"https://n.example.com","limits":{"timeout":"1m0s"}}]`),
+		"a header value with a tab and non-ASCII": sources(`[{"name":"a","type":"mcp","url":"https://m.example.com","headers":{"X-A":{"value":"a\tb é"}}}]`),
+		"an http description of 20 characters once trimmed": sources(`[{"name":"a","type":"http","url":"https://h.example.com","tools":[
+			{"name":"t","description":"  Get one host record. ","request":{"path":"/"}}]}]`),
+		"path constants that are segments": sources(`[{"name":"a","type":"http","url":"https://h.example.com","tools":[
+			{"name":"t",` + okDesc + `,"request":{"path":"/{a}/{b}","pathParams":{"a":{"value":"..."},"b":{"value":"a/b"}}}}]}]`),
 		"tools.enabled=false ignores sources": append(sources(`[{"name":"a","type":"mcp","url":"http://outside.example.com"}]`),
 			"--set", "tools.enabled=false"),
 	} {
@@ -494,8 +522,17 @@ func TestToolsSourcesThatRender(t *testing.T) {
 				}
 				return
 			}
-			render(t, chartDir, args...)
+			parses(t, render(t, chartDir, args...))
 		})
+	}
+}
+
+// parses hands the rendered config.yaml to the parser kaddie-tools runs.
+func parses(t *testing.T, objs []*unstructured.Unstructured) {
+	t.Helper()
+	raw, _, _ := unstructured.NestedString(find(objs, "ConfigMap", "kaddie-tools").Object, "data", "config.yaml")
+	if _, err := config.Parse([]byte(raw)); err != nil {
+		t.Errorf("kaddie-tools refuses the rendered config.yaml: %v\n%s", err, raw)
 	}
 }
 

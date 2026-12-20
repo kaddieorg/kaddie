@@ -20,16 +20,20 @@
 // Run re-lists at start, every RelistInterval, and on
 // notifications/tools/list_changed, which arrives on the optional GET stream
 // (a server answering 405 has none; the interval then does) or inside a POST
-// answer. tools/list is followed across pages up to MaxTools. Every tool the
-// server offers is listed (D24); the installer's tool entries overlay the
-// ones they name (schema.ApplyOverlay), and one naming a tool the server
-// doesn't offer is ToolNotOffered. The registry checks names and schemas,
-// and logs and counts definition changes, since the Listing has
-// LiveDefinitions.
+// answer, at most once per ListChangedGap. tools/list is followed across
+// pages up to MaxTools; one that takes more than MaxListPages pages or
+// ListTimeouts source timeouts fails. Every tool the server offers is listed
+// (D24); the installer's tool entries overlay the ones they name
+// (schema.ApplyOverlay), and one naming a tool the server doesn't offer is
+// ToolNotOffered. A tool that isn't what MCP specifies is unavailable on its
+// own, and a name listed twice keeps its first tool. The registry checks
+// names and schemas, and logs and counts definition changes, since the
+// Listing has LiveDefinitions.
 //
 // Until the first list succeeds the source is Unreachable (or
 // ProtocolUnsupported), retried with a backoff from BackoffMin to
-// BackoffMax. A source that has listed keeps its last good list when the
+// BackoffMax, and at once, the backoff started over, when the registry sees
+// the source's credential come back (Wake). A source that has listed keeps its last good list when the
 // server goes away; Up is false and its calls fail SourceUnavailable until a
 // re-list succeeds.
 //
@@ -45,6 +49,7 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,6 +63,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
 	"github.com/kaddieorg/kaddie/pkg/tools/config"
 	"github.com/kaddieorg/kaddie/pkg/tools/registry"
+	"github.com/kaddieorg/kaddie/pkg/tools/result"
 	"github.com/kaddieorg/kaddie/pkg/tools/schema"
 )
 
@@ -71,38 +77,57 @@ const (
 	RelistInterval = 5 * time.Minute
 	BackoffMin     = 5 * time.Second
 	BackoffMax     = 5 * time.Minute
+	// ListChangedGap is the least time between the starts of two re-lists
+	// when the second is one list_changed (or a failed call) asks for.
+	ListChangedGap = 10 * time.Second
 	// MaxTools is the most tools one server's list may hold.
 	MaxTools = 1000
+	// MaxListPages is the most pages one tools/list may take, and
+	// ListTimeouts how many source timeouts it may take in all: a list
+	// that needs more fails.
+	MaxListPages = 100
+	ListTimeouts = 10
 	// MaxErrorBytes cuts an isError result's text.
 	MaxErrorBytes = 4 << 10
 	// MaxSummaryRunes cuts the summary search_tools shows for the source.
 	MaxSummaryRunes = 200
+	// maxLogBytes cuts text the server controls in a log line.
+	maxLogBytes = 1 << 10
 )
 
 // Source is one mcp source.
 type Source struct {
 	env  registry.Env
 	conn *conn
+	timing
 
-	relistEvery, backoffMin, backoffMax time.Duration
-
-	wake chan struct{}
-	up   atomic.Bool
+	// wake asks for a re-list, no sooner than listChangedGap after the last;
+	// now asks for one at once.
+	wake, now chan struct{}
+	// reset makes the next re-list start the backoff over.
+	reset atomic.Bool
+	up    atomic.Bool
 
 	mu      sync.Mutex
 	listing registry.Listing
 	served  bool
 }
 
-// New is the mcp Factory.
-func New(env registry.Env) (registry.Source, error) {
-	return newSource(env, RelistInterval, BackoffMin, BackoffMax), nil
+// timing is when a Source re-lists.
+type timing struct {
+	relistEvery, backoffMin, backoffMax, listChangedGap time.Duration
 }
 
-func newSource(env registry.Env, relist, backoffMin, backoffMax time.Duration) *Source {
+// New is the mcp Factory.
+func New(env registry.Env) (registry.Source, error) {
+	return newSource(env, timing{relistEvery: RelistInterval, backoffMin: BackoffMin, backoffMax: BackoffMax, listChangedGap: ListChangedGap}), nil
+}
+
+func newSource(env registry.Env, t timing) *Source {
 	s := &Source{
-		env: env, relistEvery: relist, backoffMin: backoffMin, backoffMax: backoffMax,
+		env: env, timing: t,
 		wake:    make(chan struct{}, 1),
+		now:     make(chan struct{}, 1),
 		listing: registry.Listing{Unavailable: []registry.Unavailable{{Reason: api.AvailUnreachable}}, LiveDefinitions: true},
 	}
 	s.conn = &conn{env: env, maxResp: env.Config.Limits.MaxResponseBytes, listChanged: s.poke}
@@ -124,6 +149,16 @@ func (s *Source) poke() {
 	}
 }
 
+// Wake re-lists now, the backoff started over: the source's credential came
+// back.
+func (s *Source) Wake() {
+	s.reset.Store(true)
+	select {
+	case s.now <- struct{}{}:
+	default:
+	}
+}
+
 // Run re-lists until ctx ends, calling changed after every attempt.
 func (s *Source) Run(ctx context.Context, changed func()) {
 	go s.listen(ctx)
@@ -134,7 +169,14 @@ func (s *Source) Run(ctx context.Context, changed func()) {
 	}()
 	failures := 0
 	for {
-		wait := s.relistEvery
+		select {
+		case <-s.wake:
+		default:
+		}
+		if s.reset.Swap(false) {
+			failures = 0
+		}
+		started, wait := time.Now(), s.relistEvery
 		if err := s.relist(ctx); err != nil {
 			if ctx.Err() != nil {
 				return
@@ -145,16 +187,37 @@ func (s *Source) Run(ctx context.Context, changed func()) {
 			failures = 0
 		}
 		changed()
-		t := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			t.Stop()
+		if !s.sleep(ctx, wait, started) {
 			return
-		case <-t.C:
-		case <-s.wake:
-			t.Stop()
 		}
 	}
+}
+
+// sleep waits for the next re-list: after wait, on a Wake, or on a poke but
+// no sooner than listChangedGap after started. Pokes in the meantime are
+// coalesced into that one re-list. It reports false once ctx ends.
+func (s *Source) sleep(ctx context.Context, wait time.Duration, started time.Time) bool {
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	case <-s.now:
+		return true
+	case <-s.wake:
+	}
+	gap := time.NewTimer(time.Until(started.Add(s.listChangedGap)))
+	defer gap.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+	case <-s.now:
+	case <-gap.C:
+	}
+	return true
 }
 
 // listen keeps the GET stream open while the server has one. A stream that
@@ -204,7 +267,7 @@ func (s *Source) relist(ctx context.Context) error {
 		}
 		s.mu.Unlock()
 		if ctx.Err() == nil {
-			s.env.Log.Warn("mcp source not listed", "reason", reason, "error", err.Error())
+			s.env.Log.Warn("mcp source not listed", "reason", reason, "error", result.Cut(err.Error(), maxLogBytes))
 		}
 		return err
 	}
@@ -223,22 +286,28 @@ type serverTool struct {
 	InputSchema json.RawMessage `json:"inputSchema"`
 }
 
-func (s *Source) listTools(ctx context.Context) ([]serverTool, *session, error) {
-	var tools []serverTool
+func (s *Source) listTools(ctx context.Context) ([]json.RawMessage, *session, error) {
+	var tools []json.RawMessage
 	cursor := ""
-	seen := map[string]bool{}
-	for {
+	seen := map[[sha256.Size]byte]bool{}
+	whole := ListTimeouts * s.env.Config.Limits.Timeout
+	lctx, cancel := context.WithTimeout(ctx, whole)
+	defer cancel()
+	for pages := 1; ; pages++ {
 		var page struct {
-			Tools      []serverTool `json:"tools"`
-			NextCursor string       `json:"nextCursor"`
+			Tools      []json.RawMessage `json:"tools"`
+			NextCursor string            `json:"nextCursor"`
 		}
 		params := map[string]any{}
 		if cursor != "" {
 			params["cursor"] = cursor
 		}
-		rctx, cancel := context.WithTimeout(ctx, s.env.Config.Limits.Timeout)
+		rctx, cancel := context.WithTimeout(lctx, s.env.Config.Limits.Timeout)
 		err := s.conn.call(rctx, "tools/list", params, &page)
 		cancel()
+		if err != nil && lctx.Err() != nil && ctx.Err() == nil {
+			return nil, nil, fmt.Errorf("tools/list took over %v (%d source timeouts) across %d pages", whole, ListTimeouts, pages)
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -248,10 +317,14 @@ func (s *Source) listTools(ctx context.Context) ([]serverTool, *session, error) 
 			tools = tools[:MaxTools]
 			break
 		}
-		if page.NextCursor == "" || seen[page.NextCursor] {
+		key := sha256.Sum256([]byte(page.NextCursor))
+		if page.NextCursor == "" || seen[key] {
 			break
 		}
-		seen[page.NextCursor] = true
+		if pages == MaxListPages {
+			return nil, nil, fmt.Errorf("tools/list goes on past %d pages", MaxListPages)
+		}
+		seen[key] = true
 		cursor = page.NextCursor
 	}
 	sess := s.conn.current()
@@ -261,17 +334,33 @@ func (s *Source) listTools(ctx context.Context) ([]serverTool, *session, error) 
 	return tools, sess, nil
 }
 
-// build applies the installer's overrides to the server's tools.
-func (s *Source) build(tools []serverTool) registry.Listing {
+// build applies the installer's overrides to the server's tools. A tool
+// that isn't what MCP specifies is unavailable on its own: NameInvalid, as
+// "#<position>", when it has no usable name, else SchemaInvalid. A name
+// listed again keeps its first tool.
+func (s *Source) build(tools []json.RawMessage) registry.Listing {
 	overrides := map[string]config.Tool{}
 	for _, t := range s.env.Config.Tools {
 		overrides[t.Name] = t
 	}
 	offered := map[string]bool{}
+	var repeated []string
 	l := registry.Listing{LiveDefinitions: true}
-	for _, st := range tools {
-		if st.Name == "" {
-			s.env.Log.Warn("mcp server offered a tool with no name: left out")
+	for i, raw := range tools {
+		st, reason, err := decodeTool(raw)
+		if offered[st.Name] {
+			repeated = append(repeated, st.Name)
+			continue
+		}
+		if err != nil {
+			name := st.Name
+			if reason == api.AvailNameInvalid {
+				name = fmt.Sprintf("#%d", i+1)
+			} else {
+				offered[name] = true
+			}
+			s.env.Log.Warn("mcp server listed a tool that is not what MCP specifies", "tool", result.Cut(catalog.DisplayName(s.env.Config.Name, name), maxLogBytes), "reason", reason, "error", result.Cut(err.Error(), maxLogBytes))
+			l.Unavailable = append(l.Unavailable, registry.Unavailable{Tool: name, Reason: reason})
 			continue
 		}
 		offered[st.Name] = true
@@ -289,7 +378,7 @@ func (s *Source) build(tools []serverTool) registry.Listing {
 				if errors.As(err, &le) {
 					reason = api.AvailOverlayLoosens
 				}
-				s.env.Log.Warn("tool overlay refused", "tool", catalog.DisplayName(s.env.Config.Name, st.Name), "reason", reason, "error", err.Error())
+				s.env.Log.Warn("tool overlay refused", "tool", catalog.DisplayName(s.env.Config.Name, st.Name), "reason", reason, "error", result.Cut(err.Error(), maxLogBytes))
 				l.Unavailable = append(l.Unavailable, registry.Unavailable{Tool: st.Name, Reason: reason})
 				continue
 			}
@@ -303,7 +392,28 @@ func (s *Source) build(tools []serverTool) registry.Listing {
 			l.Unavailable = append(l.Unavailable, registry.Unavailable{Tool: ov.Name, Reason: api.AvailToolNotOffered})
 		}
 	}
+	if len(repeated) > 0 {
+		s.env.Log.Warn("mcp server listed a tool more than once: the first is kept", "tools", result.Cut(strings.Join(repeated, ", "), maxLogBytes))
+	}
 	return l
+}
+
+// decodeTool reads one tool of a tools/list page. On an error, reason is
+// NameInvalid when the tool has no usable name, else SchemaInvalid with
+// st.Name set.
+func decodeTool(raw json.RawMessage) (st serverTool, reason string, err error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return st, api.AvailNameInvalid, errors.New("the tool is not a JSON object")
+	}
+	if err := json.Unmarshal(fields["name"], &st.Name); err != nil || st.Name == "" {
+		return serverTool{}, api.AvailNameInvalid, errors.New("the tool's name is not a non-empty string")
+	}
+	name := st.Name
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return serverTool{Name: name}, api.AvailSchemaInvalid, err
+	}
+	return st, "", nil
 }
 
 // summary is what search_tools shows for the source (§9.5): the first line
@@ -350,7 +460,7 @@ func (s *Source) callError(ctx context.Context, err error) error {
 	case errors.As(err, &ae):
 		return ae
 	case errors.As(err, &re):
-		return api.NewError(api.ReasonToolError, cut(fmt.Sprintf("the MCP server refused the call: %s", re.Message), MaxErrorBytes))
+		return api.NewError(api.ReasonToolError, result.Cut(fmt.Sprintf("the MCP server refused the call: %s", re.Message), MaxErrorBytes))
 	case errors.As(err, &te):
 		s.up.Store(false)
 		s.poke()
@@ -358,7 +468,7 @@ func (s *Source) callError(ctx context.Context, err error) error {
 	case errors.Is(err, errProtocol):
 		return sourceUnavailable(s.env.Config.Name, api.AvailProtocolUnsupported)
 	}
-	return api.NewError(api.ReasonToolError, cut("the MCP server's answer could not be read: "+err.Error(), MaxErrorBytes))
+	return api.NewError(api.ReasonToolError, result.Cut("the MCP server's answer could not be read: "+err.Error(), MaxErrorBytes))
 }
 
 func sourceUnavailable(source, reason string) *api.Error {
@@ -411,7 +521,7 @@ func shape(res callResult) (catalog.Result, error) {
 		if content == "" {
 			content = "the tool reported an error and gave no text"
 		}
-		return catalog.Result{}, api.NewError(api.ReasonToolError, cut(content, MaxErrorBytes))
+		return catalog.Result{}, api.NewError(api.ReasonToolError, result.Cut(content, MaxErrorBytes))
 	}
 	if len(order) > 0 {
 		var parts []string
@@ -435,15 +545,4 @@ func compactJSON(raw json.RawMessage) (string, error) {
 		return "", err
 	}
 	return b.String(), nil
-}
-
-// cut shortens s to at most n bytes at a UTF-8 boundary.
-func cut(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n]
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
 	"github.com/kaddieorg/kaddie/pkg/tools/egress"
+	"github.com/kaddieorg/kaddie/pkg/tools/result"
 )
 
 const (
@@ -33,8 +34,9 @@ func (e *endpoint) shape(ctx context.Context, resp *http.Response) (catalog.Resu
 		err.Details = map[string]any{"status": code}
 		return catalog.Result{}, err
 	case code < 200 || code > 299:
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, MaxErrorBody))
-		err := api.NewError(api.ReasonHTTPStatus, fmt.Sprintf("the source answered HTTP %d: %s", code, strings.ToValidUTF8(string(body), "\uFFFD")))
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, MaxErrorBody+1))
+		excerpt := strings.ToValidUTF8(result.Cut(string(body), MaxErrorBody), "\uFFFD")
+		err := api.NewError(api.ReasonHTTPStatus, fmt.Sprintf("the source answered HTTP %d: %s", code, excerpt))
 		err.Retryable = code >= 500
 		err.Details = map[string]any{"status": code}
 		return catalog.Result{}, err

@@ -59,8 +59,16 @@ not add the source.
 5. **Read the result** in the log lines and metrics (see
    [Read the result](#read-the-result)).
    `kaddie_tools_source_up{source="<name>"}` must be 1, and so must each
-   `kaddie_tools_tool_available` for the source.
+   `kaddie_tools_tool_available` for the source. For an `mcp` source this
+   means the server answered. For an `http` source it means only that the
+   configuration and the credential are good: kaddie-tools doesn't contact
+   the backend until a call.
 6. **Try it.** Start a session and ask the agent to use one of the new tools.
+   The call is counted in
+   `kaddie_tools_calls_total{source="<name>",outcome="Ok"}`. A call that
+   fails is counted with `outcome="Error"`, its reason is in
+   `kaddie_tools_rejected_total{source="<name>"}`, and the `source request
+   failed` log line gives the cause.
 
 The install notes list each source's Secret, the keys it must hold and the
 command that creates it. Print them again with
@@ -417,7 +425,9 @@ kubectl -n kaddie-system logs deploy/kaddie-tools | jq 'select(.msg | test("^(so
 
 The same facts are in the metrics `kaddie_tools_source_up`,
 `kaddie_tools_tool_available` and `kaddie_tools_config_reload_failed`. Each
-run's instructions also name every unavailable source.
+run's instructions also name every unavailable source. These facts come
+from the configuration, the mounted files and, for `mcp`, the server's
+answers. They don't show whether an `http` backend answers: only calls do.
 
 | Reason | Applies to | Clears when |
 | --- | --- | --- |
@@ -430,9 +440,26 @@ run's instructions also name every unavailable source.
 | `SchemaInvalid`, `OverlayLoosens` | A tool | The server or the values change |
 | `NameInvalid` | An `mcp` tool whose wire name is invalid or collides | The server or the values change |
 
+A tool is `SchemaInvalid` when its input schema, overrides applied, is not
+an object schema, uses a `$ref` to another document, doesn't compile, or is
+over 16 KiB as canonical JSON (RFC 8785). A schema is read as JSON Schema
+2020-12 unless its `$schema` declares 2019-09 or draft-07, which are read
+under that draft. Any other declared dialect is `SchemaInvalid`. The size
+cap keeps one source from growing the tool catalog past what the agent
+reads. The `tool unavailable` log line gives the exact problem.
+
 A source that served and then goes down keeps its tools in the list. Its
-calls fail with `SourceUnavailable`, and `kaddie_tools_source_up` drops to 0.
-An `mcp` source keeps its last good tool list until a re-list succeeds.
+calls fail with `SourceUnavailable`. For an `mcp` source,
+`kaddie_tools_source_up` drops to 0, and the source keeps its last good tool
+list until a re-list succeeds. For an `http` source,
+`kaddie_tools_source_up` stays 1, because it tracks only the configuration
+and the credential. An `http` backend that doesn't answer shows up in its
+calls instead: they fail with `SourceUnavailable` and the detail
+`Unreachable`, they are counted in
+`kaddie_tools_calls_total{outcome="Error"}` and
+`kaddie_tools_rejected_total{reason="SourceUnavailable"}`, and each one logs
+`source request failed`. An HTTP error status is `HttpStatus`, and a refused
+credential is `SourceAuthFailed`.
 kaddie-tools' readiness never depends on a source.
 
 ## Limits
@@ -463,8 +490,11 @@ read or send out. By adding one, you accept these risks:
 - **No egress NetworkPolicy.** The kaddie-tools NetworkPolicy limits only
   ingress. kaddie-tools' own code keeps calls on configured origins: it
   checks each address when it connects, refuses loopback, link-local and
-  cloud metadata addresses, follows redirects only to the same origin and
-  ignores `HTTP_PROXY`. Code execution in kaddie-tools, a bug in those
+  cloud metadata addresses (`169.254.169.254`, `fd00:ec2::254`,
+  `fd20:ce::254`, `fd00:c1::a9fe:a9fe` and `64:ff9b::a9fe:a9fe`), follows
+  redirects only to the same origin and ignores `HTTP_PROXY`. Every refused
+  address is logged as `destination refused` and counted in
+  `kaddie_tools_rejected_total{reason="Destination"}`. Code execution in kaddie-tools, a bug in those
   checks, or a compromised dependency could reach any host. At stake are
   every tool credential, the cluster reads the agent may make, and the
   redaction key. For a network backstop, apply your own egress
@@ -486,7 +516,8 @@ read or send out. By adding one, you accept these risks:
   who controls it can change a tool's description into an instruction, or
   widen its schema. The next run sees the change. kaddie-tools puts a fixed
   line in front of every external description, cuts descriptions at 2 KiB,
-  and logs every change with a diff. Override the description of any tool
+  and logs every change with a diff, or with both definition hashes when
+  either side is over 32 KiB. Override the description of any tool
   from a server you don't run.
 - **Free text leaves the cluster.** A string input with no `maxLength` can
   carry up to `maxArgumentBytes` of LLM-chosen text to a source in one call.

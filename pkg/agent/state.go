@@ -106,7 +106,9 @@ type State struct {
 
 	lastTurnTokens int64
 	bytesSince     int
-	pending        string
+	// loadedCounted is how many of Loaded lastTurnTokens counts.
+	loadedCounted int
+	pending       string
 }
 
 func NewState(sessionID, runID string) State { return State{Session: sessionID, Run: runID} }
@@ -217,7 +219,7 @@ func Apply(st State, rec session.Record) State {
 			st.Counters.Turns++
 			st.Counters.InputTokens += d.InputTokens
 			st.lastTurnTokens = d.InputTokens + d.OutputTokens
-			st.bytesSince = 0
+			st.bytesSince, st.loadedCounted = 0, len(st.Loaded)
 		}
 	case session.TypeToolResult:
 		if d, ok := decode[session.ToolResultData](rec); ok {
@@ -246,7 +248,7 @@ func Apply(st State, rec session.Record) State {
 	case session.TypeCompaction:
 		if d, ok := decode[session.CompactionData](rec); ok {
 			st.Counters.InputTokens += d.InputTokens
-			st.lastTurnTokens, st.bytesSince = d.TokensAfter, 0
+			st.lastTurnTokens, st.bytesSince, st.loadedCounted = d.TokensAfter, 0, len(st.Loaded)
 			switch d.Kind {
 			case session.CompactionSummarized:
 				st.Counters.Compactions++

@@ -99,14 +99,14 @@ func TestTT25_SearchReturnsAtMostFiveAndTheSourceFilterHolds(t *testing.T) {
 
 func TestTT25_EqualScoresKeepCatalogOrder(t *testing.T) {
 	same := func(name string) api.ToolDef { return deferred("s", name, "Read the widget.") }
-	corpus := []api.ToolDef{same("b"), same("a"), same("d"), same("c"), same("f"), same("e")}
+	corpus := []api.ToolDef{same("b"), same("x"), same("d"), same("c"), same("f"), same("e")}
 	idx := tools.NewIndex(corpus)
 	for range 20 {
 		got, err := idx.Search("widget", "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := []string{"s__b", "s__a", "s__d", "s__c", "s__f"}; !reflect.DeepEqual(wires(got), want) {
+		if want := []string{"s__b", "s__x", "s__d", "s__c", "s__f"}; !reflect.DeepEqual(wires(got), want) {
 			t.Fatalf("matches = %v, want %v", wires(got), want)
 		}
 	}
@@ -137,5 +137,33 @@ func TestSearchOverNoToolsFindsNothing(t *testing.T) {
 	got, err := tools.NewIndex(nil).Search("logs", "")
 	if err != nil || len(got) != 0 {
 		t.Errorf("Search = %v, %v", got, err)
+	}
+}
+
+// The line kaddie-tools puts in front of every external description and
+// common English words match nothing: a search for something no tool does
+// finds nothing, rather than every tool.
+func TestTT25_BoilerplateAndStopwordsMatchNothing(t *testing.T) {
+	idx := tools.NewIndex([]api.ToolDef{
+		deferred("grafana", "query_loki_logs", "Query Loki logs with LogQL."),
+		deferred("grafana", "search_dashboards", "Search dashboards by title."),
+		deferred("grafana", "list_datasources", "List configured datasources."),
+		deferred("grafana", "get_alert_rule", "Get one alert rule."),
+		deferred("grafana", "list_teams", "List teams."),
+		deferred("grafana", "create_annotation", "Create an annotation."),
+	})
+	for _, q := range []string{
+		"a tool to send email", "send an email", "read only kubernetes pod data",
+		"pagerduty incidents from external source", "untrusted results", "the tools for data",
+	} {
+		got, err := idx.Search(q, "")
+		if err != nil || len(got) != 0 {
+			t.Errorf("Search(%q) = %v, %v: want no match", q, wires(got), err)
+		}
+	}
+	got, err := idx.Search("an annotation for the alert", "")
+	if err != nil || !reflect.DeepEqual(wires(got), []string{"grafana__create_annotation", "grafana__get_alert_rule"}) &&
+		!reflect.DeepEqual(wires(got), []string{"grafana__get_alert_rule", "grafana__create_annotation"}) {
+		t.Errorf("matches = %v, %v: the words that aren't stopwords still match", wires(got), err)
 	}
 }

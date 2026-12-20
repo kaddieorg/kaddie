@@ -70,6 +70,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/tools/config"
 	"github.com/kaddieorg/kaddie/pkg/tools/egress"
 	"github.com/kaddieorg/kaddie/pkg/tools/limits"
+	"github.com/kaddieorg/kaddie/pkg/tools/result"
 	"github.com/kaddieorg/kaddie/pkg/tools/schema"
 )
 
@@ -103,8 +104,10 @@ type Registry struct {
 	cfg      *config.Config
 	runtimes []*runtime
 	seen     [sha256.Size]byte
-	series   map[[2]string]bool
-	known    map[string][]string
+	// readErr is the last error reading the config file, rejected once.
+	readErr string
+	series  map[[2]string]bool
+	known   map[string][]string
 }
 
 type runtime struct {
@@ -295,12 +298,12 @@ func (r *Registry) newRuntime(i int, s config.Source, clusterDomain string) (*ru
 
 type inCallKey struct{}
 
-// onRefused logs a dial-time refusal. One made during a call is counted by
-// the server, from the Destination error the call returns.
-func (r *Registry) onRefused(source string) func(context.Context, string) {
-	return func(ctx context.Context, addr string) {
+// onRefused logs and counts a dial-time refusal, except that the one a call
+// returns as its Destination error is counted by the server.
+func (r *Registry) onRefused(source string) func(context.Context, string, bool) {
+	return func(ctx context.Context, addr string, returned bool) {
 		r.opts.Log.Warn("destination refused", "source", source, "address", addr)
-		if ctx.Value(inCallKey{}) == nil && r.opts.Metrics.Rejected != nil {
+		if (!returned || ctx.Value(inCallKey{}) == nil) && r.opts.Metrics.Rejected != nil {
 			r.opts.Metrics.Rejected.WithLabelValues(source, api.ReasonDestination).Inc()
 		}
 	}
@@ -332,9 +335,13 @@ func (r *Registry) reload() {
 	data, err := os.ReadFile(path) //nolint:gosec // G304: the path is the --config flag, set by the operator.
 	if err != nil {
 		r.seen = [sha256.Size]byte{}
-		r.reject(err)
+		if err.Error() != r.readErr {
+			r.readErr = err.Error()
+			r.reject(err)
+		}
 		return
 	}
+	r.readErr = ""
 	h := sha256.Sum256(data)
 	if h == r.seen {
 		return
@@ -379,7 +386,8 @@ func (r *Registry) reject(err error) {
 }
 
 // refresh re-reads every source's credential and CA bundle. A changed CA
-// rebuilds the source's runtime; a changed availability rebuilds the catalog.
+// rebuilds the source's runtime; a changed availability rebuilds the catalog;
+// a credential that comes back wakes a Waker.
 func (r *Registry) refresh() {
 	changed := false
 	for i, rt := range r.runtimes {
@@ -409,6 +417,9 @@ func (r *Registry) refresh() {
 		if reasonChanged {
 			rt.dirty.Store(true)
 			changed = true
+		}
+		if w, ok := rt.src.(Waker); ok && (reasonChanged || certChanged) && rt.creds.Reason() == "" {
+			w.Wake()
 		}
 	}
 	if changed {
@@ -500,19 +511,26 @@ func (r *Registry) view(rt *runtime, taken map[string]bool) (view, []catalog.Bui
 			return v, nil
 		}
 	}
-	v.unavailable = append(v.unavailable, v.listing.Unavailable...)
+	refuse := func(tool, reason, detail string) {
+		tool = result.Cut(tool, catalog.MaxNameBytes)
+		v.unavailable = append(v.unavailable, Unavailable{Tool: tool, Reason: reason})
+		if detail != "" {
+			v.detail[tool] = detail
+		}
+	}
+	for _, u := range v.listing.Unavailable {
+		refuse(u.Tool, u.Reason, "")
+	}
 	name, lim := rt.cfg.Name, rt.cfg.Limits
 	var out []catalog.Builtin
 	for _, t := range v.listing.Tools {
 		wire := catalog.WireName(name, t.Name)
 		if !catalog.WireNamePattern.MatchString(wire) || taken[wire] {
-			v.unavailable = append(v.unavailable, Unavailable{Tool: t.Name, Reason: api.AvailNameInvalid})
-			v.detail[t.Name] = fmt.Sprintf("the wire name %s is over 64 characters or already taken", wire)
+			refuse(t.Name, api.AvailNameInvalid, result.Cut(fmt.Sprintf("the wire name %s is over 64 characters or already taken", wire), 256))
 			continue
 		}
 		if _, err := schema.CompileExternal(t.InputSchema); err != nil {
-			v.unavailable = append(v.unavailable, Unavailable{Tool: t.Name, Reason: api.AvailSchemaInvalid})
-			v.detail[t.Name] = err.Error()
+			refuse(t.Name, api.AvailSchemaInvalid, err.Error())
 			continue
 		}
 		taken[wire] = true

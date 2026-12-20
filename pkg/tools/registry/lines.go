@@ -8,15 +8,24 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/pmezard/go-difflib/difflib"
 
 	"github.com/kaddieorg/kaddie/pkg/canonicaljson"
+	"github.com/kaddieorg/kaddie/pkg/tools/result"
 )
 
-// MaxDiffBytes caps the diff a definition change logs (§15.2).
-const MaxDiffBytes = 8 << 10
+const (
+	// MaxDiffBytes caps the diff a definition change logs (§15.2).
+	MaxDiffBytes = 8 << 10
+	// MaxDiffInput is the largest definition text definitionDiff diffs: the
+	// diff takes time quadratic in its input, on the registry's one goroutine.
+	MaxDiffInput = 32 << 10
+)
+
+// tooLargeToDiff is the diff a definition change logs when either side is
+// over MaxDiffInput.
+const tooLargeToDiff = "too large to diff"
 
 // served is one external tool as the catalog serves it.
 type served struct {
@@ -53,23 +62,21 @@ func definitionText(s served) string {
 	return b.String()
 }
 
-// definitionDiff is a unified diff of two definitions, cut at MaxDiffBytes.
+// definitionDiff is a unified diff of two definitions, cut at MaxDiffBytes,
+// or tooLargeToDiff when either is over MaxDiffInput.
 func definitionDiff(old, cur served) string {
+	a, b := definitionText(old), definitionText(cur)
+	if len(a) > MaxDiffInput || len(b) > MaxDiffInput {
+		return tooLargeToDiff
+	}
 	diff, err := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{
-		A: difflib.SplitLines(definitionText(old)), B: difflib.SplitLines(definitionText(cur)),
+		A: difflib.SplitLines(a), B: difflib.SplitLines(b),
 		FromFile: old.hash, ToFile: cur.hash, Context: 3,
 	})
 	if err != nil {
 		return ""
 	}
-	if len(diff) <= MaxDiffBytes {
-		return diff
-	}
-	n := MaxDiffBytes
-	for n > 0 && !utf8.RuneStart(diff[n]) {
-		n--
-	}
-	return diff[:n]
+	return result.Cut(diff, MaxDiffBytes)
 }
 
 // params renders a schema's parameters for the §6.5 log line, in the

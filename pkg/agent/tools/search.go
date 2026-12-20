@@ -30,7 +30,9 @@ type Match struct {
 }
 
 // Index is a BM25 index over the catalog's deferred tools. Each tool is one
-// document: its wire name, display name and description.
+// document: its wire name, display name and own description, without the
+// line kaddie-tools puts in front of every external one. Stopwords count
+// neither in a document nor in a query.
 type Index struct {
 	docs   []doc
 	df     map[string]int
@@ -47,7 +49,7 @@ func NewIndex(tools []api.ToolDef) *Index {
 	idx := &Index{df: map[string]int{}}
 	total := 0
 	for _, t := range tools {
-		terms := tokens(t.WireName + " " + t.DisplayName + " " + t.Description)
+		terms := terms(t.WireName + " " + t.DisplayName + " " + ownDescription(t))
 		d := doc{tool: t, tf: map[string]int{}, len: len(terms)}
 		for _, term := range terms {
 			if d.tf[term] == 0 {
@@ -67,15 +69,15 @@ func NewIndex(tools []api.ToolDef) *Index {
 // Search returns the best MaxSearchMatches tools for query, limited to source
 // when it is not empty. Tools of equal score keep their catalog order. A query
 // that is empty, holds no word or is longer than MaxSearchQueryRunes is
-// refused with InvalidArguments.
+// refused with InvalidArguments; one of stopwords only matches nothing.
 func (idx *Index) Search(query, source string) ([]Match, error) {
 	if utf8.RuneCountInString(query) > MaxSearchQueryRunes {
 		return nil, api.NewError(api.ReasonInvalidArguments, "the query is longer than 200 characters")
 	}
-	terms := tokens(query)
-	if len(terms) == 0 {
+	if len(tokens(query)) == 0 {
 		return nil, api.NewError(api.ReasonInvalidArguments, "the query holds no word to search for")
 	}
+	terms := terms(query)
 	slices.Sort(terms)
 	terms = slices.Compact(terms)
 
@@ -120,20 +122,38 @@ func (idx *Index) Search(query, source string) ([]Match, error) {
 	return out, nil
 }
 
-// summaryLine is the first non-empty line of the tool's own description: the
-// line kaddie-tools puts in front of every external description (§9.3) is
-// the same for every tool of a source, so it is skipped.
-func summaryLine(t api.ToolDef) string {
-	desc := t.Description
-	if prefix, _ := catalog.ExternalDescription(t.Source, ""); t.Source != "" {
-		desc = strings.TrimPrefix(desc, prefix)
+// ownDescription is the tool's description without the line kaddie-tools
+// puts in front of every external one (§9.3), which is the same for every
+// tool of a source.
+func ownDescription(t api.ToolDef) string {
+	if t.Source == "" {
+		return t.Description
 	}
-	for line := range strings.Lines(desc) {
+	prefix, _ := catalog.ExternalDescription(t.Source, "")
+	return strings.TrimPrefix(t.Description, prefix)
+}
+
+// summaryLine is the first non-empty line of the tool's own description.
+func summaryLine(t api.ToolDef) string {
+	for line := range strings.Lines(ownDescription(t)) {
 		if line = strings.TrimSpace(line); line != "" {
 			return line
 		}
 	}
 	return ""
+}
+
+// stopwords match too many tools to say anything about one: common English
+// words, and words every external tool's description uses.
+var stopwords = map[string]bool{
+	"a": true, "an": true, "the": true, "to": true, "of": true, "for": true, "in": true, "on": true,
+	"and": true, "or": true, "from": true, "with": true, "by": true, "is": true, "are": true,
+	"tool": true, "tools": true, "data": true, "source": true, "external": true, "read": true, "only": true,
+}
+
+// terms are text's tokens that aren't stopwords.
+func terms(text string) []string {
+	return slices.DeleteFunc(tokens(text), func(t string) bool { return stopwords[t] })
 }
 
 // tokens splits text into lower-case words at every character that is not a

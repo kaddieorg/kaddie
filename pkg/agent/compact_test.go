@@ -430,7 +430,7 @@ func TestHT29_ClearingStartsAtClearAtOfTheWindowLessTheMaxOutput(t *testing.T) {
 	// What the second call is estimated at, minus the first turn's reported tokens.
 	probe := script(0)
 	st := foldUntil(t, probe.conn.all(), "run_1", probe.conn.all()[len(probe.conn.all())-1].Seq)
-	extra := EstimateTokens(st, llm.Request{}) - st.lastTurnTokens
+	extra := EstimateTokens(st, Static{}) - st.lastTurnTokens
 
 	cleared := func(h *harness) int {
 		n := 0

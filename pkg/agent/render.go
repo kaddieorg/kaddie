@@ -286,14 +286,22 @@ func resultOf(c CallExchange) *llm.ToolResult {
 
 // EstimateTokens is the token count of the next call before it is made
 // (design L4): the last turn's input and output plus 3 bytes per token of
-// everything appended since; with no turn yet, 3 bytes per token of the whole
-// request.
-func EstimateTokens(st State, req llm.Request) int64 {
+// everything appended since, the definitions of the tools loaded since
+// included; with no turn yet, 3 bytes per token of the whole request.
+func EstimateTokens(st State, s Static) int64 {
 	if st.Counters.Turns == 0 {
-		return ceilDiv(requestBytes(req), 3)
+		return ceilDiv(requestBytes(Render(st, s)), 3)
 	}
-	return st.lastTurnTokens + ceilDiv(st.bytesSince, 3)
+	added := 0
+	for _, name := range st.Loaded[min(st.loadedCounted, len(st.Loaded)):] {
+		if d, ok := s.Deferred[name]; ok {
+			added += toolBytes(d)
+		}
+	}
+	return st.lastTurnTokens + ceilDiv(st.bytesSince+added, 3)
 }
+
+func toolBytes(t llm.ToolDef) int { return len(t.Name) + len(t.Description) + len(t.InputSchema) }
 
 func ceilDiv(n, d int) int64 { return int64((n + d - 1) / d) }
 
@@ -303,7 +311,7 @@ func requestBytes(req llm.Request) int {
 		n += len(b.Text)
 	}
 	for _, t := range req.Tools {
-		n += len(t.Name) + len(t.Description) + len(t.InputSchema)
+		n += toolBytes(t)
 	}
 	for _, m := range req.Messages {
 		for _, b := range m.Blocks {

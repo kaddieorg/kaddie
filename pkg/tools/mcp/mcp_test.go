@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/pkg/tools/mcp"
@@ -674,11 +678,13 @@ func TestTT16_ADefinitionChangeIsLoggedCountedAndServed(t *testing.T) {
 	if len(c.Unavailable) != 0 {
 		t.Errorf("unavailable %s", unavailable(c))
 	}
-	changed := r.lines("tool definition changed")
-	if len(changed) != 1 {
-		t.Fatalf("definition changed lines %v", changed)
-	}
-	l := changed[0]
+	eventually(t, "the change is logged", func() error {
+		if n := len(r.lines("tool definition changed")); n != 1 {
+			return fmt.Errorf("%d definition changed lines", n)
+		}
+		return nil
+	})
+	l := r.lines("tool definition changed")[0]
 	if l["tool"] != "grafana.a" || l["oldHash"] == l["newHash"] || !strings.Contains(l["diff"].(string), "-Old text.") || !strings.Contains(l["diff"].(string), "+New text.") {
 		t.Errorf("line %v", l)
 	}
@@ -735,5 +741,199 @@ func TestHT22_T51_RefusedCallsNeverReachTheServer(t *testing.T) {
 	}
 	if calls := r.rpc("tools/call"); len(calls) != 0 {
 		t.Errorf("%d refused calls reached the server", len(calls))
+	}
+}
+
+// A Secret that arrives after the source failed to list brings the source
+// back at once, not after its backoff.
+func TestMCP_ACredentialThatArrivesWakesTheSource(t *testing.T) {
+	cfg := grafana(tool("a", "d", mock.Result{Text: []string{"ok"}}))
+	cfg.Auth = mock.Auth{Bearer: "viewer-token"}
+	r := newRig(t, cfg, func(o *options) {
+		o.backoffMin, o.backoffMax = time.Hour, time.Hour
+		o.source = "    secretDir: $DIR/secret\n    auth: { type: bearer, keys: { token: token } }"
+	})
+	r.await("SecretNotMounted", func(c api.Catalog) error {
+		if unavailable(c) != fmt.Sprint([]api.Unavailable{{Source: "grafana", Reason: api.AvailSecretNotMounted}}) {
+			return fmt.Errorf("unavailable %s", unavailable(c))
+		}
+		return nil
+	})
+	eventually(t, "the first list fails", func() error {
+		if len(r.lines("mcp source not listed")) == 0 {
+			return errors.New("no attempt yet")
+		}
+		return nil
+	})
+	r.write("secret/token", "viewer-token\n")
+	r.listed()
+	r.mustCall("grafana__a", `{}`)
+}
+
+// A server whose tools/list never ends fails the list after 100 pages, or
+// after ten source timeouts in all, instead of being followed forever.
+func TestMCP_EndlessPagingFailsTheList(t *testing.T) {
+	for name, tc := range map[string]struct {
+		delay     time.Duration
+		max, most int64
+	}{
+		"100 pages":         {0, 100, 100},
+		"ten timeouts long": {40 * time.Millisecond, 1, 60},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := &raw{list: func(n int64, id json.RawMessage, w http.ResponseWriter) {
+				time.Sleep(tc.delay)
+				listJSON(w, id, fmt.Sprintf(`{"tools":[],"nextCursor":"c%d"}`, n))
+			}}
+			start := time.Now()
+			r := newRig(t, mock.Config{}, func(o *options) {
+				o.handler, o.backoffMin, o.backoffMax = srv, time.Hour, time.Hour
+				o.source = "    limits: { timeout: 200ms }"
+			})
+			eventually(t, "the list fails", func() error {
+				if len(r.lines("mcp source not listed")) == 0 {
+					return fmt.Errorf("%d pages, still listing", srv.lists.Load())
+				}
+				return nil
+			})
+			if n := srv.lists.Load(); n < tc.max || n > tc.most {
+				t.Errorf("%d pages followed, want %d to %d", n, tc.max, tc.most)
+			}
+			if d := time.Since(start); d > 4*time.Second {
+				t.Errorf("the list took %v", d)
+			}
+			if unavailable(r.catalog()) != fmt.Sprint([]api.Unavailable{{Source: "grafana", Reason: api.AvailUnreachable}}) {
+				t.Errorf("unavailable %s", unavailable(r.catalog()))
+			}
+		})
+	}
+}
+
+// An SSE event with empty data, such as a keepalive or the priming event
+// of protocol 2025-11-25, is not dispatched (HTML SSE rules).
+func TestMCP_AnSSEEventWithEmptyDataIsIgnored(t *testing.T) {
+	srv := &raw{list: func(_ int64, id json.RawMessage, w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "event: ping\ndata:\n\nid: 1\ndata\n\ndata:\ndata: \n\n")
+		fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"a\",\"inputSchema\":{\"type\":\"object\"}}]}}\n\n", id)
+	}}
+	r := newRig(t, mock.Config{}, func(o *options) { o.handler = srv })
+	if c := r.listed(); wires(c.Deferred) != "grafana__a" {
+		t.Errorf("deferred %s", wires(c.Deferred))
+	}
+}
+
+// A server that announces a change in every tools/list answer gets at most
+// one re-list per gap, and a change announced during the gap still gets
+// its re-list after it.
+func TestMCP_ListChangedRelistsAreRateLimited(t *testing.T) {
+	srv := &raw{list: func(n int64, id json.RawMessage, w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n\n")
+		fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"t%d\",\"inputSchema\":{\"type\":\"object\"}}]}}\n\n", id, n)
+	}}
+	r := newRig(t, mock.Config{}, func(o *options) { o.handler, o.listChangedGap = srv, 250*time.Millisecond })
+	r.listed()
+	time.Sleep(time.Second)
+	if n := srv.lists.Load(); n < 3 || n > 6 {
+		t.Errorf("%d tools/list in about a second with a 250ms gap, want 3 to 6", n)
+	}
+	r.await("the change announced in the last answer is listed", func(c api.Catalog) error {
+		if want := fmt.Sprintf("grafana__t%d", srv.lists.Load()); wires(c.Deferred) != want || srv.lists.Load() < 6 {
+			return fmt.Errorf("deferred %s, want %s", wires(c.Deferred), want)
+		}
+		return nil
+	})
+}
+
+// A malformed tool in a listing is unavailable on its own, and the rest of
+// the source keeps serving. A tool listed twice is served once.
+func TestMCP_AMalformedOrRepeatedToolLeavesTheRestOfTheSource(t *testing.T) {
+	srv := &raw{list: func(_ int64, id json.RawMessage, w http.ResponseWriter) {
+		listJSON(w, id, `{"tools":[
+			{"name":"good","inputSchema":{"type":"object"}},
+			{"name":"bad","description":{"en":"x"},"inputSchema":{"type":"object"}},
+			{"name":7,"inputSchema":{"type":"object"}},
+			"not a tool",
+			{"name":"flat","inputSchema":"object"},
+			{"name":"good","description":"again","inputSchema":{"type":"object"}},
+			{"name":"bad","description":"fixed","inputSchema":{"type":"object"}}]}`)
+	}}
+	r := newRig(t, mock.Config{}, func(o *options) { o.handler = srv })
+	c := r.listed()
+	if wires(c.Deferred) != "grafana__good" {
+		t.Errorf("deferred %s", wires(c.Deferred))
+	}
+	want := []api.Unavailable{
+		{Source: "grafana", Tool: "bad", Reason: api.AvailSchemaInvalid},
+		{Source: "grafana", Tool: "#3", Reason: api.AvailNameInvalid},
+		{Source: "grafana", Tool: "#4", Reason: api.AvailNameInvalid},
+		{Source: "grafana", Tool: "flat", Reason: api.AvailSchemaInvalid},
+	}
+	if unavailable(c) != fmt.Sprint(want) {
+		t.Errorf("unavailable %s, want %v", unavailable(c), want)
+	}
+	if v := r.metric("kaddie_tools_tool_available", "source", "grafana", "tool", "grafana.good"); v != 1 {
+		t.Errorf("tool_available{grafana.good} = %v", v)
+	}
+	if n := len(r.lines("mcp server listed a tool more than once: the first is kept")); n != 1 {
+		t.Errorf("%d lines about the repeated tool, want 1", n)
+	}
+}
+
+// A server that never takes the refusal of its request doesn't stall the
+// GET stream: each refusal gives up after the source timeout. Each request
+// is counted, and the log line is written at most once a minute per method.
+func TestMCP_RefusalsOnTheStreamTimeOutAndAreLoggedOnce(t *testing.T) {
+	var sent atomic.Bool
+	srv := &raw{
+		hangReplies: true,
+		list: func(n int64, id json.RawMessage, w http.ResponseWriter) {
+			listJSON(w, id, fmt.Sprintf(`{"tools":[{"name":"t%d","inputSchema":{"type":"object"}}]}`, n))
+		},
+		stream: func(w io.Writer) {
+			if sent.Swap(true) {
+				return
+			}
+			for i := range 5 {
+				fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"sampling/createMessage\",\"params\":{}}\n\n", i+1)
+			}
+			fmt.Fprint(w, "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n\n")
+		},
+	}
+	r := newRig(t, mock.Config{}, func(o *options) {
+		o.handler = srv
+		o.source = "    limits: { timeout: 100ms }"
+	})
+	r.await("the change after the refusals is listed", func(c api.Catalog) error {
+		if wires(c.Deferred) != "grafana__t2" {
+			return fmt.Errorf("deferred %s", wires(c.Deferred))
+		}
+		return nil
+	})
+	if v := r.metric("kaddie_tools_mcp_server_requests_refused_total", "source", "grafana", "method", "sampling/createMessage"); v != 5 {
+		t.Errorf("refused_total = %v, want 5", v)
+	}
+	if n := len(r.lines("mcp server request refused")); n != 1 {
+		t.Errorf("%d log lines for 5 refusals within a minute, want 1", n)
+	}
+}
+
+// Text the server controls reaches a log line cut to 1 KiB.
+func TestMCP_ServerTextInLogLinesIsCut(t *testing.T) {
+	srv := &raw{list: func(_ int64, id json.RawMessage, w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"%s"}}`, id, strings.Repeat("é", 50<<10))
+	}}
+	r := newRig(t, mock.Config{}, func(o *options) { o.handler = srv })
+	eventually(t, "the list fails", func() error {
+		if len(r.lines("mcp source not listed")) == 0 {
+			return errors.New("no line yet")
+		}
+		return nil
+	})
+	msg, _ := r.lines("mcp source not listed")[0]["error"].(string)
+	if len(msg) > 1<<10 || !utf8.ValidString(msg) || !strings.HasPrefix(msg, "JSON-RPC error -32603: é") {
+		t.Errorf("error is %d bytes: %.80q", len(msg), msg)
 	}
 }

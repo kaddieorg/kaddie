@@ -373,7 +373,7 @@ func (r *Run) assembled(ctx context.Context) error {
 	d := session.ContextAssembledData{
 		PromptVersion: r.static.PromptVersion, PromptHash: r.static.PromptHash,
 		HeaderHash:    HeaderHash(parts.Header),
-		TokenEstimate: EstimateTokens(r.st, parts.Request),
+		TokenEstimate: EstimateTokens(r.st, r.static),
 	}
 	d.LoadedTools, _ = r.idx.active(r.st.Loaded)
 	if r.st.CaseFile != nil {

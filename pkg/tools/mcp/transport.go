@@ -15,9 +15,11 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/pkg/tools/registry"
+	"github.com/kaddieorg/kaddie/pkg/tools/result"
 	"github.com/kaddieorg/kaddie/pkg/version"
 )
 
@@ -86,7 +88,15 @@ type conn struct {
 	initMu sync.Mutex
 	mu     sync.Mutex
 	sess   *session
+
+	refusedMu sync.Mutex
+	// refusedLogged is when each method's refusal was last logged.
+	refusedLogged map[string]time.Time
 }
+
+// refusalLogEvery is how often the refusal of one method's requests is
+// logged; every one is counted.
+const refusalLogEvery = time.Minute
 
 // current is the session in force, or nil.
 func (c *conn) current() *session {
@@ -349,14 +359,33 @@ func (c *conn) dispatch(ctx context.Context, s *session, m *message) {
 			label = m.Method
 		}
 		c.env.Metrics.MCPServerRequestsRefused.WithLabelValues(c.env.Config.Name, label).Inc()
-		c.env.Log.Warn("mcp server request refused", "method", label)
+		if c.logRefusal(label) {
+			c.env.Log.Warn("mcp server request refused", "method", label, "loggedEvery", refusalLogEvery.String())
+		}
 		reply := message{JSONRPC: "2.0", ID: m.ID, Error: &rpcError{Code: -32601, Message: "kaddie-tools serves no requests from servers"}}
-		if resp, err := c.send(ctx, s, reply); err == nil {
+		sctx, cancel := context.WithTimeout(ctx, c.env.Config.Limits.Timeout)
+		defer cancel()
+		if resp, err := c.send(sctx, s, reply); err == nil {
 			_ = resp.Body.Close()
 		}
 	case m.Method == "notifications/tools/list_changed":
 		c.listChanged()
 	}
+}
+
+// logRefusal reports whether a refusal of method is logged now: at most
+// once per refusalLogEvery.
+func (c *conn) logRefusal(method string) bool {
+	c.refusedMu.Lock()
+	defer c.refusedMu.Unlock()
+	if last, ok := c.refusedLogged[method]; ok && time.Since(last) < refusalLogEvery {
+		return false
+	}
+	if c.refusedLogged == nil {
+		c.refusedLogged = map[string]time.Time{}
+	}
+	c.refusedLogged[method] = time.Now()
+	return true
 }
 
 // notify sends a notification.
@@ -390,7 +419,7 @@ func (c *conn) stream(ctx context.Context, s *session) (int, error) {
 			return resp.StatusCode, err
 		}
 		if _, err := c.dispatchAll(ctx, s, data, ""); err != nil {
-			c.env.Log.Warn("mcp stream message ignored", "error", err.Error())
+			c.env.Log.Warn("mcp stream message ignored", "error", result.Cut(err.Error(), maxLogBytes))
 		}
 	}
 }
@@ -457,22 +486,24 @@ func (s *sseReader) line() (string, error) {
 	}
 }
 
-// next returns the data of the next event that has any.
+// next returns the data of the next event whose data isn't empty or blank:
+// such an event, a keepalive or a priming event, carries no message.
 func (s *sseReader) next() ([]byte, error) {
 	var data []byte
 	has := false
 	for {
 		l, err := s.line()
 		if err != nil {
-			if errors.Is(err, io.EOF) && has {
+			if errors.Is(err, io.EOF) && len(bytes.TrimSpace(data)) > 0 {
 				return data, nil
 			}
 			return nil, err
 		}
 		if l == "" {
-			if has {
+			if len(bytes.TrimSpace(data)) > 0 {
 				return data, nil
 			}
+			data, has = nil, false
 			continue
 		}
 		field, value, _ := strings.Cut(l, ":")

@@ -119,17 +119,34 @@ func TestProposalBudgetsCountFromRecordsAndGateTheRelay(t *testing.T) {
 
 func TestEstimateTokensFollowsDesignL4(t *testing.T) {
 	st := NewState("s", "r")
-	if got := EstimateTokens(st, Render(st, Static{})); got <= 0 {
+	if got := EstimateTokens(st, Static{}); got <= 0 {
 		t.Errorf("first estimate = %d", got)
 	}
 	st = Apply(st, rec(1, "r", session.TypeLLMTurn, session.LLMTurn{InputTokens: 1000, OutputTokens: 200}))
-	if got := EstimateTokens(st, Render(st, Static{})); got != 1200 {
+	if got := EstimateTokens(st, Static{}); got != 1200 {
 		t.Errorf("estimate after a turn = %d, want 1200", got)
 	}
 	st = Apply(st, rec(2, "r", session.TypeToolResult, session.ToolResultData{CallID: "x", Content: strings.Repeat("x", 300)}))
-	got := EstimateTokens(st, Render(st, Static{}))
+	got := EstimateTokens(st, Static{})
 	if got < 1300 || got > 1300+60 {
 		t.Errorf("estimate after 300+ appended bytes = %d, want about 1300", got)
+	}
+}
+
+// A tool search_tools loaded since the last call joins the tools array of
+// the next one, so the estimate counts its definition.
+func TestEstimateTokensCountsToolsLoadedSinceTheLastCall(t *testing.T) {
+	big := llm.ToolDef{Name: "g__big", Description: "d", InputSchema: json.RawMessage(`{"type":"object","description":"` + strings.Repeat("s", 2998) + `"}`)}
+	s := Static{Deferred: map[string]llm.ToolDef{"g__big": big}}
+	st := NewState("s", "r")
+	st = Apply(st, rec(1, "r", session.TypeLLMTurn, session.LLMTurn{InputTokens: 1000, OutputTokens: 200}))
+	st = Apply(st, rec(2, "r", session.TypeToolResult, session.ToolResultData{CallID: "x", Loaded: []string{"g__big"}}))
+	if got := EstimateTokens(st, s); got < 1200+1000 {
+		t.Errorf("estimate after loading a 3000-byte tool = %d, want at least 2200", got)
+	}
+	st = Apply(st, rec(3, "r", session.TypeLLMTurn, session.LLMTurn{InputTokens: 3000, OutputTokens: 10}))
+	if got := EstimateTokens(st, s); got != 3010 {
+		t.Errorf("estimate once a call offered the tool = %d, want the call's 3010", got)
 	}
 }
 
@@ -145,8 +162,8 @@ func TestApplyFoldsCompactionsIntoWhatRenderShows(t *testing.T) {
 	if res := got[2].Blocks[0].ToolResult; res == nil || res.Content != "<cleared: get_resource, 12 bytes; re-run the tool for current state>" {
 		t.Errorf("a cleared result renders as %+v", got[2].Blocks[0])
 	}
-	if EstimateTokens(st, llm.Request{}) != 400 {
-		t.Errorf("the estimate after clearing is %d, want what the compaction left (400)", EstimateTokens(st, llm.Request{}))
+	if EstimateTokens(st, Static{}) != 400 {
+		t.Errorf("the estimate after clearing is %d, want what the compaction left (400)", EstimateTokens(st, Static{}))
 	}
 
 	st = Apply(st, rec(6, "run_1", session.TypeCompaction, session.CompactionData{Kind: session.CompactionSummarized, CoversSeq: &[2]uint64{1, 3}, Summary: "SUM", TokensAfter: 50, InputTokens: 7000}))

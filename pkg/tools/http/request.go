@@ -47,9 +47,6 @@ func newTarget(base *url.URL, t config.Tool) (target, error) {
 		tg.path = append(tg.path, part{literal: escapeLiteral(path[last:m[0]])})
 		ref := t.Request.PathParams[path[m[2]:m[3]]]
 		if ref.Value != nil {
-			if dotSegment(*ref.Value) {
-				return tg, fmt.Errorf("the path parameter %s is %q: a path segment can't be empty, \".\" or \"..\"", path[m[2]:m[3]], *ref.Value)
-			}
 			tg.path = append(tg.path, part{literal: escapeSegment(*ref.Value)})
 		} else {
 			tg.path = append(tg.path, part{input: ref.Input})
@@ -139,7 +136,9 @@ func (tg target) values(input string, args map[string]json.RawMessage) ([]string
 	return out, nil
 }
 
-var plainInteger = regexp.MustCompile(`^-?[0-9]+$`)
+// plainDecimal is a JSON number without an exponent, which goes out as the
+// model wrote it.
+var plainDecimal = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
 
 func scalar(v any) (string, error) {
 	switch x := v.(type) {
@@ -148,7 +147,7 @@ func scalar(v any) (string, error) {
 	case bool:
 		return strconv.FormatBool(x), nil
 	case json.Number:
-		if plainInteger.MatchString(x.String()) {
+		if plainDecimal.MatchString(x.String()) {
 			return x.String(), nil
 		}
 		f, err := x.Float64()

@@ -304,10 +304,23 @@ func TestClient_NoRetryOnceTheContextEnds(t *testing.T) {
 	}
 }
 
+func TestClient_ReadsALargeCatalog(t *testing.T) {
+	def := api.ToolDef{WireName: "g__t", InputSchema: json.RawMessage(`{"type":"object","description":"` + strings.Repeat("s", 16<<10) + `"}`)}
+	want := api.Catalog{}
+	for range 1000 {
+		want.Deferred = append(want.Deferred, def)
+	}
+	r := newRig(t, func(w http.ResponseWriter, _ *http.Request) { reply(w, 200, want) })
+	cat, err := r.client.Catalog(context.Background(), ids)
+	if err != nil || len(cat.Deferred) != 1000 {
+		t.Fatalf("a catalog of 1000 deferred tools with 16 KiB schemas: %d tools, %v", len(cat.Deferred), err)
+	}
+}
+
 func TestClient_CapsTheResponse(t *testing.T) {
 	r := newRig(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"mode":"` + strings.Repeat("a", 5<<20) + `"}`))
+		_, _ = w.Write([]byte(`{"mode":"` + strings.Repeat("a", 33<<20) + `"}`))
 	})
 	if _, err := r.client.Mode(context.Background(), ids); err == nil || !strings.Contains(err.Error(), "response over") {
 		t.Fatalf("err = %v", err)

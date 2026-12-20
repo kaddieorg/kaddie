@@ -96,10 +96,11 @@ mount path; the volume name is source-<last element of dir>.
 {{- if eq $s.type "mcp" -}}
 {{- $seen := dict -}}
 {{- range $j, $tool := $s.tools -}}
-{{- if hasKey $seen $tool.name -}}
-{{- fail (printf "%s.tools[%d]: tools[%v] already overrides %s; give each tool one entry" $at $j (get $seen $tool.name) $tool.name) -}}
+{{- $wire := printf "%s__%s" $s.name (regexReplaceAll "[^A-Za-z0-9_-]" $tool.name "-") -}}
+{{- if hasKey $seen $wire -}}
+{{- fail (printf "%s.tools[%d]: tools[%v] already overrides the tool with the wire name %s; give each tool one entry" $at $j (get $seen $wire) $wire) -}}
 {{- end -}}
-{{- $_ := set $seen $tool.name $j -}}
+{{- $_ := set $seen $wire $j -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -130,6 +131,9 @@ The http request rules of kaddie-tools tab §7.3, and wire names (§9.2):
 {{- fail (printf "%s: tools[%v] has the same wire name %s; tool names must differ after characters outside [A-Za-z0-9_-] become -" $at (get $wires $wire) $wire) -}}
 {{- end -}}
 {{- $_ := set $wires $wire $j -}}
+{{- if lt (len (splitList "" (trim $tool.description))) 20 -}}
+{{- fail (printf "%s.description: %q is under 20 characters once trimmed; say what the tool returns" $at (trim $tool.description)) -}}
+{{- end -}}
 {{- $inputs := $tool.inputs | default dict -}}
 {{- $required := $tool.required | default list -}}
 {{- range $r := $required -}}
@@ -160,6 +164,11 @@ The http request rules of kaddie-tools tab §7.3, and wire names (§9.2):
 {{- if not (has $ref.input $required) -}}
 {{- fail (printf "%s.request.pathParams.%s: input %s fills a path segment, so it must be listed in required" $at $p $ref.input) -}}
 {{- end -}}
+{{- if eq (get (get $inputs $ref.input | default dict) "type") "array" -}}
+{{- fail (printf "%s.request.pathParams.%s: input %s is an array, and a path segment takes one value" $at $p $ref.input) -}}
+{{- end -}}
+{{- else if and (hasKey $ref "value") (has (toString $ref.value) (list "" "." "..")) -}}
+{{- fail (printf "%s.request.pathParams.%s: the value %q can't be a path segment; a segment can't be empty, \".\" or \"..\"" $at $p (toString $ref.value)) -}}
 {{- end -}}
 {{- end -}}
 {{- range $kind, $params := dict "pathParams" $pathParams "queryParams" ($tool.request.queryParams | default dict) -}}

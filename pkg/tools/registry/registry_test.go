@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/pkg/tools/config"
@@ -111,7 +112,7 @@ func TestTT22_ToolLevelProblemsLeaveTheRestOfTheSource(t *testing.T) {
 				tool(f, "dash.search/v2", "dots and slashes", objSchema),
 				tool(f, "dash-search-v2", "collides once mapped", objSchema),
 				tool(f, strings.Repeat("x", 60), "over 64 with the prefix", objSchema),
-				tool(f, "draft7", "another dialect", `{"$schema":"http://json-schema.org/draft-07/schema#","type":"object"}`),
+				tool(f, "draft4", "another dialect", `{"$schema":"http://json-schema.org/draft-04/schema#","type":"object"}`),
 				tool(f, "list", "not an object", `{"type":"array"}`),
 				tool(f, "ok", "fine", objSchema),
 			},
@@ -127,7 +128,7 @@ func TestTT22_ToolLevelProblemsLeaveTheRestOfTheSource(t *testing.T) {
 	}
 	want := map[string]string{
 		"gone": api.AvailToolNotOffered, "dash-search-v2": api.AvailNameInvalid, strings.Repeat("x", 60): api.AvailNameInvalid,
-		"draft7": api.AvailSchemaInvalid, "list": api.AvailSchemaInvalid,
+		"draft4": api.AvailSchemaInvalid, "list": api.AvailSchemaInvalid,
 	}
 	got := map[string]string{}
 	for _, u := range c.Unavailable {
@@ -139,7 +140,7 @@ func TestTT22_ToolLevelProblemsLeaveTheRestOfTheSource(t *testing.T) {
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("unavailable = %v, want %v", got, want)
 	}
-	if v, _ := r.metric("kaddie_tools_tool_available", "source", "graf", "tool", "graf.draft7"); v != 0 {
+	if v, _ := r.metric("kaddie_tools_tool_available", "source", "graf", "tool", "graf.draft4"); v != 0 {
 		t.Errorf("tool_available of an unavailable tool = %v", v)
 	}
 	if v, _ := r.metric("kaddie_tools_tool_available", "source", "graf", "tool", "graf.ok"); v != 1 {
@@ -409,4 +410,78 @@ func TestFactories_CheckNamesTheMissingType(t *testing.T) {
 
 func newGet(ctx context.Context, raw string) (*http.Request, error) {
 	return http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+}
+
+func TestCatalogSize_LargeSchemasAndLongNamesAreBounded(t *testing.T) {
+	f := &fake{}
+	big := `{"type":"object","properties":{"q":{"type":"string","description":"` + strings.Repeat("d", 16<<10) + `"}}}`
+	long := strings.Repeat("é", 100)
+	r := newRig(t, `sources: [ { name: graf, type: mcp, url: "https://graf.example/mcp" } ]`, func(r *rig) {
+		r.listings["graf"] = registry.Listing{Tools: []registry.Tool{
+			tool(f, "huge", "a schema over 16 KiB", big),
+			tool(f, long, "a name far over 64 bytes", objSchema),
+			tool(f, "ok", "fine", objSchema),
+		}}
+	})
+	c := r.catalog()
+	if got := wires(c.Deferred); got != "graf__ok" {
+		t.Errorf("deferred = %s", got)
+	}
+	got := map[string]string{}
+	for _, u := range c.Unavailable {
+		if len(u.Tool) > 64 || !utf8.ValidString(u.Tool) {
+			t.Errorf("unavailable tool name %q: over 64 bytes or cut inside a character", u.Tool)
+		}
+		got[u.Tool] = u.Reason
+	}
+	if got["huge"] != api.AvailSchemaInvalid || got[strings.Repeat("é", 32)] != api.AvailNameInvalid || len(got) != 2 {
+		t.Errorf("unavailable = %v", got)
+	}
+	var detail string
+	for _, l := range r.lines("tool unavailable") {
+		if l["tool"] == "graf.huge" {
+			detail, _ = l["error"].(string)
+		}
+	}
+	if !strings.Contains(detail, "too large") {
+		t.Errorf("the log line for graf.huge says %q, want too large", detail)
+	}
+}
+
+func TestDefinitionChange_TooLargeToDiffIsStillLoggedAndCounted(t *testing.T) {
+	enum := func(first int) string {
+		var b strings.Builder
+		for i := range 4000 {
+			fmt.Fprintf(&b, ",%d", first+i%90)
+		}
+		return `{"type":"object","properties":{"n":{"type":"integer","enum":[` + b.String()[1:] + `]}}}`
+	}
+	f := &fake{}
+	r := newRig(t, `sources: [ { name: graf, type: mcp, url: "https://graf.example/mcp" } ]`, func(r *rig) {
+		r.listings["graf"] = registry.Listing{Tools: []registry.Tool{tool(f, "q", "Query logs.", enum(10))}}
+	})
+	r.run()
+	src := r.fake("graf")
+	eventually(t, "the source runs", func() error {
+		src.mu.Lock()
+		defer src.mu.Unlock()
+		if src.changed == nil {
+			return errors.New("not yet")
+		}
+		return nil
+	})
+	src.set(registry.Listing{LiveDefinitions: true, Tools: []registry.Tool{tool(src, "q", "Query logs.", enum(11))}})
+	eventually(t, "the change is logged", func() error {
+		if len(r.lines("tool definition changed")) == 0 {
+			return errors.New("no line")
+		}
+		return nil
+	})
+	l := r.lines("tool definition changed")[0]
+	if l["diff"] != "too large to diff" || l["oldHash"] == l["newHash"] || !strings.HasPrefix(l["newHash"].(string), "sha256:") {
+		t.Errorf("line = %v", l)
+	}
+	if v, _ := r.metric("kaddie_tools_definition_changed_total", "source", "graf", "tool", "graf.q"); v != 1 {
+		t.Errorf("definition_changed_total = %v", v)
+	}
 }

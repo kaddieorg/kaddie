@@ -3,8 +3,10 @@ package registry_test
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kaddieorg/kaddie/pkg/tools/registry"
 )
@@ -135,4 +137,31 @@ func TestReload_RemovedSourcesStopAndLeaveNoSeries(t *testing.T) {
 	if _, ok := r.metric("kaddie_tools_tool_available", "source", "cat", "tool", "cat.t1"); ok {
 		t.Error("tool_available{cat.t1} outlives the tool")
 	}
+}
+
+// A config file that can't be read is rejected once per distinct error,
+// not on every poll.
+func TestReload_AnUnreadableFileIsRejectedOnce(t *testing.T) {
+	r := reloadRig(t)
+	rejected := func() float64 {
+		v, _ := r.metric("kaddie_tools_config_reloads_total", "outcome", registry.ReloadRejected)
+		return v
+	}
+	if err := os.Remove(r.path); err != nil {
+		t.Fatal(err)
+	}
+	r.waitFor("the missing file is rejected", func() bool { return rejected() == 1 })
+	time.Sleep(10 * pollInterval)
+	if v := rejected(); v != 1 {
+		t.Errorf("reloads_total{rejected} = %v after ten polls of the same missing file, want 1", v)
+	}
+	if n := len(r.lines("config reload rejected: the previous config stays in force")); n != 1 {
+		t.Errorf("%d rejection lines, want 1", n)
+	}
+	r.write(fmt.Sprintf(reloadDoc, httpTools("t1", "t3")))
+	r.waitFor("the file loads again", func() bool { return strings.Contains(wires(r.catalog().Tools), "cat__t3") })
+	if err := os.Remove(r.path); err != nil {
+		t.Fatal(err)
+	}
+	r.waitFor("a second loss is rejected again", func() bool { return rejected() == 2 })
 }

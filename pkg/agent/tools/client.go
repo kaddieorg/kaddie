@@ -24,7 +24,7 @@ import (
 
 const (
 	defaultTimeout   = 30 * time.Second
-	maxResponseBytes = 4 << 20
+	maxResponseBytes = 32 << 20
 	retryPause       = 200 * time.Millisecond
 	maxRetryWait     = 2 * time.Second
 )

@@ -701,8 +701,7 @@
               ],
               "properties": {
                 "timeout": {
-                  "type": "string",
-                  "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+                  "$ref": "#/definitions/positiveDuration"
                 },
                 "maxConcurrent": {
                   "type": "integer",
@@ -1077,8 +1076,7 @@
           "additionalProperties": false,
           "properties": {
             "timeout": {
-              "type": "string",
-              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+              "$ref": "#/definitions/positiveDuration"
             },
             "maxConcurrent": {
               "type": "integer",
@@ -1191,12 +1189,24 @@
         }
       ]
     },
+    "positiveDuration": {
+      "type": "string",
+      "allOf": [
+        {
+          "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+        },
+        {
+          "pattern": "[1-9]"
+        }
+      ]
+    },
     "toolSourceHeader": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "value": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^[^\\x00-\\x08\\x0a-\\x1f\\x7f]*$"
         },
         "secretKey": {
           "type": "string",

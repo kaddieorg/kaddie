@@ -43,6 +43,7 @@ comma := ,
 # regex matching any underscore-separated part of a test function's name, so
 # TestT9_GT6_GT40_StatusWrites runs for FOCUS=T9 and for FOCUS=GT40.
 FOCUS ?=
+E2E_TIMEOUT ?= 30m
 FOCUS_RE := $(subst -,_,$(subst $(comma),|,$(FOCUS)))
 RUN_FLAG := $(if $(FOCUS),-run '(?i)^Test(.*_)?($(FOCUS_RE))(_|$$)',)
 # PKG narrows `make test` to some packages, e.g. PKG=./pkg/proposal/...
@@ -161,7 +162,7 @@ chart-test: ## helm lint plus render tests, with GitOps on and off.
 
 .PHONY: e2e
 e2e: ## Run kind e2e tests (cluster from kind-up). FOCUS=T6,T43 narrows them.
-	KIND_CLUSTER=$(KIND_CLUSTER) go test -count=1 -tags e2e -timeout 30m ./test/e2e/... $(RUN_FLAG) -v
+	KIND_CLUSTER=$(KIND_CLUSTER) go test -count=1 -tags e2e -timeout $(E2E_TIMEOUT) ./test/e2e/... $(RUN_FLAG) -v
 
 .PHONY: traceability
 traceability: ## Check test/TRACEABILITY.md against the tests that claim spec IDs.

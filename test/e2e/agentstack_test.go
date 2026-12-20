@@ -18,6 +18,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -117,7 +118,7 @@ func installAgentStack(t *testing.T, opts ...stackOption) *agentStack {
 	}
 	restoreChart(t)
 
-	if err := waitNamespaceGone(); err != nil {
+	if err := waitNamespaceGone(systemNamespace); err != nil {
 		t.Fatal(err)
 	}
 	args := append([]string{"upgrade", "--install", releaseName, chartPath(), "--namespace", releaseNamespace}, defaultValues...)
@@ -569,13 +570,18 @@ func (s *agentStack) fetch(t *testing.T, id string) sessionView {
 	}
 }
 
-// waitRunEnded polls until the session has no current run and a last one.
+// waitRunEnded polls until the session has no current run and the records
+// hold the last one's run_ended. GetSession reads the summary after the
+// records, so the summary can show a run ended before the records do.
 func (s *agentStack) waitRunEnded(t *testing.T, id string, timeout time.Duration) sessionView {
 	t.Helper()
 	var v sessionView
 	err := wait.PollUntilContextTimeout(ctx, 2*time.Second, timeout, true, func(context.Context) (bool, error) {
 		v = s.fetch(t, id)
-		return v.Summary.CurrentRun == nil && v.Summary.LastRun != nil, nil
+		if v.Summary.CurrentRun != nil || v.Summary.LastRun == nil {
+			return false, nil
+		}
+		return slices.ContainsFunc(v.of(session.TypeRunEnded), func(r session.Record) bool { return r.Run == v.Summary.LastRun.ID }), nil
 	})
 	if err != nil {
 		cur, _ := json.Marshal(v.Summary.CurrentRun)

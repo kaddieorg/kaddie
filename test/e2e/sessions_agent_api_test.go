@@ -170,14 +170,18 @@ func splitImage(t *testing.T, env string) (repo, digest string) {
 	ref := os.Getenv(env)
 	repo, digest, ok := strings.Cut(ref, "@")
 	if !ok || !strings.HasPrefix(digest, "sha256:") {
-		t.Skipf("%s is not set to repository@sha256:digest (got %q): build and kind-load the image first", env, ref)
+		msg := fmt.Sprintf("%s is not set to repository@sha256:digest (got %q): build and kind-load the image first", env, ref)
+		if os.Getenv("KADDIE_E2E_REQUIRE_IMAGES") != "" {
+			t.Fatal(msg)
+		}
+		t.Skip(msg)
 	}
 	return repo, digest
 }
 
 func installSessions(t *testing.T, extra ...string) *x509.CertPool {
 	t.Helper()
-	if err := waitNamespaceGone(); err != nil {
+	if err := waitNamespaceGone(systemNamespace); err != nil {
 		t.Fatal(err)
 	}
 	args := append([]string{"upgrade", "--install", releaseName, chartPath(), "--namespace", releaseNamespace}, defaultValues...)

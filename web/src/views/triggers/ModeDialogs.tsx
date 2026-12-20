@@ -7,7 +7,7 @@ import { ErrorNotice } from '../../components/ErrorNotice';
 import { Text } from '../../components/Text';
 import { useK8sApi } from '../../services';
 import { formatInt } from '../../format';
-import { modeOf, promoteVerdict } from './model';
+import { promoteVerdict } from './model';
 
 interface Props {
   trigger: TriggerItem;
@@ -102,5 +102,3 @@ export function ReturnDialog({ trigger, onCancel, onDone }: Omit<Props, 'firing'
     </Dialog>
   );
 }
-
-export const isActive = (t: TriggerItem): boolean => modeOf(t) === 'Active';

@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 
 import { ApiError } from '../../api/errors';
 import type { TriggerItem } from '../../api/k8s';
@@ -70,31 +70,48 @@ export type TriggerEditorProps = { onSaved: () => void } & ({ create: true } | {
 export function TriggerEditor(props: TriggerEditorProps) {
   const k8s = useK8sApi();
   const live = props.create ? null : props.trigger;
-  const version = live?.metadata.resourceVersion ?? '';
   const [source, setSource] = useState<TriggerSource>('watch');
+  const [base, setBase] = useState<TriggerItem | null>(live);
   const [text, setText] = useState(() => (live ? triggerToYaml(live) : EXAMPLES.watch));
-  const [seededFor, setSeededFor] = useState(version);
   const [problem, setProblem] = useState<string | null>(null);
   const [checked, setChecked] = useState<Checked | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [notice, setNotice] = useState<{ text: string; name?: string } | null>(null);
+  const [conflict, setConflict] = useState(false);
   const areaId = useId();
   const helpId = useId();
   const sourceId = useId();
 
-  useEffect(() => {
-    if (!live || version === seededFor) return;
-    setText(triggerToYaml(live));
-    setSeededFor(version);
+  const baseText = useMemo(() => (base ? triggerToYaml(base) : null), [base]);
+  const dirty = baseText !== null && text !== baseText;
+  const moved = useMemo(() => (live && base ? diffTrigger(base, live, live).map((c) => c.path) : []), [live, base]);
+
+  const load = useCallback((t: TriggerItem) => {
+    setBase(t);
+    setText(triggerToYaml(t));
     setChecked(null);
     setProblem(null);
-  }, [live, version, seededFor]);
+    setConflict(false);
+  }, []);
+
+  useEffect(() => {
+    if (!live || dirty || live.metadata.resourceVersion === base?.metadata.resourceVersion) return;
+    load(live);
+  }, [live, base, dirty, load]);
+
+  /** Status writes bump the resource version without touching what the operator edits, so an edit of an unmoved base goes out at the live version. */
+  const atLiveVersion = (o: Record<string, unknown>): Record<string, unknown> => {
+    const meta = o.metadata as Record<string, unknown> | undefined;
+    if (!live || !base || moved.length > 0 || meta?.resourceVersion !== base.metadata.resourceVersion) return o;
+    return { ...o, metadata: { ...meta, resourceVersion: live.metadata.resourceVersion } };
+  };
 
   const reset = () => {
     setChecked(null);
     setNotice(null);
     setError(null);
+    setConflict(false);
   };
 
   const pickSource = (s: TriggerSource) => {
@@ -124,7 +141,7 @@ export function TriggerEditor(props: TriggerEditorProps) {
     setProblem(null);
     setBusy(true);
     try {
-      const result = live ? await k8s.putTrigger(name, parsed.trigger, { dryRun: true }) : await k8s.createTrigger(parsed.trigger, { dryRun: true });
+      const result = live ? await k8s.putTrigger(name, atLiveVersion(parsed.trigger), { dryRun: true }) : await k8s.createTrigger(parsed.trigger, { dryRun: true });
       const after = specModeOf(result as unknown as Record<string, unknown>);
       const becomesActive = (after ?? 'Shadow') === 'Active' && (live === null || (live.spec?.mode ?? 'Shadow') !== 'Active');
       setChecked({
@@ -150,7 +167,7 @@ export function TriggerEditor(props: TriggerEditorProps) {
     setError(null);
     setNotice(null);
     try {
-      if (live) await k8s.putTrigger(checked.name, checked.submitted);
+      if (live) load(await k8s.putTrigger(checked.name, atLiveVersion(checked.submitted)));
       else await k8s.createTrigger(checked.submitted);
       setChecked(null);
       setNotice({ text: live ? 'The trigger was applied. Its Valid condition appears below when kaddie-sessions has evaluated it.' : 'The trigger was created in the mode you set.', name: checked.name });
@@ -159,7 +176,7 @@ export function TriggerEditor(props: TriggerEditorProps) {
       const err = asApiError(e, 'applying the trigger');
       if (err.status === 409 && live) {
         setChecked(null);
-        setNotice({ text: 'The trigger changed since you loaded it, so nothing was applied. It was reloaded: check your edit against the new object and dry run again.' });
+        setConflict(true);
         props.onSaved();
       } else {
         setError(err);
@@ -176,7 +193,7 @@ export function TriggerEditor(props: TriggerEditorProps) {
       <h2>{live ? 'Edit the trigger' : 'Create a trigger'}</h2>
       <p id={helpId} className="muted">
         {live
-          ? 'Edit the whole SRETrigger. Dry run asks the API server as you, then shows what would change. Apply sends it with the resource version you loaded. CEL is not evaluated here: after you apply, kaddie-sessions compiles it and reports the Valid condition on this page.'
+          ? 'Edit the whole SRETrigger. Dry run asks the API server as you, then shows what would change. Apply is refused, and your edit kept, if someone else changed the trigger since you loaded it. CEL is not evaluated here: after you apply, kaddie-sessions compiles it and reports the Valid condition on this page.'
           : 'Start from an example for the kind of source you want, change it, and dry run it. CEL is not evaluated here: after you create it, kaddie-sessions compiles it and reports the Valid condition.'}{' '}
         A trigger with no <code>spec.mode</code> is <strong>Shadow</strong>: it records its fires and starts nothing. The daily budget ceiling
         (<code>sessions.queue.triggered.maxRunsPerDay</code>, <code>sessions.triggers.maxInstancesPerTrigger</code>) are set in the chart and no trigger can
@@ -218,6 +235,24 @@ export function TriggerEditor(props: TriggerEditorProps) {
         </p>
       ) : null}
       {error ? <ErrorNotice error={error} doing="check or apply the trigger" /> : null}
+      {live && dirty && (conflict || moved.length > 0) ? (
+        <div role="alert" className="notice">
+          <p>
+            {conflict ? 'The trigger changed since you loaded it, so nothing was applied. ' : null}Your edit is kept.{' '}
+            {moved.length > 0 ? (
+              <>
+                Someone else changed <Text value={moved.join(', ')} />. Reload the live trigger to edit it; that discards your edit, so copy what you want to keep
+                first.
+              </>
+            ) : live.metadata.resourceVersion !== base?.metadata.resourceVersion ? (
+              'Only its status changed: dry run your edit again to apply it.'
+            ) : null}
+          </p>
+          <button type="button" onClick={() => load(live)}>
+            Reload the live trigger
+          </button>
+        </div>
+      ) : null}
       {notice ? (
         <p role="status" className="notice-ok">
           {notice.text}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ApiError } from '../../api/errors';
 import type { TriggerInstance } from '../../api/types';
@@ -17,27 +17,35 @@ export function useInstances(trigger: string, mode: TriggerMode) {
   const sessions = useSessionsApi();
   const [state, setState] = useState<InstancesState>({ status: 'loading' });
   const [more, setMore] = useState(false);
+  const page = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const ctl = new AbortController();
     setState({ status: 'loading' });
+    setMore(false);
     sessions.triggerInstances(trigger, { mode }, ctl.signal).then(
       (r) => !ctl.signal.aborted && setState({ status: 'ready', items: r.instances ?? [], next: r.nextPageToken }),
       (e: unknown) => !ctl.signal.aborted && setState({ status: 'error', error: e instanceof ApiError ? e : new ApiError(0, 'Unknown', 'the read failed') }),
     );
-    return () => ctl.abort();
+    return () => {
+      ctl.abort();
+      page.current?.abort();
+    };
   }, [sessions, trigger, mode]);
 
   const loadMore = useCallback(async () => {
     if (state.status !== 'ready' || !state.next) return;
+    page.current?.abort();
+    const ctl = new AbortController();
+    page.current = ctl;
     setMore(true);
     try {
-      const r = await sessions.triggerInstances(trigger, { mode, pageToken: state.next });
-      setState({ status: 'ready', items: [...state.items, ...(r.instances ?? [])], next: r.nextPageToken });
+      const r = await sessions.triggerInstances(trigger, { mode, pageToken: state.next }, ctl.signal);
+      if (!ctl.signal.aborted) setState({ status: 'ready', items: [...state.items, ...(r.instances ?? [])], next: r.nextPageToken });
     } catch (e) {
-      setState({ status: 'error', error: e instanceof ApiError ? e : new ApiError(0, 'Unknown', 'the read failed') });
+      if (!ctl.signal.aborted) setState({ status: 'error', error: e instanceof ApiError ? e : new ApiError(0, 'Unknown', 'the read failed') });
     } finally {
-      setMore(false);
+      if (!ctl.signal.aborted) setMore(false);
     }
   }, [sessions, trigger, mode, state]);
 

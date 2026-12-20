@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import type { TriggerItem } from '../../api/k8s';
@@ -140,6 +140,41 @@ describe('instances (UT21)', () => {
     expect(table.querySelector('img')).toBeNull();
     expect(table.textContent).toContain('<img src=x onerror=alert(1)>');
     expect(table.querySelector('.text-escape')).not.toBeNull();
+  });
+
+  it('a Load more page that arrives after the mode changed is dropped', async () => {
+    let mode = 'Shadow';
+    let deliverLate: (v: object) => void = () => {};
+    const b = open('crashloop', {}, '?tab=instances');
+    b.on('GET', triggerPath('crashloop'), () => ({ ...trigger('crashloop'), spec: { ...trigger('crashloop').spec, mode } }));
+    b.on('PATCH', triggerPath('crashloop'), (c) => {
+      mode = (c.body as { spec: { mode: string } }).spec.mode;
+      return { ...trigger('crashloop'), spec: { ...trigger('crashloop').spec, mode } };
+    });
+    b.on('GET', '/api/triggers/crashloop/instances', (c) => {
+      if (c.search.get('pageToken')) return new Promise<object>((resolve) => (deliverLate = resolve));
+      return c.search.get('mode') === 'Active'
+        ? { instances: [instance('tri_a', { subject: 'active-one' })] }
+        : { instances: [instance('tri_s', { mode: 'Shadow', subject: 'shadow-one' })], nextPageToken: 'p2' };
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(b.callsTo('GET', '/api/triggers/crashloop/instances').some((c) => c.search.get('pageToken') === 'p2')).toBe(true));
+
+    const promote = screen.getByRole('button', { name: 'Promote to Active' }) as HTMLButtonElement;
+    await waitFor(() => expect(promote.disabled).toBe(false));
+    fireEvent.click(promote);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Promote to Active' }));
+    const table = await screen.findByRole('table', { name: /Instances of the trigger in Active/ });
+    await within(table).findByText('active-one');
+
+    await act(async () => {
+      deliverLate({ instances: [instance('tri_late', { mode: 'Shadow', subject: 'late-one' })] });
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(screen.queryByText('late-one')).toBeNull();
+    expect(screen.queryByText('shadow-one')).toBeNull();
+    expect(within(screen.getByRole('table', { name: /Instances of the trigger in Active/ })).getByText('active-one')).toBeTruthy();
   });
 
   it('UT25 without get on sresessions the tab names the missing permission', async () => {
@@ -306,6 +341,68 @@ describe('the YAML editor and Create (UT21)', () => {
     expect(within(result).getByRole('alert').textContent).toMatch(/Only the Promote dialog does that/);
     expect((screen.getByRole('button', { name: 'Apply trigger' }) as HTMLButtonElement).disabled).toBe(true);
     expect(b.callsTo('PUT', triggerPath('crashloop')).every((c) => c.search.get('dryRun') === 'All')).toBe(true);
+  });
+
+  function versioned(name: string) {
+    const server = { rv: '11', trigger: trigger(name) };
+    const b = open(name);
+    b.on('GET', triggerPath(name), () => ({ ...server.trigger, metadata: { ...server.trigger.metadata, resourceVersion: server.rv } }));
+    b.on('PUT', triggerPath(name), (c) => {
+      const body = c.body as TriggerItem;
+      if (body.metadata.resourceVersion !== server.rv) return json({ kind: 'Status', reason: 'Conflict', code: 409, message: 'the object has been modified' }, 409);
+      if (c.search.get('dryRun')) return body;
+      server.rv = String(Number(server.rv) + 1);
+      server.trigger = body;
+      return { ...body, metadata: { ...body.metadata, resourceVersion: server.rv } };
+    });
+    return { b, server };
+  }
+
+  const dryRunNow = async () => {
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Dry run' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Dry run' }));
+    await screen.findByRole('region', { name: 'Dry run result' });
+  };
+
+  it('a status write while you edit keeps your edit, and it applies at the live resource version', async () => {
+    const { b, server } = versioned('crashloop');
+    const area = await editorText();
+    fireEvent.change(area, { target: { value: area.value.replace('cooldown: 1h', 'cooldown: 2h') } });
+    await dryRunNow();
+
+    server.rv = '12';
+    server.trigger = trigger('crashloop', { status: { ...trigger('crashloop').status, firedToday: 9 } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply trigger' }));
+    const alert = await screen.findByText(/nothing was applied/);
+    await waitFor(() => expect(alert.textContent).toMatch(/Only its status changed/));
+    expect((await editorText()).value).toContain('cooldown: 2h');
+
+    await dryRunNow();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply trigger' }));
+    await waitFor(() => expect(server.rv).toBe('13'));
+    const puts = b.callsTo('PUT', triggerPath('crashloop'));
+    expect(puts.map((c) => (c.body as TriggerItem).metadata.resourceVersion)).toEqual(['11', '11', '12', '12']);
+    expect((server.trigger.spec as { controls: { cooldown: string } }).controls.cooldown).toBe('2h');
+  });
+
+  it('someone else’s change while you edit keeps your edit and offers to reload the live trigger', async () => {
+    const { server } = versioned('crashloop');
+    const area = await editorText();
+    fireEvent.change(area, { target: { value: area.value.replace('cooldown: 1h', 'cooldown: 2h') } });
+    await dryRunNow();
+
+    server.rv = '12';
+    server.trigger = trigger('crashloop', { spec: { ...trigger('crashloop').spec, session: { goal: 'Someone else’s goal.' } } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply trigger' }));
+    await waitFor(() => expect(screen.getByText(/nothing was applied/).textContent).toContain('spec.session.goal'));
+    expect((await editorText()).value).toContain('cooldown: 2h');
+    expect(server.rv).toBe('12');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reload the live trigger' }));
+    const reloaded = await editorText();
+    expect(reloaded.value).toContain('Someone else’s goal.');
+    expect(reloaded.value).toContain('cooldown: 1h');
+    expect(screen.queryByText(/nothing was applied/)).toBeNull();
   });
 
   it('shows the API server’s refusal of a dry run', async () => {

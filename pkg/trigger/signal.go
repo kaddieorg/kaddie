@@ -56,13 +56,21 @@ func (s Signal) JSON() json.RawMessage {
 }
 
 func encode(v any) []byte {
+	b, err := marshal(v)
+	if err != nil {
+		panic("trigger: signal is not JSON: " + err.Error())
+	}
+	return b
+}
+
+func marshal(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(v); err != nil {
-		panic("trigger: signal is not JSON: " + err.Error())
+		return nil, err
 	}
-	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 // WithWebhook sets the webhook name and payload as received. A payload that

@@ -26,6 +26,10 @@ type Instance struct {
 	Signal          json.RawMessage      `json:"signal,omitempty"`
 }
 
+// JSON is the instance as stored, encoded like its signal, so the payload
+// keeps the size it was capped at.
+func (in Instance) JSON() ([]byte, error) { return marshal(in) }
+
 // Verdict is what a match does to an instance.
 type Verdict int
 

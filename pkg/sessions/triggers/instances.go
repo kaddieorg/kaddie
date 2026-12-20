@@ -319,7 +319,7 @@ func (e *Evaluator) Lookup(ctx context.Context, id string) (Row, bool, error) {
 type SessionStoreInstances struct{ Store sessionstore.Store }
 
 func (s SessionStoreInstances) Put(ctx context.Context, in trigger.Instance) error {
-	b, err := json.Marshal(in)
+	b, err := in.JSON()
 	if err != nil {
 		return err
 	}

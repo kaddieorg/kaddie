@@ -126,6 +126,10 @@ func TestWebhookPayloadCapHoldsForTheStoredBytes(t *testing.T) {
 	if p := storedPayload(sig); sig.BodyOmitted || !bytes.Equal(p, under) {
 		t.Fatalf("a payload of '<' just under 64 KiB is stored as received: omitted=%v stored %d bytes, received %d", sig.BodyOmitted, len(p), len(under))
 	}
+	doc, err := trigger.Instance{ID: "tri_x", Trigger: "am", Signal: sig.JSON()}.JSON()
+	if err != nil || len(doc) > trigger.MaxInstanceBytes {
+		t.Fatalf("the instance holding that signal fits in %d bytes: %d bytes, err %v", trigger.MaxInstanceBytes, len(doc), err)
+	}
 
 	over := []byte(`{"a":"` + strings.Repeat("<", trigger.MaxPayloadBytes-7) + `"}`)
 	if len(over) != trigger.MaxPayloadBytes+1 {

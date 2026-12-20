@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,6 +55,8 @@ type options struct {
 	relist, backoffMin, backoffMax time.Duration
 	files                          map[string]string
 	down                           bool
+	// handler, when set, answers in place of the mock.
+	handler http.Handler
 }
 
 func newRig(t *testing.T, cfg mock.Config, edit ...func(*options)) *rig {
@@ -64,6 +67,9 @@ func newRig(t *testing.T, cfg mock.Config, edit ...func(*options)) *rig {
 	}
 	r := &rig{t: t, mock: mock.New(cfg), logs: &syncBuffer{}, prom: prometheus.NewRegistry(), dir: t.TempDir(), isDown: o.down}
 	handler := r.mock.Handler()
+	if o.handler != nil {
+		handler = o.handler
+	}
 	r.srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.mu.Lock()
 		down := r.isDown
@@ -104,7 +110,7 @@ sources:
 	}
 	r.reg, err = registry.New(registry.Options{
 		File:      &config.File{Config: cfgFile},
-		Types:     registry.Factories{config.TypeMCP: mcp.NewForTest(o.relist, o.backoffMin, o.backoffMax)},
+		Types:     registry.Factories{config.TypeMCP: mcp.NewForTest(mcp.Timing{Relist: o.relist, BackoffMin: o.backoffMin, BackoffMax: o.backoffMax})},
 		Log:       slog.New(slog.NewJSONHandler(r.logs, nil)),
 		Metrics:   m,
 		NewClient: func(c egress.Config) (*egress.Client, error) { c.AllowLoopback = true; return egress.New(c) },
@@ -326,4 +332,41 @@ func grafana(tools ...mock.Tool) mock.Config {
 		Instructions: "Grafana dashboards, Prometheus and Loki queries.\nUse search_dashboards first.",
 		Tools:        tools,
 	}
+}
+
+// raw is an MCP server written out by hand, for answers the mock never
+// gives: it answers initialize, accepts notifications and has no GET stream.
+// list answers the nth tools/list (from 1).
+type raw struct {
+	lists atomic.Int64
+	list  func(n int64, id json.RawMessage, w http.ResponseWriter)
+}
+
+func (s *raw) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var q struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+	}
+	b, _ := io.ReadAll(req.Body)
+	_ = json.Unmarshal(b, &q)
+	switch q.Method {
+	case "initialize":
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Mcp-Session-Id", "s1")
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","serverInfo":{"name":"raw"},"capabilities":{}}}`, q.ID)
+	case "tools/list":
+		s.list(s.lists.Add(1), q.ID, w)
+	default:
+		w.WriteHeader(http.StatusAccepted)
+	}
+}
+
+// listJSON answers a tools/list with result, JSON.
+func listJSON(w http.ResponseWriter, id json.RawMessage, result string) {
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, id, result)
 }

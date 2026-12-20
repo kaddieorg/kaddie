@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -762,4 +763,43 @@ func TestMCP_ACredentialThatArrivesWakesTheSource(t *testing.T) {
 	r.write("secret/token", "viewer-token\n")
 	r.listed()
 	r.mustCall("grafana__a", `{}`)
+}
+
+// A server whose tools/list never ends fails the list after 100 pages, or
+// after ten source timeouts in all, instead of being followed forever.
+func TestMCP_EndlessPagingFailsTheList(t *testing.T) {
+	for name, tc := range map[string]struct {
+		delay     time.Duration
+		max, most int64
+	}{
+		"100 pages":         {0, 100, 100},
+		"ten timeouts long": {40 * time.Millisecond, 1, 60},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := &raw{list: func(n int64, id json.RawMessage, w http.ResponseWriter) {
+				time.Sleep(tc.delay)
+				listJSON(w, id, fmt.Sprintf(`{"tools":[],"nextCursor":"c%d"}`, n))
+			}}
+			start := time.Now()
+			r := newRig(t, mock.Config{}, func(o *options) {
+				o.handler, o.backoffMin, o.backoffMax = srv, time.Hour, time.Hour
+				o.source = "    limits: { timeout: 200ms }"
+			})
+			eventually(t, "the list fails", func() error {
+				if len(r.lines("mcp source not listed")) == 0 {
+					return fmt.Errorf("%d pages, still listing", srv.lists.Load())
+				}
+				return nil
+			})
+			if n := srv.lists.Load(); n < tc.max || n > tc.most {
+				t.Errorf("%d pages followed, want %d to %d", n, tc.max, tc.most)
+			}
+			if d := time.Since(start); d > 4*time.Second {
+				t.Errorf("the list took %v", d)
+			}
+			if unavailable(r.catalog()) != fmt.Sprint([]api.Unavailable{{Source: "grafana", Reason: api.AvailUnreachable}}) {
+				t.Errorf("unavailable %s", unavailable(r.catalog()))
+			}
+		})
+	}
 }

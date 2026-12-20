@@ -6,9 +6,14 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/tools/registry"
 )
 
-// NewForTest is New with the re-list interval and backoff a test sets.
-func NewForTest(relist, backoffMin, backoffMax time.Duration) registry.Factory {
+// Timing is when a test's Source re-lists.
+type Timing struct {
+	Relist, BackoffMin, BackoffMax time.Duration
+}
+
+// NewForTest is New with the timing a test sets.
+func NewForTest(t Timing) registry.Factory {
 	return func(env registry.Env) (registry.Source, error) {
-		return newSource(env, relist, backoffMin, backoffMax), nil
+		return newSource(env, timing{relistEvery: t.Relist, backoffMin: t.BackoffMin, backoffMax: t.BackoffMax}), nil
 	}
 }

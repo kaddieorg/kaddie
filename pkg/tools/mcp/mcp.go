@@ -20,10 +20,11 @@
 // Run re-lists at start, every RelistInterval, and on
 // notifications/tools/list_changed, which arrives on the optional GET stream
 // (a server answering 405 has none; the interval then does) or inside a POST
-// answer. tools/list is followed across pages up to MaxTools. Every tool the
-// server offers is listed (D24); the installer's tool entries overlay the
-// ones they name (schema.ApplyOverlay), and one naming a tool the server
-// doesn't offer is ToolNotOffered. The registry checks names and schemas,
+// answer. tools/list is followed across pages up to MaxTools; one that takes
+// more than MaxListPages pages or ListTimeouts source timeouts fails. Every
+// tool the server offers is listed (D24); the installer's tool entries
+// overlay the ones they name (schema.ApplyOverlay), and one naming a tool
+// the server doesn't offer is ToolNotOffered. The registry checks names and schemas,
 // and logs and counts definition changes, since the Listing has
 // LiveDefinitions.
 //
@@ -46,6 +47,7 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -75,6 +77,11 @@ const (
 	BackoffMax     = 5 * time.Minute
 	// MaxTools is the most tools one server's list may hold.
 	MaxTools = 1000
+	// MaxListPages is the most pages one tools/list may take, and
+	// ListTimeouts how many source timeouts it may take in all: a list
+	// that needs more fails.
+	MaxListPages = 100
+	ListTimeouts = 10
 	// MaxErrorBytes cuts an isError result's text.
 	MaxErrorBytes = 4 << 10
 	// MaxSummaryRunes cuts the summary search_tools shows for the source.
@@ -85,8 +92,7 @@ const (
 type Source struct {
 	env  registry.Env
 	conn *conn
-
-	relistEvery, backoffMin, backoffMax time.Duration
+	timing
 
 	wake chan struct{}
 	// reset makes the next re-list start the backoff over.
@@ -98,14 +104,19 @@ type Source struct {
 	served  bool
 }
 
-// New is the mcp Factory.
-func New(env registry.Env) (registry.Source, error) {
-	return newSource(env, RelistInterval, BackoffMin, BackoffMax), nil
+// timing is when a Source re-lists.
+type timing struct {
+	relistEvery, backoffMin, backoffMax time.Duration
 }
 
-func newSource(env registry.Env, relist, backoffMin, backoffMax time.Duration) *Source {
+// New is the mcp Factory.
+func New(env registry.Env) (registry.Source, error) {
+	return newSource(env, timing{relistEvery: RelistInterval, backoffMin: BackoffMin, backoffMax: BackoffMax}), nil
+}
+
+func newSource(env registry.Env, t timing) *Source {
 	s := &Source{
-		env: env, relistEvery: relist, backoffMin: backoffMin, backoffMax: backoffMax,
+		env: env, timing: t,
 		wake:    make(chan struct{}, 1),
 		listing: registry.Listing{Unavailable: []registry.Unavailable{{Reason: api.AvailUnreachable}}, LiveDefinitions: true},
 	}
@@ -240,8 +251,11 @@ type serverTool struct {
 func (s *Source) listTools(ctx context.Context) ([]serverTool, *session, error) {
 	var tools []serverTool
 	cursor := ""
-	seen := map[string]bool{}
-	for {
+	seen := map[[sha256.Size]byte]bool{}
+	whole := ListTimeouts * s.env.Config.Limits.Timeout
+	lctx, cancel := context.WithTimeout(ctx, whole)
+	defer cancel()
+	for pages := 1; ; pages++ {
 		var page struct {
 			Tools      []serverTool `json:"tools"`
 			NextCursor string       `json:"nextCursor"`
@@ -250,9 +264,12 @@ func (s *Source) listTools(ctx context.Context) ([]serverTool, *session, error) 
 		if cursor != "" {
 			params["cursor"] = cursor
 		}
-		rctx, cancel := context.WithTimeout(ctx, s.env.Config.Limits.Timeout)
+		rctx, cancel := context.WithTimeout(lctx, s.env.Config.Limits.Timeout)
 		err := s.conn.call(rctx, "tools/list", params, &page)
 		cancel()
+		if err != nil && lctx.Err() != nil && ctx.Err() == nil {
+			return nil, nil, fmt.Errorf("tools/list took over %v (%d source timeouts) across %d pages", whole, ListTimeouts, pages)
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -262,10 +279,14 @@ func (s *Source) listTools(ctx context.Context) ([]serverTool, *session, error) 
 			tools = tools[:MaxTools]
 			break
 		}
-		if page.NextCursor == "" || seen[page.NextCursor] {
+		key := sha256.Sum256([]byte(page.NextCursor))
+		if page.NextCursor == "" || seen[key] {
 			break
 		}
-		seen[page.NextCursor] = true
+		if pages == MaxListPages {
+			return nil, nil, fmt.Errorf("tools/list goes on past %d pages", MaxListPages)
+		}
+		seen[key] = true
 		cursor = page.NextCursor
 	}
 	sess := s.conn.current()

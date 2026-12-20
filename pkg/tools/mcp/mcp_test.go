@@ -737,3 +737,29 @@ func TestHT22_T51_RefusedCallsNeverReachTheServer(t *testing.T) {
 		t.Errorf("%d refused calls reached the server", len(calls))
 	}
 }
+
+// A Secret that arrives after the source failed to list brings the source
+// back at once, not after its backoff.
+func TestMCP_ACredentialThatArrivesWakesTheSource(t *testing.T) {
+	cfg := grafana(tool("a", "d", mock.Result{Text: []string{"ok"}}))
+	cfg.Auth = mock.Auth{Bearer: "viewer-token"}
+	r := newRig(t, cfg, func(o *options) {
+		o.backoffMin, o.backoffMax = time.Hour, time.Hour
+		o.source = "    secretDir: $DIR/secret\n    auth: { type: bearer, keys: { token: token } }"
+	})
+	r.await("SecretNotMounted", func(c api.Catalog) error {
+		if unavailable(c) != fmt.Sprint([]api.Unavailable{{Source: "grafana", Reason: api.AvailSecretNotMounted}}) {
+			return fmt.Errorf("unavailable %s", unavailable(c))
+		}
+		return nil
+	})
+	eventually(t, "the first list fails", func() error {
+		if len(r.lines("mcp source not listed")) == 0 {
+			return errors.New("no attempt yet")
+		}
+		return nil
+	})
+	r.write("secret/token", "viewer-token\n")
+	r.listed()
+	r.mustCall("grafana__a", `{}`)
+}

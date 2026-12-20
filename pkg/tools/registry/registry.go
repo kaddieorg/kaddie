@@ -380,7 +380,8 @@ func (r *Registry) reject(err error) {
 }
 
 // refresh re-reads every source's credential and CA bundle. A changed CA
-// rebuilds the source's runtime; a changed availability rebuilds the catalog.
+// rebuilds the source's runtime; a changed availability rebuilds the catalog;
+// a credential that comes back wakes a Waker.
 func (r *Registry) refresh() {
 	changed := false
 	for i, rt := range r.runtimes {
@@ -410,6 +411,9 @@ func (r *Registry) refresh() {
 		if reasonChanged {
 			rt.dirty.Store(true)
 			changed = true
+		}
+		if w, ok := rt.src.(Waker); ok && (reasonChanged || certChanged) && rt.creds.Reason() == "" {
+			w.Wake()
 		}
 	}
 	if changed {

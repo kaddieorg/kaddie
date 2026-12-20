@@ -108,6 +108,8 @@ sources:
 		Log:       slog.New(slog.NewJSONHandler(r.logs, nil)),
 		Metrics:   m,
 		NewClient: func(c egress.Config) (*egress.Client, error) { c.AllowLoopback = true; return egress.New(c) },
+
+		CredentialInterval: 20 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)

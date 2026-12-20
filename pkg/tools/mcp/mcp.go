@@ -29,7 +29,8 @@
 //
 // Until the first list succeeds the source is Unreachable (or
 // ProtocolUnsupported), retried with a backoff from BackoffMin to
-// BackoffMax. A source that has listed keeps its last good list when the
+// BackoffMax, and at once, the backoff started over, when the registry sees
+// the source's credential come back (Wake). A source that has listed keeps its last good list when the
 // server goes away; Up is false and its calls fail SourceUnavailable until a
 // re-list succeeds.
 //
@@ -88,7 +89,9 @@ type Source struct {
 	relistEvery, backoffMin, backoffMax time.Duration
 
 	wake chan struct{}
-	up   atomic.Bool
+	// reset makes the next re-list start the backoff over.
+	reset atomic.Bool
+	up    atomic.Bool
 
 	mu      sync.Mutex
 	listing registry.Listing
@@ -125,6 +128,13 @@ func (s *Source) poke() {
 	}
 }
 
+// Wake re-lists now, the backoff started over: the source's credential came
+// back.
+func (s *Source) Wake() {
+	s.reset.Store(true)
+	s.poke()
+}
+
 // Run re-lists until ctx ends, calling changed after every attempt.
 func (s *Source) Run(ctx context.Context, changed func()) {
 	go s.listen(ctx)
@@ -136,6 +146,9 @@ func (s *Source) Run(ctx context.Context, changed func()) {
 	failures := 0
 	for {
 		wait := s.relistEvery
+		if s.reset.Swap(false) {
+			failures = 0
+		}
 		if err := s.relist(ctx); err != nil {
 			if ctx.Err() != nil {
 				return

@@ -27,6 +27,12 @@ type Source interface {
 	Up() bool
 }
 
+// Waker is a Source that retries at once, its backoff reset, when the
+// registry sees its credential or client certificate come back.
+type Waker interface {
+	Wake()
+}
+
 // Listing is what a source serves, as plain data: the registry turns it into
 // catalog entries.
 type Listing struct {

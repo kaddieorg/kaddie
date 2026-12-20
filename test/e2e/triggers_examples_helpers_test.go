@@ -9,6 +9,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -155,25 +156,32 @@ func jobFailed(t *testing.T, name string) bool {
 // both.
 func plantNotReadyNode(t *testing.T) *corev1.Node {
 	t.Helper()
+	// A node is created with its status. Capacity lets the DaemonSet pods
+	// that tolerate every taint (kindnet) bind to it and stay Pending, rather
+	// than be Unschedulable, which failed-scheduling would fire on.
+	now := metav1.Now()
+	room := corev1.ResourceList{
+		corev1.ResourcePods:   resource.MustParse("10"),
+		corev1.ResourceCPU:    resource.MustParse("4"),
+		corev1.ResourceMemory: resource.MustParse("8Gi"),
+	}
 	node := &corev1.Node{
 		ObjectMeta: metav1.ObjectMeta{Name: fakeNodeName},
 		Spec: corev1.NodeSpec{Taints: []corev1.Taint{
 			{Key: "kaddie.org/e2e-fake-node", Value: "true", Effect: corev1.TaintEffectNoSchedule},
 		}},
+		Status: corev1.NodeStatus{
+			Capacity: room, Allocatable: room,
+			Conditions: []corev1.NodeCondition{{
+				Type: corev1.NodeReady, Status: corev1.ConditionFalse, Reason: "KaddieE2E",
+				Message: "no kubelet backs this node", LastHeartbeatTime: now, LastTransitionTime: now,
+			}},
+		},
 	}
 	if err := admin.Create(ctx, node); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { deleteIfPresent(t, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: fakeNodeName}}) })
-	base := node.DeepCopy()
-	now := metav1.Now()
-	node.Status.Conditions = []corev1.NodeCondition{{
-		Type: corev1.NodeReady, Status: corev1.ConditionFalse, Reason: "KaddieE2E",
-		Message: "no kubelet backs this node", LastHeartbeatTime: now, LastTransitionTime: now,
-	}}
-	if err := admin.Status().Patch(ctx, node, client.MergeFrom(base)); err != nil {
-		t.Fatal(err)
-	}
 	return node
 }
 

@@ -112,7 +112,7 @@ func TestTT22_ToolLevelProblemsLeaveTheRestOfTheSource(t *testing.T) {
 				tool(f, "dash.search/v2", "dots and slashes", objSchema),
 				tool(f, "dash-search-v2", "collides once mapped", objSchema),
 				tool(f, strings.Repeat("x", 60), "over 64 with the prefix", objSchema),
-				tool(f, "draft7", "another dialect", `{"$schema":"http://json-schema.org/draft-07/schema#","type":"object"}`),
+				tool(f, "draft4", "another dialect", `{"$schema":"http://json-schema.org/draft-04/schema#","type":"object"}`),
 				tool(f, "list", "not an object", `{"type":"array"}`),
 				tool(f, "ok", "fine", objSchema),
 			},
@@ -128,7 +128,7 @@ func TestTT22_ToolLevelProblemsLeaveTheRestOfTheSource(t *testing.T) {
 	}
 	want := map[string]string{
 		"gone": api.AvailToolNotOffered, "dash-search-v2": api.AvailNameInvalid, strings.Repeat("x", 60): api.AvailNameInvalid,
-		"draft7": api.AvailSchemaInvalid, "list": api.AvailSchemaInvalid,
+		"draft4": api.AvailSchemaInvalid, "list": api.AvailSchemaInvalid,
 	}
 	got := map[string]string{}
 	for _, u := range c.Unavailable {
@@ -140,7 +140,7 @@ func TestTT22_ToolLevelProblemsLeaveTheRestOfTheSource(t *testing.T) {
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("unavailable = %v, want %v", got, want)
 	}
-	if v, _ := r.metric("kaddie_tools_tool_available", "source", "graf", "tool", "graf.draft7"); v != 0 {
+	if v, _ := r.metric("kaddie_tools_tool_available", "source", "graf", "tool", "graf.draft4"); v != 0 {
 		t.Errorf("tool_available of an unavailable tool = %v", v)
 	}
 	if v, _ := r.metric("kaddie_tools_tool_available", "source", "graf", "tool", "graf.ok"); v != 1 {

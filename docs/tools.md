@@ -432,7 +432,9 @@ run's instructions also name every unavailable source.
 
 A tool is `SchemaInvalid` when its input schema, overrides applied, is not
 an object schema, uses a `$ref` to another document, doesn't compile, or is
-over 16 KiB as canonical JSON (RFC 8785). The size cap keeps one source from
+over 16 KiB as canonical JSON (RFC 8785). A schema is read as JSON Schema
+2020-12 unless its `$schema` declares 2019-09 or draft-07, which are read
+under that draft. Any other declared dialect is `SchemaInvalid`. The size cap keeps one source from
 growing the tool catalog past what the agent reads. The `tool unavailable`
 log line gives the exact problem.
 

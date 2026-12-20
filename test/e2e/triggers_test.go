@@ -394,16 +394,11 @@ func TestTriggerEvaluator_HT17_HT18_HT20_HT25_HS11(t *testing.T) {
 	})
 
 	t.Run("HT18 an outcome resumes the proposal's session and a deleted session is skipped", func(t *testing.T) {
-		create(&v1.SRETrigger{
-			ObjectMeta: metav1.ObjectMeta{Name: "proposal-outcome"},
-			Spec: v1.SRETriggerSpec{
-				Mode: v1.TriggerModeActive,
-				Watch: &v1.WatchSource{
-					APIVersion: v1.Group + "/v1alpha1", Resource: "sreproposals",
-					When: "has(object.status) && has(object.status.execution) && has(object.status.execution.phase)",
-				},
-				Session: v1.TriggerSession{Goal: "A proposal you made was acted on.", Resume: "ProposalSession"},
-			},
+		// The chart installs proposal-outcome: this runs the trigger an
+		// operator gets, not one the test wrote.
+		eventually(t, "the chart's proposal-outcome to be Valid", 2*time.Minute, func() bool {
+			st, _ := validCondition(t, "proposal-outcome")
+			return st == "True"
 		})
 		code, body := s.do(t, "POST", "/v1/sessions", map[string]string{"message": "e2e proposal session", "clientRequestId": fmt.Sprintf("e2e-%d", time.Now().UnixNano())})
 		for deadline := time.Now().Add(90 * time.Second); code == http.StatusServiceUnavailable && time.Now().Before(deadline); time.Sleep(2 * time.Second) {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -28,6 +29,9 @@ func chartConfig(t *testing.T) map[string]any {
 	s := values.Sessions
 	store := s["store"].(map[string]any)
 	webhooks := s["webhooks"].(map[string]any)
+	// proposalOutcome is a chart value, which the chart keeps out of the config.
+	triggers := maps.Clone(s["triggers"].(map[string]any))
+	delete(triggers, "proposalOutcome")
 	return map[string]any{
 		"api": s["api"], "caches": s["caches"], "leaderElection": s["leaderElection"],
 		"store":         map[string]any{"driver": store["driver"], "socket": store["socket"]},
@@ -37,7 +41,7 @@ func chartConfig(t *testing.T) map[string]any {
 			"rateLimitPerMinute": webhooks["rateLimitPerMinute"], "secrets": webhooks["secrets"],
 		},
 		"proposals":         map[string]any{"expirySeconds": values.Proposals["expirySeconds"]},
-		"proposalRetention": s["proposalRetention"], "triggers": s["triggers"],
+		"proposalRetention": s["proposalRetention"], "triggers": triggers,
 	}
 }
 

@@ -1,0 +1,16 @@
+apiVersion: kaddie.org/v1alpha1
+kind: SRETrigger
+metadata:
+  name: crashloop
+spec:
+  mode: Shadow
+  watch:
+    apiVersion: v1
+    resource: pods
+    when: "has(object.status) && has(object.status.containerStatuses) && object.status.containerStatuses.exists(s, s.restartCount >= 5 && has(s.state) && has(s.state.waiting) && s.state.waiting.reason == 'CrashLoopBackOff')"
+    subject: owner(object)
+  session:
+    goal: "A container keeps crashing. Find out why from its logs, events and recent changes, and propose a fix if one is safe."
+    resume: None
+  controls:
+    cooldown: 1h

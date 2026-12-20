@@ -166,6 +166,11 @@ sessions:
     resync: 60s
     statusMinInterval: 10s
     maxInstancesPerTrigger: 10000
+    # The one trigger the chart installs: it resumes the session that made a
+    # proposal once the proposal has an outcome. false leaves it out. The ten
+    # example triggers are in docs/triggers; you apply those yourself.
+    proposalOutcome:
+      enabled: true
 
   # Context handling of every agent run (harness §4.6.6), rendered into
   # kaddie-agent's config: one policy for every session (H1).

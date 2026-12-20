@@ -598,6 +598,7 @@ func TestSessionsEnabledGatesOnlyTheWorkload(t *testing.T) {
 		{"NetworkPolicy", "kaddie-sessions"},
 		{"PersistentVolumeClaim", "kaddie-sessions-store"},
 		{"Certificate", "kaddie-sessions-tls"},
+		{"SRETrigger", "proposal-outcome"}, // nothing evaluates it without the workload
 	}
 	on := render(t, chartDir)
 	off := render(t, chartDir, "--set", "sessions.enabled=false")

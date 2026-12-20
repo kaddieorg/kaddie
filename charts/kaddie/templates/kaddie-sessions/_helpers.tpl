@@ -74,7 +74,8 @@ app.kubernetes.io/name: kaddie-sessions
 {{- toJson $paths -}}
 {{- end -}}
 
-{{/* config.yaml, in the shape of Session Store §4. */}}
+{{/* config.yaml, in the shape of Session Store §4. triggers.proposalOutcome
+is a chart value, not a setting of kaddie-sessions, so it stays out. */}}
 {{- define "kaddie.sessions.config" -}}
 {{- $s := .Values.sessions -}}
 {{- $cfg := dict
@@ -88,6 +89,6 @@ app.kubernetes.io/name: kaddie-sessions
   "webhooks" (pick $s.webhooks "enabled" "port" "rateLimitPerMinute" "secrets")
   "proposals" (dict "expirySeconds" .Values.proposals.expirySeconds)
   "proposalRetention" $s.proposalRetention
-  "triggers" $s.triggers -}}
+  "triggers" (omit $s.triggers "proposalOutcome") -}}
 {{- toYaml $cfg -}}
 {{- end -}}

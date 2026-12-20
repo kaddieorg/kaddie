@@ -1,0 +1,16 @@
+apiVersion: kaddie.org/v1alpha1
+kind: SRETrigger
+metadata:
+  name: job-failed
+spec:
+  mode: Shadow
+  watch:
+    apiVersion: batch/v1
+    resource: jobs
+    when: "has(object.status) && has(object.status.conditions) && object.status.conditions.exists(c, c.type == 'Failed' && c.status == 'True')"
+    subject: owner(object)
+  session:
+    goal: "A Job failed. Find out why from its pods, logs and events, and propose a fix if one is safe."
+    resume: None
+  controls:
+    cooldown: 1h

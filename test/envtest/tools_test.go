@@ -34,7 +34,6 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/authn"
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/pkg/tools/app"
-	"github.com/kaddieorg/kaddie/pkg/tools/server"
 )
 
 const (
@@ -178,7 +177,6 @@ func buildTools(t *testing.T) (*app.App, *syncBuffer) {
 	logs := &syncBuffer{}
 	a, err := app.New(app.Config{
 		Rest: rc, Key: bytes.Repeat([]byte("k"), 40), Namespace: systemNamespace,
-		Limits:            server.Limits{MaxResultBytes: 64 << 10},
 		Log:               slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		DiscoveryInterval: 500 * time.Millisecond,
 	})

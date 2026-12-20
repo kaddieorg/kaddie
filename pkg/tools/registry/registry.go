@@ -104,8 +104,10 @@ type Registry struct {
 	cfg      *config.Config
 	runtimes []*runtime
 	seen     [sha256.Size]byte
-	series   map[[2]string]bool
-	known    map[string][]string
+	// readErr is the last error reading the config file, rejected once.
+	readErr string
+	series  map[[2]string]bool
+	known   map[string][]string
 }
 
 type runtime struct {
@@ -333,9 +335,13 @@ func (r *Registry) reload() {
 	data, err := os.ReadFile(path) //nolint:gosec // G304: the path is the --config flag, set by the operator.
 	if err != nil {
 		r.seen = [sha256.Size]byte{}
-		r.reject(err)
+		if err.Error() != r.readErr {
+			r.readErr = err.Error()
+			r.reject(err)
+		}
 		return
 	}
+	r.readErr = ""
 	h := sha256.Sum256(data)
 	if h == r.seen {
 		return

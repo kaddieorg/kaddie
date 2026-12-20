@@ -101,6 +101,10 @@ func tool(f *fake, name, desc, schema string) registry.Tool {
 	return registry.Tool{Name: name, Description: desc, InputSchema: json.RawMessage(schema), Handle: f.handler(name)}
 }
 
+// pollInterval is how often a rig's registry re-reads its config and
+// credentials.
+const pollInterval = 20 * time.Millisecond
+
 const objSchema = `{"type":"object","properties":{"q":{"type":"string","maxLength":10}}}`
 
 type rig struct {
@@ -172,7 +176,7 @@ func newRig(t *testing.T, doc string, edit ...func(*rig)) *rig {
 		File: file, Builtins: builtins(), Log: slog.New(slog.NewJSONHandler(r.logs, nil)), Metrics: m,
 		Types:          registry.Factories{config.TypeHTTP: r.factory, config.TypeMCP: r.factory},
 		NewClient:      func(c egress.Config) (*egress.Client, error) { c.AllowLoopback = true; return egress.New(c) },
-		ReloadInterval: 20 * time.Millisecond, CredentialInterval: 20 * time.Millisecond,
+		ReloadInterval: pollInterval, CredentialInterval: pollInterval,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -14,9 +14,9 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
+	"github.com/kaddieorg/kaddie/pkg/tools/result"
 	"github.com/kaddieorg/kaddie/pkg/tools/schema"
 )
 
@@ -211,14 +211,7 @@ func ExternalDescription(source, desc string) (out string, cut bool) {
 	if desc != "" {
 		out += "\n" + desc
 	}
-	if len(out) <= MaxDescriptionBytes {
-		return out, false
-	}
-	n := MaxDescriptionBytes
-	for n > 0 && !utf8.RuneStart(out[n]) {
-		n--
-	}
-	return out[:n], true
+	return result.Cut(out, MaxDescriptionBytes), len(out) > MaxDescriptionBytes
 }
 
 // JSON is compact JSON for a tool result, with <, > and & left as they are,

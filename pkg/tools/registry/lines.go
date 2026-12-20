@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/pmezard/go-difflib/difflib"
 
 	"github.com/kaddieorg/kaddie/pkg/canonicaljson"
+	"github.com/kaddieorg/kaddie/pkg/tools/result"
 )
 
 // MaxDiffBytes caps the diff a definition change logs (§15.2).
@@ -62,14 +62,7 @@ func definitionDiff(old, cur served) string {
 	if err != nil {
 		return ""
 	}
-	if len(diff) <= MaxDiffBytes {
-		return diff
-	}
-	n := MaxDiffBytes
-	for n > 0 && !utf8.RuneStart(diff[n]) {
-		n--
-	}
-	return diff[:n]
+	return result.Cut(diff, MaxDiffBytes)
 }
 
 // params renders a schema's parameters for the §6.5 log line, in the

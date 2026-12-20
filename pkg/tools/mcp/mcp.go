@@ -58,6 +58,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
 	"github.com/kaddieorg/kaddie/pkg/tools/config"
 	"github.com/kaddieorg/kaddie/pkg/tools/registry"
+	"github.com/kaddieorg/kaddie/pkg/tools/result"
 	"github.com/kaddieorg/kaddie/pkg/tools/schema"
 )
 
@@ -350,7 +351,7 @@ func (s *Source) callError(ctx context.Context, err error) error {
 	case errors.As(err, &ae):
 		return ae
 	case errors.As(err, &re):
-		return api.NewError(api.ReasonToolError, cut(fmt.Sprintf("the MCP server refused the call: %s", re.Message), MaxErrorBytes))
+		return api.NewError(api.ReasonToolError, result.Cut(fmt.Sprintf("the MCP server refused the call: %s", re.Message), MaxErrorBytes))
 	case errors.As(err, &te):
 		s.up.Store(false)
 		s.poke()
@@ -358,7 +359,7 @@ func (s *Source) callError(ctx context.Context, err error) error {
 	case errors.Is(err, errProtocol):
 		return sourceUnavailable(s.env.Config.Name, api.AvailProtocolUnsupported)
 	}
-	return api.NewError(api.ReasonToolError, cut("the MCP server's answer could not be read: "+err.Error(), MaxErrorBytes))
+	return api.NewError(api.ReasonToolError, result.Cut("the MCP server's answer could not be read: "+err.Error(), MaxErrorBytes))
 }
 
 func sourceUnavailable(source, reason string) *api.Error {
@@ -411,7 +412,7 @@ func shape(res callResult) (catalog.Result, error) {
 		if content == "" {
 			content = "the tool reported an error and gave no text"
 		}
-		return catalog.Result{}, api.NewError(api.ReasonToolError, cut(content, MaxErrorBytes))
+		return catalog.Result{}, api.NewError(api.ReasonToolError, result.Cut(content, MaxErrorBytes))
 	}
 	if len(order) > 0 {
 		var parts []string
@@ -435,15 +436,4 @@ func compactJSON(raw json.RawMessage) (string, error) {
 		return "", err
 	}
 	return b.String(), nil
-}
-
-// cut shortens s to at most n bytes at a UTF-8 boundary.
-func cut(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n]
 }

@@ -26,14 +26,22 @@ func Truncate(content string, max int) (out string, omitted int) {
 	if room < 0 {
 		room = 0
 	}
-	keep := room
-	for keep > 0 && !utf8.RuneStart(content[keep]) {
-		keep--
-	}
+	keep := len(Cut(content, room))
 	omitted = total - keep
 	var b strings.Builder
 	b.WriteString(content[:keep])
 	b.WriteByte('\n')
 	b.WriteString(Marker(omitted, total))
 	return b.String(), omitted
+}
+
+// Cut shortens s to at most n bytes, at the last whole UTF-8 character.
+func Cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }

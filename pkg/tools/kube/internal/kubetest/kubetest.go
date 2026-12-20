@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -68,7 +69,7 @@ type Types struct {
 	DeniedTypes []discovery.Type
 }
 
-func NewTypes(ts ...discovery.Type) *Types { return &Types{types: ts} }
+func NewTypes(ts ...discovery.Type) *Types { return &Types{types: slices.Clone(ts)} }
 
 func (f *Types) Without(group, kind string) *Types {
 	out := &Types{}

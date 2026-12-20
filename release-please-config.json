@@ -5,7 +5,6 @@
   "include-v-in-tag": true,
   "bump-minor-pre-major": true,
   "pull-request-title-pattern": "chore: release ${version}",
-  "bootstrap-sha": "55d6790d55c82a837bc6194968342918d4cc4c12",
   "packages": {
     ".": {
       "changelog-path": "CHANGELOG.md",

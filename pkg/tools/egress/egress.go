@@ -13,7 +13,9 @@
 //   - Every connection's resolved address is checked when the socket is
 //     opened, so a DNS answer that changes between lookup and connect is
 //     caught: loopback, unspecified, link-local and cloud metadata addresses
-//     fail with Destination. Private ranges are allowed.
+//     fail with Destination. Private ranges are allowed. Each refused
+//     address goes to OnRefused once, also when the dial moves on to another
+//     address.
 //   - http:// is accepted only for in-cluster Service hosts.
 //   - HTTP_PROXY, HTTPS_PROXY and NO_PROXY are ignored.
 //   - TLS 1.2 is the minimum, certificates are always verified against the
@@ -38,6 +40,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -62,12 +65,17 @@ type Config struct {
 	CA []byte
 	// ClientCert, when set, supplies the mTLS certificate at each handshake.
 	ClientCert func() (*tls.Certificate, error)
-	// OnRefused is told of each address refused at dial time, with the
-	// request's context. It logs and counts the refusal.
-	OnRefused func(ctx context.Context, addr string)
+	// OnRefused is told of each address refused at dial time, once, with
+	// the request's context: also when the dial goes on to another address,
+	// whatever the request ends with. returned says Do returns this refusal
+	// as its Destination error. It logs and counts the refusal.
+	OnRefused func(ctx context.Context, addr string, returned bool)
 	// AllowLoopback lets loopback addresses and http:// to a loopback host
 	// through. TESTS ONLY: a forbidigo rule bans it outside _test.go files.
 	AllowLoopback bool
+
+	// resolver looks hosts up; nil is the system's. Tests set it.
+	resolver *net.Resolver
 }
 
 // ErrCAInvalid: Config.CA holds no PEM certificate.
@@ -76,7 +84,7 @@ var ErrCAInvalid = errors.New("the CA bundle holds no PEM certificate")
 type Client struct {
 	origin    origin
 	client    *http.Client
-	onRefused func(context.Context, string)
+	onRefused func(context.Context, string, bool)
 }
 
 type origin struct{ scheme, host string }
@@ -120,8 +128,16 @@ func New(cfg Config) (*Client, error) {
 	}
 	c := &Client{origin: originOf(cfg.URL), onRefused: cfg.OnRefused}
 	dialer := &net.Dialer{
-		Timeout: dialTimeout,
-		Control: func(_, address string, _ syscall.RawConn) error { return checkDial(address, cfg.AllowLoopback) },
+		Timeout:  dialTimeout,
+		Resolver: cfg.resolver,
+		ControlContext: func(ctx context.Context, _, address string, _ syscall.RawConn) error {
+			err := checkDial(address, cfg.AllowLoopback)
+			if err != nil {
+				c.refused(ctx, err.addr)
+				return err
+			}
+			return nil
+		},
 	}
 	transport := &http.Transport{
 		Proxy:               nil,
@@ -145,15 +161,23 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 	if o := originOf(req.URL); o != c.origin {
 		return nil, api.NewError(api.ReasonDestination, "the request is not for the source's origin")
 	}
-	resp, err := c.client.Do(req) //nolint:gosec // G704: the origin is checked above, redirects by checkRedirect and every address at dial time.
+	tally := &refusals{report: func(addr string, returned bool) {
+		if c.onRefused != nil {
+			c.onRefused(req.Context(), addr, returned)
+		}
+	}}
+	resp, err := c.client.Do(req.WithContext(context.WithValue(req.Context(), refusalsKey{}, tally))) //nolint:gosec // G704: the origin is checked above, redirects by checkRedirect and every address at dial time.
+	var refused *refusedError
+	returned := errors.As(err, &refused)
+	if returned {
+		tally.finish(refused.addr)
+	} else {
+		tally.finish("")
+	}
 	if err == nil {
 		return resp, nil
 	}
-	var refused *refusedError
-	if errors.As(err, &refused) {
-		if c.onRefused != nil {
-			c.onRefused(req.Context(), refused.addr)
-		}
+	if returned {
 		return nil, api.NewError(api.ReasonDestination, "the source's address is one kaddie-tools never connects to")
 	}
 	if errors.Is(err, errRedirect) {
@@ -175,7 +199,56 @@ type refusedError struct{ addr string }
 
 func (e *refusedError) Error() string { return "refused destination " + e.addr }
 
-func checkDial(address string, allowLoopback bool) error {
+type refusalsKey struct{}
+
+// refusals collects the dial-time refusals of one Do until it ends, then
+// reports each once; one that comes later is reported as it happens.
+type refusals struct {
+	report func(addr string, returned bool)
+	mu     sync.Mutex
+	addrs  []string
+	done   bool
+}
+
+func (r *refusals) add(addr string) {
+	r.mu.Lock()
+	if !r.done {
+		r.addrs = append(r.addrs, addr)
+		r.mu.Unlock()
+		return
+	}
+	r.mu.Unlock()
+	r.report(addr, false)
+}
+
+// finish reports the refusals so far: returned, if not empty, is the one Do
+// returns.
+func (r *refusals) finish(returned string) {
+	r.mu.Lock()
+	addrs := r.addrs
+	r.done = true
+	r.mu.Unlock()
+	for _, a := range addrs {
+		r.report(a, a == returned)
+		if a == returned {
+			returned = ""
+		}
+	}
+	if returned != "" {
+		r.report(returned, true)
+	}
+}
+
+// refused reports a refusal to the Do whose dial it is, or straight away.
+func (c *Client) refused(ctx context.Context, addr string) {
+	if t, ok := ctx.Value(refusalsKey{}).(*refusals); ok {
+		t.add(addr)
+	} else if c.onRefused != nil {
+		c.onRefused(ctx, addr, false)
+	}
+}
+
+func checkDial(address string, allowLoopback bool) *refusedError {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		return &refusedError{addr: address}

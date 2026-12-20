@@ -10,12 +10,14 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -153,14 +155,22 @@ func TestDo_RefusesARequestForAnotherOrigin(t *testing.T) {
 }
 
 type refusals struct {
-	mu    sync.Mutex
-	addrs []string
+	mu       sync.Mutex
+	addrs    []string
+	returned []bool
 }
 
-func (r *refusals) record(_ context.Context, addr string) {
+func (r *refusals) record(_ context.Context, addr string, returned bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.addrs = append(r.addrs, addr)
+	r.returned = append(r.returned, returned)
+}
+
+func (r *refusals) seen() ([]string, []bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.addrs...), append([]bool(nil), r.returned...)
 }
 
 func TestTT13_LoopbackAndMetadataAreRefusedAtDialTime(t *testing.T) {
@@ -185,8 +195,8 @@ func TestTT13_LoopbackAndMetadataAreRefusedAtDialTime(t *testing.T) {
 			if reason(err) != api.ReasonDestination {
 				t.Fatalf("err = %v, want Destination", err)
 			}
-			if len(r.addrs) != 1 || r.addrs[0] == "" {
-				t.Errorf("OnRefused saw %v, want the refused address once", r.addrs)
+			if addrs, returned := r.seen(); len(addrs) != 1 || addrs[0] == "" || !returned[0] {
+				t.Errorf("OnRefused saw %v %v, want the refused address once, as the one Do returns", addrs, returned)
 			}
 		})
 	}
@@ -333,5 +343,100 @@ func TestTLS_ClientCertificateIsAskedForAtEachHandshake(t *testing.T) {
 	}
 	if strings.Join(seen, ",") != "first,second" {
 		t.Errorf("the server saw %v, want first then the rotated second", seen)
+	}
+}
+
+// Every address refused at dial time is reported once, also when the dial
+// goes on to another address, and whatever error the request ends with.
+func TestTT13_EveryDialRefusalIsReportedOnce(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, closed, _ := net.SplitHostPort(l.Addr().String())
+	_ = l.Close()
+
+	for name, tc := range map[string]struct {
+		port     string
+		addrs    []string
+		reason   string
+		refused  []string
+		returned []bool
+	}{
+		"an allowed address that refuses the connection, then a refused one": {closed, []string{"127.0.0.1", "169.254.169.254"}, "",
+			[]string{"169.254.169.254:" + closed}, []bool{false}},
+		"two refused addresses": {closed, []string{"169.254.169.254", "0.0.0.0"}, api.ReasonDestination,
+			nil, []bool{true, false}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var r refusals
+			cfg := egress.Config{URL: mustURL(t, "https://two.example:"+tc.port), CA: caOf(srv), OnRefused: r.record, AllowLoopback: true}
+			c, err := egress.New(egress.WithResolver(cfg, fakeDNS(tc.addrs...)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := get(t, c, "https://two.example:"+tc.port+"/x")
+			if err == nil {
+				resp.Body.Close()
+			}
+			if tc.reason != "" && reason(err) != tc.reason {
+				t.Errorf("err = %v, want %s", err, tc.reason)
+			}
+			addrs, returned := r.seen()
+			if tc.refused != nil && fmt.Sprint(addrs) != fmt.Sprint(tc.refused) {
+				t.Errorf("OnRefused saw %v, want %v", addrs, tc.refused)
+			}
+			if len(returned) != len(tc.returned) || slices.Contains(returned, true) != slices.Contains(tc.returned, true) {
+				t.Errorf("OnRefused saw %v returned %v, want %v", addrs, returned, tc.returned)
+			}
+		})
+	}
+}
+
+// A refused address is reported even when the dial goes on to an allowed
+// one and the request succeeds. The server listens on a non-loopback
+// address of this host, so that loopback, refused here, sorts first.
+func TestTT13_ARefusalBeforeAnAddressThatAnswersIsReported(t *testing.T) {
+	var local string
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if p, ok := a.(*net.IPNet); ok && p.IP.To4() != nil && !p.IP.IsLoopback() && !p.IP.IsLinkLocalUnicast() {
+			local = p.IP.String()
+			break
+		}
+	}
+	if local == "" {
+		t.Skip("this host has no non-loopback IPv4 address")
+	}
+	var hits atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	l, err := net.Listen("tcp", net.JoinHostPort(local, "0"))
+	if err != nil {
+		t.Skipf("can't listen on %s: %v", local, err)
+	}
+	srv.Listener = l
+	srv.StartTLS()
+	defer srv.Close()
+	_, port, _ := net.SplitHostPort(l.Addr().String())
+
+	var r refusals
+	target := "https://example.com:" + port
+	cfg := egress.Config{URL: mustURL(t, target), CA: caOf(srv), OnRefused: r.record}
+	c, err := egress.New(egress.WithResolver(cfg, fakeDNS("127.0.0.1", local)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := get(t, c, target+"/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if got, returned := r.seen(); fmt.Sprint(got, returned) != fmt.Sprint([]string{"127.0.0.1:" + port}, []bool{false}) {
+		t.Errorf("OnRefused saw %v %v, want 127.0.0.1 once, not returned", got, returned)
+	}
+	if hits.Load() != 1 {
+		t.Errorf("the server saw %d requests", hits.Load())
 	}
 }

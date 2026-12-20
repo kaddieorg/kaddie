@@ -298,12 +298,12 @@ func (r *Registry) newRuntime(i int, s config.Source, clusterDomain string) (*ru
 
 type inCallKey struct{}
 
-// onRefused logs a dial-time refusal. One made during a call is counted by
-// the server, from the Destination error the call returns.
-func (r *Registry) onRefused(source string) func(context.Context, string) {
-	return func(ctx context.Context, addr string) {
+// onRefused logs and counts a dial-time refusal, except that the one a call
+// returns as its Destination error is counted by the server.
+func (r *Registry) onRefused(source string) func(context.Context, string, bool) {
+	return func(ctx context.Context, addr string, returned bool) {
 		r.opts.Log.Warn("destination refused", "source", source, "address", addr)
-		if ctx.Value(inCallKey{}) == nil && r.opts.Metrics.Rejected != nil {
+		if (!returned || ctx.Value(inCallKey{}) == nil) && r.opts.Metrics.Rejected != nil {
 			r.opts.Metrics.Rejected.WithLabelValues(source, api.ReasonDestination).Inc()
 		}
 	}

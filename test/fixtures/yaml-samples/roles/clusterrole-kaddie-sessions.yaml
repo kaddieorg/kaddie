@@ -14,14 +14,14 @@ rules:
     verbs: [get, list, watch]
   - apiGroups: [kaddie.org]
     resources: [sretriggers/status]
-    verbs: [update, patch]
-  - apiGroups: [kaddie.org]
-    resources: [sretriggers]
-    verbs: [create]
-  - apiGroups: [kaddie.org]
-    resources: [sretriggers]
-    resourceNames: [proposal-outcome]
-    verbs: [delete]
+    verbs: [update, patch]                              # Status only; the trigger-seed rules below are its one write to trigger objects.
+  - apiGroups: [kaddie.org]                             # trigger-seed template.
+    resources: [sretriggers]                            # The proposal-outcome trigger it installs when it becomes leader.
+    verbs: [create]                                     # Create can't be restricted by name; it creates only proposal-outcome, and only when missing.
+  - apiGroups: [kaddie.org]                             # trigger-seed template, continued.
+    resources: [sretriggers]                            # The same trigger.
+    resourceNames: [proposal-outcome]                   # Deleted only when sessions.triggers.proposalOutcome.enabled is false.
+    verbs: [delete]                                     # Never update: an operator's edits stay.
   - apiGroups: [authentication.k8s.io]
     resources: [tokenreviews]
     verbs: [create]

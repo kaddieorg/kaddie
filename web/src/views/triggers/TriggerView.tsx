@@ -47,7 +47,7 @@ function useTrigger(name: string) {
   }, [k8s, name, epoch]);
 
   const reload = useCallback(() => setEpoch((n) => n + 1), []);
-  const watch = useCallback(() => {
+  const pollAfterApply = useCallback(() => {
     polls.current = WATCH_POLLS;
     setEpoch((n) => n + 1);
   }, []);
@@ -59,7 +59,7 @@ function useTrigger(name: string) {
     }, WATCH_POLL_MS);
     return () => clearTimeout(t);
   }, [epoch]);
-  return { state, reload, watch };
+  return { state, reload, pollAfterApply };
 }
 
 function Field({ label, value }: { label: string; value: string | undefined }) {
@@ -198,7 +198,7 @@ export function TriggerView() {
   const { name = '' } = useParams();
   const [params] = useSearchParams();
   const tab: Tab = TABS.find((t) => t === params.get('tab')) ?? 'spec';
-  const { state, reload, watch } = useTrigger(name);
+  const { state, reload, pollAfterApply } = useTrigger(name);
   const mode = useSreMode();
   const [dialog, setDialog] = useState<'promote' | 'return' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -215,7 +215,7 @@ export function TriggerView() {
   const done = (what: string) => {
     setDialog(null);
     setNotice(what);
-    watch();
+    pollAfterApply();
   };
 
   return (
@@ -290,7 +290,7 @@ export function TriggerView() {
                   <Text value={stringify(trigger.spec ?? {})} block />
                 </div>
               </section>
-              <TriggerEditor trigger={trigger} onSaved={watch} />
+              <TriggerEditor trigger={trigger} onSaved={pollAfterApply} />
             </>
           ) : null}
           {tab === 'instances' ? <InstancesSection trigger={name} mode={current} /> : null}

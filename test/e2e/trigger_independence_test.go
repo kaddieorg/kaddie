@@ -184,7 +184,7 @@ func TestHT21_T49_ASessionBehavesTheSameWhoeverStartedIt(t *testing.T) {
 	a.mock.push(t, callStep("Proposing.", use("toolu_ht21_6", "propose", refsProposeArgs(ns["deleted"], "ht21-deleted"))), textStep("Done."))
 	deleted := finish("trigger-deleted", fire("c"), ns["deleted"])
 
-	updateSREConfig(t, func(c *v1.SREConfig) { c.Spec.TriggersPaused = true })
+	pauseTriggersSoExecuteResumesNoRun(t)
 
 	if code, body := a.do(t, http.MethodDelete, "/v1/sessions/"+deleted.id, nil); code >= 300 {
 		t.Fatalf("deleting session %s: %d %s", deleted.id, code, body)
@@ -332,4 +332,9 @@ func ht21Static(t *testing.T, a *advStack, s ht21Session) []string {
 			rp.Index, rp.Resolved, rp.DryRun.OK, rp.DryRun.Status, rp.DryRun.Reason, rp.LikelyToFail, found, paths)))
 	}
 	return out
+}
+
+func pauseTriggersSoExecuteResumesNoRun(t *testing.T) {
+	t.Helper()
+	updateSREConfig(t, func(c *v1.SREConfig) { c.Spec.TriggersPaused = true })
 }

@@ -69,9 +69,9 @@ type TriggerEditorProps = { onSaved: () => void } & ({ create: true } | { create
 export function TriggerEditor(props: TriggerEditorProps) {
   const k8s = useK8sApi();
   const [base, setBase] = useState<TriggerItem | null>(props.create ? null : props.trigger);
-  const [replaced, setReplaced] = useState<string | undefined>(undefined);
+  const [ourStaleVersion, setOurStaleVersion] = useState<string | undefined>(undefined);
   const prop = props.create ? null : props.trigger;
-  const live = prop && replaced !== undefined && prop.metadata.resourceVersion === replaced ? base : prop;
+  const live = prop && ourStaleVersion !== undefined && prop.metadata.resourceVersion === ourStaleVersion ? base : prop;
   const [source, setSource] = useState<TriggerSource>('watch');
   const [text, setText] = useState(() => (live ? triggerToYaml(live) : EXAMPLES.watch));
   const [problem, setProblem] = useState<string | null>(null);
@@ -170,7 +170,7 @@ export function TriggerEditor(props: TriggerEditorProps) {
       if (live) {
         const before = live.metadata.resourceVersion;
         load(await k8s.putTrigger(checked.name, atLiveVersion(checked.submitted)));
-        setReplaced(before);
+        setOurStaleVersion(before);
       } else await k8s.createTrigger(checked.submitted);
       setChecked(null);
       setNotice({ text: live ? 'The trigger was applied. Its Valid condition appears below when kaddie-sessions has evaluated it.' : 'The trigger was created in the mode you set.', name: checked.name });

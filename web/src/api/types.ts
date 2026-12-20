@@ -72,7 +72,10 @@ export interface ListSessionsResponse {
   nextPageToken?: string;
 }
 
-export type TriggerInstanceSubject = { apiVersion: string; resource: string; namespace: string; name: string } | string | null;
+export type ObjectSubject = { apiVersion: string; resource: string; namespace: string; name: string };
+export type WebhookSubjectName = string;
+export type ScheduleSubject = null;
+export type TriggerInstanceSubject = ObjectSubject | WebhookSubjectName | ScheduleSubject;
 
 export interface TriggerInstance {
   id: string;

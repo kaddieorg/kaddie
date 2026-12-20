@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"sync/atomic"
 	"time"
 
@@ -101,10 +102,18 @@ type App struct {
 	cacheOK atomic.Bool
 }
 
+// kubeConfig is the API server client's config. It ignores proxy variables
+// in the environment, as the sources' client does (kaddie-tools tab §10.1).
+func kubeConfig(c *rest.Config) *rest.Config {
+	rc := rest.CopyConfig(c)
+	rc.QPS, rc.Burst = KubeQPS, KubeBurst
+	rc.Proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
+	return rc
+}
+
 // New builds the parts. Nothing runs until Run.
 func New(cfg Config) (*App, error) {
-	rc := rest.CopyConfig(cfg.Rest)
-	rc.QPS, rc.Burst = KubeQPS, KubeBurst
+	rc := kubeConfig(cfg.Rest)
 	kube, err := kubernetes.NewForConfig(rc)
 	if err != nil {
 		return nil, fmt.Errorf("kube client: %w", err)

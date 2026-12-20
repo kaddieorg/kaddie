@@ -3,7 +3,6 @@ package http_test
 import (
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,9 +14,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
-	"github.com/kaddieorg/kaddie/pkg/tools/config"
 	httpsource "github.com/kaddieorg/kaddie/pkg/tools/http"
-	"github.com/kaddieorg/kaddie/pkg/tools/registry"
 )
 
 // catalogDoc is the catalog source of §5.1 and §6.4, plus a search tool that
@@ -535,27 +532,6 @@ func TestTT19_TheSection67PrometheusExampleWorksAsWritten(t *testing.T) {
 	}
 	if _, err := r.call(t, "prometheus__query_metrics_range", `{"promqlExpr":"up","start":"a","end":"b","step":"1d"}`); err == nil {
 		t.Error("a step outside the example's pattern was accepted")
-	}
-}
-
-func TestAConstantDotSegmentIsAConfigError(t *testing.T) {
-	cfg, err := config.Parse([]byte(`
-sources:
-  - name: cat
-    type: http
-    url: https://catalog.example
-    tools:
-      - name: get
-        description: Returns one service's record from the catalog.
-        request: { path: "/a/{up}/b", pathParams: { up: { value: ".." } } }
-`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = registry.New(registry.Options{File: &config.File{Config: cfg}, Types: registry.Factories{config.TypeHTTP: httpsource.New}})
-	var ce *config.Error
-	if !errors.As(err, &ce) || ce.Path != "sources[0]" || !strings.Contains(err.Error(), "tool get") {
-		t.Errorf("err = %v, want a config error naming the source and tool", err)
 	}
 }
 

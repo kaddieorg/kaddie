@@ -373,6 +373,9 @@ func (r *rawRequest) resolve(p string, types map[string]string, required map[str
 		if err != nil {
 			return nil, nil, err
 		}
+		if v.Value != nil && (*v.Value == "" || *v.Value == "." || *v.Value == "..") {
+			return nil, nil, bad(pp+".value", "is %q: a path segment can't be empty, \".\" or \"..\"", *v.Value)
+		}
 		if v.Input != "" {
 			if !required[v.Input] {
 				return nil, nil, bad(pp+".input", "%q fills a path segment, so it must be in required", v.Input)

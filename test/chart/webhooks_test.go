@@ -12,8 +12,6 @@ import (
 
 var webhooksOn = []string{"--set=sessions.webhooks.enabled=true", "--set=sessions.webhooks.secrets={alerts,grafana}"}
 
-// T8.4: enabling webhooks adds the port, one optional Secret mount per name,
-// the Service and the NetworkPolicy rules, and nothing else.
 func TestHT19_WebhooksEnabledRendersPortSecretsServiceAndPolicy(t *testing.T) {
 	objs := render(t, chartDir, webhooksOn...)
 	d := find(objs, "Deployment", "kaddie-sessions")
@@ -34,8 +32,6 @@ func TestHT19_WebhooksEnabledRendersPortSecretsServiceAndPolicy(t *testing.T) {
 		if vol == nil {
 			t.Fatalf("no volume for Secret %s", name)
 		}
-		// Optional, so a Secret the installer hasn't created yet can't keep
-		// the whole pod out of Running.
 		want := map[string]any{"name": "webhook-" + name, "secret": map[string]any{"secretName": name, "optional": true}}
 		if !reflect.DeepEqual(vol, want) {
 			t.Errorf("volume = %v, want %v", vol, want)

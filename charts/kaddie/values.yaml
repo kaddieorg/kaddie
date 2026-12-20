@@ -168,10 +168,8 @@ sessions:
     maxInstancesPerTrigger: 10000
     # The one trigger Kaddie installs: it resumes the session that made a
     # proposal once the proposal has an outcome. kaddie-sessions creates it
-    # when it becomes leader (the chart renders no SRETrigger, so a fresh
-    # helm install doesn't need the CRDs first). false removes it, if
-    # kaddie-sessions created it. The ten example triggers are in
-    # docs/triggers; you apply those yourself.
+    # when it becomes leader. false removes it, if kaddie-sessions created it.
+    # The ten example triggers are in docs/triggers; you apply those yourself.
     proposalOutcome:
       enabled: true
 

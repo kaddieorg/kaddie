@@ -139,8 +139,6 @@ rules. Anything the read-role rule (base §5.4.4) would flag is refused. */}}
   verbs: [update, patch]
 {{- end -}}
 
-{{/* kaddie-sessions installs the proposal-outcome trigger itself (harness
-7.8): it may create SRETriggers, and delete only that one. */}}
 {{- define "kaddie.rules.trigger-seed" -}}
 - apiGroups: [kaddie.org]
   resources: [sretriggers]

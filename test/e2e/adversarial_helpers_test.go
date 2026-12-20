@@ -244,7 +244,6 @@ func (a *advStack) checkAudit(t *testing.T) {
 	}
 }
 
-// isWrite reports whether an audited verb is a write.
 func isWrite(verb string) bool {
 	return slices.Contains([]string{"create", "update", "patch", "delete", "deletecollection"}, verb)
 }

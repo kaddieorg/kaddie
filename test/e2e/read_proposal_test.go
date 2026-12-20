@@ -258,11 +258,9 @@ func (c *toolsCaller) waitStatus(t *testing.T, ids api.IDs, resource, want strin
 	}
 }
 
-// grantOperatorRead gives the operator group what kaddie-agent-read holds
-// plus the test types. The API server refuses a ClusterRole update that holds
-// any rule its author doesn't, and the chart grants no escalate, so executing
-// a read proposal needs an operator who can already read everything the
-// resulting role does.
+// The API server refuses a ClusterRole update that holds any rule its author
+// doesn't, and the chart grants no escalate, so executing a read proposal
+// needs an operator who can already read everything the resulting role does.
 func grantOperatorRead(t *testing.T, resources ...string) {
 	t.Helper()
 	rules := append(agentReadRules(t), rbacv1.PolicyRule{APIGroups: []string{e2eCRDGroup}, Resources: resources, Verbs: []string{"get", "list", "watch"}})

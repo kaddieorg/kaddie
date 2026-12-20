@@ -35,12 +35,6 @@ func waitTrigger(t *testing.T, name, what string, ok func(*v1.SRETrigger) bool) 
 	return got
 }
 
-// TestUT21_TriggerWorkbench drives the trigger workbench in the browser
-// against kaddie-sessions' evaluator: two config maps make a Shadow trigger's
-// instances fire; the operator reads them, promotes the trigger through the
-// dialog, and each Active instance links to exactly the one session it
-// started. A trigger whose CEL doesn't compile can't be promoted, and a viewer
-// without get on sretriggers sees the permission named.
 func TestUT21_TriggerWorkbench(t *testing.T) {
 	st := installUIStack(t)
 	ensureEnabledSREConfig(t)

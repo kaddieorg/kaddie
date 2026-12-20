@@ -32,16 +32,12 @@ import (
 
 const triggerNamespace = "e2e-trig"
 
-// triggerStack is kaddie-sessions alone (no agent: a started session stays
-// queued) plus the operator's view of it through kaddie-ui.
 type triggerStack struct {
 	api   string
 	http  *http.Client
-	since time.Time // sessions of earlier runs stay in the store
+	since time.Time
 }
 
-// sessionsImageArgs are the helm values that run kind-loaded kaddie-sessions
-// and filesystem store images.
 func sessionsImageArgs(t *testing.T) []string {
 	t.Helper()
 	sessionsRepo, sessionsDigest := splitImage(t, sessionsImageEnv)
@@ -90,12 +86,8 @@ func (s *triggerStack) do(t *testing.T, method, path string, body any) (int, []b
 	return res.StatusCode, b
 }
 
-// instances returns the trigger instances of one trigger, retrying through
-// 503 while no leader is elected.
 func (s *triggerStack) instances(t *testing.T, name string) []trigger.Instance {
 	t.Helper()
-	// The store outlives a chart reinstall, so earlier runs' instances of a
-	// trigger with this name are still listed; only the live trigger's count.
 	live := &v1.SRETrigger{}
 	if err := admin.Get(ctx, client.ObjectKey{Name: name}, live); err != nil {
 		t.Fatal(err)
@@ -137,7 +129,6 @@ func (s *triggerStack) instances(t *testing.T, name string) []trigger.Instance {
 	}
 }
 
-// activeInstances counts the trigger's Active instances.
 func (s *triggerStack) activeInstances(t *testing.T, name string) int {
 	t.Helper()
 	n := 0
@@ -149,13 +140,11 @@ func (s *triggerStack) activeInstances(t *testing.T, name string) int {
 	return n
 }
 
-// sessionsOf lists the sessions the named trigger started.
 func (s *triggerStack) sessionsOf(t *testing.T, name string) []session.Summary {
 	t.Helper()
 	return s.sessionsWhere(t, func(sum session.Summary) bool { return sum.Trigger == name })
 }
 
-// sessionsOfAny lists every session whose source is a trigger.
 func (s *triggerStack) sessionsOfAny(t *testing.T) []session.Summary {
 	t.Helper()
 	return s.sessionsWhere(t, func(sum session.Summary) bool { return sum.Source == session.SourceTrigger })
@@ -200,7 +189,6 @@ func eventually(t *testing.T, what string, timeout time.Duration, cond func() bo
 	}
 }
 
-// stays checks cond holds for the whole of d.
 func stays(t *testing.T, what string, d time.Duration, cond func() bool) {
 	t.Helper()
 	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(2 * time.Second) {
@@ -411,7 +399,6 @@ func TestTriggerEvaluator_HT17_HT18_HT20_HT25_HS11(t *testing.T) {
 				t.Errorf("instance %s countFired %d after the restart, was %d (known %v)", in.ID, in.CountFired, c, ok)
 			}
 		}
-		// status.instances counts the instances of the trigger's current mode.
 		activeCount := s.activeInstances(t, "shadow-cm")
 		statusLog := time.Time{}
 		eventually(t, "the status to show the instances and the fires of before the restart", 3*time.Minute, func() bool {
@@ -429,8 +416,6 @@ func TestTriggerEvaluator_HT17_HT18_HT20_HT25_HS11(t *testing.T) {
 	})
 
 	t.Run("HT18 an outcome resumes the proposal's session and a deleted session is skipped", func(t *testing.T) {
-		// kaddie-sessions installs proposal-outcome: this runs the trigger an
-		// operator gets, not one the test wrote.
 		eventually(t, "kaddie-sessions' proposal-outcome to be Valid", 2*time.Minute, func() bool {
 			st, _ := validCondition(t, "proposal-outcome")
 			return st == "True"
@@ -488,7 +473,7 @@ func TestTriggerEvaluator_HT17_HT18_HT20_HT25_HS11(t *testing.T) {
 	})
 
 	t.Run("HT20 kaddie-sessions' only API writes are trigger status, proposal deletes, its lease and proposal-outcome", func(t *testing.T) {
-		time.Sleep(6 * time.Second) // the API server writes the audit log asynchronously
+		time.Sleep(6 * time.Second)
 		// The token and access reviews of harness §3.6 and the readability
 		// check of store §15 (a SelfSubjectAccessReview) persist nothing.
 		reviews := map[string]string{

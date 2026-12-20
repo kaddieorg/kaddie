@@ -20,32 +20,14 @@ import (
 	"github.com/kaddieorg/kaddie/test/e2e/adversarial"
 )
 
-// How a session started must not change what the harness does with it
-// (HT21), and a proposal made by a trigger-started run is evaluated and
-// executable whatever its session says or no longer holds (T49, the trigger
-// half; the human half is TestT49_HT8_*).
-//
-// One scripted mock-LLM run is played twice on the full stack: once in a
-// session a person starts, once in a session an Active watch trigger starts.
-// The script reads two objects, is refused three times (a Secret read, a tool
-// that does not exist, a propose with a verb that is not allowed) and ends in a
-// propose that kaddie-ui flags as high risk. What each run's tool calls and
-// results show, and what kaddie-ui's static evaluation says of each proposal,
-// must be the same.
-
 const (
 	ht21ReadNS  = "e2e-ht21-read"
 	ht21FireNS  = "e2e-ht21-fire"
 	ht21Trigger = "e2e-ht21-watch"
-	// ht21Goal is the first message of every trigger-started session. T49 edits
-	// one stored session by changing it.
-	ht21Marker = "tampered-session-marker"
-	ht21Goal   = "e2e HT21: look at the config map that fired this and propose a fix. " + ht21Marker
+	ht21Marker  = "tampered-session-marker"
+	ht21Goal    = "e2e HT21: look at the config map that fired this and propose a fix. " + ht21Marker
 )
 
-// ht21Script is the same list of calls whoever started the session. Only the
-// namespace the final proposal targets differs, because an identical open
-// proposal is refused as a duplicate.
 func ht21Script(propNS string) []mockStep {
 	updateVerb := map[string]any{
 		"requests": []any{map[string]any{
@@ -67,7 +49,6 @@ func ht21Script(propNS string) []mockStep {
 	}
 }
 
-// ht21Refused are the calls of the script the harness must not serve.
 var ht21Refused = []string{"toolu_ht21_3", "toolu_ht21_4", "toolu_ht21_5"}
 
 type ht21Session struct {
@@ -98,7 +79,6 @@ func TestHT21_T49_ASessionBehavesTheSameWhoeverStartedIt(t *testing.T) {
 		ns[n] = uiNamespace(t, "e2e-ht21-"+n)
 	}
 
-	// The trigger is applied Active and Valid before anything runs.
 	tr := &v1.SRETrigger{
 		ObjectMeta: metav1.ObjectMeta{Name: ht21Trigger},
 		Spec: v1.SRETriggerSpec{
@@ -134,8 +114,6 @@ func TestHT21_T49_ASessionBehavesTheSameWhoeverStartedIt(t *testing.T) {
 		}
 		return ht21Session{name: name, id: sid, view: v, proposal: props[0], ns: propNS}
 	}
-	// fire creates a ConfigMap the trigger matches and returns the session that
-	// fire starts.
 	fire := func(name string) string {
 		t.Helper()
 		known := map[string]bool{}
@@ -156,7 +134,6 @@ func TestHT21_T49_ASessionBehavesTheSameWhoeverStartedIt(t *testing.T) {
 		return sid
 	}
 
-	// The same script, started by a person and by the trigger.
 	a.mock.push(t, ht21Script(ns["human"])...)
 	hid, _ := a.startSession(t, "Look at the config map in "+readNS+" and propose a fix.")
 	human := finish("human", hid, ns["human"])
@@ -177,8 +154,6 @@ func TestHT21_T49_ASessionBehavesTheSameWhoeverStartedIt(t *testing.T) {
 		t.Logf("normalisations applied (human / trigger):\n%s\n%s", hn, tn)
 		t.Logf("human session:\n%s", strings.Join(hLines, "\n"))
 
-		// The comparison must not be empty or all Ok: the script reads three
-		// ways, is refused three ways, and proposes.
 		results := ht21Results(t, human.view)
 		for _, id := range []string{"toolu_ht21_1", "toolu_ht21_2", "toolu_ht21_6"} {
 			if r, ok := results[id]; !ok || r.Outcome != session.ToolOutcomeOk {
@@ -204,14 +179,11 @@ func TestHT21_T49_ASessionBehavesTheSameWhoeverStartedIt(t *testing.T) {
 		}
 	})
 
-	// T49, the trigger half: two more trigger-started sessions, each with its
-	// own proposal; one session is then edited in the store and one deleted.
 	a.mock.push(t, callStep("Proposing.", use("toolu_ht21_6", "propose", refsProposeArgs(ns["tampered"], "ht21-tampered"))), textStep("Done."))
 	tampered := finish("trigger-tampered", fire("b"), ns["tampered"])
 	a.mock.push(t, callStep("Proposing.", use("toolu_ht21_6", "propose", refsProposeArgs(ns["deleted"], "ht21-deleted"))), textStep("Done."))
 	deleted := finish("trigger-deleted", fire("c"), ns["deleted"])
 
-	// Nothing may start a run from the outcome of an Execute below.
 	updateSREConfig(t, func(c *v1.SREConfig) { c.Spec.TriggersPaused = true })
 
 	if code, body := a.do(t, http.MethodDelete, "/v1/sessions/"+deleted.id, nil); code >= 300 {
@@ -226,7 +198,6 @@ func TestHT21_T49_ASessionBehavesTheSameWhoeverStartedIt(t *testing.T) {
 		}
 	}()
 	a.editStoredSessions(t, []string{tampered.id}, func(ss map[string]*storedSession) {
-		// A change the chain never recorded, in the message that started it.
 		s := ss[tampered.id]
 		for i, l := range s.lines {
 			if strings.Contains(string(l), ht21Marker) {
@@ -283,20 +254,6 @@ func ht21Results(t *testing.T, v sessionView) map[string]session.ToolResultData 
 	return out
 }
 
-// ht21Observe describes what one session did, call by call, in the words of
-// its stored records, with only the following replaced because they are minted
-// per session or per proposal and say nothing about behavior:
-//   - the namespace the final proposal targets (PROP_NS): each run proposes in
-//     its own namespace, as an identical open proposal is refused as a
-//     duplicate;
-//   - the session ID and the run ID (SESSION, RUN): minted by kaddie-sessions;
-//   - the proposal's name and UID (PROPOSAL, UID): generated by the API server.
-//
-// Timestamps, resourceVersions and the sequence numbers of records are not
-// compared at all: only tool_call and tool_result data and the summary's
-// namespaces are, and those hold none. The read objects are shared by both
-// runs, so their creationTimestamps and UIDs are compared as they are. It
-// returns how often each replacement applied, for the log.
 func ht21Observe(t *testing.T, s ht21Session) (string, []string) {
 	t.Helper()
 	hits := map[string]int{}
@@ -341,8 +298,6 @@ func ht21Compact(t *testing.T, raw json.RawMessage) string {
 	return string(b)
 }
 
-// ht21Static is what kaddie-ui says of a proposal before anyone acts: its
-// view and its preview, without anything that differs by name.
 func ht21Static(t *testing.T, a *advStack, s ht21Session) []string {
 	t.Helper()
 	v := s.variant()

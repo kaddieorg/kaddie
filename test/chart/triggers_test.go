@@ -6,10 +6,10 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// T8.3: the chart renders no SRETrigger, whatever the values. kaddie-sessions
-// creates proposal-outcome itself when it becomes leader, because a fresh
-// helm install maps every object before it creates the CRDs, which are
-// templates, so a rendered SRETrigger fails with "no matches for kind".
+// kaddie-sessions creates proposal-outcome itself when it becomes leader,
+// because a fresh helm install maps every object before it creates the CRDs,
+// which are templates, so a rendered SRETrigger fails with "no matches for
+// kind".
 func TestHT18_TheChartRendersNoSRETrigger(t *testing.T) {
 	for name, args := range map[string][]string{
 		"defaults":          nil,
@@ -26,7 +26,6 @@ func TestHT18_TheChartRendersNoSRETrigger(t *testing.T) {
 	}
 }
 
-// The value reaches kaddie-sessions as configuration.
 func TestHT18_ProposalOutcomeValueIsInTheSessionsConfig(t *testing.T) {
 	for _, enabled := range []string{"true", "false"} {
 		cm := find(render(t, chartDir, "--set", "sessions.triggers.proposalOutcome.enabled="+enabled), "ConfigMap", "kaddie-sessions")

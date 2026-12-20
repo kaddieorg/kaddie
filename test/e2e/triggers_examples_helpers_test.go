@@ -24,7 +24,6 @@ func inCrashNamespace(resource, name string) trigger.ObjectSubject {
 	return trigger.ObjectSubject{Resource: resource, Namespace: crashNamespace, Name: name}
 }
 
-// instanceOn finds the trigger's instance in mode keyed on the object.
 func (s *triggerStack) instanceOn(t *testing.T, trig string, mode v1.TriggerMode, want trigger.ObjectSubject) *trigger.Instance {
 	t.Helper()
 	for _, in := range s.instances(t, trig) {
@@ -36,8 +35,6 @@ func (s *triggerStack) instanceOn(t *testing.T, trig string, mode v1.TriggerMode
 	return nil
 }
 
-// oneSessionOn holds when the trigger has started exactly one session, and
-// that session is the Active instance's on the object.
 func (s *triggerStack) oneSessionOn(t *testing.T, trig string, want trigger.ObjectSubject) bool {
 	t.Helper()
 	in := s.instanceOn(t, trig, v1.TriggerModeActive, want)
@@ -45,8 +42,6 @@ func (s *triggerStack) oneSessionOn(t *testing.T, trig string, want trigger.Obje
 	return in != nil && len(ss) == 1 && ss[0].TriggerInstance == in.ID && ss[0].Source == session.SourceTrigger
 }
 
-// promoteExample applies the named example as shipped except Active and, when
-// shortFor is set, that for, then waits for its one session on want.
 func (s *triggerStack) promoteExample(t *testing.T, name, shortFor string, want trigger.ObjectSubject) {
 	t.Helper()
 	tr := exampleTrigger(t, name)
@@ -69,9 +64,6 @@ func (s *triggerStack) promoteExample(t *testing.T, name, shortFor string, want 
 	})
 }
 
-// stuckRollout is a Deployment whose pod never becomes ready, so its rollout
-// passes its 10 s progress deadline: rollout-stuck watches the Deployment's
-// Progressing condition.
 func stuckRollout() *appsv1.Deployment {
 	labels := map[string]string{"app": "stuck-rollout"}
 	return &appsv1.Deployment{
@@ -96,8 +88,6 @@ func stuckRollout() *appsv1.Deployment {
 	}
 }
 
-// rolloutPastDeadline holds once the Deployment's controller has given up on
-// its rollout.
 func rolloutPastDeadline(t *testing.T, name string) bool {
 	t.Helper()
 	dep := &appsv1.Deployment{}
@@ -112,8 +102,6 @@ func rolloutPastDeadline(t *testing.T, name string) bool {
 	return false
 }
 
-// failingJob is a Job whose one pod exits 1 and that never retries:
-// job-failed watches the Job's Failed condition.
 func failingJob() *batchv1.Job {
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "failing-job", Namespace: crashNamespace},
@@ -144,10 +132,8 @@ func jobFailed(t *testing.T, name string) bool {
 	return false
 }
 
-// plantNotReadyNode registers a Node that no kubelet backs, tainted so
-// nothing is scheduled to it, and sets its Ready condition to False. The node
-// lifecycle controller may later set it to Unknown; node-not-ready matches
-// both.
+// The node lifecycle controller may later set its Ready condition to Unknown;
+// node-not-ready matches both.
 func plantNotReadyNode(t *testing.T) *corev1.Node {
 	t.Helper()
 	// A node is created with its status. Capacity lets the DaemonSet pods

@@ -47,7 +47,6 @@ function useTrigger(name: string) {
   }, [k8s, name, epoch]);
 
   const reload = useCallback(() => setEpoch((n) => n + 1), []);
-  /** After an apply, keep re-reading for a while so the Valid condition shows up without a refresh. */
   const watch = useCallback(() => {
     polls.current = WATCH_POLLS;
     setEpoch((n) => n + 1);

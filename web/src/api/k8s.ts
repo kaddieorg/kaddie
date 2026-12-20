@@ -154,7 +154,6 @@ export const k8sApi = (api: ApiClient) => ({
 
   getTrigger: (name: string, signal?: AbortSignal) => api.get<TriggerItem>(`${TRIGGERS_PATH}/${seg(name)}`, signal ? { signal } : {}),
 
-  /** The only write the promote and return dialogs make: spec.mode and nothing else. */
   patchTriggerMode: (name: string, mode: 'Shadow' | 'Active') =>
     api.patch<TriggerItem>(`${TRIGGERS_PATH}/${seg(name)}`, { spec: { mode } }, MERGE_PATCH),
 

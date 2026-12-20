@@ -27,7 +27,6 @@ export function sourceDetail(t: TriggerItem): string {
   return '';
 }
 
-/** An absent mode is Shadow: the CRD defaults it. */
 export const modeOf = (t: TriggerItem): TriggerMode => (t.spec?.mode === 'Active' ? 'Active' : 'Shadow');
 
 export type Validity =
@@ -53,7 +52,6 @@ export function validityLabel(v: Validity): string {
 
 export type PromoteVerdict = { ok: true } | { ok: false; reason: string };
 
-/** A trigger can be promoted only while kaddie-sessions says it is valid. */
 export function promoteVerdict(t: TriggerItem): PromoteVerdict {
   const v = validityOf(t);
   if (v.state === 'valid') return { ok: true };
@@ -68,7 +66,6 @@ export function suppressionText(s: Record<string, number> | undefined): string {
   return entries.length === 0 ? 'none' : entries.map(([reason, n]) => `${reason} ${n}`).join(', ');
 }
 
-/** How many Shadow instances would start a session the moment the trigger is promoted. */
 export const firingCount = (t: TriggerItem): number => t.status?.firingInstances ?? 0;
 
 export type SubjectView =
@@ -89,11 +86,8 @@ export function signalText(signal: unknown): string {
   return typeof signal === 'string' ? signal : (JSON.stringify(signal) ?? '');
 }
 
-// YAML and diff
-
 const dropped = ['managedFields', 'generation', 'selfLink'] as const;
 
-/** The trigger as an operator edits it: the live object without bookkeeping and without status, which only the evaluator writes. */
 export function triggerToYaml(t: TriggerItem): string {
   const { status: _status, ...rest } = t;
   void _status;
@@ -121,7 +115,6 @@ export interface SpecChange {
   path: string;
   before: unknown;
   after: unknown;
-  /** The API server changed it from what the operator sent, by defaulting or admission. */
   byServer: boolean;
 }
 
@@ -149,7 +142,6 @@ function leafMap(o: unknown): Map<string, unknown> {
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
-/** What a dry run would change: the live object (or nothing, for a create) against the object the API server returned. */
 export function diffTrigger(before: unknown, submitted: unknown, result: unknown): SpecChange[] {
   const b = leafMap(before);
   const a = leafMap(result);
@@ -168,8 +160,6 @@ export function diffTrigger(before: unknown, submitted: unknown, result: unknown
   }
   return out.sort((x, y) => x.path.localeCompare(y.path));
 }
-
-// Examples
 
 export const EXAMPLES: Record<TriggerSource, string> = {
   watch: `apiVersion: kaddie.org/v1alpha1

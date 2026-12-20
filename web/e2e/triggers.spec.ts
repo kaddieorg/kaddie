@@ -1,8 +1,5 @@
 import { expect, expectAccessible, operator, signInAs, test, testCase, waitForTest } from './fixtures';
 
-// The trigger workbench against the real API server and kaddie-sessions (ui
-// §6.6; UT21, UT25). The Go test creates the triggers and their objects.
-
 const limited = (): string => process.env['KADDIE_LIMITED'] ?? 'limited@example.com';
 
 test('W1 UT21 instances show their counts, promoting asks first and patches only the mode, and each Active instance links to its own sessions', async ({ page }) => {

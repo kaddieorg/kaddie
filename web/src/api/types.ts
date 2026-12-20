@@ -72,7 +72,6 @@ export interface ListSessionsResponse {
   nextPageToken?: string;
 }
 
-/** The subject of a trigger instance: an object reference, a webhook name, or null for a schedule. */
 export type TriggerInstanceSubject = { apiVersion: string; resource: string; namespace: string; name: string } | string | null;
 
 export interface TriggerInstance {

@@ -26,7 +26,6 @@ interface Checked {
   submitted: Record<string, unknown>;
   name: string;
   changes: SpecChange[];
-  /** Set when the edit would make the trigger Active, which only the promote dialog may do. */
   refusal: string | null;
 }
 
@@ -70,7 +69,6 @@ type TriggerEditorProps = { onSaved: () => void } & ({ create: true } | { create
 export function TriggerEditor(props: TriggerEditorProps) {
   const k8s = useK8sApi();
   const [base, setBase] = useState<TriggerItem | null>(props.create ? null : props.trigger);
-  /** The resource version this editor's own apply replaced: a read still at it is older than the base. */
   const [replaced, setReplaced] = useState<string | undefined>(undefined);
   const prop = props.create ? null : props.trigger;
   const live = prop && replaced !== undefined && prop.metadata.resourceVersion === replaced ? base : prop;

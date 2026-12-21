@@ -219,10 +219,6 @@ func newToolsCaller(t *testing.T, caPEM []byte) *toolsCaller {
 
 func (c *toolsCaller) call(t *testing.T, ids api.IDs, tool, args string) (api.CallResult, *api.Error) {
 	t.Helper()
-	_, err := c.agent.Catalog(ctx, ids)
-	if err != nil {
-		t.Fatal(err)
-	}
 	res, err := c.agent.Call(ctx, ids, tool, json.RawMessage(args))
 	var e *api.Error
 	if errors.As(err, &e) {

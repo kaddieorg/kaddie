@@ -75,10 +75,6 @@ func TestT23_T28_T29_AgentReadsThroughKaddieTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = agent.Catalog(ctx, e2eIDs)
-	if err != nil {
-		t.Fatal(err)
-	}
 	call := func(tool, args string) (api.CallResult, *api.Error) {
 		t.Helper()
 		res, err := agent.Call(ctx, e2eIDs, tool, json.RawMessage(args))

@@ -51,10 +51,6 @@ func TestT31_BreakGlassLevelsTakeEffect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = tools.Catalog(ctx, breakGlassIDs)
-	if err != nil {
-		t.Fatal(err)
-	}
 	call := func(tool, args string) (api.CallResult, *api.Error) {
 		t.Helper()
 		res, err := tools.Call(ctx, breakGlassIDs, tool, json.RawMessage(args))

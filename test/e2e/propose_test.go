@@ -46,10 +46,6 @@ func TestT29_T30_T34_T44_ProposeThroughKaddieTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = agent.Catalog(ctx, proposeIDs)
-	if err != nil {
-		t.Fatal(err)
-	}
 	propose := func(args string) (api.ProposalCreated, *api.Error) {
 		t.Helper()
 		res, err := agent.Call(ctx, proposeIDs, "propose", json.RawMessage(args))

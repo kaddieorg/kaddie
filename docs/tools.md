@@ -261,7 +261,7 @@ each source, not Helm: a field a type doesn't take makes that source
 
 | Field | Meaning |
 | --- | --- |
-| `name` | `^[a-z][a-z0-9-]{0,23}$`, unique. The prefix of every tool name. |
+| `name` | `^[a-z]([a-z0-9-]{0,22}[a-z0-9])?$`, unique. The prefix of every tool name. |
 | `type` | `mcp` or `http`. |
 | `enabled` | Default `true`. `false` keeps the entry and serves no tools. |
 | `url` | An origin plus an optional base path. No user, query or fragment. `http://` only for an in-cluster host. |

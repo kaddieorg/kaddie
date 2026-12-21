@@ -115,7 +115,7 @@ func plural(n int, noun string) string {
 }
 
 var (
-	safeSource = regexp.MustCompile(`^[a-z][a-z0-9-]{0,23}$`)
+	safeSource = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,22}[a-z0-9])?$`)
 	safeTool   = regexp.MustCompile(`^[A-Za-z0-9_./-]{1,64}$`)
 	safeReason = regexp.MustCompile(`^[A-Za-z]{1,64}$`)
 )

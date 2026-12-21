@@ -14,8 +14,9 @@ import (
 
 var (
 	// SourceNamePattern is §9.2's rule: no "_", so a wire name splits at its
-	// first "__".
-	SourceNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,23}$`)
+	// first "__", and no trailing "-", so the chart's volume name
+	// source-<name> is a DNS-1123 label.
+	SourceNamePattern = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,22}[a-z0-9])?$`)
 	dnsName           = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
 	secretKeyPattern  = regexp.MustCompile(`^[-._a-zA-Z0-9]{1,253}$`)
 	headerNamePattern = regexp.MustCompile("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$")
@@ -224,7 +225,7 @@ func (r rawSource) resolve(p string, c *Config) (Source, error) {
 	case r.Name == "":
 		return s, bad(p+".name", "is required")
 	case !SourceNamePattern.MatchString(r.Name):
-		return s, bad(p+".name", "%q must match %s: lowercase letters, digits and -, up to 24 characters", r.Name, SourceNamePattern)
+		return s, bad(p+".name", "%q must match %s: lowercase letters, digits and -, up to 24 characters, starting with a letter and not ending in -", r.Name, SourceNamePattern)
 	}
 	switch SourceType(r.Type) {
 	case TypeHTTP, TypeMCP:

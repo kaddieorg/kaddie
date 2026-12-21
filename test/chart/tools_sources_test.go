@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/yaml"
 
 	"github.com/kaddieorg/kaddie/pkg/tools/config"
@@ -318,13 +319,18 @@ func parsedConfig(t *testing.T, objs []*unstructured.Unstructured) *config.Confi
 	return c
 }
 
-// uniqueMounts fails on two volumes with one name or two mounts at one path,
-// which the API server would refuse.
+// uniqueMounts fails on a volume name that isn't a DNS-1123 label, two
+// volumes with one name or two mounts at one path, which the API server
+// would refuse.
 func uniqueMounts(t *testing.T, spec map[string]any) {
 	t.Helper()
 	seen := map[string]bool{}
 	for _, v := range asSlice(spec["volumes"]) {
-		name := "volume " + v.(map[string]any)["name"].(string)
+		vol := v.(map[string]any)["name"].(string)
+		if errs := validation.IsDNS1123Label(vol); len(errs) != 0 {
+			t.Errorf("volume name %q: %s", vol, strings.Join(errs, "; "))
+		}
+		name := "volume " + vol
 		if seen[name] {
 			t.Errorf("two volumes are named %s", name)
 		}
@@ -600,6 +606,7 @@ const oddSources = `[
 	{"name":"b","type":"mcp","url":"https://b.example","tls":{"caConfigMap":["x"],"caSecret":{"n":1},"clientCertSecret":true}},
 	{"name":"c","type":"mcp","url":"https://c.example","secret":"Not_A_Name","tls":{"caSecret":"` + "x." + `","clientCertSecret":"-x"}},
 	{"name":"Dd","type":"mcp","url":"https://d.example","secret":"d"},
+	{"name":"a-","type":"mcp","url":"https://a2.example","secret":"a-token","tls":{"caSecret":"a-ca","clientCertSecret":"a-pair"}},
 	{"name":"twin","type":"mcp","url":"https://t1.example","secret":"t1","tls":{"caSecret":"t1-ca"}},
 	{"name":"twin","type":"mcp","url":"https://t2.example","secret":"t2","tls":{"caSecret":"t2-ca"}},
 	{"name":"foo","type":"mcp","url":"https://foo.example","tls":{"caSecret":"foo-ca","clientCertSecret":"foo-pair"}},
@@ -614,8 +621,8 @@ const oddSources = `[
 func TestToolsOddSourceShapesRender(t *testing.T) {
 	args := sources(oddSources)
 	bad, ok := offline(t, args)
-	if strings.Join(ok, ",") != "ok" || len(bad) != 13 {
-		t.Errorf("valid = %v, invalid = %q; want ok alone valid and 13 invalid", ok, bad)
+	if strings.Join(ok, ",") != "ok" || len(bad) != 14 {
+		t.Errorf("valid = %v, invalid = %q; want ok alone valid and 14 invalid", ok, bad)
 	}
 	objs := render(t, chartDir, args...)
 	var written any
@@ -629,7 +636,7 @@ func TestToolsOddSourceShapesRender(t *testing.T) {
 	if got := refs["Secret/ok-token"]; len(got) != 1 {
 		t.Errorf("ok's Secret is read by %v, want one volume", got)
 	}
-	for _, unmounted := range []string{"Secret/s", "Secret/Not_A_Name", "Secret/d", "Secret/x.", "Secret/-x"} {
+	for _, unmounted := range []string{"Secret/s", "Secret/Not_A_Name", "Secret/d", "Secret/a-token", "Secret/a-ca", "Secret/a-pair", "Secret/x.", "Secret/-x"} {
 		if got := refs[unmounted]; len(got) != 0 {
 			t.Errorf("%s is mounted by %v: its entry or name is bad", unmounted, got)
 		}

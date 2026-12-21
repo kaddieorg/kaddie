@@ -16,7 +16,7 @@ disagree.
 Every source volume, in values order: [{source, dir, volume, role, name,
 keys, text}]. dir is the mount path; the volume name is source-<last element
 of dir>. An entry that isn't a mapping, or whose name breaks
-^[a-z][a-z0-9-]{0,23}$, gets no volume; neither does a Secret or ConfigMap
+^[a-z]([a-z0-9-]{0,22}[a-z0-9])?$, gets no volume; neither does a Secret or ConfigMap
 name that isn't an object name, nor a directory an earlier volume took.
 kaddie-tools (pkg/tools/config.Mounts) derives the same directories and takes
 every source involved in a clash offline.
@@ -29,7 +29,7 @@ every source involved in a clash offline.
 {{- range $s := $sources -}}
 {{- if kindIs "map" $s -}}
 {{- $name := $s.name -}}
-{{- if and (kindIs "string" $name) (regexMatch "^[a-z][a-z0-9-]{0,23}$" $name) -}}
+{{- if and (kindIs "string" $name) (regexMatch "^[a-z]([a-z0-9-]{0,22}[a-z0-9])?$" $name) -}}
 {{- $dir := printf "/var/run/secrets/kaddie/sources/%s" $name -}}
 {{- $tls := $s.tls -}}
 {{- if not (kindIs "map" $tls) }}{{ $tls = dict }}{{ end -}}

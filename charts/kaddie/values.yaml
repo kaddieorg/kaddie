@@ -282,7 +282,7 @@ tools:
   # External tool sources, each an mcp server or an http API that can only
   # read. docs/tools.md explains every field and walks through examples.
   # Each entry:
-  #   - name: catalog           # ^[a-z][a-z0-9-]{0,23}$, unique; prefixes every tool name (catalog__get_service_owner)
+  #   - name: catalog           # ^[a-z]([a-z0-9-]{0,22}[a-z0-9])?$, unique; prefixes every tool name (catalog__get_service_owner)
   #     type: http              # mcp or http
   #     enabled: true           # false keeps the entry but serves no tools
   #     url: https://catalog.internal/api   # origin plus an optional base path

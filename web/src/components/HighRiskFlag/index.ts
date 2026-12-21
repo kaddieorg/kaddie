@@ -1,1 +1,1 @@
-export { HighRiskFlag, type HighRiskFlagProps } from './HighRiskFlag';
+export { HighRiskFlag, reasonOf, type HighRiskFlagProps, type Reason } from './HighRiskFlag';

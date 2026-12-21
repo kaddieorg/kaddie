@@ -8,7 +8,7 @@ import { Dialog } from '../../components/Dialog';
 import { CopyButton, CopyLink } from '../../components/CopyLink';
 import { ErrorNotice } from '../../components/ErrorNotice';
 import { Forbidden } from '../../components/Forbidden';
-import { HighRiskFlag } from '../../components/HighRiskFlag';
+import { HighRiskFlag, reasonOf } from '../../components/HighRiskFlag';
 import { effectiveMode, haltedReason, useSreMode, type SreModeState } from '../../components/ModeBanner';
 import { ModelGenerated, ModelText } from '../../components/ModelBadge';
 import { ObjectRef } from '../../components/ObjectRef';
@@ -306,7 +306,7 @@ export function ProposalReview() {
   const requests = REQUESTS_OF(proposal);
   const findings: Finding[] = previewReady?.reasons ?? view.static;
   const renderFailure = renderFailureReason(view);
-  const bannerReasons = [...findings.map((f) => f.explanation), ...(renderFailure ? [renderFailure] : [])];
+  const bannerReasons = [...findings.map(reasonOf), ...(renderFailure ? [renderFailure] : [])];
   const flagged = bannerReasons.length > 0;
   const riskExplanation = str(spec.riskExplanation);
   const evidence = objectRefs(spec.evidence);
@@ -646,6 +646,7 @@ export function ProposalReview() {
           <ul className="findings">
             {previewReady.reasons.map((f, i) => (
               <li key={i}>
+                {/* No links in the dialog: its focus trap is Cancel and Confirm, and the page behind links every reason. */}
                 <HighRiskFlag reasons={[f.explanation]} />
                 <p className="finding-meta">
                   {where(f)}. Protection <code>{f.reason}</code>.

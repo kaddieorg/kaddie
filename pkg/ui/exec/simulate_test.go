@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -239,5 +241,28 @@ func TestUT13_BuiltinsAreTheCatalogueInOrderWithAnchors(t *testing.T) {
 	}
 	if rr := serve(h, "/api/policy/builtins", ""); rr.Code != http.StatusUnauthorized {
 		t.Errorf("no token: status %d", rr.Code)
+	}
+}
+
+// The SPA links a finding to /policy/{id} only for a catalogue reason, and
+// keeps its own list of them so a list needs no extra request.
+func TestUT13_TheSPAKnowsExactlyTheCataloguesProtections(t *testing.T) {
+	src, err := os.ReadFile("../../../web/src/api/policy.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?s)PROTECTION_IDS = \[(.*?)\] as const`).FindSubmatch(src)
+	if m == nil {
+		t.Fatal("PROTECTION_IDS not found in web/src/api/policy.ts")
+	}
+	var got, want []string
+	for _, q := range regexp.MustCompile(`'([A-Za-z]+)'`).FindAllSubmatch(m[1], -1) {
+		got = append(got, string(q[1]))
+	}
+	for _, p := range proposal.Protections() {
+		want = append(want, string(p.Reason))
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("web PROTECTION_IDS = %v, catalogue = %v", got, want)
 	}
 }

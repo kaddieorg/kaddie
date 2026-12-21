@@ -4,11 +4,12 @@ import { ApiError } from '../../api/errors';
 import type { ExecApi } from '../../api/exec';
 import type { LiveProposal } from '../../api/k8s';
 import { useExecApi } from '../../services';
+import type { Reason } from '../HighRiskFlag';
 import { riskReasons } from '../../views/proposals/model';
 
 export type LiveState =
   | { status: 'loading' }
-  | { status: 'live'; proposal: LiveProposal; risk: { highRisk: boolean; reasons: string[] } }
+  | { status: 'live'; proposal: LiveProposal; risk: { highRisk: boolean; reasons: Reason[] } }
   | { status: 'gone' }
   | { status: 'forbidden'; error: ApiError }
   | { status: 'error'; error: ApiError };

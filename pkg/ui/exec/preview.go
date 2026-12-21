@@ -161,9 +161,13 @@ func (s *session) dryRunAll(ctx context.Context, p *v1alpha1.SREProposal, pv *Pr
 func (s *session) previewRequest(ctx context.Context, i int, req v1alpha1.RequestFields) (RequestPreview, *proposal.Observed, error) {
 	rp := RequestPreview{Index: i, Diff: []FieldChange{}, Findings: []Finding{}}
 	path := callPath(req)
+	secret := isSecret(req)
+	if secret {
+		rp.ValuesWithheld = secretValuesWithheld
+	}
 
 	var live []byte
-	if req.Verb != v1alpha1.RequestVerbCreate {
+	if req.Verb != v1alpha1.RequestVerbCreate && !secret {
 		r, err := s.kube.do(ctx, http.MethodGet, path, nil, "", nil)
 		if err != nil {
 			return rp, nil, err
@@ -188,6 +192,12 @@ func (s *session) previewRequest(ctx context.Context, i int, req v1alpha1.Reques
 		return rp, nil, nil
 	}
 	rp.DryRun = DryRun{OK: true, Status: r.status}
+	if secret {
+		if diff := staticDiff(req, schemaRoot(s.schemas, req)); diff != nil {
+			rp.Diff = diff
+		}
+		return rp, &proposal.Observed{Request: i}, nil
+	}
 
 	if req.Verb == v1alpha1.RequestVerbPatch && live == nil {
 		return rp, nil, fmt.Errorf("%w: request %d can't be compared with the live object, which could not be read", errUnavailable, i)
@@ -203,6 +213,14 @@ func (s *session) previewRequest(ctx context.Context, i int, req v1alpha1.Reques
 		rp.Role = withoutManagedFields(r.body)
 	}
 	return rp, &proposal.Observed{Request: i, Live: live, DryRun: r.body}, nil
+}
+
+const secretValuesWithheld = "kaddie-ui never reads Secrets, so there is no live object or dry-run result to compare against, and no value is shown."
+
+// isSecret reports whether the request addresses a core Secret. Its preview
+// reads nothing and keeps nothing from the dry-run answer (ui Appendix A).
+func isSecret(req v1alpha1.RequestFields) bool {
+	return req.APIVersion == "v1" && req.Resource == "secrets"
 }
 
 func schemaRoot(schemas schema.Provider, req v1alpha1.RequestFields) schema.Node {

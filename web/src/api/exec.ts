@@ -41,6 +41,8 @@ export interface RequestPreview {
   likelyToFail: boolean;
   /** The ClusterRole kaddie-agent-read as the dry run leaves it; present only for a request that patches it. */
   role?: unknown;
+  /** Why the diff names fields but holds no values: set for a request to a Secret, which kaddie-ui never reads. */
+  valuesWithheld?: string;
 }
 
 export interface Preview {

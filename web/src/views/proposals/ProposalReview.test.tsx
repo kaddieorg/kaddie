@@ -185,6 +185,25 @@ describe('preview and Execute (UT10, T6.7)', () => {
     expect(screen.getAllByText(/found after a mutating admission webhook changed the object/).length).toBeGreaterThan(0);
   });
 
+  it('a request to a Secret says why the preview shows no values, names the fields it sets, and shows no value', async () => {
+    const withheld = 'kaddie-ui never reads Secrets, so there is no live object or dry-run result to compare against, and no value is shown.';
+    const pv = highRiskPreview({
+      requests: [
+        { index: 0, resolved: true, dryRun: { ok: true }, diff: [{ path: 'data.password', admission: false }], findings: [], likelyToFail: false, valuesWithheld: withheld },
+        { index: 1, resolved: true, dryRun: { ok: true }, diff: [], findings: [], likelyToFail: false, valuesWithheld: withheld },
+      ],
+    });
+    open(reviewBackend(proposal(), pv));
+    await screen.findByText(/Preview returned/);
+    const [patch, del] = [0, 1].map((i) => within(screen.getByRole('region', { name: `Request ${i + 1} of 2` })));
+    expect(patch!.getByRole('note').textContent).toBe(withheld);
+    expect(patch!.getByText('data.password')).toBeTruthy();
+    expect(patch!.getAllByText('(not shown)')).toHaveLength(2);
+    expect(patch!.queryByText('(added)')).toBeNull();
+    expect(del!.getByRole('note').textContent).toBe(withheld);
+    expect(del!.queryByText(/changes no field/)).toBeNull();
+  });
+
   it('a viewer without update on sreproposals/status sees Execute and Dismiss disabled with the permission named', async () => {
     const b = reviewBackend();
     b.on('POST', SSAR_PATH, (c) => ({ status: { allowed: (c.body as { spec: { resourceAttributes: { resource: string } } }).spec.resourceAttributes.resource !== 'sreproposals' } }));

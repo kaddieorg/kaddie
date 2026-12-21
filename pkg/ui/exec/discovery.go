@@ -14,6 +14,7 @@ import (
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	"github.com/kaddieorg/kaddie/pkg/proposal"
+	"github.com/kaddieorg/kaddie/pkg/ui/proxy"
 )
 
 // discoveryTTL is how long discovery and OpenAPI documents are shared across
@@ -115,6 +116,9 @@ type target struct {
 func unsendable(req v1alpha1.RequestFields) string {
 	if bad := proposal.AddressViolations(req); len(bad) > 0 {
 		return bad[0]
+	}
+	if proxy.ForbiddenSubresource(req.Subresource) {
+		return "kaddie-ui never sends " + req.Subresource + " requests"
 	}
 	switch req.Verb {
 	case v1alpha1.RequestVerbCreate:

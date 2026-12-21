@@ -67,6 +67,18 @@ func createDiff(req v1alpha1.RequestFields, root schema.Node, dryRun []byte) ([]
 	return out, nil
 }
 
+// staticDiff is the fields the request itself sets, from its body alone,
+// with no values.
+func staticDiff(req v1alpha1.RequestFields, root schema.Node) []FieldChange {
+	var out []FieldChange
+	for _, c := range changes.Static(req.Verb, req.PatchType, []byte(req.Body), root) {
+		if !hiddenFromDiff(c.Path, req.Subresource) {
+			out = append(out, FieldChange{Path: fieldpath.Format(c.Path)})
+		}
+	}
+	return out
+}
+
 func hasSubtree(own []fieldpath.Change) bool {
 	return slices.ContainsFunc(own, func(c fieldpath.Change) bool { return c.Subtree })
 }

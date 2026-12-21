@@ -6,8 +6,9 @@ import type { RequestFields } from './model';
 
 const json = (v: unknown): string => JSON.stringify(v) ?? '';
 
-export function Diff({ diff }: { diff: FieldChange[] }) {
-  if (diff.length === 0) return <p className="muted">The dry run changes no field.</p>;
+export function Diff({ diff, withheld = false }: { diff: FieldChange[]; withheld?: boolean }) {
+  if (diff.length === 0) return withheld ? null : <p className="muted">The dry run changes no field.</p>;
+  const hidden = <span className="muted">(not shown)</span>;
   return (
     <table className="diff-table">
       <caption className="visually-hidden">Fields this request changes</caption>
@@ -25,8 +26,8 @@ export function Diff({ diff }: { diff: FieldChange[] }) {
             <th scope="row">
               <Text value={c.path} />
             </th>
-            <td>{c.before === undefined ? <span className="muted">(added)</span> : <Text value={json(c.before)} />}</td>
-            <td>{c.after === undefined ? <span className="muted">(removed)</span> : <Text value={json(c.after)} />}</td>
+            <td>{withheld ? hidden : c.before === undefined ? <span className="muted">(added)</span> : <Text value={json(c.before)} />}</td>
+            <td>{withheld ? hidden : c.after === undefined ? <span className="muted">(removed)</span> : <Text value={json(c.after)} />}</td>
             <td>{c.admission ? 'A mutating admission webhook' : 'The request'}</td>
           </tr>
         ))}
@@ -114,7 +115,8 @@ export function RequestView({ index, total, request: r, findings, preview, previ
               This request will probably fail: the dry run was denied for lack of permission. You may still proceed.
             </p>
           ) : null}
-          {preview.dryRun.reason !== 'NotPreviewed' ? <Diff diff={preview.diff} /> : null}
+          {preview.valuesWithheld ? <p role="note">{preview.valuesWithheld}</p> : null}
+          {preview.dryRun.reason !== 'NotPreviewed' ? <Diff diff={preview.diff} withheld={preview.valuesWithheld !== undefined} /> : null}
         </div>
       ) : previewState === 'running' ? (
         <p className="muted" aria-busy="true">

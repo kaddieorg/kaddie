@@ -33,8 +33,8 @@ func TestToolsRenderedConfigParses(t *testing.T) {
 				t.Fatalf("kaddie-tools refuses the rendered config.yaml: %v\n%s", err, raw)
 			}
 			rendered := asSlice(toolsConfigOf(t, objs)["sources"])
-			if len(cfg.Sources) != len(rendered) {
-				t.Errorf("parsed %d sources, the ConfigMap has %d", len(cfg.Sources), len(rendered))
+			if len(cfg.Sources) != len(rendered) || len(cfg.Invalid) != 0 {
+				t.Errorf("parsed %d valid sources and these invalid ones, the ConfigMap has %d: %+v", len(cfg.Sources), len(rendered), cfg.Invalid)
 			}
 		})
 	}

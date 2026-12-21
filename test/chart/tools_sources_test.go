@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
@@ -144,7 +145,7 @@ tools:
 // in docs/tools.md, and one with every TLS form (kaddie-tools tab §4.2): each
 // source's Secret, CA and client certificate is one optional volume of
 // kaddie-tools, mounted read-only at its path in that container only, and
-// config.yaml names the same paths. The policy stays ingress-only (D5).
+// kaddie-tools derives the same paths from config.yaml. The policy stays ingress-only (D5).
 func TestTT3_SourceSecretsMountAtTheirPathsAndNowhereElse(t *testing.T) {
 	cases := docsExamples(t)
 	cases["tls"] = tlsSources
@@ -159,11 +160,11 @@ func TestTT3_SourceSecretsMountAtTheirPathsAndNowhereElse(t *testing.T) {
 			objs := render(t, chartDir, valuesFile(t, values)...)
 			spec := podSpec(t, find(objs, "Deployment", "kaddie-tools"))
 			refs := refsTo(objs)
-			cfg := toolsConfigOf(t, objs)
-			rendered := map[string]map[string]any{}
-			for _, s := range asSlice(cfg["sources"]) {
-				rendered[s.(map[string]any)["name"].(string)] = s.(map[string]any)
+			parsed := map[string]config.Source{}
+			for _, s := range parsedConfig(t, objs).Sources {
+				parsed[s.Name] = s
 			}
+			uniqueMounts(t, spec)
 			want := 0
 			check := func(src, ref, dir string, items []string, cfgPath string) {
 				t.Helper()
@@ -192,28 +193,31 @@ func TestTT3_SourceSecretsMountAtTheirPathsAndNowhereElse(t *testing.T) {
 					t.Errorf("source %s: %s is mounted at %v, want kaddie-tools:%s read-only", src, ref, m, dir)
 				}
 				if cfgPath != dir && !strings.HasPrefix(cfgPath, dir+"/") {
-					t.Errorf("source %s: config.yaml names %q, but %s is mounted at %s", src, cfgPath, ref, dir)
+					t.Errorf("source %s: kaddie-tools reads %q, but %s is mounted at %s", src, cfgPath, ref, dir)
 				}
 			}
 			for _, s := range v.Tools.Sources {
 				dir := "/var/run/secrets/kaddie/sources/" + s.Name
-				r := rendered[s.Name]
-				tlsCfg, _ := r["tls"].(map[string]any)
+				p, ok := parsed[s.Name]
+				if !ok {
+					t.Errorf("kaddie-tools doesn't serve source %s", s.Name)
+					continue
+				}
 				if s.Secret != "" {
-					check(s.Name, "Secret/"+s.Secret, dir, nil, str(r["secretDir"]))
-				} else if r["secretDir"] != nil {
-					t.Errorf("source %s has no secret but config.yaml sets secretDir %v", s.Name, r["secretDir"])
+					check(s.Name, "Secret/"+s.Secret, dir, nil, p.SecretDir)
+				} else if p.SecretDir != "" {
+					t.Errorf("source %s has no secret but kaddie-tools reads %s", s.Name, p.SecretDir)
 				}
 				switch {
 				case s.TLS.CAConfigMap != "":
-					check(s.Name, "ConfigMap/"+s.TLS.CAConfigMap, dir+"-ca", []string{"ca.crt"}, str(tlsCfg["caFile"]))
+					check(s.Name, "ConfigMap/"+s.TLS.CAConfigMap, dir+"-ca", []string{"ca.crt"}, p.TLS.CAFile)
 				case s.TLS.CASecret != "":
-					check(s.Name, "Secret/"+s.TLS.CASecret, dir+"-ca", []string{"ca.crt"}, str(tlsCfg["caFile"]))
+					check(s.Name, "Secret/"+s.TLS.CASecret, dir+"-ca", []string{"ca.crt"}, p.TLS.CAFile)
 				}
 				if s.TLS.ClientCertSecret != "" {
-					check(s.Name, "Secret/"+s.TLS.ClientCertSecret, dir+"-client", []string{"tls.crt", "tls.key"}, str(tlsCfg["clientCertDir"]))
-				} else if tlsCfg["clientCertDir"] != nil {
-					t.Errorf("source %s has no client certificate but config.yaml sets clientCertDir", s.Name)
+					check(s.Name, "Secret/"+s.TLS.ClientCertSecret, dir+"-client", []string{"tls.crt", "tls.key"}, p.TLS.ClientCertDir)
+				} else if p.TLS.ClientCertDir != "" {
+					t.Errorf("source %s has no client certificate but kaddie-tools reads %s", s.Name, p.TLS.ClientCertDir)
 				}
 			}
 			n := 0
@@ -233,21 +237,12 @@ func TestTT3_SourceSecretsMountAtTheirPathsAndNowhereElse(t *testing.T) {
 	}
 }
 
-func str(v any) string {
-	s, _ := v.(string)
-	return s
-}
-
-// TestToolsConfigMapCarriesTheConfigContract: config.yaml holds each source
-// with resolved paths, auth defaulting to none, enabled defaulting to true and
-// every limit written out, so kaddie-tools needs no defaults logic.
+// TestToolsConfigMapCarriesTheConfigContract: config.yaml holds tools.sources
+// exactly as written in values, and kaddie-tools derives the rest: the mount
+// paths from each name, auth defaulting to none, enabled defaulting to true
+// and every limit merged over the defaults.
 func TestToolsConfigMapCarriesTheConfigContract(t *testing.T) {
-	objs := render(t, chartDir, valuesFile(t, `
-tools:
-  clusterDomain: k8s.example.org
-  defaults:
-    limits: { callsPerMinute: 30 }
-  sources:
+	const sourcesYAML = `
     - name: inventory
       type: http
       url: http://inventory.platform.svc.k8s.example.org:8080/api
@@ -271,69 +266,126 @@ tools:
       type: mcp
       enabled: false
       url: https://docs-mcp.example.com/mcp
-`)...)
+`
+	objs := render(t, chartDir, valuesFile(t, `
+tools:
+  clusterDomain: k8s.example.org
+  defaults:
+    limits: { callsPerMinute: 30 }
+  sources:`+sourcesYAML)...)
 	cfg := toolsConfigOf(t, objs)
 	if cfg["clusterDomain"] != "k8s.example.org" {
 		t.Errorf("clusterDomain = %v", cfg["clusterDomain"])
 	}
-	limits := func(timeout string, result int) map[string]any {
-		return map[string]any{
-			"timeout": timeout, "maxConcurrent": 4, "callsPerMinute": 30,
-			"maxResultBytes": result, "maxResponseBytes": 8388608, "maxArgumentBytes": 16384,
-		}
+	var written any
+	if err := yaml.Unmarshal([]byte(sourcesYAML), &written); err != nil {
+		t.Fatal(err)
 	}
-	want := []any{
-		map[string]any{
-			"name": "inventory", "type": "http", "enabled": true,
-			"url":       "http://inventory.platform.svc.k8s.example.org:8080/api",
-			"secretDir": "/var/run/secrets/kaddie/sources/inventory",
-			"auth":      map[string]any{"type": "basic", "keys": map[string]any{"username": "user", "password": "pass"}},
-			"headers":   map[string]any{"X-Tenant": map[string]any{"value": "sre"}, "X-Key": map[string]any{"secretKey": "apiKey"}},
-			"tls": map[string]any{
-				"caFile":        "/var/run/secrets/kaddie/sources/inventory-ca/ca.crt",
-				"clientCertDir": "/var/run/secrets/kaddie/sources/inventory-client",
-			},
-			"limits": limits("3s", 131072),
-			"tools": []any{map[string]any{
-				"name": "get_host", "description": "Return the inventory record of one host as JSON.",
-				"inputs":   map[string]any{"host": map[string]any{"type": "string", "maxLength": 253}},
-				"required": []any{"host"},
-				"request":  map[string]any{"path": "/hosts/{host}", "pathParams": map[string]any{"host": map[string]any{"input": "host"}}},
-			}},
-		},
-		map[string]any{
-			"name": "docs", "type": "mcp", "enabled": false, "url": "https://docs-mcp.example.com/mcp",
-			"auth": map[string]any{"type": "none"}, "limits": limits("10s", 65536),
-		},
-	}
-	if !sameJSON(cfg["sources"], want) {
+	if !sameJSON(cfg["sources"], written) {
 		got, _ := yaml.Marshal(cfg["sources"])
-		t.Errorf("config.yaml sources =\n%s", got)
+		t.Errorf("config.yaml sources aren't the values as written:\n%s", got)
 	}
-	if !sameJSON(cfg["defaults"], map[string]any{"limits": limits("10s", 65536)}) {
+	defaults := config.Limits{Timeout: 10 * time.Second, MaxConcurrent: 4, CallsPerMinute: 30, MaxResultBytes: 65536, MaxResponseBytes: 8388608, MaxArgumentBytes: 16384}
+	if !sameJSON(cfg["defaults"], map[string]any{"limits": map[string]any{
+		"timeout": "10s", "maxConcurrent": 4, "callsPerMinute": 30, "maxResultBytes": 65536, "maxResponseBytes": 8388608, "maxArgumentBytes": 16384,
+	}}) {
 		t.Errorf("defaults = %v", cfg["defaults"])
+	}
+	c := parsedConfig(t, objs)
+	if len(c.Sources) != 2 || len(c.Invalid) != 0 {
+		t.Fatalf("parsed = %+v", c)
+	}
+	inv, docs := c.Sources[0], c.Sources[1]
+	root := "/var/run/secrets/kaddie/sources/"
+	invLimits := defaults
+	invLimits.Timeout, invLimits.MaxResultBytes = 3*time.Second, 131072
+	if inv.SecretDir != root+"inventory" || inv.TLS != (config.TLS{CAFile: root + "inventory-ca/ca.crt", ClientCertDir: root + "inventory-client"}) || !inv.Enabled || inv.Limits != invLimits || inv.Auth.Type != config.AuthBasic {
+		t.Errorf("inventory = %+v", inv)
+	}
+	if docs.SecretDir != "" || docs.TLS != (config.TLS{}) || docs.Enabled || docs.Limits != defaults || docs.Auth.Type != config.AuthNone {
+		t.Errorf("docs = %+v", docs)
 	}
 }
 
-func refused(t *testing.T, args []string, want ...string) {
+// parsedConfig is the rendered config.yaml as kaddie-tools parses it.
+func parsedConfig(t *testing.T, objs []*unstructured.Unstructured) *config.Config {
 	t.Helper()
-	_, err := helmTemplate(chartDir, args...)
-	if err == nil {
-		t.Fatalf("rendered, want a refusal naming %q", want)
+	raw, _, _ := unstructured.NestedString(find(objs, "ConfigMap", "kaddie-tools").Object, "data", "config.yaml")
+	c, err := config.Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("kaddie-tools refuses the rendered config.yaml: %v\n%s", err, raw)
 	}
-	for _, w := range want {
-		if !strings.Contains(err.Error(), w) {
-			t.Errorf("refusal doesn't name %q:\n%v", w, err)
+	return c
+}
+
+// uniqueMounts fails on two volumes with one name or two mounts at one path,
+// which the API server would refuse.
+func uniqueMounts(t *testing.T, spec map[string]any) {
+	t.Helper()
+	seen := map[string]bool{}
+	for _, v := range asSlice(spec["volumes"]) {
+		name := "volume " + v.(map[string]any)["name"].(string)
+		if seen[name] {
+			t.Errorf("two volumes are named %s", name)
+		}
+		seen[name] = true
+	}
+	for _, c := range asSlice(spec["containers"]) {
+		for _, m := range asSlice(c.(map[string]any)["volumeMounts"]) {
+			mm := m.(map[string]any)
+			path := "path " + mm["mountPath"].(string)
+			if seen[path] {
+				t.Errorf("two mounts are at %s", path)
+			}
+			seen[path] = true
+			if !seen["volume "+mm["name"].(string)] {
+				t.Errorf("mount %v names no volume", mm)
+			}
 		}
 	}
+}
+
+// offline renders sources and returns what kaddie-tools says of each invalid
+// one, as "name path: problem", and the names it serves. The render must
+// succeed and its pod must be one the API server accepts.
+func offline(t *testing.T, args []string) (bad, ok []string) {
+	t.Helper()
+	objs := render(t, chartDir, args...)
+	uniqueMounts(t, podSpec(t, find(objs, "Deployment", "kaddie-tools")))
+	c := parsedConfig(t, objs)
+	for _, inv := range c.Invalid {
+		bad = append(bad, inv.Name+" "+inv.Err.Path+": "+inv.Err.Problem)
+	}
+	for _, s := range c.Sources {
+		ok = append(ok, s.Name)
+	}
+	return bad, ok
 }
 
 func sources(json string) []string { return []string{"--set-json", "tools.sources=" + json} }
 
 const okDesc = `"description":"Return one record as JSON, nothing else."`
 
-// TestTT5_HelmTemplateFailsNamingTheField covers the chart half of TT5: each
-// mistake fails helm template with the path of the field.
+// wentOffline renders sources and checks that kaddie-tools takes each of
+// them offline with ConfigInvalid, its error starting "<name> <key>:" as each
+// of want says, and serves none.
+func wentOffline(t *testing.T, args []string, want ...string) {
+	t.Helper()
+	bad, ok := offline(t, args)
+	if len(bad) != len(want) || len(ok) != 0 {
+		t.Fatalf("invalid = %q, valid = %v; want %q invalid and none valid", bad, ok, want)
+	}
+	for i, w := range want {
+		if !strings.HasPrefix(bad[i], w) {
+			t.Errorf("invalid[%d] = %q, want it to start %q", i, bad[i], w)
+		}
+	}
+}
+
+// TestTT5_HelmTemplateFailsNamingTheField covers the chart half of TT5, as
+// the operator changed it: helm template never fails for a mistake inside
+// tools.sources. It renders, and kaddie-tools takes the source offline with
+// ConfigInvalid, naming the key.
 func TestTT5_HelmTemplateFailsNamingTheField(t *testing.T) {
 	long := strings.Repeat("a", 62)
 	for _, tc := range []struct {
@@ -341,22 +393,22 @@ func TestTT5_HelmTemplateFailsNamingTheField(t *testing.T) {
 		want          []string
 	}{
 		{"bad source name", `[{"name":"Grafana_1","type":"mcp","url":"https://g.example.com"}]`,
-			[]string{"/tools/sources/0/name", "^[a-z][a-z0-9-]{0,23}$"}},
+			[]string{"Grafana_1 sources[0].name:"}},
 		{"source name over 24 characters", `[{"name":"a234567890123456789012345","type":"mcp","url":"https://g.example.com"}]`,
-			[]string{"/tools/sources/0/name"}},
+			[]string{"a234567890123456789012345 sources[0].name:"}},
 		{"two equal wire names", `[{"name":"g","type":"http","url":"https://g.example.com","tools":[
 			{"name":"a.b",` + okDesc + `,"request":{"path":"/a"}},{"name":"a/b",` + okDesc + `,"request":{"path":"/b"}}]}]`,
-			[]string{"tools.sources[0] (g).tools[1] (a/b)", "tools[0]", "g__a-b"}},
+			[]string{"g sources[0].tools[1].name:"}},
 		{"wire name over 64 characters", `[{"name":"g","type":"http","url":"https://g.example.com","tools":[
 			{"name":"` + long + `",` + okDesc + `,"request":{"path":"/a"}}]}]`,
-			[]string{"tools.sources[0] (g).tools[0]", "g__" + long, "65 characters"}},
+			[]string{"g sources[0].tools[0].name:"}},
 		{"http:// to a host outside the cluster", `[{"name":"g","type":"mcp","url":"http://grafana.example.com/mcp"}]`,
-			[]string{"tools.sources[0] (g).url", "grafana.example.com", "https://"}},
+			[]string{"g sources[0].url:"}},
 		{"placeholder with no parameter", `[{"name":"g","type":"http","url":"https://g.example.com","tools":[
 			{"name":"a",` + okDesc + `,"request":{"path":"/x/{id}"}}]}]`,
-			[]string{"tools.sources[0] (g).tools[0] (a).request.path", "{id}", "pathParams"}},
+			[]string{"g sources[0].tools[0].request.pathParams:"}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { refused(t, sources(tc.sources), tc.want...) })
+		t.Run(tc.name, func(t *testing.T) { wentOffline(t, sources(tc.sources), tc.want...) })
 	}
 	t.Run("a wire name of exactly 64 characters renders", func(t *testing.T) {
 		render(t, chartDir, sources(`[{"name":"g","type":"http","url":"https://g.example.com","tools":[
@@ -364,8 +416,9 @@ func TestTT5_HelmTemplateFailsNamingTheField(t *testing.T) {
 	})
 }
 
-// TestToolsSourceRefusals: everything else values.schema.json and the
-// templates refuse, each naming the field.
+// TestToolsSourceRefusals: every other mistake values.schema.json and the
+// templates used to refuse renders, and kaddie-tools takes the source offline
+// naming the key.
 func TestToolsSourceRefusals(t *testing.T) {
 	const mcp = `"type":"mcp","url":"https://m.example.com/mcp"`
 	const http = `"type":"http","url":"https://h.example.com"`
@@ -377,112 +430,112 @@ func TestToolsSourceRefusals(t *testing.T) {
 		want          []string
 	}{
 		{"duplicate source names", `[{"name":"g",` + mcp + `},{"name":"g",` + mcp + `}]`,
-			[]string{"tools.sources[1] (g)", "tools.sources[0]", "unique"}},
+			[]string{"g sources[0].name:", "g sources[1].name:"}},
 		{"git arrives with v2", `[{"name":"g","type":"git","url":"https://git.example.com"}]`,
-			[]string{"/tools/sources/0/type", "git sources arrive with v2"}},
+			[]string{"g sources[0].type:"}},
 		{"unknown type", `[{"name":"g","type":"prometheus","url":"https://p.example.com"}]`,
-			[]string{"/tools/sources/0/type"}},
+			[]string{"g sources[0].type:"}},
 		{"oauth2 arrives with v1.2", `[{"name":"g",` + mcp + `,"secret":"s","auth":{"type":"oauth2"}}]`,
-			[]string{"/tools/sources/0/auth/type", "oauth2 client credentials arrive with v1.2"}},
+			[]string{"g sources[0].auth.type:"}},
 		{"no credentialsSecret alias (D28)", `[{"name":"g",` + mcp + `,"credentialsSecret":"s"}]`,
-			[]string{"/tools/sources/0", "credentialsSecret"}},
+			[]string{"g sources[0].credentialsSecret:"}},
 		{"a typo in a field", `[{"name":"g",` + mcp + `,"limit":{"timeout":"5s"}}]`,
-			[]string{"/tools/sources/0", "limit"}},
-		{"no url", `[{"name":"g","type":"mcp"}]`, []string{"/tools/sources/0", "url"}},
-		{"url with userinfo", `[{"name":"g","type":"mcp","url":"https://u:p@m.example.com"}]`, []string{"/tools/sources/0/url"}},
-		{"url with a query", `[{"name":"g","type":"mcp","url":"https://m.example.com/mcp?x=1"}]`, []string{"/tools/sources/0/url"}},
-		{"url with a fragment", `[{"name":"g","type":"mcp","url":"https://m.example.com/mcp#x"}]`, []string{"/tools/sources/0/url"}},
-		{"url with another scheme", `[{"name":"g","type":"mcp","url":"ftp://m.example.com"}]`, []string{"/tools/sources/0/url"}},
+			[]string{"g sources[0].limit:"}},
+		{"no url", `[{"name":"g","type":"mcp"}]`, []string{"g sources[0].url:"}},
+		{"url with userinfo", `[{"name":"g","type":"mcp","url":"https://u:p@m.example.com"}]`, []string{"g sources[0].url:"}},
+		{"url with a query", `[{"name":"g","type":"mcp","url":"https://m.example.com/mcp?x=1"}]`, []string{"g sources[0].url:"}},
+		{"url with a fragment", `[{"name":"g","type":"mcp","url":"https://m.example.com/mcp#x"}]`, []string{"g sources[0].url:"}},
+		{"url with another scheme", `[{"name":"g","type":"mcp","url":"ftp://m.example.com"}]`, []string{"g sources[0].url:"}},
 		{"http:// to a .svc host of another cluster domain", `[{"name":"g","type":"mcp","url":"http://m.ns.svc.other.local/mcp"}]`,
-			[]string{"tools.sources[0] (g).url", ".svc.cluster.local"}},
-		{"bad duration", `[{"name":"g",` + mcp + `,"limits":{"timeout":"ten seconds"}}]`, []string{"/tools/sources/0/limits/timeout"}},
-		{"zero timeout", `[{"name":"g",` + mcp + `,"limits":{"timeout":"0s"}}]`, []string{"/tools/sources/0/limits/timeout"}},
-		{"zero timeout in another unit", `[{"name":"g",` + mcp + `,"limits":{"timeout":"0.0m0ms"}}]`, []string{"/tools/sources/0/limits/timeout"}},
+			[]string{"g sources[0].url:"}},
+		{"bad duration", `[{"name":"g",` + mcp + `,"limits":{"timeout":"ten seconds"}}]`, []string{"g sources[0].limits.timeout:"}},
+		{"zero timeout", `[{"name":"g",` + mcp + `,"limits":{"timeout":"0s"}}]`, []string{"g sources[0].limits.timeout:"}},
+		{"zero timeout in another unit", `[{"name":"g",` + mcp + `,"limits":{"timeout":"0.0m0ms"}}]`, []string{"g sources[0].limits.timeout:"}},
 		{"header value with a control character", `[{"name":"g",` + mcp + `,"headers":{"X-A":{"value":"a\nb"}}}]`,
-			[]string{"/tools/sources/0/headers/X-A/value"}},
+			[]string{"g sources[0].headers.X-A.value:"}},
 		{"mcp overrides equal once mapped", `[{"name":"g",` + mcp + `,"tools":[{"name":"a.b"},{"name":"a-b"}]}]`,
-			[]string{"tools.sources[0] (g).tools[1]", "tools[0]", "g__a-b"}},
+			[]string{"g sources[0].tools[1].name:"}},
 		{"http description under 20 characters once trimmed", `[{"name":"h",` + http + `,"tools":[{"name":"t","description":"  short desc         ","request":{"path":"/"}}]}]`,
-			[]string{"tools.sources[0] (h).tools[0] (t).description", "20"}},
+			[]string{"h sources[0].tools[0].description:"}},
 		{"array input in a path segment", tool(`"inputs":{"ids":{"type":"array","items":{"type":"string"},"maxItems":3}},"required":["ids"],"request":{"path":"/items/{ids}","pathParams":{"ids":{"input":"ids"}}}`),
-			[]string{"tools.sources[0] (h).tools[0] (t).request.pathParams.ids", "array"}},
+			[]string{"h sources[0].tools[0].request.pathParams.ids.input:"}},
 		{"empty path constant", tool(`"request":{"path":"/s/{v}","pathParams":{"v":{"value":""}}}`),
-			[]string{"tools.sources[0] (h).tools[0] (t).request.pathParams.v", `""`}},
+			[]string{"h sources[0].tools[0].request.pathParams.v.value:"}},
 		{"dot path constant", tool(`"request":{"path":"/s/{v}","pathParams":{"v":{"value":"."}}}`),
-			[]string{"tools.sources[0] (h).tools[0] (t).request.pathParams.v", `"."`}},
+			[]string{"h sources[0].tools[0].request.pathParams.v.value:"}},
 		{"dot-dot path constant", tool(`"request":{"path":"/s/{v}","pathParams":{"v":{"value":".."}}}`),
-			[]string{"tools.sources[0] (h).tools[0] (t).request.pathParams.v", `".."`}},
-		{"result cap under 1 KiB", `[{"name":"g",` + mcp + `,"limits":{"maxResultBytes":100}}]`, []string{"/tools/sources/0/limits/maxResultBytes"}},
+			[]string{"h sources[0].tools[0].request.pathParams.v.value:"}},
+		{"result cap under 1 KiB", `[{"name":"g",` + mcp + `,"limits":{"maxResultBytes":100}}]`, []string{"g sources[0].limits.maxResultBytes:"}},
 		{"Authorization header", `[{"name":"g",` + mcp + `,"headers":{"Authorization":{"value":"x"}}}]`,
-			[]string{"/tools/sources/0/headers/Authorization", "put a credential in auth"}},
+			[]string{"g sources[0].headers.Authorization:"}},
 		{"forbidden header in another case", `[{"name":"g",` + mcp + `,"headers":{"transfer-ENCODING":{"value":"x"}}}]`,
-			[]string{"/tools/sources/0/headers/transfer-ENCODING"}},
+			[]string{"g sources[0].headers.transfer-ENCODING:"}},
 		{"Mcp- header", `[{"name":"g",` + mcp + `,"headers":{"Mcp-Session-Id":{"value":"x"}}}]`,
-			[]string{"/tools/sources/0/headers/Mcp-Session-Id"}},
-		{"Host header", `[{"name":"g",` + mcp + `,"headers":{"host":{"value":"x"}}}]`, []string{"/tools/sources/0/headers/host"}},
+			[]string{"g sources[0].headers.Mcp-Session-Id:"}},
+		{"Host header", `[{"name":"g",` + mcp + `,"headers":{"host":{"value":"x"}}}]`, []string{"g sources[0].headers.host:"}},
 		{"header with value and secretKey", `[{"name":"g",` + mcp + `,"secret":"s","headers":{"X-K":{"value":"x","secretKey":"k"}}}]`,
-			[]string{"/tools/sources/0/headers/X-K", "oneOf"}},
-		{"header with neither", `[{"name":"g",` + mcp + `,"headers":{"X-K":{}}}]`, []string{"/tools/sources/0/headers/X-K"}},
+			[]string{"g sources[0].headers.X-K:"}},
+		{"header with neither", `[{"name":"g",` + mcp + `,"headers":{"X-K":{}}}]`, []string{"g sources[0].headers.X-K:"}},
 		{"secretKey header without a secret", `[{"name":"g",` + mcp + `,"headers":{"X-K":{"secretKey":"k"}}}]`,
-			[]string{"tools.sources[0] (g).headers.X-K", "sets no secret"}},
+			[]string{"g sources[0].headers.X-K.secretKey:"}},
 		{"bearer without a secret", `[{"name":"g",` + mcp + `,"auth":{"type":"bearer","keys":{"token":"t"}}}]`,
-			[]string{"/tools/sources/0", "secret"}},
+			[]string{"g sources[0].auth.keys.token:"}},
 		{"bearer without keys", `[{"name":"g",` + mcp + `,"secret":"s","auth":{"type":"bearer"}}]`,
-			[]string{"/tools/sources/0/auth", "keys"}},
+			[]string{"g sources[0].auth.keys:"}},
 		{"basic without password", `[{"name":"g",` + mcp + `,"secret":"s","auth":{"type":"basic","keys":{"username":"u"}}}]`,
-			[]string{"/tools/sources/0/auth/keys", "password"}},
+			[]string{"g sources[0].auth.keys:"}},
 		{"bearer with an extra key", `[{"name":"g",` + mcp + `,"secret":"s","auth":{"type":"bearer","keys":{"token":"t","user":"u"}}}]`,
-			[]string{"/tools/sources/0/auth/keys", "user"}},
+			[]string{"g sources[0].auth.keys:"}},
 		{"none with keys", `[{"name":"g",` + mcp + `,"auth":{"type":"none","keys":{"token":"t"}}}]`,
-			[]string{"/tools/sources/0/auth/keys"}},
+			[]string{"g sources[0].auth.keys:"}},
 		{"both CA sources", `[{"name":"g",` + mcp + `,"tls":{"caConfigMap":"a","caSecret":"b"}}]`,
-			[]string{"/tools/sources/0/tls/caSecret", "give the CA bundle in one of them"}},
+			[]string{"g sources[0].tls.caSecret:"}},
 		{"insecureSkipVerify", `[{"name":"g",` + mcp + `,"tls":{"insecureSkipVerify":true}}]`,
-			[]string{"/tools/sources/0/tls", "insecureSkipVerify"}},
+			[]string{"g sources[0].tls.insecureSkipVerify:"}},
 		{"mcp tool with request and required", `[{"name":"g",` + mcp + `,"tools":[{"name":"q","required":["x"],"request":{"path":"/"}}]}]`,
-			[]string{"/tools/sources/0/tools/0", "request", "required"}},
-		{"mcp overlay that isn't a tightening field", `[{"name":"g",` + mcp + `,"tools":[{"name":"q","inputs":{"x":{"type":"string"}}}]}]`,
-			[]string{"/tools/sources/0/tools/0/inputs/x", "type"}},
+			[]string{"g sources[0].tools[0].request:"}},
 		{"mcp tool listed twice", `[{"name":"g",` + mcp + `,"tools":[{"name":"q"},{"name":"q"}]}]`,
-			[]string{"tools.sources[0] (g).tools[1]", "q"}},
+			[]string{"g sources[0].tools[1].name:"}},
 		{"http tool without a description", `[{"name":"h",` + http + `,"tools":[{"name":"t","request":{"path":"/"}}]}]`,
-			[]string{"/tools/sources/0/tools/0", "description"}},
+			[]string{"h sources[0].tools[0].description:"}},
 		{"http description under 20 characters", `[{"name":"h",` + http + `,"tools":[{"name":"t","description":"Get a host.","request":{"path":"/"}}]}]`,
-			[]string{"/tools/sources/0/tools/0/description", "20"}},
+			[]string{"h sources[0].tools[0].description:"}},
 		{"http tool without a request", `[{"name":"h",` + http + `,"tools":[{"name":"t",` + okDesc + `}]}]`,
-			[]string{"/tools/sources/0/tools/0", "request"}},
-		{"path without a leading slash", tool(`"request":{"path":"hosts"}`), []string{"/tools/sources/0/tools/0/request/path"}},
-		{"path with a query", tool(`"request":{"path":"/hosts?x=1"}`), []string{"/tools/sources/0/tools/0/request/path"}},
-		{"unmatched brace", tool(`"request":{"path":"/hosts/{id"}`), []string{"tools.sources[0] (h).tools[0] (t).request.path", "unmatched"}},
+			[]string{"h sources[0].tools[0].request:"}},
+		{"path without a leading slash", tool(`"request":{"path":"hosts"}`), []string{"h sources[0].tools[0].request.path:"}},
+		{"path with a query", tool(`"request":{"path":"/hosts?x=1"}`), []string{"h sources[0].tools[0].request.path:"}},
+		{"unmatched brace", tool(`"request":{"path":"/hosts/{id"}`), []string{"h sources[0].tools[0].request.path:"}},
 		{"pathParams entry not in the path", tool(`"inputs":{"id":{"type":"string"}},"required":["id"],"request":{"path":"/hosts","pathParams":{"id":{"input":"id"}}}`),
-			[]string{"tools.sources[0] (h).tools[0] (t).request.pathParams.id", "no {id} placeholder"}},
+			[]string{"h sources[0].tools[0].request.pathParams.id:"}},
 		{"path input not required", tool(`"inputs":{"id":{"type":"string"}},"request":{"path":"/hosts/{id}","pathParams":{"id":{"input":"id"}}}`),
-			[]string{"tools.sources[0] (h).tools[0] (t).request.pathParams.id", "required"}},
+			[]string{"h sources[0].tools[0].request.pathParams.id.input:"}},
 		{"reference to an undeclared input", tool(`"request":{"path":"/hosts","queryParams":{"q":{"input":"query"}}}`),
-			[]string{"tools.sources[0] (h).tools[0] (t).request.queryParams.q", "query"}},
+			[]string{"h sources[0].tools[0].request.queryParams.q.input:"}},
 		{"unused input", tool(`"inputs":{"id":{"type":"string"}},"request":{"path":"/hosts"}`),
-			[]string{"tools.sources[0] (h).tools[0] (t).inputs.id", "never sent"}},
+			[]string{"h sources[0].tools[0].inputs.id:"}},
 		{"required names no input", tool(`"required":["id"],"request":{"path":"/hosts"}`),
-			[]string{"tools.sources[0] (h).tools[0] (t).required", "id"}},
+			[]string{"h sources[0].tools[0].required[0]:"}},
 		{"value reference with input and value", tool(`"inputs":{"q":{"type":"string"}},"request":{"path":"/","queryParams":{"q":{"input":"q","value":"x"}}}`),
-			[]string{"/tools/sources/0/tools/0/request/queryParams/q"}},
+			[]string{"h sources[0].tools[0].request.queryParams.q:"}},
 		{"numeric constant", tool(`"request":{"path":"/","queryParams":{"limit":{"value":500}}}`),
-			[]string{"/tools/sources/0/tools/0/request/queryParams/limit/value"}},
+			[]string{"h sources[0].tools[0].request.queryParams.limit.value:"}},
 		{"object input type", tool(`"inputs":{"q":{"type":"object"}},"request":{"path":"/","queryParams":{"q":{"input":"q"}}}`),
-			[]string{"/tools/sources/0/tools/0/inputs/q/type"}},
+			[]string{"h sources[0].tools[0].inputs.q.type:"}},
 		{"array without maxItems", tool(`"inputs":{"q":{"type":"array","items":{"type":"string"}}},"request":{"path":"/","queryParams":{"q":{"input":"q"}}}`),
-			[]string{"/tools/sources/0/tools/0/inputs/q", "maxItems"}},
+			[]string{"h sources[0].tools[0].inputs.q.maxItems:"}},
 		{"array over 20 items", tool(`"inputs":{"q":{"type":"array","items":{"type":"string"},"maxItems":21}},"request":{"path":"/","queryParams":{"q":{"input":"q"}}}`),
-			[]string{"/tools/sources/0/tools/0/inputs/q/maxItems"}},
+			[]string{"h sources[0].tools[0].inputs.q.maxItems:"}},
 		{"array of numbers", tool(`"inputs":{"q":{"type":"array","items":{"type":"number"},"maxItems":5}},"request":{"path":"/","queryParams":{"q":{"input":"q"}}}`),
-			[]string{"/tools/sources/0/tools/0/inputs/q/items/type"}},
+			[]string{"h sources[0].tools[0].inputs.q.items:"}},
 		{"two sources mounting at one path", `[{"name":"g",` + mcp + `,"tls":{"caSecret":"c"}},{"name":"g-ca",` + mcp + `,"secret":"s"}]`,
-			[]string{"tools.sources", "/var/run/secrets/kaddie/sources/g-ca/", "g and g-ca"}},
+			[]string{"g sources[0].tls.caSecret:", "g-ca sources[1].secret:"}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { refused(t, sources(tc.sources), tc.want...) })
+		t.Run(tc.name, func(t *testing.T) { wentOffline(t, sources(tc.sources), tc.want...) })
 	}
 	t.Run("zero default timeout", func(t *testing.T) {
-		refused(t, []string{"--set", "tools.defaults.limits.timeout=0ms"}, "/tools/defaults/limits/timeout")
+		if _, err := helmTemplate(chartDir, "--set", "tools.defaults.limits.timeout=0ms"); err == nil || !strings.Contains(err.Error(), "/tools/defaults/limits/timeout") {
+			t.Errorf("err = %v, want a refusal naming /tools/defaults/limits/timeout", err)
+		}
 	})
 }
 
@@ -497,6 +550,7 @@ func TestToolsSourcesThatRender(t *testing.T) {
 		"https:// with a port and an IP host": sources(`[{"name":"a","type":"mcp","url":"https://10.0.0.7:8443/mcp"}]`),
 		"mcp with overrides and a fixed value": sources(`[{"name":"a","type":"mcp","url":"https://m.example.com","tools":[
 			{"name":"q.v2/x","description":"x","inputs":{"uid":{"value":"abc"},"n":{"maximum":5,"enum":[1,2]}}}]}]`),
+		"mcp overlay that isn't a tightening field, checked per tool against the server's schema": sources(`[{"name":"g","type":"mcp","url":"https://m.example.com/mcp","tools":[{"name":"q","inputs":{"x":{"type":"string"}}}]}]`),
 		"http tool with no inputs": sources(`[{"name":"a","type":"http","url":"https://h.example.com","tools":[
 			{"name":"health",` + okDesc + `,"request":{"path":"/healthz"}}]}]`),
 		"http array input and constants": sources(`[{"name":"a","type":"http","url":"https://h.example.com/base","tools":[
@@ -527,12 +581,65 @@ func TestToolsSourcesThatRender(t *testing.T) {
 	}
 }
 
-// parses hands the rendered config.yaml to the parser kaddie-tools runs.
+// parses hands the rendered config.yaml to the parser kaddie-tools runs,
+// which must find every source valid.
 func parses(t *testing.T, objs []*unstructured.Unstructured) {
 	t.Helper()
-	raw, _, _ := unstructured.NestedString(find(objs, "ConfigMap", "kaddie-tools").Object, "data", "config.yaml")
-	if _, err := config.Parse([]byte(raw)); err != nil {
-		t.Errorf("kaddie-tools refuses the rendered config.yaml: %v\n%s", err, raw)
+	if c := parsedConfig(t, objs); len(c.Invalid) != 0 {
+		t.Errorf("kaddie-tools finds sources invalid: %+v", c.Invalid)
+	}
+}
+
+// oddSources is a tools.sources with every kind of bad entry, and one good.
+const oddSources = `[
+	"grafana",
+	7,
+	null,
+	{"name":5,"secret":"s"},
+	{"name":"a","type":"mcp","url":"https://a.example","secret":7,"tls":"on","auth":"bearer","headers":["X-A"]},
+	{"name":"b","type":"mcp","url":"https://b.example","tls":{"caConfigMap":["x"],"caSecret":{"n":1},"clientCertSecret":true}},
+	{"name":"c","type":"mcp","url":"https://c.example","secret":"Not_A_Name","tls":{"caSecret":"` + "x." + `","clientCertSecret":"-x"}},
+	{"name":"Dd","type":"mcp","url":"https://d.example","secret":"d"},
+	{"name":"twin","type":"mcp","url":"https://t1.example","secret":"t1","tls":{"caSecret":"t1-ca"}},
+	{"name":"twin","type":"mcp","url":"https://t2.example","secret":"t2","tls":{"caSecret":"t2-ca"}},
+	{"name":"foo","type":"mcp","url":"https://foo.example","tls":{"caSecret":"foo-ca","clientCertSecret":"foo-pair"}},
+	{"name":"foo-ca","type":"mcp","url":"https://fooca.example","secret":"foo-token"},
+	{"name":"foo-client","type":"mcp","url":"https://fooclient.example","secret":"other"},
+	{"name":"ok","type":"mcp","url":"https://ok.example","secret":"ok-token","auth":{"type":"bearer","keys":{"token":"token"}}}
+	]`
+
+// TestToolsOddSourceShapesRender: no shape of tools.sources fails the
+// render or yields a pod the API server would refuse. config.yaml carries the
+// entries as written, and kaddie-tools takes each bad one offline.
+func TestToolsOddSourceShapesRender(t *testing.T) {
+	args := sources(oddSources)
+	bad, ok := offline(t, args)
+	if strings.Join(ok, ",") != "ok" || len(bad) != 13 {
+		t.Errorf("valid = %v, invalid = %q; want ok alone valid and 13 invalid", ok, bad)
+	}
+	objs := render(t, chartDir, args...)
+	var written any
+	if err := yaml.Unmarshal([]byte(oddSources), &written); err != nil {
+		t.Fatal(err)
+	}
+	if got := toolsConfigOf(t, objs)["sources"]; !sameJSON(got, written) {
+		t.Errorf("config.yaml sources = %v, want them as written", got)
+	}
+	refs := refsTo(objs)
+	if got := refs["Secret/ok-token"]; len(got) != 1 {
+		t.Errorf("ok's Secret is read by %v, want one volume", got)
+	}
+	for _, unmounted := range []string{"Secret/s", "Secret/Not_A_Name", "Secret/d", "Secret/x.", "Secret/-x"} {
+		if got := refs[unmounted]; len(got) != 0 {
+			t.Errorf("%s is mounted by %v: its entry or name is bad", unmounted, got)
+		}
+	}
+}
+
+func TestToolsSourcesThatArentAListFailOnlyTheSchema(t *testing.T) {
+	_, err := helmTemplate(chartDir, "--set-json", `tools.sources={"grafana":{"type":"mcp"}}`)
+	if err == nil || !strings.Contains(err.Error(), "/tools/sources") {
+		t.Errorf("err = %v, want the schema to refuse a tools.sources that isn't a list", err)
 	}
 }
 

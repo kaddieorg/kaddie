@@ -13,7 +13,6 @@ app.kubernetes.io/name: kaddie-tools
 {{- if not $t.redactionKeySecretName -}}
 {{- fail "tools.redactionKeySecretName is empty: name the Secret that holds the redaction key as hmacKey" -}}
 {{- end -}}
-{{- include "kaddie.tools.validateSources" . -}}
 {{- end -}}
 
 {{/* The mount path of every volume of the pod. */}}
@@ -27,7 +26,7 @@ app.kubernetes.io/name: kaddie-tools
 {{- $cfg := dict
   "clusterDomain" $t.clusterDomain
   "defaults" $t.defaults
-  "sources" (include "kaddie.tools.renderedSources" . | fromJsonArray)
+  "sources" $t.sources
   "agentRead" (dict "ownership" .Values.agentRead.ownership)
   "proposals" (dict "expirySeconds" .Values.proposals.expirySeconds) -}}
 {{- toYaml $cfg -}}

@@ -168,17 +168,13 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 	}}
 	resp, err := c.client.Do(req.WithContext(context.WithValue(req.Context(), refusalsKey{}, tally))) //nolint:gosec // G704: the origin is checked above, redirects by checkRedirect and every address at dial time.
 	var refused *refusedError
-	returned := errors.As(err, &refused)
-	if returned {
+	if errors.As(err, &refused) {
 		tally.finish(refused.addr)
-	} else {
-		tally.finish("")
+		return nil, api.NewError(api.ReasonDestination, "the source's address is one kaddie-tools never connects to")
 	}
+	tally.finish("")
 	if err == nil {
 		return resp, nil
-	}
-	if returned {
-		return nil, api.NewError(api.ReasonDestination, "the source's address is one kaddie-tools never connects to")
 	}
 	if errors.Is(err, errRedirect) {
 		return nil, api.NewError(api.ReasonRedirectRefused, fmt.Sprintf("the source redirected to another origin or more than %d times", MaxRedirects))

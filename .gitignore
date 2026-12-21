@@ -21,3 +21,4 @@ Thumbs.db
 !/cmd/kaddie-ui/dist/index.html
 /web/e2e/.artifacts/
 /web/test-results/
+test/mocks/mcp/cmd/mock-mcp/mock-mcp

@@ -2,7 +2,7 @@
 // (kaddie-tools tab §9, design "Built-in tool registry"). Each tool package
 // exports a table of Builtins; the catalog is those tables in code order,
 // followed by the tools of external sources. A Store holds the catalog the
-// replica serves now: a call is always served with the definition it has now.
+// replica serves; a call is served with its tool's current definition.
 package catalog
 
 import (
@@ -107,7 +107,7 @@ func New(builtins []Builtin, sources []api.SourceSummary, unavailable []api.Unav
 		switch {
 		case !WireNamePattern.MatchString(d.WireName):
 			return nil, fmt.Errorf("tool wire name %q does not match %s", d.WireName, WireNamePattern)
-		case d.Kind == api.KindBuiltin && containsDoubleUnderscore(d.WireName):
+		case d.Kind == api.KindBuiltin && strings.Contains(d.WireName, "__"):
 			return nil, fmt.Errorf("built-in tool %q: a built-in name may not contain \"__\"", d.WireName)
 		case b.Handle == nil:
 			return nil, fmt.Errorf("tool %q has no handler", d.WireName)
@@ -132,10 +132,6 @@ func New(builtins []Builtin, sources []api.SourceSummary, unavailable []api.Unav
 	return c, nil
 }
 
-func containsDoubleUnderscore(s string) bool {
-	return strings.Contains(s, "__")
-}
-
 func (c *Catalog) API() api.Catalog {
 	return api.Catalog{
 		Tools:       append([]api.ToolDef{}, c.tools...),
@@ -154,7 +150,7 @@ func (c *Catalog) Entry(wireName string) (*Entry, bool) {
 // ErrUnknownTool: the current catalog has no such tool.
 var ErrUnknownTool = errors.New("unknown tool")
 
-// Store holds the catalog this replica serves now.
+// Store holds the catalog this replica serves.
 type Store struct {
 	mu      sync.RWMutex
 	current *Catalog

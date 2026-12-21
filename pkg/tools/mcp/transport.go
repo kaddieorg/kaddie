@@ -388,7 +388,6 @@ func (c *conn) logRefusal(method string) bool {
 	return true
 }
 
-// notify sends a notification.
 func (c *conn) notify(ctx context.Context, s *session, method string) error {
 	resp, err := c.send(ctx, s, message{JSONRPC: "2.0", Method: method})
 	if err != nil {

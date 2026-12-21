@@ -33,9 +33,9 @@
 // Until the first list succeeds the source is Unreachable (or
 // ProtocolUnsupported), retried with a backoff from BackoffMin to
 // BackoffMax, and at once, the backoff started over, when the registry sees
-// the source's credential come back (Wake). A source that has listed keeps its last good list when the
-// server goes away; Up is false and its calls fail SourceUnavailable until a
-// re-list succeeds.
+// the source's credential come back (Wake). A source that has listed keeps
+// its last good list when the server goes away; Up is false and its calls
+// fail SourceUnavailable until a re-list succeeds.
 //
 // # Calls
 //
@@ -513,8 +513,9 @@ func shape(res callResult) (catalog.Result, error) {
 	content, contentType := strings.Join(texts, "\n"), "text/plain"
 	structured := len(res.StructuredContent) > 0 && string(res.StructuredContent) != "null"
 	if len(texts) == 0 && structured {
-		if compact, err := compactJSON(res.StructuredContent); err == nil {
-			content, contentType = compact, "application/json"
+		var compact bytes.Buffer
+		if json.Compact(&compact, res.StructuredContent) == nil {
+			content, contentType = compact.String(), "application/json"
 		}
 	}
 	if res.IsError {
@@ -537,12 +538,4 @@ func shape(res callResult) (catalog.Result, error) {
 		content, contentType = content+note, "text/plain"
 	}
 	return catalog.Result{ContentType: contentType, Content: content}, nil
-}
-
-func compactJSON(raw json.RawMessage) (string, error) {
-	var b bytes.Buffer
-	if err := json.Compact(&b, raw); err != nil {
-		return "", err
-	}
-	return b.String(), nil
 }

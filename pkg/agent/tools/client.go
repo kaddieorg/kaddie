@@ -122,8 +122,7 @@ func (c *Client) Mode(ctx context.Context, ids api.IDs) (api.Mode, error) {
 	return out, err
 }
 
-// Call is POST /v1/tools/{wireName}:call. kaddie-tools serves it with the
-// tool's definition as it has it now.
+// Call is POST /v1/tools/{wireName}:call.
 func (c *Client) Call(ctx context.Context, ids api.IDs, wireName string, args json.RawMessage) (api.CallResult, error) {
 	if len(bytes.TrimSpace(args)) == 0 {
 		args = json.RawMessage(`{}`)

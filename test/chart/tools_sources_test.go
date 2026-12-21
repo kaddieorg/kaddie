@@ -115,11 +115,12 @@ func mountsOf(spec map[string]any, volume string) []string {
 			cm := c.(map[string]any)
 			for _, m := range asSlice(cm["volumeMounts"]) {
 				mm := m.(map[string]any)
-				if mm["name"] == volume {
-					out = append(out, cm["name"].(string)+":"+mm["mountPath"].(string))
-					if mm["readOnly"] != true {
-						out = append(out, "writable")
-					}
+				if mm["name"] != volume {
+					continue
+				}
+				out = append(out, cm["name"].(string)+":"+mm["mountPath"].(string))
+				if mm["readOnly"] != true {
+					out = append(out, "writable")
 				}
 			}
 		}
@@ -146,7 +147,8 @@ tools:
 // in docs/tools.md, and one with every TLS form (kaddie-tools tab §4.2): each
 // source's Secret, CA and client certificate is one optional volume of
 // kaddie-tools, mounted read-only at its path in that container only, and
-// kaddie-tools derives the same paths from config.yaml. The policy stays ingress-only (D5).
+// kaddie-tools derives the same paths from config.yaml. The policy stays
+// ingress-only (D5).
 func TestTT3_SourceSecretsMountAtTheirPathsAndNowhereElse(t *testing.T) {
 	cases := docsExamples(t)
 	cases["tls"] = tlsSources
@@ -388,10 +390,9 @@ func wentOffline(t *testing.T, args []string, want ...string) {
 	}
 }
 
-// TestTT5_HelmTemplateFailsNamingTheField covers the chart half of TT5, as
-// the operator changed it: helm template never fails for a mistake inside
-// tools.sources. It renders, and kaddie-tools takes the source offline with
-// ConfigInvalid, naming the key.
+// TestTT5_HelmTemplateFailsNamingTheField covers the chart half of TT5: helm
+// template never fails for a mistake inside tools.sources. It renders, and
+// kaddie-tools takes the source offline with ConfigInvalid, naming the key.
 func TestTT5_HelmTemplateFailsNamingTheField(t *testing.T) {
 	long := strings.Repeat("a", 62)
 	for _, tc := range []struct {
@@ -422,9 +423,8 @@ func TestTT5_HelmTemplateFailsNamingTheField(t *testing.T) {
 	})
 }
 
-// TestToolsSourceRefusals: every other mistake values.schema.json and the
-// templates used to refuse renders, and kaddie-tools takes the source offline
-// naming the key.
+// TestToolsSourceRefusals: every other mistake in a source renders, and
+// kaddie-tools takes the source offline naming the key.
 func TestToolsSourceRefusals(t *testing.T) {
 	const mcp = `"type":"mcp","url":"https://m.example.com/mcp"`
 	const http = `"type":"http","url":"https://h.example.com"`

@@ -199,7 +199,7 @@ func (r *Registry) poke() {
 }
 
 func (r *Registry) start(rt *runtime) {
-	if rt.src == nil || r.ctx == nil {
+	if rt.src == nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(r.ctx)

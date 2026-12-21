@@ -30,7 +30,6 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -292,11 +291,7 @@ func unknownKey(v any, t reflect.Type, path string) (string, bool) {
 	}
 	switch x := v.(type) {
 	case map[string]any:
-		keys := make([]string, 0, len(x))
-		for k := range x {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
+		keys := sortedKeys(x)
 		switch t.Kind() {
 		case reflect.Map:
 			for _, k := range keys {

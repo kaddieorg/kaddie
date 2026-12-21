@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"strings"
@@ -105,15 +106,7 @@ func (idx *Index) Search(query, source string) ([]Match, error) {
 			hits = append(hits, scored{i, s})
 		}
 	}
-	slices.SortStableFunc(hits, func(a, b scored) int {
-		switch {
-		case a.score > b.score:
-			return -1
-		case a.score < b.score:
-			return 1
-		}
-		return 0
-	})
+	slices.SortStableFunc(hits, func(a, b scored) int { return cmp.Compare(b.score, a.score) })
 	out := make([]Match, 0, min(len(hits), MaxSearchMatches))
 	for _, h := range hits[:min(len(hits), MaxSearchMatches)] {
 		t := idx.docs[h.i].tool

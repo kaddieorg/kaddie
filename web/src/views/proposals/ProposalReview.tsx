@@ -21,6 +21,7 @@ import { routes } from '../../routes';
 import { useServices } from '../../services';
 import { FindingList, where } from './Findings';
 import { decodeEdit, decodeRequest, NO_CONTROL_REASONS, plainRefusal, proposalType, REQUESTS_OF, renderFailureReason, standing } from './model';
+import { DependentsPanel, proposalTargets } from '../resources';
 import { ReadProposalSection, ResultingRole } from './ReadProposal';
 import { RequestView } from './RequestView';
 
@@ -315,6 +316,7 @@ export function ProposalReview() {
   const git = obj(spec.git);
   const renderStatus = proposal.status?.render;
   const renderedRequests = arr(renderStatus?.requests).map(decodeRequest);
+  const targets = proposalTargets(type === 'Git' ? renderedRequests : requests);
   const likely = previewReady ? previewReady.requests.filter((r) => r.likelyToFail).map((r) => r.index + 1) : [];
 
   return (
@@ -525,6 +527,19 @@ export function ProposalReview() {
           ))}
         </section>
       )}
+
+      {targets.length > 0 ? (
+        <section aria-label="Dependents of the targeted objects">
+          <h2>Dependents</h2>
+          <p className="muted">
+            Derived now, as you, for each object the requests change: what owns it, what it controls, and the Services, PodDisruptionBudgets and
+            HorizontalPodAutoscalers around it. Informational only. It never blocks anything.
+          </p>
+          {targets.map((t) => (
+            <DependentsPanel key={`${t.group}/${t.version}/${t.resource}/${t.namespace}/${t.name}`} target={t} />
+          ))}
+        </section>
+      ) : null}
 
       {previewReady ? <ResultingRole requests={previewReady.requests} /> : null}
 

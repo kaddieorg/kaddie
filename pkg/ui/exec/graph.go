@@ -46,6 +46,10 @@ func (e *Engine) graph(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, r, http.StatusBadRequest, server.CodeBadRequest, "the object address is not valid")
 		return
 	}
+	if resource == "secrets" {
+		server.WriteError(w, r, http.StatusForbidden, server.CodeNotAllowed, "secrets are never read by kaddie-ui")
+		return
+	}
 	s, ok := e.viewerSession(w, r)
 	if !ok {
 		return

@@ -131,6 +131,7 @@ func TestUIGraph_Refusals(t *testing.T) {
 		{"unserved group", "/api/resources/nope.io/v1/things/prod/x/graph", 404, "NotFound"},
 		{"namespaced without namespace", "/api/resources/core/v1/pods/_/x/graph", 400, "BadRequest"},
 		{"cluster scoped with namespace", "/api/resources/core/v1/nodes/prod/x/graph", 400, "BadRequest"},
+		{"secrets", "/api/resources/core/v1/secrets/prod/x/graph", 403, "NotAllowed"},
 		{"bad version", "/api/resources/apps/vee/deployments/prod/x/graph", 400, "BadRequest"},
 		{"bad name", "/api/resources/apps/v1/deployments/prod/..%2Fx/graph", 400, "BadRequest"},
 	}

@@ -176,6 +176,16 @@ sources:
       - ` + tool
 }
 
+// httpInputCase is an http source whose one tool has the input q.
+func httpInputCase(input string) string {
+	return httpSource(`{ name: get, description: "Returns the owner of one service by name.", inputs: { q: ` + input + ` }, request: { path: "/s", queryParams: { q: { input: q } } } }`)
+}
+
+// mcpOverlayCase is an mcp source whose one override overlays q.
+func mcpOverlayCase(overlay string) string {
+	return `sources: [ { name: a, type: mcp, url: "https://a.example", tools: [ { name: t, inputs: { q: ` + overlay + ` } } ] } ]`
+}
+
 const okTool = `{ name: get, description: "Returns the owner of one service by name.", inputs: { svc: { type: string } }, required: [svc], request: { path: "/s/{svc}", pathParams: { svc: { input: svc } } } }`
 
 func TestTT5_FileErrorsNameTheKey(t *testing.T) {
@@ -322,9 +332,20 @@ func TestTT5_ASourceErrorMakesOnlyThatSourceInvalid(t *testing.T) {
 		{"path with a query", httpSource(`{ name: get, description: "Returns the owner of one service by name.", request: { path: "/s?x=1" } }`), "sources[0].tools[0].request.path", "queryParams"},
 		{"unbalanced brace", httpSource(`{ name: get, description: "Returns the owner of one service by name.", request: { path: "/s/{x" } }`), "sources[0].tools[0].request.path", "unbalanced"},
 		{"object input", httpSource(`{ name: get, description: "Returns the owner of one service by name.", inputs: { o: { type: object } }, request: { path: "/s", queryParams: { o: { input: o } } } }`), "sources[0].tools[0].inputs.o.type", "string, integer"},
-		{"array of numbers", httpSource(`{ name: get, description: "Returns the owner of one service by name.", inputs: { o: { type: array, items: { type: number }, maxItems: 3 } }, request: { path: "/s", queryParams: { o: { input: o } } } }`), "sources[0].tools[0].inputs.o.items", "strings or integers"},
-		{"array over 20", httpSource(`{ name: get, description: "Returns the owner of one service by name.", inputs: { o: { type: array, items: { type: string }, maxItems: 21 } }, request: { path: "/s", queryParams: { o: { input: o } } } }`), "sources[0].tools[0].inputs.o.maxItems", "at most 20"},
+		{"array of numbers", httpSource(`{ name: get, description: "Returns the owner of one service by name.", inputs: { o: { type: array, items: { type: number }, maxItems: 3 } }, request: { path: "/s", queryParams: { o: { input: o } } } }`), "sources[0].tools[0].inputs.o.items.type", "one of string, integer, got number"},
+		{"array over 20", httpSource(`{ name: get, description: "Returns the owner of one service by name.", inputs: { o: { type: array, items: { type: string }, maxItems: 21 } }, request: { path: "/s", queryParams: { o: { input: o } } } }`), "sources[0].tools[0].inputs.o.maxItems", "from 0 to 20"},
 		{"array without maxItems", httpSource(`{ name: get, description: "Returns the owner of one service by name.", inputs: { o: { type: array, items: { type: string } } }, request: { path: "/s", queryParams: { o: { input: o } } } }`), "sources[0].tools[0].inputs.o.maxItems", "at most 20"},
+		{"misspelled input keyword", httpInputCase(`{ type: string, maxLenght: 10 }`), "sources[0].tools[0].inputs.q.maxLenght", "not a keyword allowed"},
+		{"items keyword outside the items table", httpInputCase(`{ type: array, items: { type: string, maxItems: 3 }, maxItems: 3 }`), "sources[0].tools[0].inputs.q.items.maxItems", "not a keyword allowed"},
+		{"negative maxLength", httpInputCase(`{ type: string, maxLength: -1 }`), "sources[0].tools[0].inputs.q.maxLength", "non-negative integer"},
+		{"pattern that isn't a regular expression", httpInputCase(`{ type: string, pattern: "(" }`), "sources[0].tools[0].inputs.q.pattern", "regular expression"},
+		{"zero multipleOf", httpInputCase(`{ type: number, multipleOf: 0 }`), "sources[0].tools[0].inputs.q.multipleOf", "above 0"},
+		{"mcp overlay key outside the table", mcpOverlayCase(`{ type: string }`), "sources[0].tools[0].inputs.q.type", "not a keyword allowed"},
+		{"mcp overlay not a mapping", mcpOverlayCase(`5`), "sources[0].tools[0].inputs.q", "mapping"},
+		{"negative mcp overlay maxLength", mcpOverlayCase(`{ maxLength: -5 }`), "sources[0].tools[0].inputs.q.maxLength", "non-negative integer"},
+		{"mcp overlay pattern that isn't a regular expression", mcpOverlayCase(`{ pattern: "(" }`), "sources[0].tools[0].inputs.q.pattern", "regular expression"},
+		{"empty mcp overlay enum", mcpOverlayCase(`{ enum: [] }`), "sources[0].tools[0].inputs.q.enum", "non-empty list"},
+		{"empty mcp description", `sources: [ { name: a, type: mcp, url: "https://a.example", tools: [ { name: t, description: "" } ] } ]`, "sources[0].tools[0].description", "empty"},
 		{"TT5 wire name over 64", httpSource(`{ name: ` + strings.Repeat("x", 60) + `, description: "Returns the owner of one service by name.", request: { path: "/s" } }`), "sources[0].tools[0].name", "64"},
 		{"TT5 two equal wire names", httpSource(okTool + "\n      - " + okTool), "sources[0].tools[1].name", "unique"},
 		{"equal after mapping", httpSource(strings.Replace(okTool, "name: get", "name: a.b", 1) + "\n      - " + strings.Replace(okTool, "name: get", "name: a/b", 1)), "sources[0].tools[1].name", "cat__a-b"},
@@ -480,8 +501,8 @@ func TestParse_InClusterHTTP(t *testing.T) {
 
 func TestParse_MCPToolProblemsAreNotStructural(t *testing.T) {
 	// An mcp override's wire name over 64 characters or an overlay that
-	// loosens is the registry's to report at run time.
-	c := mustParse(t, `sources: [ { name: a, type: mcp, url: "https://a.example", tools: [ { name: `+strings.Repeat("x", 70)+`, inputs: { q: { maxLength: -5 } } } ] } ]`)
+	// loosens is the registry's to report at run time: both need the server.
+	c := mustParse(t, `sources: [ { name: a, type: mcp, url: "https://a.example", tools: [ { name: `+strings.Repeat("x", 70)+`, inputs: { q: { maxLength: 100000 } } } ] } ]`)
 	if len(c.Sources[0].Tools) != 1 {
 		t.Fatalf("tools = %+v", c.Sources[0].Tools)
 	}

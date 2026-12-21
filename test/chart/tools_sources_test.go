@@ -532,7 +532,15 @@ func TestToolsSourceRefusals(t *testing.T) {
 		{"array over 20 items", tool(`"inputs":{"q":{"type":"array","items":{"type":"string"},"maxItems":21}},"request":{"path":"/","queryParams":{"q":{"input":"q"}}}`),
 			[]string{"h sources[0].tools[0].inputs.q.maxItems:"}},
 		{"array of numbers", tool(`"inputs":{"q":{"type":"array","items":{"type":"number"},"maxItems":5}},"request":{"path":"/","queryParams":{"q":{"input":"q"}}}`),
-			[]string{"h sources[0].tools[0].inputs.q.items:"}},
+			[]string{"h sources[0].tools[0].inputs.q.items.type:"}},
+		{"misspelled input keyword", tool(`"inputs":{"q":{"type":"string","maxLenght":10}},"request":{"path":"/","queryParams":{"q":{"input":"q"}}}`),
+			[]string{"h sources[0].tools[0].inputs.q.maxLenght:"}},
+		{"negative input maxLength", tool(`"inputs":{"q":{"type":"string","maxLength":-1}},"request":{"path":"/","queryParams":{"q":{"input":"q"}}}`),
+			[]string{"h sources[0].tools[0].inputs.q.maxLength:"}},
+		{"mcp overlay key outside the overlay table", `[{"name":"g",` + mcp + `,"tools":[{"name":"q","inputs":{"x":{"type":"string"}}}]}]`,
+			[]string{"g sources[0].tools[0].inputs.x.type:"}},
+		{"mcp overlay pattern that isn't a regular expression", `[{"name":"g",` + mcp + `,"tools":[{"name":"q","inputs":{"x":{"pattern":"("}}}]}]`,
+			[]string{"g sources[0].tools[0].inputs.x.pattern:"}},
 		{"two sources mounting at one path", `[{"name":"g",` + mcp + `,"tls":{"caSecret":"c"}},{"name":"g-ca",` + mcp + `,"secret":"s"}]`,
 			[]string{"g sources[0].tls.caSecret:", "g-ca sources[1].secret:"}},
 	} {
@@ -556,7 +564,7 @@ func TestToolsSourcesThatRender(t *testing.T) {
 		"https:// with a port and an IP host": sources(`[{"name":"a","type":"mcp","url":"https://10.0.0.7:8443/mcp"}]`),
 		"mcp with overrides and a fixed value": sources(`[{"name":"a","type":"mcp","url":"https://m.example.com","tools":[
 			{"name":"q.v2/x","description":"x","inputs":{"uid":{"value":"abc"},"n":{"maximum":5,"enum":[1,2]}}}]}]`),
-		"mcp overlay that isn't a tightening field, checked per tool against the server's schema": sources(`[{"name":"g","type":"mcp","url":"https://m.example.com/mcp","tools":[{"name":"q","inputs":{"x":{"type":"string"}}}]}]`),
+		"mcp overlay that may loosen, checked per tool against the server's schema": sources(`[{"name":"g","type":"mcp","url":"https://m.example.com/mcp","tools":[{"name":"q","inputs":{"x":{"maxLength":100000,"pattern":"^a$"}}}]}]`),
 		"http tool with no inputs": sources(`[{"name":"a","type":"http","url":"https://h.example.com","tools":[
 			{"name":"health",` + okDesc + `,"request":{"path":"/healthz"}}]}]`),
 		"http array input and constants": sources(`[{"name":"a","type":"http","url":"https://h.example.com/base","tools":[

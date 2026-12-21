@@ -46,7 +46,7 @@ func New(env registry.Env) (registry.Source, error) {
 		if err != nil {
 			return nil, fmt.Errorf("tool %s: %w", t.Name, err)
 		}
-		in, err := inputSchema(t)
+		in, err := t.HTTPInputSchema()
 		if err != nil {
 			return nil, fmt.Errorf("tool %s: %w", t.Name, err)
 		}
@@ -55,20 +55,6 @@ func New(env registry.Env) (registry.Source, error) {
 		})
 	}
 	return src, nil
-}
-
-// inputSchema is the tool's schema: its inputs, closed (§9.4).
-func inputSchema(t config.Tool) (json.RawMessage, error) {
-	props := t.Inputs
-	if props == nil {
-		props = map[string]json.RawMessage{}
-	}
-	return json.Marshal(struct {
-		Type                 string                     `json:"type"`
-		Properties           map[string]json.RawMessage `json:"properties"`
-		Required             []string                   `json:"required,omitempty"`
-		AdditionalProperties bool                       `json:"additionalProperties"`
-	}{"object", props, t.Required, false})
 }
 
 // endpoint is one tool: its request template and what sends it.

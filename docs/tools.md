@@ -286,6 +286,9 @@ The two types differ only in `tools`:
 
 An override can tighten a tool. It can never loosen one. A tool whose
 override would loosen its schema becomes unavailable with `OverlayLoosens`.
+An override key the table doesn't list, an empty `description`, or a bad
+value such as a negative `maxLength` or a `pattern` that isn't a regular
+expression takes the whole source offline with `ConfigInvalid`.
 
 | Override | Effect | Allowed when |
 | --- | --- | --- |
@@ -315,7 +318,11 @@ Each tool sends one `GET` to the source's `url` plus the tool's
   must be used at least once.
 - An input is a `string`, `integer`, `number` or `boolean`, or an `array` of
   `string` or `integer` with `maxItems` of 20 or less. Each input can have a
-  `default`.
+  `default`. An input may use only `type`, `description`, `enum`, `default`,
+  `minLength`, `maxLength`, `pattern`, `format`, `minimum`, `maximum`,
+  `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `items`, `minItems`
+  and `maxItems`; a misspelled keyword or a bad value takes the source
+  offline with `ConfigInvalid`.
 - kaddie-tools returns a JSON response as compact JSON and a `text/*` response
   as text. Any other content type fails with `UnsupportedContentType`. A
   status other than 2xx fails with `HttpStatus`, the code and the first 1 KiB

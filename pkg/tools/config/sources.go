@@ -10,6 +10,7 @@ import (
 
 	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
 	"github.com/kaddieorg/kaddie/pkg/tools/result"
+	"github.com/kaddieorg/kaddie/pkg/tools/schema"
 )
 
 var (
@@ -422,7 +423,15 @@ func (r rawTool) resolveMCP(p string) (Tool, error) {
 		return t, bad(p+".required", "an mcp tool takes no required: the server's schema says what is required")
 	}
 	if r.Description != nil {
+		if *r.Description == "" {
+			return t, bad(p+".description", "is empty: leave it out to keep the server's description")
+		}
 		t.Description = *r.Description
+	}
+	for _, name := range sortedKeys(r.Inputs) {
+		if err := overlayInput(p+".inputs."+name, r.Inputs[name]); err != nil {
+			return t, err
+		}
 	}
 	return t, nil
 }
@@ -470,43 +479,28 @@ func (r rawTool) resolveHTTP(p string) (Tool, error) {
 		}
 	}
 	t.Request = req
+	in, err := t.HTTPInputSchema()
+	if err == nil {
+		_, err = schema.CompileExternal(in)
+	}
+	if err != nil {
+		return t, bad(p+".inputs", "%v", err)
+	}
 	return t, nil
 }
 
-// httpInput checks one input against §7.3's types and returns its type.
-func httpInput(p, name string, raw json.RawMessage) (string, error) {
-	if !inputNamePattern.MatchString(name) {
-		return "", bad(p, "%q is not an input name: letters, digits, _, . and -, up to 64", name)
+// HTTPInputSchema is an http tool's input schema: its inputs, closed (§9.4).
+func (t Tool) HTTPInputSchema() (json.RawMessage, error) {
+	props := t.Inputs
+	if props == nil {
+		props = map[string]json.RawMessage{}
 	}
-	var s struct {
-		Type     any `json:"type"`
-		MaxItems any `json:"maxItems"`
-		Items    *struct {
-			Type any `json:"type"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return "", bad(p, "must be a JSON Schema object")
-	}
-	typ, _ := s.Type.(string)
-	switch typ {
-	case "string", "integer", "number", "boolean":
-		return typ, nil
-	case "array":
-		var item string
-		if s.Items != nil {
-			item, _ = s.Items.Type.(string)
-		}
-		if item != "string" && item != "integer" {
-			return "", bad(p+".items", "an array input holds strings or integers")
-		}
-		n, ok := s.MaxItems.(float64)
-		if !ok || n < 0 || n > MaxHTTPArrayItems || n != float64(int(n)) {
-			return "", bad(p+".maxItems", "an array input needs maxItems of at most %d", MaxHTTPArrayItems)
-		}
-		return typ, nil
-	}
-	return "", bad(p+".type", "must be string, integer, number, boolean or array, got %v", s.Type)
+	return json.Marshal(struct {
+		Type                 string                     `json:"type"`
+		Properties           map[string]json.RawMessage `json:"properties"`
+		Required             []string                   `json:"required,omitempty"`
+		AdditionalProperties bool                       `json:"additionalProperties"`
+	}{"object", props, t.Required, false})
 }
 
 func (r *rawRequest) resolve(p string, types map[string]string, required map[string]bool) (*Request, map[string]bool, error) {

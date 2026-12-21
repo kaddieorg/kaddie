@@ -138,10 +138,10 @@ func objectPath(group, version, resource, ns string) string {
 }
 
 func readErr(r response, what string) error {
-	switch {
-	case r.status == http.StatusForbidden:
+	switch r.status {
+	case http.StatusForbidden:
 		return graph.ErrForbidden
-	case r.status == http.StatusNotFound:
+	case http.StatusNotFound:
 		return graph.ErrNotFound
 	}
 	return fmt.Errorf("%w: reading %s: status %d", errUnavailable, what, r.status)

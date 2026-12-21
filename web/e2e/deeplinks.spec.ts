@@ -66,6 +66,7 @@ const routesOf = (c: Case): RouteCase[] => [
   { path: '/timeline?namespace=prod', opens: heading('Agent change timeline') },
   { path: '/recurrence', opens: heading('Recurrence view') },
   { path: '/policy', opens: heading('Policy viewer') },
+  { path: '/policy/WorkloadField', opens: heading('Policy viewer') },
   { path: '/policy/simulate', opens: heading('Policy simulator') },
   { path: '/scope', opens: heading('Read-scope manager') },
   { path: '/nope/at/all', opens: heading('Page not found') },

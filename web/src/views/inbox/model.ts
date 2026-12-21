@@ -1,5 +1,6 @@
 import type { ProposalView } from '../../api/exec';
 import type { SessionSummary } from '../../api/types';
+import type { Reason } from '../../components/HighRiskFlag';
 import { hasOutcome, isExpired, proposalType, riskReasons } from '../proposals/model';
 
 export const DAY_MS = 24 * 3600 * 1000;
@@ -27,7 +28,7 @@ export interface ProposalRow {
   created: number;
   type: 'Api' | 'Git' | 'Unknown';
   highRisk: boolean;
-  reasons: string[];
+  reasons: Reason[];
 }
 
 const byNewest = (a: ProposalRow, b: ProposalRow) => b.created - a.created;

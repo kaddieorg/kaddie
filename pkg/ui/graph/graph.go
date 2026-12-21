@@ -106,8 +106,8 @@ var (
 	}
 )
 
-func (k kindInfo) node(namespace, name string, s State) Node {
-	return Node{Ref: Ref{Group: k.group, Version: k.version, Resource: k.resource, Kind: k.kind, Namespace: namespace, Name: name}, State: s}
+func (k kindInfo) node(namespace, name string) Node {
+	return Node{Ref: Ref{Group: k.group, Version: k.version, Resource: k.resource, Kind: k.kind, Namespace: namespace, Name: name}, State: StateOK}
 }
 
 // Build derives the graph of root. root needs Group, Version, Resource, Kind
@@ -224,7 +224,7 @@ func (g *Graph) controlled(ctx context.Context, r Reader, root Ref, obj *unstruc
 	}
 	for i := range items {
 		if c := controllerRef(&items[i]); c != nil && c.UID == obj.GetUID() {
-			g.Controlled = append(g.Controlled, k.node(root.Namespace, items[i].GetName(), StateOK))
+			g.Controlled = append(g.Controlled, k.node(root.Namespace, items[i].GetName()))
 		}
 	}
 	if more {
@@ -289,7 +289,7 @@ func (g *Graph) matching(ctx context.Context, r Reader, ns string, podLabels map
 		for i := range items {
 			sel, _, _ := unstructured.NestedStringMap(items[i].Object, "spec", "selector")
 			if len(sel) > 0 && labels.SelectorFromSet(sel).Matches(set) {
-				g.Services = append(g.Services, svcKind.node(ns, items[i].GetName(), StateOK))
+				g.Services = append(g.Services, svcKind.node(ns, items[i].GetName()))
 			}
 		}
 		g.partial(svcKind.resource, more)
@@ -307,7 +307,7 @@ func (g *Graph) matching(ctx context.Context, r Reader, ns string, podLabels map
 				continue
 			}
 			if sel, err := selectorOf(m); err == nil && sel.Matches(set) {
-				g.PodDisruptionBudgets = append(g.PodDisruptionBudgets, pdbKind.node(ns, items[i].GetName(), StateOK))
+				g.PodDisruptionBudgets = append(g.PodDisruptionBudgets, pdbKind.node(ns, items[i].GetName()))
 			}
 		}
 		g.partial(pdbKind.resource, more)
@@ -346,7 +346,7 @@ func (g *Graph) autoscalers(ctx context.Context, r Reader, root Ref) error {
 		}
 		for _, t := range targets {
 			if t.Kind == kind && t.Name == name && t.Group == gv.Group {
-				g.HorizontalPodAutoscalers = append(g.HorizontalPodAutoscalers, hpaKind.node(root.Namespace, items[i].GetName(), StateOK))
+				g.HorizontalPodAutoscalers = append(g.HorizontalPodAutoscalers, hpaKind.node(root.Namespace, items[i].GetName()))
 				break
 			}
 		}

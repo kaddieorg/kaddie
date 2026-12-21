@@ -106,7 +106,7 @@ export function ProposalItem({ row, now, full = false }: { row: ProposalRow; now
 }
 
 function Protections({ row }: { row: ProposalRow }) {
-  const found = [...new Set(row.view.static.map((f) => f.reason))];
+  const found = [...new Set(row.reasons.flatMap((r) => (typeof r === 'object' && r.protection ? [r.protection] : [])))];
   if (found.length === 0) return null;
   return (
     <p>

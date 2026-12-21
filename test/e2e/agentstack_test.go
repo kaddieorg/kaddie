@@ -84,10 +84,6 @@ type agentStack struct {
 	caPEM       []byte // the CA that signed every serving certificate of the stack
 	mock        mockLLM
 	httpc       *http.Client
-	// startAs, when set, is the identity assertion sessions start with in
-	// place of the operator's, so a test's starts don't count against the
-	// operator's startsPerHour in the tests after it.
-	startAs string
 }
 
 // installAgentStack installs the chart with sessions, tools and agent on, the
@@ -540,11 +536,7 @@ func (s *agentStack) doAs(t *testing.T, assertion, method, path string, body any
 func (s *agentStack) postUntilLeaderElected(t *testing.T, path string, body any) (int, []byte) {
 	t.Helper()
 	for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(2 * time.Second) {
-		assertion := s.startAs
-		if assertion == "" {
-			assertion = operatorAssertion(t)
-		}
-		code, resp := s.doAs(t, assertion, "POST", path, body)
+		code, resp := s.doAs(t, operatorAssertion(t), "POST", path, body)
 		if code != http.StatusServiceUnavailable || time.Now().After(deadline) {
 			return code, resp
 		}

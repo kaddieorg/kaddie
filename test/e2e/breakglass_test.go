@@ -38,9 +38,7 @@ const captureSessionsAuditEnv = "KADDIE_CAPTURE_SESSIONS_AUDIT"
 //
 // Needs the images of test/infra/e2e-images.sh (skips without them).
 func TestT31_BreakGlassLevelsTakeEffect(t *testing.T) {
-	// A high start quota: the shared cluster's store remembers the starts of
-	// earlier tests, and L4 starts a session.
-	st := installAgentStack(t, stackOption{helm: []string{"--set", "sessions.quotas.human.startsPerHour=1000"}})
+	st := installAgentStack(t)
 	createBrokenWorkload(t)
 	t.Cleanup(func() { deleteAllProposals(t) })
 

@@ -70,9 +70,6 @@ const (
 	canaryPassword = "e2e-canary-password-0aa31f6e"
 	canaryUser     = "e2e-source-user"
 	clientCN       = "kaddie-tools-e2e"
-	// sourcesStarter starts these tests' sessions: startsPerHour counts per
-	// user, and the store keeps the starts across stacks.
-	sourcesStarter = "sources-e2e@example.com"
 
 	// mcpInstructions is what the mock's initialize answers; its first line
 	// is the source summary search_tools lists (§9.5).
@@ -449,8 +446,7 @@ func installSourcesStack(t *testing.T, o sourcesOptions) *sourcesStack {
 		}
 	})
 	s.agentStack = installAgentStack(t, stackOption{
-		// The shared cluster's store remembers every group's starts.
-		helm: []string{"-f", values, "--set", "sessions.quotas.human.startsPerHour=1000"},
+		helm: []string{"-f", values},
 		onceSecretsExist: []func(*testing.T, *testCA){func(t *testing.T, ca *testCA) {
 			s.ca = ca
 			for name, data := range sourceSecrets {
@@ -475,8 +471,6 @@ func installSourcesStack(t *testing.T, o sourcesOptions) *sourcesStack {
 			kubectl(t, "-n", systemNamespace, "rollout", "restart", "deploy/"+toolsService)
 		}},
 	})
-	grantSessionUse(t, sourcesStarter, "kaddie-e2e-sources-starter")
-	s.startAs = assertionFor(t, sourcesStarter)
 	s.mcp = &mcp.Client{URL: "http://" + portForward(t, "svc/"+mcpMock, mcpAdminPort)}
 	s.mcpTLS = &mcp.Client{URL: "http://" + portForward(t, "svc/"+mcpMockTLS, mcpAdminPort)}
 	s.tools = newToolsAPI(t, s.caPEM)

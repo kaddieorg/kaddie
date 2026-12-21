@@ -1,3 +1,4 @@
+import type { ResourceAddress } from '../../api/resources';
 import { routes, type AppRoute } from '../../routes';
 
 interface Known {
@@ -33,7 +34,7 @@ const KNOWN: Record<string, Known> = {
   'kaddie.org/SRETrigger': { resource: 'sretriggers', version: 'v1alpha1' },
 };
 
-function pluralize(kind: string): string {
+export function pluralize(kind: string): string {
   const k = kind.toLowerCase();
   if (k.endsWith('s') || k.endsWith('x')) return `${k}es`;
   if (k.endsWith('y')) return `${k.slice(0, -1)}ies`;
@@ -48,6 +49,15 @@ export interface ObjectRefFields {
   namespace?: string;
   name: string;
 }
+
+/** The fields an object reference shows for an address. */
+export const addressRef = (a: ResourceAddress): ObjectRefFields => ({
+  apiGroup: a.group,
+  version: a.version,
+  resource: a.resource,
+  namespace: a.namespace,
+  name: a.name,
+});
 
 export function objectRoute(f: ObjectRefFields): AppRoute {
   const group = f.apiGroup ?? '';

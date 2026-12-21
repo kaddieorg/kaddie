@@ -1,4 +1,5 @@
-import { SESSION_FILTER_KEYS, type SessionFilterKey, type SessionFilters } from '../../routes';
+import type { ObjectRefData } from '../../api/types';
+import type { SessionFilterKey } from '../../routes';
 
 export const FILTER_LABELS: Record<SessionFilterKey, string> = {
   source: 'Source',
@@ -34,11 +35,5 @@ export function fromLocalInput(v: string): string {
   return Number.isNaN(d.getTime()) ? '' : d.toISOString();
 }
 
-export function cleanFilters(f: SessionFilters): SessionFilters {
-  const out: SessionFilters = {};
-  for (const k of SESSION_FILTER_KEYS) {
-    const v = f[k]?.trim();
-    if (v) out[k] = v;
-  }
-  return out;
-}
+/** The `object` session filter for an object: apiGroup/kind/namespace/name. */
+export const objectFilter = (o: Pick<ObjectRefData, 'apiGroup' | 'kind' | 'namespace' | 'name'>): string => `${o.apiGroup}/${o.kind}/${o.namespace}/${o.name}`;

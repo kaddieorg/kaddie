@@ -2,11 +2,12 @@ import { useId, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { ApiError } from '../../api/errors';
-import { parseSearch, resolveSearch, type ResourceType } from '../../api/resources';
+import type { ResourceType } from '../../api/resources';
 import { ErrorNotice } from '../../components/ErrorNotice';
 import { Text } from '../../components/Text';
 import { routes } from '../../routes';
 import { useResourcesApi } from '../../services';
+import { parseSearch, resolveSearch } from './model';
 
 const HELP = 'Write "kind namespace/name" or "kind/name", for example "pod prod/web-1" or "node/worker-1".';
 

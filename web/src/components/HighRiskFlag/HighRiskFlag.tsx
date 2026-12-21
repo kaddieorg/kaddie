@@ -13,7 +13,7 @@ function DangerIcon() {
 }
 
 /** A reason is plain text, or text with the built-in protection that matched, which the flag links to in the policy viewer. */
-export type Reason = string | { text: string; protection?: string };
+export type Reason = string | { text: string; protection: string };
 
 /** The reason a finding shows: linked only when its code is a catalogue protection. */
 export const reasonOf = (f: { reason: string; explanation: string }): Reason =>
@@ -34,18 +34,17 @@ export function HighRiskFlag({ reasons = [], banner = false }: HighRiskFlagProps
       {reasons.length > 0 ? (
         <ul className="high-risk-reasons">
           {reasons.map((r, i) => {
-            const { text, protection } = typeof r === 'string' ? { text: r, protection: undefined } : r;
             return (
               <li key={i}>
-                <Text value={text} />
-                {protection ? (
+                <Text value={typeof r === 'string' ? r : r.text} />
+                {typeof r === 'string' ? null : (
                   <>
                     {' '}
-                    <AppLink to={routes.policyProtection(protection)} className="policy-link">
-                      Policy: {protection}
+                    <AppLink to={routes.policyProtection(r.protection)} className="policy-link">
+                      Policy: {r.protection}
                     </AppLink>
                   </>
-                ) : null}
+                )}
               </li>
             );
           })}

@@ -1,33 +1,24 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { parse } from 'yaml';
 
 import { ApiError } from '../../api/errors';
-import { policyApi, type SimRequest, type SimulateResponse } from '../../api/policy';
+import type { SimRequest, SimulateResponse } from '../../api/policy';
 import { AppLink } from '../../components/AppLink';
 import { ErrorNotice } from '../../components/ErrorNotice';
 import { HighRiskFlag } from '../../components/HighRiskFlag';
 import { Text } from '../../components/Text';
 import { routes } from '../../routes';
-import { useServices } from '../../services';
-import { useLoad } from '../system/useLoad';
+import { useExecApi, usePolicyApi } from '../../services';
+import { useLoad } from '../../hooks/useLoad';
 import { FindingList } from '../proposals/Findings';
-import { decodeRequest, REQUESTS_OF, type RequestFields } from '../proposals/model';
+import { REQUESTS_OF, type RequestFields } from '../proposals/model';
 import { Diff } from '../proposals/RequestView';
 
 const VERBS = ['create', 'patch', 'delete'];
 const PATCH_TYPES = ['application/json-patch+json', 'application/merge-patch+json', 'application/strategic-merge-patch+json'];
 
-interface Form {
-  verb: string;
-  apiVersion: string;
-  resource: string;
-  subresource: string;
-  namespace: string;
-  name: string;
-  patchType: string;
-  body: string;
-}
+type Form = RequestFields;
 
 const EMPTY: Form = { verb: 'patch', apiVersion: '', resource: '', subresource: '', namespace: '', name: '', patchType: PATCH_TYPES[1]!, body: '' };
 
@@ -38,8 +29,6 @@ function prettyBody(body: string): string {
     return body;
   }
 }
-
-const formOf = (r: RequestFields): Form => ({ ...r, body: prettyBody(r.body) });
 
 /** The body as the proposal holds it: a JSON string. YAML is accepted and converted; the text is otherwise sent as typed. */
 function bodyOf(text: string): { ok: true; body: string } | { ok: false; error: string } {
@@ -82,7 +71,6 @@ function Field({ label, value, onChange, hint }: { label: string; value: string;
 function Results({ result }: { result: SimulateResponse }) {
   const { static: st, exact } = result;
   const exactFindings = exact.findings ?? [];
-  const admission = exact.admission ?? [];
   return (
     <>
       <p role="note">
@@ -117,8 +105,6 @@ function Results({ result }: { result: SimulateResponse }) {
               {exactFindings.length > 0 ? <FindingList findings={exactFindings} /> : <p>No built-in protection matched the real changes: not high risk.</p>}
               <h3>Changed fields</h3>
               <Diff diff={exact.changes ?? []} />
-              <h3>Changes made by admission</h3>
-              {admission.length > 0 ? <Diff diff={admission} /> : <p className="muted">Admission changed nothing.</p>}
             </>
           ) : (
             <div className="notice" role="status">
@@ -134,8 +120,8 @@ function Results({ result }: { result: SimulateResponse }) {
 }
 
 export function PolicySimulator() {
-  const { api, exec } = useServices();
-  const policy = useMemo(() => policyApi(api), [api]);
+  const exec = useExecApi();
+  const policy = usePolicyApi();
   const [params] = useSearchParams();
   const preload = params.get('proposal') ?? '';
   const preloadIndex = Number.parseInt(params.get('request') ?? '0', 10);
@@ -163,7 +149,7 @@ export function PolicySimulator() {
   };
   const load = (name: string, index: number, r: RequestFields) => {
     clear();
-    setForm(formOf(r));
+    setForm({ ...r, body: prettyBody(r.body) });
     setBodyError('');
     setLoadedFrom(`request ${index + 1} of proposal ${name}`);
   };
@@ -175,7 +161,7 @@ export function PolicySimulator() {
       (v) => {
         const r = REQUESTS_OF(v.proposal)[Number.isInteger(preloadIndex) ? preloadIndex : 0];
         if (!r) setPreloadError(`Proposal ${preload} has no request ${preloadIndex + 1}.`);
-        else load(preload, preloadIndex, decodeRequest(r));
+        else load(preload, preloadIndex, r);
       },
       (e: unknown) => !ctl.signal.aborted && setPreloadError(e instanceof ApiError && e.status === 404 ? `No proposal named ${preload}.` : `Proposal ${preload} could not be read.`),
     );

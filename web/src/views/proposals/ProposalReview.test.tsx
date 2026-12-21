@@ -548,3 +548,26 @@ describe('accessibility (WCAG 2.1 AA, ui §11)', () => {
     await waitFor(() => expect(document.activeElement).toBe(executeBtn()));
   });
 });
+
+describe('dependents of many targets (M4)', () => {
+  it('reads the dependents graphs a few at a time, however many objects the proposal changes', async () => {
+    const requests = Array.from({ length: 40 }, (_, i) => ({ verb: 'patch', apiVersion: 'apps/v1', resource: 'deployments', namespace: 'prod', name: `web-${i}`, patchType: 'application/merge-patch+json', body: BODY_A }));
+    const p = proposal({ spec: { api: { requests } } });
+    const b = reviewBackend(p);
+    let inFlight = 0;
+    let peak = 0;
+    const done: string[] = [];
+    b.on('GET', /^\/api\/resources\/apps\/v1\/deployments\/prod\/([^/]+)\/graph$/, async (c) => {
+      peak = Math.max(peak, ++inFlight);
+      await new Promise((r) => setTimeout(r, 2));
+      inFlight--;
+      done.push(c.params[0]!);
+      const node = { group: 'apps', version: 'v1', resource: 'deployments', kind: 'Deployment', namespace: 'prod', name: c.params[0]!, state: 'ok' };
+      return { root: node, owners: [], controlled: [], services: [], podDisruptionBudgets: [], horizontalPodAutoscalers: [], gaps: [] };
+    });
+    open(b);
+    await waitFor(() => expect(done).toHaveLength(40), { timeout: 5000 });
+    expect(peak).toBeLessThanOrEqual(6);
+    expect(peak).toBeGreaterThan(1);
+  });
+});

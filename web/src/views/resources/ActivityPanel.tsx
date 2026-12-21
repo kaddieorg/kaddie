@@ -10,7 +10,8 @@ import { Text } from '../../components/Text';
 import { formatTime } from '../../format';
 import { routes } from '../../routes';
 import { useExecApi, useSessionsApi } from '../../services';
-import { sessionObjectFilter, targetsObject } from './model';
+import { objectFilter } from '../sessions/filters';
+import { targetsObject } from './model';
 import { usePages } from './usePages';
 
 const byActivity = (a: SessionSummary, b: SessionSummary) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt);
@@ -58,7 +59,7 @@ function OpenProposals({ target }: { target: ResourceAddress }) {
 export function ActivityPanel({ target, kind }: { target: ResourceAddress; kind: string }) {
   const sessions = useSessionsApi();
   const { group, namespace, name } = target;
-  const object = sessionObjectFilter(group, kind, namespace, name);
+  const object = objectFilter({ apiGroup: group, kind, namespace, name });
   const pages = usePages<SessionSummary>(
     useCallback(
       async (token, signal) => {

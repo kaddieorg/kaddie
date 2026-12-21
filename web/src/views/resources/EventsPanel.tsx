@@ -7,7 +7,7 @@ import { Text } from '../../components/Text';
 import { formatTime } from '../../format';
 import { routes } from '../../routes';
 import { useResourcesApi } from '../../services';
-import { sessionObjectFilter } from './model';
+import { objectFilter } from '../sessions/filters';
 import { usePages } from './usePages';
 
 const when = (e: KubeEvent): string => e.lastTimestamp ?? e.eventTime ?? e.firstTimestamp ?? '';
@@ -30,7 +30,7 @@ export function EventsPanel({ target, kind }: { target: ResourceAddress; kind: s
       <h2>Events</h2>
       <p className="muted">
         Kubernetes keeps events for about an hour. For a longer memory, see{' '}
-        <AppLink to={routes.sessions({ object: sessionObjectFilter(group, kind, namespace, name) })}>sessions that touched this object</AppLink>.
+        <AppLink to={routes.sessions({ object: objectFilter({ apiGroup: group, kind, namespace, name }) })}>sessions that touched this object</AppLink>.
       </p>
       {pages.error ? <ErrorNotice error={pages.error} doing="read events" onRetry={pages.reload} /> : null}
       {pages.loading && pages.items.length === 0 ? <p aria-busy="true">Reading events…</p> : null}

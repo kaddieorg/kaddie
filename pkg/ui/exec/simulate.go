@@ -12,6 +12,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/proposal"
 	"github.com/kaddieorg/kaddie/pkg/proposal/changes"
 	"github.com/kaddieorg/kaddie/pkg/proposal/fieldpath"
+	"github.com/kaddieorg/kaddie/pkg/ui/proxy"
 	"github.com/kaddieorg/kaddie/pkg/ui/server"
 )
 
@@ -33,7 +34,6 @@ type BuiltinGroup struct {
 // URL-safe and is what a finding carries, so a finding links to /policy/{id}.
 type BuiltinProtection struct {
 	ID          string `json:"id"`
-	Reason      string `json:"reason"`
 	Summary     string `json:"summary"`
 	Explanation string `json:"explanation"`
 }
@@ -53,7 +53,7 @@ func builtinsOf(ps []proposal.Protection) Builtins {
 		}
 		g := &out.Groups[len(out.Groups)-1]
 		g.Protections = append(g.Protections, BuiltinProtection{
-			ID: string(p.Reason), Reason: string(p.Reason), Summary: p.Summary, Explanation: p.Explanation,
+			ID: string(p.Reason), Summary: p.Summary, Explanation: p.Explanation,
 		})
 	}
 	return out
@@ -81,15 +81,14 @@ type StaticResult struct {
 
 // ExactResult is the evaluation an executor performs, from a dry run. When
 // Available is false, Reason says why and nothing else but DryRun (when a dry
-// run was refused) is set. Changes are all the changed fields, Admission the
-// ones an admission webhook or defaulting added on top of the request's own.
+// run was refused) is set. Changes are all the changed fields; each says
+// whether an admission webhook or defaulting added it to the request's own.
 type ExactResult struct {
 	Available bool          `json:"available"`
 	Reason    string        `json:"reason,omitempty"`
 	DryRun    *DryRun       `json:"dryRun,omitempty"`
 	Changes   []FieldChange `json:"changes,omitempty"`
 	Findings  []Finding     `json:"findings,omitempty"`
-	Admission []FieldChange `json:"admission,omitempty"`
 }
 
 // SimulateResponse is the answer to POST /api/policy/simulate.
@@ -162,6 +161,12 @@ func (e *Engine) simulateExact(r *http.Request, s *session, p *v1alpha1.SREPropo
 	if reason := unsendable(req); reason != "" {
 		return ExactResult{Reason: "The request can't be sent: " + reason + "."}, nil
 	}
+	if proxy.ForbiddenSubresource(req.Subresource) {
+		return ExactResult{Reason: "kaddie-ui never sends " + req.Subresource + " requests, so there is no dry run."}, nil
+	}
+	if req.Resource == "secrets" && req.APIVersion == "v1" {
+		return ExactResult{Reason: "kaddie-ui never reads Secrets, so there is no dry run to compare against."}, nil
+	}
 	if err := e.slots.acquire(ctx); err != nil {
 		return ExactResult{}, err
 	}
@@ -193,14 +198,8 @@ func (e *Engine) simulateExact(r *http.Request, s *session, p *v1alpha1.SREPropo
 		return ExactResult{Reason: reason, DryRun: &dr}, nil
 	}
 	findings := exactFindings(p, []proposal.Observed{*obs}, s.schemas)[0]
-	admission := []FieldChange{}
-	for _, c := range rp.Diff {
-		if c.Admission {
-			admission = append(admission, c)
-		}
-	}
 	if findings == nil {
 		findings = []Finding{}
 	}
-	return ExactResult{Available: true, DryRun: &rp.DryRun, Changes: rp.Diff, Findings: findings, Admission: admission}, nil
+	return ExactResult{Available: true, DryRun: &rp.DryRun, Changes: rp.Diff, Findings: findings}, nil
 }

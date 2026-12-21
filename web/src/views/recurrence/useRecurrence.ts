@@ -4,8 +4,9 @@ import { ApiError } from '../../api/errors';
 import type { SessionSummary } from '../../api/types';
 import { useExecApi, useServices, useSessionsApi } from '../../services';
 import type { RecurrenceFilters } from '../../routes';
-import { FETCH_CONCURRENCY, liveOutcome, pool } from '../timeline/model';
-import { DEFAULT_RECURRENCE_THRESHOLD, listWindow, windowFrom } from './model';
+import { FETCH_CONCURRENCY, listWindow, pickWindow, pool, windowFilters, type WindowFilters } from '../../sessionWindow';
+import { terminalOutcome } from '../proposals/model';
+import { DEFAULT_RECURRENCE_THRESHOLD } from './model';
 
 export type Loaded =
   | { status: 'loading'; sessions: SessionSummary[] }
@@ -20,17 +21,10 @@ export type OutcomeState = 'open' | 'removed' | 'unread' | string;
 export function useRecurrence(f: RecurrenceFilters) {
   const sessionsApi = useSessionsApi();
   const [state, setState] = useState<Loaded>({ status: 'loading', sessions: [] });
-  const key = JSON.stringify({ object: f.object, namespace: f.namespace, trigger: f.trigger, from: f.from, to: f.to });
+  const key = JSON.stringify(pickWindow(f));
   useEffect(() => {
     const ctl = new AbortController();
-    const q = JSON.parse(key) as RecurrenceFilters;
-    const filters = {
-      ...(q.object ? { object: q.object } : {}),
-      ...(q.namespace ? { namespace: q.namespace } : {}),
-      ...(q.trigger ? { trigger: q.trigger } : {}),
-      ...(q.to ? { to: q.to } : {}),
-      from: windowFrom({ ...(q.from ? { from: q.from } : {}) }, Date.now()),
-    };
+    const filters = windowFilters(JSON.parse(key) as WindowFilters, Date.now());
     setState({ status: 'loading', sessions: [] });
     listWindow(sessionsApi, filters, {
       signal: ctl.signal,
@@ -71,7 +65,7 @@ export function useOutcomes(names: readonly string[]): ReadonlyMap<string, Outco
       let v: OutcomeState = 'unread';
       try {
         const r = await exec.getProposal(name, ctl.signal);
-        v = liveOutcome(r.proposal) || 'open';
+        v = terminalOutcome(r.proposal) || 'open';
       } catch (e) {
         if (ctl.signal.aborted) return;
         if (e instanceof ApiError && e.status === 404) v = 'removed';

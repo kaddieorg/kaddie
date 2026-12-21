@@ -3,14 +3,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, PermissionError } from '../../api/errors';
 import type { SessionSummary } from '../../api/types';
 import { useExecApi, useSessionsApi } from '../../services';
-import type { SessionFilters } from '../../routes';
-import { DAY_MS, DEFAULT_WINDOW_DAYS, listWindow } from '../recurrence/model';
+import { FETCH_CONCURRENCY, listWindow, pickWindow, pool, windowFilters, type WindowFilters } from '../../sessionWindow';
 import {
-  FETCH_CONCURRENCY,
   MAX_PROPOSALS,
   fetchRecords,
   liveEntry,
-  pool,
   recordEntry,
   type Fetched,
   type TimelineEntry,
@@ -45,27 +42,33 @@ const EMPTY: Progress = {
   recordsPartial: false,
 };
 
-/** The filters the server applies; changing any of them rereads the window. */
-export type WindowFilters = Pick<SessionFilters, 'namespace' | 'object' | 'trigger' | 'from' | 'to'>;
-
 /**
  * Lists the window's sessions, reads each session's proposals live and, for the proposals retention removed,
  * reads that session's records. Everything is computed here, per request, and dropped with the view (U7).
  */
-export function useTimeline(window: WindowFilters) {
+export function useTimeline(query: WindowFilters) {
   const sessionsApi = useSessionsApi();
   const exec = useExecApi();
   const [entries, setEntries] = useState<TimelineEntry[]>([]);
   const [progress, setProgress] = useState<Progress>(EMPTY);
   const [error, setError] = useState<ApiError | null>(null);
   const recordCache = useRef(new Map<string, Promise<Fetched>>());
-  const key = JSON.stringify(window);
+  const key = JSON.stringify(pickWindow(query));
+
+  // One read of a session's records serves the rebuilt entries and a later follow-up request.
+  const cachedRecords = useCallback(
+    (id: string, signal?: AbortSignal) => {
+      let r = recordCache.current.get(id);
+      if (!r) recordCache.current.set(id, (r = fetchRecords(sessionsApi, id, signal)));
+      return r;
+    },
+    [sessionsApi],
+  );
 
   useEffect(() => {
     const ctl = new AbortController();
     const { signal } = ctl;
-    const w = JSON.parse(key) as WindowFilters;
-    const filters: SessionFilters = { ...w, from: w.from || new Date(Date.now() - DEFAULT_WINDOW_DAYS * DAY_MS).toISOString() };
+    const filters = windowFilters(JSON.parse(key) as WindowFilters, Date.now());
     const p: Progress = { ...EMPTY };
     const found: TimelineEntry[] = [];
     const publish = (patch: Partial<Progress> = {}) => {
@@ -79,12 +82,6 @@ export function useTimeline(window: WindowFilters) {
     setEntries([]);
     setError(null);
     setProgress(EMPTY);
-
-    const records = (id: string) => {
-      let r = recordCache.current.get(id);
-      if (!r) recordCache.current.set(id, (r = fetchRecords(sessionsApi, id, signal)));
-      return r;
-    };
 
     void (async () => {
       try {
@@ -134,7 +131,7 @@ export function useTimeline(window: WindowFilters) {
         publish({ stage: 'rebuilding' });
         await pool([...gone.values()], FETCH_CONCURRENCY, async ({ s, names }) => {
           try {
-            const r = await records(s.id);
+            const r = await cachedRecords(s.id, signal);
             if (r.partial) p.recordsPartial = true;
             for (const name of names) {
               const e = recordEntry(s, r.records, name);
@@ -154,16 +151,7 @@ export function useTimeline(window: WindowFilters) {
       }
     })();
     return () => ctl.abort();
-  }, [key, sessionsApi, exec]);
+  }, [key, sessionsApi, exec, cachedRecords]);
 
-  const loadRecords = useCallback(
-    (id: string) => {
-      let r = recordCache.current.get(id);
-      if (!r) recordCache.current.set(id, (r = fetchRecords(sessionsApi, id)));
-      return r;
-    },
-    [sessionsApi],
-  );
-
-  return { entries, progress, error, loadRecords };
+  return { entries, progress, error, loadRecords: cachedRecords };
 }

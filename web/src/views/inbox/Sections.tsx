@@ -2,31 +2,58 @@ import type { ReactNode } from 'react';
 
 import type { SessionSummary } from '../../api/types';
 import { AppLink } from '../../components/AppLink';
-import { ErrorNotice } from '../../components/ErrorNotice';
+import { LoadSection } from '../../components/LoadSection';
 import { HighRiskFlag } from '../../components/HighRiskFlag';
 import { ModelText } from '../../components/ModelBadge';
 import { ObjectRef } from '../../components/ObjectRef';
-import { arr, objectRefs, splitApiVersion } from '../../components/records/decode';
+import { addressRef } from '../../components/ObjectRef/resource';
+import { arr } from '../../components/records/decode';
 import { Text } from '../../components/Text';
 import { formatTime } from '../../format';
 import { routes } from '../../routes';
-import { REQUESTS_OF, decodeEdit } from '../proposals/model';
+import { REQUESTS_OF, decodeEdit, requestTarget } from '../proposals/model';
 import { ageText, runState, type FindingGroup, type ProposalRow } from './model';
-import type { Load } from './useInbox';
+import type { Load } from '../../hooks/useLoad';
+import type { Paged } from './useInbox';
 
-export function Section<T>({ id, title, load, children, aside }: { id: string; title: string; load: Load<T>; children: (v: T) => ReactNode; aside?: (v: T) => ReactNode }) {
+/** One inbox section: its heading, the state of its read, and a note when the read stopped before the end. */
+export function Section<T>({
+  id,
+  title,
+  what,
+  load,
+  children,
+  aside,
+}: {
+  id: string;
+  title: string;
+  /** What the section lists, for the note that more exists than was read. */
+  what: string;
+  load: Load<Paged<T>>;
+  children: (v: Paged<T>) => ReactNode;
+  aside?: (v: Paged<T>) => ReactNode;
+}) {
   return (
     <section className="inbox-section" aria-labelledby={`inbox-${id}`}>
       <h2 id={`inbox-${id}`}>{title}</h2>
-      {load.status === 'loading' ? <p role="status">Loading…</p> : null}
-      {load.status === 'error' ? <ErrorNotice error={load.error} doing={`read ${title.toLowerCase()}`} /> : null}
-      {load.status === 'ready' ? (
-        <>
-          {aside ? aside(load.value) : null}
-          {children(load.value)}
-        </>
-      ) : null}
+      <LoadSection load={load} doing={`read ${title.toLowerCase()}`}>
+        {(v) => (
+          <>
+            {v.partial ? <PartialNote what={what} n={v.items.length} /> : null}
+            {aside ? aside(v) : null}
+            {children(v)}
+          </>
+        )}
+      </LoadSection>
     </section>
+  );
+}
+
+export function PartialNote({ what, n }: { what: string; n: number }) {
+  return (
+    <p className="muted" role="note">
+      Partial: more than {n} {what} exist, so this may be incomplete.
+    </p>
   );
 }
 
@@ -55,10 +82,10 @@ function Targets({ row }: { row: ProposalRow }) {
   return (
     <ul className="refs">
       {REQUESTS_OF(p).map((r, i) => {
-        const { group, version } = splitApiVersion(r.apiVersion);
+        const t = requestTarget(r);
         return (
           <li key={i}>
-            <ObjectRef apiGroup={group} version={version} resource={r.resource} namespace={r.namespace} name={r.name || '(all)'} />
+            <ObjectRef {...addressRef(t)} name={t.name || '(all)'} />
           </li>
         );
       })}
@@ -100,33 +127,15 @@ export function ProposalItem({ row, now, full = false }: { row: ProposalRow; now
       </p>
       <Targets row={row} />
       {row.highRisk ? <HighRiskFlag reasons={full ? row.reasons : row.reasons.slice(0, 1)} /> : null}
-      {full ? <Protections row={row} /> : null}
     </li>
   );
 }
 
-function Protections({ row }: { row: ProposalRow }) {
-  const found = [...new Set(row.reasons.flatMap((r) => (typeof r === 'object' && r.protection ? [r.protection] : [])))];
-  if (found.length === 0) return null;
-  return (
-    <p>
-      Matching protection:{' '}
-      {found.map((r, i) => (
-        <span key={r}>
-          {i > 0 ? ', ' : ''}
-          <AppLink to={routes.policyProtection(r)}>
-            <Text value={r} />
-          </AppLink>
-        </span>
-      ))}
-    </p>
-  );
-}
-
-export function HighRiskCount({ n, label }: { n: number; label: string }) {
+export function HighRiskCount({ n, label, partial }: { n: number; label: string; partial: boolean }) {
   return (
     <p className="high-risk-count">
       {label}: <strong>{n}</strong>
+      {partial ? ' or more (partial: not every proposal was read)' : ''}
     </p>
   );
 }
@@ -183,16 +192,15 @@ export function FindingsList({ groups }: { groups: FindingGroup[] }) {
 }
 
 function FindingItem({ s }: { s: SessionSummary }) {
-  const objects = objectRefs(s.objects);
   return (
     <li className="inbox-item">
       <p>
         <SessionLink id={s.id} title={s.title} /> · ended {s.lastRun ? formatTime(s.lastRun.endedAt) : ''} ({s.lastRun?.outcome}, <Text value={s.lastRun?.reason ?? ''} />)
       </p>
       {s.lastRun?.summary ? <ModelText value={s.lastRun.summary} /> : null}
-      {objects.length > 0 ? (
+      {s.objects.length > 0 ? (
         <ul className="refs">
-          {objects.map((o, i) => (
+          {s.objects.map((o, i) => (
             <li key={i}>
               <ObjectRef {...o} />
             </li>

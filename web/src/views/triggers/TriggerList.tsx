@@ -8,7 +8,7 @@ import { Text } from '../../components/Text';
 import { formatInt, formatTime } from '../../format';
 import { routes } from '../../routes';
 import { useServices } from '../../services';
-import { useLoad } from '../system/useLoad';
+import { useLoad } from '../../hooks/useLoad';
 import { modeOf, sourceDetail, sourceOf, suppressionText, validityLabel, validityOf } from './model';
 import { TriggerEditor } from './TriggerEditor';
 

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { ApiError } from '../../api/errors';
+import { ApiError } from '../api/errors';
 
 export type Load<T> = { status: 'loading' } | { status: 'ready'; value: T } | { status: 'error'; error: ApiError };
+
+export const toApiError = (e: unknown): ApiError => (e instanceof ApiError ? e : new ApiError(0, 'Unknown', 'the read failed'));
 
 export function useLoad<T>(read: (signal: AbortSignal) => Promise<T>): { state: Load<T>; reload: () => void } {
   const [state, setState] = useState<Load<T>>({ status: 'loading' });
@@ -12,7 +14,7 @@ export function useLoad<T>(read: (signal: AbortSignal) => Promise<T>): { state: 
     setState({ status: 'loading' });
     read(ctl.signal).then(
       (value) => !ctl.signal.aborted && setState({ status: 'ready', value }),
-      (e: unknown) => !ctl.signal.aborted && setState({ status: 'error', error: e instanceof ApiError ? e : new ApiError(0, 'Unknown', 'the read failed') }),
+      (e: unknown) => !ctl.signal.aborted && setState({ status: 'error', error: toApiError(e) }),
     );
     return () => ctl.abort();
   }, [read, n]);

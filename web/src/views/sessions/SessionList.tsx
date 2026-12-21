@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { isApiError } from '../../api/errors';
@@ -9,10 +9,11 @@ import { CopyLink } from '../../components/CopyLink';
 import { ErrorNotice } from '../../components/ErrorNotice';
 import { Text } from '../../components/Text';
 import { formatTime } from '../../format';
-import { parseSessionFilters, routes, type SessionFilterKey, type SessionFilters } from '../../routes';
+import { parseFilters, routes, SESSION_FILTER_KEYS, type SessionFilters } from '../../routes';
 import { useSessionsApi } from '../../services';
 import { Composer } from './Composer';
-import { cleanFilters, FILTER_LABELS, fromLocalInput, objectFilterError, toLocalInput } from './filters';
+import { FILTER_LABELS } from './filters';
+import { FilterForm } from './FilterForm';
 
 function runState(s: SessionSummary): string {
   if (s.currentRun) return `${s.currentRun.state}, attempt ${s.currentRun.attempt}`;
@@ -25,82 +26,46 @@ interface Loaded {
   next: string | undefined;
 }
 
-function FilterForm({ filters }: { filters: SessionFilters }) {
+function SessionFilterForm({ filters }: { filters: SessionFilters }) {
   const navigate = useNavigate();
-  const [draft, setDraft] = useState<SessionFilters>(filters);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => setDraft(filters), [filters]);
-  const set = (k: SessionFilterKey, v: string) => setDraft((d) => ({ ...d, [k]: v }));
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const err = objectFilterError(draft.object?.trim() ?? '');
-    setError(err);
-    if (!err) navigate(routes.sessions(cleanFilters(draft)));
-  };
-
-  const text = (k: SessionFilterKey, describedBy?: string) => (
-    <div className="field" key={k}>
-      <label htmlFor={`f-${k}`}>{FILTER_LABELS[k]}</label>
-      <input
-        id={`f-${k}`}
-        type="text"
-        value={draft[k] ?? ''}
-        onChange={(e) => set(k, e.target.value)}
-        aria-invalid={k === 'object' && error !== null}
-        {...(describedBy ? { 'aria-describedby': describedBy } : {})}
-      />
-    </div>
-  );
-
   return (
-    <form className="filters" onSubmit={submit} aria-label="Filter sessions">
-      <div className="field">
-        <label htmlFor="f-source">{FILTER_LABELS.source}</label>
-        <select id="f-source" value={draft.source ?? ''} onChange={(e) => set('source', e.target.value)}>
-          <option value="">Any</option>
-          <option value="Human">Human</option>
-          <option value="Trigger">Trigger</option>
-        </select>
-      </div>
-      {text('trigger')}
-      {text('triggerInstance')}
-      {text('requestedBy')}
-      {text('namespace')}
-      {text('object', 'f-object-help')}
-      {text('proposal')}
-      <div className="field">
-        <label htmlFor="f-from">{FILTER_LABELS.from}</label>
-        <input id="f-from" type="datetime-local" value={toLocalInput(draft.from)} onChange={(e) => set('from', fromLocalInput(e.target.value))} />
-      </div>
-      <div className="field">
-        <label htmlFor="f-to">{FILTER_LABELS.to}</label>
-        <input id="f-to" type="datetime-local" value={toLocalInput(draft.to)} onChange={(e) => set('to', fromLocalInput(e.target.value))} />
-      </div>
-      <p id="f-object-help" className="muted">
-        Object: apiGroup/kind/namespace/name, for example apps/Deployment/prod/web.
-      </p>
-      {error ? (
-        <p role="alert" className="field-error">
-          {error}
-        </p>
-      ) : null}
-      <div className="filter-actions">
-        <button type="submit" className="primary">
-          Apply filters
-        </button>
+    <FilterForm
+      label="Filter sessions"
+      idPrefix="f"
+      filters={filters}
+      keys={SESSION_FILTER_KEYS}
+      to={routes.sessions}
+      submitLabel="Apply filters"
+      actions={
         <button type="button" onClick={() => navigate(routes.sessions())}>
           Clear filters
         </button>
-      </div>
-    </form>
+      }
+    >
+      {({ text, time, select }) => (
+        <>
+          {select('source', FILTER_LABELS.source, ['Human', 'Trigger'])}
+          {text('trigger', FILTER_LABELS.trigger)}
+          {text('triggerInstance', FILTER_LABELS.triggerInstance)}
+          {text('requestedBy', FILTER_LABELS.requestedBy)}
+          {text('namespace', FILTER_LABELS.namespace)}
+          {text('object', FILTER_LABELS.object, 'f-object-help')}
+          {text('proposal', FILTER_LABELS.proposal)}
+          {time('from', FILTER_LABELS.from)}
+          {time('to', FILTER_LABELS.to)}
+          <p id="f-object-help" className="muted">
+            Object: apiGroup/kind/namespace/name, for example apps/Deployment/prod/web.
+          </p>
+        </>
+      )}
+    </FilterForm>
   );
 }
 
 export function SessionList() {
   const sessions = useSessionsApi();
   const [params] = useSearchParams();
-  const filterKey = JSON.stringify(parseSessionFilters(params));
+  const filterKey = JSON.stringify(parseFilters(params, SESSION_FILTER_KEYS));
   const filters = useMemo(() => JSON.parse(filterKey) as SessionFilters, [filterKey]);
   const [data, setData] = useState<Loaded | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
@@ -151,7 +116,7 @@ export function SessionList() {
       </section>
       <section aria-labelledby="list-h">
         <h2 id="list-h">All sessions you can read</h2>
-        <FilterForm filters={filters} />
+        <SessionFilterForm filters={filters} />
         <p>
           <CopyLink to={routes.sessions(filters)} /> <button type="button" onClick={() => setEpoch((n) => n + 1)}>Refresh</button>
         </p>

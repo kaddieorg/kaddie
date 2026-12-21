@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { ApiError } from '../../api/errors';
 
@@ -24,7 +24,6 @@ export function usePages<T>(fetchPage: (token: string | undefined, signal: Abort
   const [error, setError] = useState<ApiError | null>(null);
   const [n, setN] = useState(0);
   const [wanted, setWanted] = useState<{ token: string | undefined; n: number } | null>(null);
-  const abort = useRef<AbortController | null>(null);
 
   useEffect(() => {
     setItems([]);
@@ -35,7 +34,6 @@ export function usePages<T>(fetchPage: (token: string | undefined, signal: Abort
   useEffect(() => {
     if (!wanted) return;
     const ctl = new AbortController();
-    abort.current = ctl;
     setLoading(true);
     setError(null);
     fetchPage(wanted.token, ctl.signal).then(

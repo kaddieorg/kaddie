@@ -12,7 +12,7 @@ import { Text } from '../../components/Text';
 import { formatInt, formatTime } from '../../format';
 import { routes } from '../../routes';
 import { useServices } from '../../services';
-import { useLoad } from '../system/useLoad';
+import { useLoad } from '../../hooks/useLoad';
 import { InstancesSection } from './Instances';
 import { PromoteDialog, ReturnDialog } from './ModeDialogs';
 import { firingCount, modeOf, promoteVerdict, sourceDetail, sourceOf, suppressionText, triggerPermission, UNREADABLE, validityOf } from './model';

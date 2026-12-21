@@ -4,7 +4,7 @@ import type { K8sApi } from './k8s';
 const seg = encodeURIComponent;
 
 /** A reference the viewer may or may not be able to read; the graph says which. */
-export type NodeState = 'ok' | 'noAccess' | 'notFound';
+export type NodeState = 'ok' | 'no-access' | 'not-found';
 
 export interface ResourceAddress {
   /** The API group; empty for the core group. */
@@ -15,6 +15,9 @@ export interface ResourceAddress {
   namespace: string;
   name: string;
 }
+
+/** The identity of one object: address keys are equal exactly when the addresses are. */
+export const addressKey = (a: ResourceAddress): string => `${a.group}/${a.version}/${a.resource}/${a.namespace}/${a.name}`;
 
 export interface GraphNode extends ResourceAddress {
   kind: string;
@@ -103,13 +106,6 @@ export interface ResourceType {
   preferred: boolean;
 }
 
-const GROUP_ORDER = ['', 'apps', 'batch', 'autoscaling', 'policy', 'networking.k8s.io'];
-
-export const groupRank = (g: string): number => {
-  const i = GROUP_ORDER.indexOf(g);
-  return i === -1 ? GROUP_ORDER.length : i;
-};
-
 export const resourcesApi = (api: ApiClient, k8s: K8sApi) => ({
   graph: (a: ResourceAddress, signal?: AbortSignal) =>
     api.get<DependentsGraph>(
@@ -179,41 +175,7 @@ export const resourcesApi = (api: ApiClient, k8s: K8sApi) => ({
         ];
       }),
     );
-    return out.sort((a, b) => groupRank(a.group) - groupRank(b.group) || a.group.localeCompare(b.group) || a.resource.localeCompare(b.resource));
+    return out;
   },
 });
 export type ResourcesApi = ReturnType<typeof resourcesApi>;
-
-export type SearchQuery = { kind: string; namespace: string; name: string };
-
-/** `kind namespace/name` or `kind/name`; null when the text is neither. */
-export function parseSearch(text: string): SearchQuery | null {
-  const parts = text.trim().split(/\s+/);
-  if (parts.length === 2) {
-    const [kind = '', ref = ''] = parts;
-    const [ns, name, ...rest] = ref.split('/');
-    if (rest.length > 0 || !ns || !name || !kind || kind.includes('/')) return null;
-    return { kind: kind.toLowerCase(), namespace: ns, name };
-  }
-  if (parts.length === 1 && (parts[0] ?? '').includes('/')) {
-    const [kind, name, ...rest] = (parts[0] ?? '').split('/');
-    if (rest.length > 0 || !kind || !name) return null;
-    return { kind: kind.toLowerCase(), namespace: '', name };
-  }
-  return null;
-}
-
-export type SearchResolution = { ok: true; target: ResourceAddress } | { ok: false; reason: string };
-
-export function resolveSearch(q: SearchQuery, types: ResourceType[]): SearchResolution {
-  const t = types.find((x) => x.names.includes(q.kind));
-  if (!t) return { ok: false, reason: `The cluster serves no kind called "${q.kind}".` };
-  if (t.namespaced && q.namespace === '') return { ok: false, reason: `${t.kind} is namespaced: write "${q.kind} namespace/name".` };
-  if (!t.namespaced && q.namespace !== '') return { ok: false, reason: `${t.kind} is cluster-scoped: write "${q.kind}/name".` };
-  return { ok: true, target: { group: t.group, version: t.version, resource: t.resource, namespace: q.namespace, name: q.name } };
-}
-
-/** The version of a route that carried none ("_"): the preferred version of the group's resource. */
-export function versionOf(types: ResourceType[], group: string, resource: string): string | null {
-  return types.find((t) => t.group === group && t.resource === resource)?.version ?? null;
-}

@@ -1,13 +1,13 @@
 import type { LiveProposal } from '../../api/k8s';
 import type { SessionsApi } from '../../api/sessions';
 import type { SessionSummary, WireRecord } from '../../api/types';
-import { arr, num, obj, splitApiVersion, str } from '../../components/records/decode';
-import type { ObjectRefFields } from '../../components/ObjectRef/resource';
-import { proposalType } from '../proposals/model';
+import type { ResourceAddress } from '../../api/resources';
+import { addressKey } from '../../api/resources';
+import { arr, num, obj, str } from '../../components/records/decode';
+import { decodeRequest, proposalType, requestTarget, terminalOutcome } from '../proposals/model';
 
 /** Bounds that keep one timeline view's cost per request fixed, whatever is stored. */
 export const MAX_PROPOSALS = 300;
-export const FETCH_CONCURRENCY = 6;
 export const RECORD_PAGE = 1000;
 export const MAX_RECORD_PAGES = 5;
 
@@ -43,27 +43,17 @@ export interface TimelineEntry {
   outcome: string;
   /** Who acted. Null for a rebuilt entry: the signal does not carry it. */
   actors: Actor[] | null;
-  targets: ObjectRefFields[];
+  targets: ResourceAddress[];
   paths: string[];
   results: Result[];
   /** Present on rebuilt entries; live entries load it on request. */
   followUp?: FollowUp | null;
 }
 
-export function liveOutcome(p: LiveProposal): string {
-  const st = p.status;
-  if (st?.execution?.phase) return st.execution.phase;
-  if (st?.pr?.state === 'Merged' || st?.pr?.state === 'Closed') return st.pr.state;
-  return '';
-}
-
-function requestTargets(spec: unknown): ObjectRefFields[] {
-  return arr(obj(obj(spec).api).requests).flatMap((q) => {
-    const r = obj(q);
-    if (!str(r.resource) || !str(r.name)) return [];
-    const { group, version } = splitApiVersion(str(r.apiVersion));
-    return [{ apiGroup: group, version, resource: str(r.resource), namespace: str(r.namespace), name: str(r.name) }];
-  });
+function requestTargets(spec: unknown): ResourceAddress[] {
+  return arr(obj(obj(spec).api).requests)
+    .map((q) => requestTarget(decodeRequest(q)))
+    .filter((t) => t.resource && t.name);
 }
 
 const editPaths = (spec: unknown): string[] =>
@@ -75,7 +65,7 @@ const resultsOf = (v: unknown): Result[] =>
   arr(v).map((x, i) => ({ index: num(obj(x).index) || i, outcome: str(obj(x).outcome), message: str(obj(x).message) }));
 
 export function liveEntry(p: LiveProposal, s: SessionSummary): TimelineEntry | null {
-  const outcome = liveOutcome(p);
+  const outcome = terminalOutcome(p);
   if (!outcome) return null;
   const st = p.status ?? {};
   const git = proposalType(p) === 'Git';
@@ -166,15 +156,6 @@ export async function fetchRecords(api: SessionsApi, id: string, signal?: AbortS
   return { records, partial: true };
 }
 
-export async function pool<T>(items: readonly T[], size: number, work: (item: T) => Promise<void>, stop: () => boolean = () => false): Promise<void> {
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(size, items.length) }, async () => {
-      while (next < items.length && !stop()) await work(items[next++]!);
-    }),
-  );
-}
-
 // ---- filters (client side, over the entries a window produced) ----
 
 export interface EntryFilters {
@@ -198,25 +179,23 @@ export function matchesFilters(e: TimelineEntry, f: EntryFilters): boolean {
   if (f.object) {
     const parts = f.object.split('/');
     const [ns, name] = [parts[2] ?? '', parts[3] ?? ''];
-    if (e.targets.length > 0 && !e.targets.some((t) => t.name === name && (t.namespace ?? '') === ns)) return false;
+    if (e.targets.length > 0 && !e.targets.some((t) => t.name === name && t.namespace === ns)) return false;
   }
   return true;
 }
 
-export const targetKey = (t: ObjectRefFields): string => `${t.apiGroup ?? ''}/${t.resource ?? t.kind ?? ''}/${t.namespace ?? ''}/${t.name}`;
-
 export interface EntryGroup {
   key: string;
-  target?: ObjectRefFields;
+  target?: ResourceAddress;
   entries: TimelineEntry[];
 }
 
 export function groupByObject(entries: readonly TimelineEntry[]): EntryGroup[] {
   const m = new Map<string, EntryGroup>();
   for (const e of entries) {
-    const targets: (ObjectRefFields | undefined)[] = e.targets.length > 0 ? e.targets : [undefined];
+    const targets: (ResourceAddress | undefined)[] = e.targets.length > 0 ? e.targets : [undefined];
     for (const t of targets) {
-      const key = t ? targetKey(t) : '';
+      const key = t ? addressKey(t) : '';
       let g = m.get(key);
       if (!g) m.set(key, (g = { key, ...(t ? { target: t } : {}), entries: [] }));
       g.entries.push(e);

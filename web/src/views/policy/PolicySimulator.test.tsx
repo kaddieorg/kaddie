@@ -24,7 +24,6 @@ const RESULT: SimulateResponse = {
       { path: 'spec.template.spec.hostNetwork', after: true, admission: true },
     ],
     findings: [ADMITTED],
-    admission: [{ path: 'spec.template.spec.hostNetwork', after: true, admission: true }],
   },
 };
 
@@ -91,7 +90,8 @@ describe('policy simulator (T10.4)', () => {
     expect(within(stat).getByText(/everything beneath it/)).toBeTruthy();
     expect(within(exact).getByText(/an admission webhook set hostNetwork/)).toBeTruthy();
     expect(within(exact).getByText(/found after a mutating admission webhook changed the object/)).toBeTruthy();
-    expect(within(exact).getByText('Changes made by admission')).toBeTruthy();
+    expect(within(exact).queryByText('Changes made by admission')).toBeNull();
+    expect(within(exact).getByText('spec.template.spec.hostNetwork').closest('tr')!.textContent).toMatch(/admission/i);
     expect(screen.getByRole('note').textContent).toContain('The harness and the proposal lists use the static evaluation. Executors use the exact one.');
     // the finding reasons link to their protection
     expect(within(stat).getByRole('link', { name: 'Policy: WorkloadField' }).getAttribute('href')).toBe('/policy/WorkloadField');

@@ -10,11 +10,11 @@ const BUILTINS: Builtins = {
     {
       name: 'System integrity',
       protections: [
-        { id: 'KaddieGroup', reason: 'KaddieGroup', summary: 'any request in the kaddie.org API group', explanation: 'touches a Kaddie resource' },
-        { id: 'RBAC', reason: 'RBAC', summary: 'roles and bindings', explanation: 'could grant access' },
+        { id: 'KaddieGroup', summary: 'any request in the kaddie.org API group', explanation: 'touches a Kaddie resource' },
+        { id: 'RBAC', summary: 'roles and bindings', explanation: 'could grant access' },
       ],
     },
-    { name: 'Sensitive data', protections: [{ id: 'Secret', reason: 'Secret', summary: 'any Secret', explanation: 'its data could be read or replaced' }] },
+    { name: 'Sensitive data', protections: [{ id: 'Secret', summary: 'any Secret', explanation: 'its data could be read or replaced' }] },
   ],
 };
 
@@ -67,13 +67,14 @@ describe('policy viewer (T10.4)', () => {
       apiVersion: 'kaddie.org/v1alpha1',
       kind: 'SREConfig',
       metadata: { name: 'default' },
-      spec: { mode: 'Enabled', repositories: [{ name: 'infra', targetBranch: 'main', protectedPaths: ['clusters/prod/**'], deployPaths: ['apps/'] }] },
+      spec: { mode: 'Enabled', repositories: [{ name: 'infra', targetBranch: 'main', protectedPaths: ['clusters/prod/**'], deployPaths: [{ name: 'apps', path: 'apps/prod', tool: 'Kustomize' }] }] },
     });
     renderApp({ path: '/policy', backend: b });
     const table = await screen.findByRole('region', { name: 'GitOps repositories' });
     expect(within(table).getByText('infra')).toBeTruthy();
     expect(within(table).getByText('main')).toBeTruthy();
     expect(within(table).getByText('clusters/prod/**')).toBeTruthy();
+    expect(within(table).getByText('apps/prod')).toBeTruthy();
   });
 
   it('explains a read the viewer is not allowed to make', async () => {

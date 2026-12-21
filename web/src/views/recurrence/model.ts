@@ -1,9 +1,10 @@
 import type { ObjectRefData, SessionSummary, WireRecord } from '../../api/types';
+import { pluralize } from '../../components/ObjectRef/resource';
 import { arr, obj, objectRefs, splitApiVersion, str } from '../../components/records/decode';
+import { decodeRequest, requestTarget } from '../proposals/model';
+import { objectFilter } from '../sessions/filters';
 
 export const DEFAULT_RECURRENCE_THRESHOLD = 2;
-
-export const objectKey = (o: ObjectRefData): string => `${o.apiGroup}/${o.kind}/${o.namespace}/${o.name}`;
 
 export interface Group {
   key: string;
@@ -34,7 +35,7 @@ export function groupSessions(sessions: readonly SessionSummary[], by: Grouping)
   for (const s of sessions) {
     const keys: { key: string; object?: ObjectRefData }[] =
       by === 'object'
-        ? s.objects.map((o) => ({ key: objectKey(o), object: o }))
+        ? s.objects.map((o) => ({ key: objectFilter(o), object: o }))
         : by === 'namespace'
           ? s.namespaces.map((n) => ({ key: n }))
           : [{ key: s.trigger || NO_TRIGGER }];
@@ -75,18 +76,11 @@ export const recurring = (groups: readonly Group[], threshold: number): Group[] 
 /** At most this many ListSessions queries per session view (ui §6.2). */
 export const STRIP_QUERY_BUDGET = 5;
 
-function pluralOf(kind: string): string {
-  const k = kind.toLowerCase();
-  if (k.endsWith('s') || k.endsWith('x')) return `${k}es`;
-  if (k.endsWith('y')) return `${k.slice(0, -1)}ies`;
-  return `${k}s`;
-}
-
 /** The trigger signal's object, then the targets of the session's proposals, each once. */
 export function stripCandidates(summary: SessionSummary, records: readonly WireRecord[]): ObjectRefData[] {
   const out = new Map<string, ObjectRefData>();
   const add = (o: ObjectRefData) => {
-    if (o.kind && o.name && !out.has(objectKey(o))) out.set(objectKey(o), o);
+    if (o.kind && o.name && !out.has(objectFilter(o))) out.set(objectFilter(o), o);
   };
   for (const r of records) {
     if (r.type !== 'signal') continue;
@@ -99,11 +93,8 @@ export function stripCandidates(summary: SessionSummary, records: readonly WireR
     if (r.type !== 'proposal_created') continue;
     const d = obj(r.data);
     for (const q of arr(obj(obj(d.spec).api).requests)) {
-      const req = obj(q);
-      const group = splitApiVersion(str(req.apiVersion)).group;
-      const hit = summary.objects.find(
-        (o) => o.apiGroup === group && o.namespace === str(req.namespace) && o.name === str(req.name) && pluralOf(o.kind) === str(req.resource),
-      );
+      const t = requestTarget(decodeRequest(q));
+      const hit = summary.objects.find((o) => o.apiGroup === t.group && o.namespace === t.namespace && o.name === t.name && pluralize(o.kind) === t.resource);
       if (hit) add(hit);
     }
     for (const e of objectRefs(d.evidence)) add(e);

@@ -5,6 +5,7 @@ import { AppLink } from '../../components/AppLink';
 import { ErrorNotice } from '../../components/ErrorNotice';
 import { ModelText } from '../../components/ModelBadge';
 import { ObjectRef } from '../../components/ObjectRef';
+import { addressRef } from '../../components/ObjectRef/resource';
 import { Text } from '../../components/Text';
 import { formatTime } from '../../format';
 import { parseFilters, routes, TIMELINE_FILTER_KEYS, type TimelineFilters } from '../../routes';
@@ -180,7 +181,7 @@ function Entry({ e, load }: { e: TimelineEntry; load: (id: string) => Promise<Fe
           {e.targets.length === 0 && e.paths.length === 0 ? 'none recorded' : null}
           {e.targets.map((t, i) => (
             <span key={i} className="timeline-target">
-              <ObjectRef {...t} />{' '}
+              <ObjectRef {...addressRef(t)} />{' '}
             </span>
           ))}
           {e.paths.map((p) => (
@@ -240,7 +241,7 @@ function Entry({ e, load }: { e: TimelineEntry; load: (id: string) => Promise<Fe
 function Group({ g, load }: { g: EntryGroup; load: (id: string) => Promise<Fetched> }) {
   return (
     <section>
-      <h2>{g.target ? <ObjectRef {...g.target} /> : 'No object targets'}</h2>
+      <h2>{g.target ? <ObjectRef {...addressRef(g.target)} /> : 'No object targets'}</h2>
       <ol className="timeline">
         {g.entries.map((e) => (
           <Entry key={e.key} e={e} load={load} />

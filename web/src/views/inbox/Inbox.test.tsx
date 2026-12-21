@@ -100,7 +100,7 @@ describe('attention inbox (T10.3, UT20 SPA side)', () => {
     expect(within(hr).getByText('High risk')).toBeTruthy();
     expect(hr.querySelector('svg.danger-icon')).not.toBeNull();
     for (const r of HIGH_RISK_REASONS) expect(within(hr).getByText(r.explanation)).toBeTruthy();
-    expect(within(hr).getByRole('link', { name: 'WorkloadField' }).getAttribute('href')).toBe('/policy/WorkloadField');
+    expect(within(hr).getByRole('link', { name: 'Policy: WorkloadField' }).getAttribute('href')).toBe('/policy/WorkloadField');
 
     const waiting = section('Proposals waiting for you');
     expect(within(waiting).getByText(/High-risk proposals waiting/).textContent).toContain('1');
@@ -191,6 +191,59 @@ describe('attention inbox (T10.3, UT20 SPA side)', () => {
     expect(b.callsTo('GET', '/api/proposals').length).toBe(before + 1);
     expect(b.callsTo('GET', '/api/sessions').some((c) => c.search.get('source') === 'Trigger')).toBe(true);
     expect(b.callsTo('GET', '/api/sessions').some((c) => c.search.get('requestedBy') === 'alice')).toBe(true);
+  });
+
+  it('reads up to five pages of proposals and says so, next to every count, when more exist', async () => {
+    const b = backend().on('GET', '/api/proposals', (c) => {
+      const page = Number(c.search.get('continue') ?? '0');
+      return { items: [view(proposal({ name: `p${page}`, created: agoIso(60_000) }))], continue: `${page + 1}` };
+    });
+    renderApp({ backend: b });
+    const w = await screen.findByRole('region', { name: 'Proposals waiting for you' });
+    await within(w).findByRole('link', { name: 'p4' });
+    expect(b.callsTo('GET', '/api/proposals').some((c) => c.search.get('continue') === '4')).toBe(true);
+    expect(b.callsTo('GET', '/api/proposals').some((c) => c.search.get('continue') === '5')).toBe(false);
+    expect(within(w).getByRole('note').textContent).toContain('more than 5 proposals');
+    expect(within(w).getByText(/High-risk proposals waiting/).textContent).toContain('partial');
+    const hr = screen.getByRole('region', { name: 'High-risk proposals, last 24 hours' });
+    expect(within(hr).getByRole('note')).toBeTruthy();
+    expect(within(hr).getByText(/High-risk proposals in the last 24 hours/).textContent).toContain('partial');
+  });
+
+  it('says a session list is partial when its pages ran out', async () => {
+    const b = backend().on('GET', '/api/sessions', (c) => {
+      const page = Number(c.search.get('pageToken') ?? '0');
+      return { sessions: [summary({ id: `ses_${page}` })], nextPageToken: `${page + 1}` };
+    });
+    renderApp({ backend: b });
+    const s = await screen.findByRole('region', { name: 'Stopped runs' });
+    await within(s).findByRole('note');
+    expect(within(s).getByRole('note').textContent).toContain('more than 5 sessions');
+  });
+
+  it('does not start a poll while the previous one is still running', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    const b = backend()
+      .on('GET', '/api/config', { issuer: 'https://issuer.test', clientID: 'k', scopes: ['openid'], authorizationEndpoint: 'https://issuer.test/a', endSession: true, inboxRefreshSeconds: 5, maxConcurrentPreviews: 8, clientErrorReporting: false, proposalExpirySeconds: 0, agentReadOwnership: 'Chart', version: 't' })
+      .on('GET', '/api/proposals', async () => {
+        await gate;
+        return { items: [open] };
+      });
+    renderApp({ backend: b });
+    // The poll that matters is the one started once the username is known.
+    await waitFor(() => expect(b.callsTo('GET', '/api/sessions').some((c) => c.search.get('requestedBy') === 'alice')).toBe(true));
+    const started = b.callsTo('GET', '/api/proposals').length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16_000);
+    });
+    expect(b.callsTo('GET', '/api/proposals')).toHaveLength(started);
+    release?.();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6_000);
+    });
+    expect(b.callsTo('GET', '/api/proposals').length).toBeGreaterThan(started);
   });
 
   it('keeps browser storage untouched', async () => {

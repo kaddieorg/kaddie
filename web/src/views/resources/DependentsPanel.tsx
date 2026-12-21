@@ -1,13 +1,10 @@
-import { useCallback } from 'react';
-
 import { PermissionError } from '../../api/errors';
-import type { DependentsGraph, GraphNode, ResourceAddress } from '../../api/resources';
-import { ErrorNotice } from '../../components/ErrorNotice';
+import { addressKey, type DependentsGraph, type GraphNode, type ResourceAddress } from '../../api/resources';
+import { LoadSection } from '../../components/LoadSection';
 import { ObjectRef } from '../../components/ObjectRef';
 import { Text } from '../../components/Text';
-import { useResourcesApi } from '../../services';
-import { useLoad } from '../system/useLoad';
-import { nodeKey, nodeRef } from './model';
+import type { Load } from '../../hooks/useLoad';
+import { nodeRef } from './model';
 
 function Group({ title, nodes, empty }: { title: string; nodes: GraphNode[]; empty: string }) {
   return (
@@ -18,7 +15,7 @@ function Group({ title, nodes, empty }: { title: string; nodes: GraphNode[]; emp
       ) : (
         <ul>
           {nodes.map((n) => (
-            <li key={nodeKey(n)}>
+            <li key={addressKey(n)}>
               <ObjectRef {...nodeRef(n)} />
             </li>
           ))}
@@ -33,7 +30,7 @@ export function DependentsLists({ graph }: { graph: DependentsGraph }) {
     <div className="dependents">
       {graph.root.state !== 'ok' ? (
         <p role="note">
-          This object is {graph.root.state === 'noAccess' ? 'not readable with your token' : 'not found'}, so nothing is derived from it.
+          This object is {graph.root.state === 'no-access' ? 'not readable with your token' : 'not found'}, so nothing is derived from it.
         </p>
       ) : null}
       <Group title="Owners" nodes={graph.owners} empty="No controller owns it." />
@@ -54,35 +51,26 @@ export function DependentsLists({ graph }: { graph: DependentsGraph }) {
   );
 }
 
-function Loader({ target }: { target: ResourceAddress }) {
-  const resources = useResourcesApi();
-  const { group, version, resource, namespace, name } = target;
-  const g = useLoad(useCallback((s: AbortSignal) => resources.graph({ group, version, resource, namespace, name }, s), [resources, group, version, resource, namespace, name]));
-  if (g.state.status === 'loading') return <p aria-busy="true">Reading dependents…</p>;
-  if (g.state.status === 'error') {
-    return g.state.error instanceof PermissionError || g.state.error.status === 401 ? (
-      <ErrorNotice error={g.state.error} doing="read the dependents" />
-    ) : (
-      <p className="muted" role="note">
-        Dependents are unavailable: <Text value={g.state.error.message || g.state.error.code} />
-      </p>
-    );
-  }
-  return <DependentsLists graph={g.state.value} />;
-}
-
 /**
  * The blast-radius view of one object (ui §6.3 item 5, §6.5): owner chain upward, controlled objects downward,
  * Services, PodDisruptionBudgets and HorizontalPodAutoscalers. Derived as the viewer, informational, never a gate.
- * Pass `graph` when the caller already has it.
  */
-export function DependentsPanel({ target, graph }: { target: ResourceAddress; graph?: DependentsGraph }) {
+export function DependentsPanel({ target, load }: { target: ResourceAddress; load: Load<DependentsGraph> | undefined }) {
+  const unavailable = load?.status === 'error' && !(load.error instanceof PermissionError || load.error.status === 401);
   return (
     <section className="dependents-panel" aria-label="Dependents">
       <h3>
         Dependents of <Text value={`${target.resource} ${target.namespace ? `${target.namespace}/` : ''}${target.name}`} />
       </h3>
-      {graph ? <DependentsLists graph={graph} /> : <Loader target={target} />}
+      {unavailable ? (
+        <p className="muted" role="note">
+          Dependents are unavailable: <Text value={load.error.message || load.error.code} />
+        </p>
+      ) : (
+        <LoadSection load={load ?? { status: 'loading' }} doing="read the dependents" loading="Reading dependents…">
+          {(g) => <DependentsLists graph={g} />}
+        </LoadSection>
+      )}
     </section>
   );
 }

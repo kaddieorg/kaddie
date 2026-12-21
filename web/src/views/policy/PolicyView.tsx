@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
 
-import { policyApi, type BuiltinProtection, type Builtins } from '../../api/policy';
+import type { Repository } from '../../api/k8s';
+import type { BuiltinProtection, Builtins } from '../../api/policy';
 import { AppLink } from '../../components/AppLink';
 import { ErrorNotice } from '../../components/ErrorNotice';
-import { arr, obj, str, strs } from '../../components/records/decode';
 import { Text } from '../../components/Text';
 import { routes } from '../../routes';
-import { useServices } from '../../services';
-import { useLoad } from '../system/useLoad';
+import { usePolicyApi, useServices } from '../../services';
+import { useLoad } from '../../hooks/useLoad';
 
 export const anchorOf = (id: string): string => `protection-${id}`;
 
@@ -28,7 +28,7 @@ function Protection({ p, target }: { p: BuiltinProtection; target: boolean }) {
   );
 }
 
-function Repositories({ repositories }: { repositories: unknown[] }) {
+function Repositories({ repositories }: { repositories: Repository[] }) {
   return (
     <section aria-labelledby="policy-repositories">
       <h2 id="policy-repositories">GitOps repositories</h2>
@@ -43,25 +43,22 @@ function Repositories({ repositories }: { repositories: unknown[] }) {
           </tr>
         </thead>
         <tbody>
-          {repositories.map((r, i) => {
-            const o = obj(r);
-            return (
-              <tr key={i}>
-                <th scope="row">
-                  <Text value={str(o.name)} />
-                </th>
-                <td>
-                  <Text value={str(o.targetBranch) || str(o.branch)} />
-                </td>
-                <td>
-                  <Text value={strs(o.protectedPaths).join(', ')} />
-                </td>
-                <td>
-                  <Text value={strs(o.deployPaths).join(', ')} />
-                </td>
-              </tr>
-            );
-          })}
+          {repositories.map((r) => (
+            <tr key={r.name}>
+              <th scope="row">
+                <Text value={r.name} />
+              </th>
+              <td>
+                <Text value={r.targetBranch} />
+              </td>
+              <td>
+                <Text value={(r.protectedPaths ?? []).join(', ')} />
+              </td>
+              <td>
+                <Text value={(r.deployPaths ?? []).map((d) => d.path).join(', ')} />
+              </td>
+            </tr>
+          ))}
         </tbody>
       </table>
     </section>
@@ -70,8 +67,8 @@ function Repositories({ repositories }: { repositories: unknown[] }) {
 
 export function PolicyView() {
   const { protection } = useParams();
-  const { api, k8s } = useServices();
-  const policy = useMemo(() => policyApi(api), [api]);
+  const { k8s } = useServices();
+  const policy = usePolicyApi();
   useEffect(() => {
     document.title = 'Policy viewer · Kaddie';
   }, []);
@@ -79,7 +76,7 @@ export function PolicyView() {
   const builtins = useLoad(useCallback((s: AbortSignal) => policy.builtins(s), [policy]));
   // Repositories exist only with GitOps on. A config the viewer can't read means no section, not an error.
   const config = useLoad(useCallback((s: AbortSignal) => k8s.getSreConfig(s).catch(() => null), [k8s]));
-  const repositories = config.state.status === 'ready' ? arr(config.state.value?.spec?.repositories) : [];
+  const repositories = config.state.status === 'ready' ? (config.state.value?.spec?.repositories ?? []) : [];
 
   const ready: Builtins | null = builtins.state.status === 'ready' ? builtins.state.value : null;
   const known = ready ? ready.groups.some((g) => g.protections.some((p) => p.id === protection)) : false;

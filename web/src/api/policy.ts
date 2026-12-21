@@ -4,7 +4,6 @@ import type { DryRun, FieldChange, Finding } from './exec';
 
 export interface BuiltinProtection {
   id: string;
-  reason: string;
   summary: string;
   explanation: string;
 }
@@ -42,7 +41,6 @@ export interface ExactResult {
   dryRun?: DryRun;
   changes?: FieldChange[];
   findings?: Finding[];
-  admission?: FieldChange[];
 }
 
 export interface SimulateResponse {
@@ -54,7 +52,7 @@ export interface SimulateResponse {
  * The reasons of the built-in catalogue, in catalogue order: the ones whose
  * anchor exists on the policy viewer. A finding of any other reason (the
  * proposal format, body hygiene, the read role) has no protection to link to.
- * pkg/ui/exec's policy_ids_test.go keeps this list equal to pkg/proposal's.
+ * TestUT13_TheSPAKnowsExactlyTheCataloguesProtections (pkg/ui/exec/simulate_test.go) keeps this list equal to pkg/proposal's.
  */
 export const PROTECTION_IDS = [
   'KaddieGroup',

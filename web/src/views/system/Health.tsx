@@ -8,7 +8,7 @@ import { Text } from '../../components/Text';
 import { formatInt } from '../../format';
 import { useServices } from '../../services';
 import { hasOutcome, isExpired, proposalType } from '../proposals/model';
-import { useLoad, type Load } from './useLoad';
+import { useLoad, type Load } from '../../hooks/useLoad';
 
 const DAY = 24 * 3600 * 1000;
 const QUOTA_KEY = 'count/sreproposals.kaddie.org';

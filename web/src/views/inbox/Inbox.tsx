@@ -84,15 +84,16 @@ export function Inbox() {
   const { whoami } = useAuth();
   const data = useInbox();
   const [permission, setPermission] = useState<NotifyPermission>(notifyPermission);
-  const now = Date.now();
+  const { now } = data;
 
   const waiting = useMemo(
-    () => (data.proposals.status === 'ready' ? waitingProposals(data.proposals.value.items, data.expirySeconds, Date.now()) : null),
-    [data.proposals, data.expirySeconds],
+    () => (data.proposals.status === 'ready' ? waitingProposals(data.proposals.value.items, data.expirySeconds, now) : null),
+    [data.proposals, data.expirySeconds, now],
   );
+  const recent = useMemo(() => (data.proposals.status === 'ready' ? recentHighRisk(data.proposals.value.items, now) : null), [data.proposals, now]);
   const groups = useMemo(
-    () => (data.triggerSessions.status === 'ready' ? newFindings(data.triggerSessions.value, data.scheduled, Date.now()) : null),
-    [data.triggerSessions, data.scheduled],
+    () => (data.triggerSessions.status === 'ready' ? newFindings(data.triggerSessions.value.items, data.scheduled, now) : null),
+    [data.triggerSessions, data.scheduled, now],
   );
 
   const waitingKeys = useMemo(() => waiting?.map((r) => `${r.view.proposal.metadata.uid}/${r.name}`) ?? null, [waiting]);
@@ -107,6 +108,8 @@ export function Inbox() {
     document.title = inboxTitle(count);
   }, [count]);
 
+  const proposalsPartial = data.proposals.status === 'ready' && data.proposals.value.partial;
+
   return (
     <div className="view">
       <h1>Inbox</h1>
@@ -119,18 +122,14 @@ export function Inbox() {
       <Section
         id="waiting"
         title="Proposals waiting for you"
+        what="proposals"
         load={data.proposals}
-        aside={() => <HighRiskCount n={waiting?.filter((r) => r.highRisk).length ?? 0} label="High-risk proposals waiting" />}
+        aside={() => <HighRiskCount n={waiting?.filter((r) => r.highRisk).length ?? 0} label="High-risk proposals waiting" partial={proposalsPartial} />}
       >
-        {(v) => (
-          <>
-            <WaitingList rows={waiting ?? []} now={now} />
-            {v.more ? <p>More proposals exist than were loaded; see the proposals list.</p> : null}
-          </>
-        )}
+        {() => <WaitingList rows={waiting ?? []} now={now} />}
       </Section>
 
-      <Section id="findings" title="New findings" load={data.triggerSessions}>
+      <Section id="findings" title="New findings" what="sessions" load={data.triggerSessions}>
         {() => (
           <>
             <p>Findings from the last 24 hours.</p>
@@ -139,21 +138,22 @@ export function Inbox() {
         )}
       </Section>
 
-      <Section id="mine" title="Your sessions" load={data.mine}>
-        {(s) => <SessionItems sessions={mySessions(s, whoami?.username ?? '')} empty="You have not started any sessions." />}
+      <Section id="mine" title="Your sessions" what="sessions" load={data.mine}>
+        {(s) => <SessionItems sessions={mySessions(s.items, whoami?.username ?? '')} empty="You have not started any sessions." />}
       </Section>
 
       <Section
         id="highrisk"
         title="High-risk proposals, last 24 hours"
+        what="proposals"
         load={data.proposals}
-        aside={(v) => <HighRiskCount n={recentHighRisk(v.items, Date.now()).length} label="High-risk proposals in the last 24 hours" />}
+        aside={() => <HighRiskCount n={recent?.length ?? 0} label="High-risk proposals in the last 24 hours" partial={proposalsPartial} />}
       >
-        {(v) => <HighRiskList rows={recentHighRisk(v.items, Date.now())} now={now} />}
+        {() => <HighRiskList rows={recent ?? []} now={now} />}
       </Section>
 
-      <Section id="stopped" title="Stopped runs" load={data.all}>
-        {(s) => <SessionItems sessions={stoppedRuns(s, Date.now())} empty="No runs were stopped in the last 24 hours." stopped />}
+      <Section id="stopped" title="Stopped runs" what="sessions" load={data.all}>
+        {(s) => <SessionItems sessions={stoppedRuns(s.items, now)} empty="No runs were stopped in the last 24 hours." stopped />}
       </Section>
     </div>
   );

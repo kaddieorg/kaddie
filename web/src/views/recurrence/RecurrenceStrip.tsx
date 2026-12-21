@@ -7,7 +7,8 @@ import { routes } from '../../routes';
 import { useSessionsApi } from '../../services';
 import { DAY_MS } from '../../format';
 import { DEFAULT_WINDOW_DAYS } from '../../sessionWindow';
-import { objectKey, stripCandidates, STRIP_QUERY_BUDGET } from './model';
+import { stripCandidates, STRIP_QUERY_BUDGET } from './model';
+import { objectFilter } from '../sessions/filters';
 
 interface Count {
   others: number;
@@ -23,13 +24,13 @@ export function RecurrenceStrip({ summary, records }: { summary: SessionSummary;
   const [counts, setCounts] = useState<ReadonlyMap<string, Count>>(new Map());
   const asked = useRef(new Set<string>());
   const candidates = stripCandidates(summary, records);
-  const candidateKey = candidates.map(objectKey).join('\n');
+  const candidateKey = candidates.map(objectFilter).join('\n');
   const sessionId = summary.id;
 
   useEffect(() => {
     const from = new Date(Date.now() - DEFAULT_WINDOW_DAYS * DAY_MS).toISOString();
     for (const o of candidates) {
-      const k = objectKey(o);
+      const k = objectFilter(o);
       if (asked.current.has(k) || asked.current.size >= STRIP_QUERY_BUDGET) continue;
       asked.current.add(k);
       sessions.list({ object: k, from }, undefined).then(
@@ -44,17 +45,17 @@ export function RecurrenceStrip({ summary, records }: { summary: SessionSummary;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [candidateKey, sessions, sessionId]);
 
-  const shown = candidates.filter((o) => (counts.get(objectKey(o))?.others ?? 0) > 0);
+  const shown = candidates.filter((o) => (counts.get(objectFilter(o))?.others ?? 0) > 0);
   if (shown.length === 0) return null;
   return (
     <ul className="recurrence-strip" aria-label="Recurrence">
       {shown.map((o: ObjectRefData) => {
-        const c = counts.get(objectKey(o))!;
+        const c = counts.get(objectFilter(o))!;
         return (
-          <li key={objectKey(o)}>
+          <li key={objectFilter(o)}>
             {c.others}
             {c.more ? '+' : ''} other session{c.others === 1 && !c.more ? '' : 's'} touched this object in the last 30 days: <ObjectRef {...o} />{' '}
-            (<AppLink to={routes.recurrence({ object: objectKey(o) })}>recurrence view</AppLink>)
+            (<AppLink to={routes.recurrence({ object: objectFilter(o) })}>recurrence view</AppLink>)
           </li>
         );
       })}

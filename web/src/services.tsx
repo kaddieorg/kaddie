@@ -3,6 +3,7 @@ import { createContext, useContext, type ReactNode } from 'react';
 import { ApiClient, type FetchFn } from './api/client';
 import { execApi, type ExecApi } from './api/exec';
 import { k8sApi, type K8sApi } from './api/k8s';
+import { policyApi, type PolicyApi } from './api/policy';
 import { resourcesApi, type ResourcesApi } from './api/resources';
 import { sessionsApi, type SessionsApi } from './api/sessions';
 import { AuthController } from './auth/controller';
@@ -16,6 +17,7 @@ export interface Services {
   k8s: K8sApi;
   exec: ExecApi;
   resources: ResourcesApi;
+  policy: PolicyApi;
 }
 
 export interface ServiceOptions {
@@ -39,7 +41,7 @@ export function createServices(opts: ServiceOptions = {}): Services {
     ...(opts.now ? { now: opts.now } : {}),
   });
   const k8s = k8sApi(api);
-  return { tokens, auth, api, sessions: sessionsApi(api), k8s, exec: execApi(api), resources: resourcesApi(api, k8s) };
+  return { tokens, auth, api, sessions: sessionsApi(api), k8s, exec: execApi(api), resources: resourcesApi(api, k8s), policy: policyApi(api) };
 }
 
 const ServicesContext = createContext<Services | null>(null);
@@ -66,4 +68,7 @@ export function useExecApi(): ExecApi {
 }
 export function useResourcesApi(): ResourcesApi {
   return useServices().resources;
+}
+export function usePolicyApi(): PolicyApi {
+  return useServices().policy;
 }

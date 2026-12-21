@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 
 import { ApiError, PermissionError } from '../../api/errors';
 import type { ExecuteResponse, Finding, Preview, ProposalView, Refusal } from '../../api/exec';
+import { addressKey } from '../../api/resources';
 import { AppLink } from '../../components/AppLink';
 import { Dialog } from '../../components/Dialog';
 import { CopyButton, CopyLink } from '../../components/CopyLink';
@@ -21,7 +22,7 @@ import { routes } from '../../routes';
 import { useServices } from '../../services';
 import { FindingList, where } from './Findings';
 import { decodeEdit, decodeRequest, NO_CONTROL_REASONS, plainRefusal, proposalType, REQUESTS_OF, renderFailureReason, standing } from './model';
-import { DependentsPanel, proposalTargets } from '../resources';
+import { DependentsPanel, proposalTargets, useDependents } from '../resources';
 import { ReadProposalSection, ResultingRole } from './ReadProposal';
 import { RequestView } from './RequestView';
 
@@ -202,6 +203,12 @@ export function ProposalReview() {
   }, [lookAgain]);
 
   const type = proposal ? proposalType(proposal) : 'Unknown';
+  const renderedRequests = useMemo(() => arr(proposal?.status?.render?.requests).map(decodeRequest), [proposal]);
+  const targets = useMemo(
+    () => proposalTargets(type === 'Git' ? renderedRequests : proposal ? REQUESTS_OF(proposal) : []),
+    [proposal, type, renderedRequests],
+  );
+  const graphs = useDependents(targets);
   const canActRefusals = previewReady?.canAct ?? [];
   const noControl = canActRefusals.some((r) => NO_CONTROL_REASONS.has(r.reason));
   const paused = stand.kind === 'open' && stand.paused;
@@ -315,8 +322,6 @@ export function ProposalReview() {
   const runId = str(spec.runId);
   const git = obj(spec.git);
   const renderStatus = proposal.status?.render;
-  const renderedRequests = arr(renderStatus?.requests).map(decodeRequest);
-  const targets = proposalTargets(type === 'Git' ? renderedRequests : requests);
   const likely = previewReady ? previewReady.requests.filter((r) => r.likelyToFail).map((r) => r.index + 1) : [];
 
   return (
@@ -536,7 +541,7 @@ export function ProposalReview() {
             HorizontalPodAutoscalers around it. Informational only. It never blocks anything.
           </p>
           {targets.map((t) => (
-            <DependentsPanel key={`${t.group}/${t.version}/${t.resource}/${t.namespace}/${t.name}`} target={t} />
+            <DependentsPanel key={addressKey(t)} target={t} load={graphs.get(addressKey(t))} />
           ))}
         </section>
       ) : null}

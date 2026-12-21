@@ -1,3 +1,4 @@
+import type { ObjectRefData } from '../../api/types';
 import type { SessionFilterKey } from '../../routes';
 
 export const FILTER_LABELS: Record<SessionFilterKey, string> = {
@@ -33,3 +34,6 @@ export function fromLocalInput(v: string): string {
   const d = new Date(v);
   return Number.isNaN(d.getTime()) ? '' : d.toISOString();
 }
+
+/** The `object` session filter for an object: apiGroup/kind/namespace/name. */
+export const objectFilter = (o: Pick<ObjectRefData, 'apiGroup' | 'kind' | 'namespace' | 'name'>): string => `${o.apiGroup}/${o.kind}/${o.namespace}/${o.name}`;

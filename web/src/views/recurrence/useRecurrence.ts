@@ -5,7 +5,7 @@ import type { SessionSummary } from '../../api/types';
 import { useExecApi, useServices, useSessionsApi } from '../../services';
 import type { RecurrenceFilters } from '../../routes';
 import { FETCH_CONCURRENCY, listWindow, pickWindow, pool, windowFilters, type WindowFilters } from '../../sessionWindow';
-import { liveOutcome } from '../timeline/model';
+import { terminalOutcome } from '../proposals/model';
 import { DEFAULT_RECURRENCE_THRESHOLD } from './model';
 
 export type Loaded =
@@ -65,7 +65,7 @@ export function useOutcomes(names: readonly string[]): ReadonlyMap<string, Outco
       let v: OutcomeState = 'unread';
       try {
         const r = await exec.getProposal(name, ctl.signal);
-        v = liveOutcome(r.proposal) || 'open';
+        v = terminalOutcome(r.proposal) || 'open';
       } catch (e) {
         if (ctl.signal.aborted) return;
         if (e instanceof ApiError && e.status === 404) v = 'removed';

@@ -1,7 +1,7 @@
 import type { ProposalView } from '../../api/exec';
 import type { SessionSummary } from '../../api/types';
 import type { Reason } from '../../components/HighRiskFlag';
-import { DAY_MS } from '../../format';
+import { DAY_MS, formatAge } from '../../format';
 import { hasOutcome, isExpired, proposalType, riskReasons } from '../proposals/model';
 
 /** End reasons that mean a run was stopped rather than finished (harness run end reasons, Session Store §5.2). */
@@ -114,13 +114,8 @@ export function runState(s: SessionSummary): string {
 }
 
 export function ageText(iso: string | undefined, now: number): string {
-  const t = ms(iso);
-  if (Number.isNaN(t)) return 'unknown age';
-  const s = Math.max(0, Math.round((now - t) / 1000));
-  if (s < 60) return `${s}s ago`;
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  return `${Math.floor(s / 86400)}d ago`;
+  const age = formatAge(iso, now);
+  return age === null ? 'unknown age' : `${age} ago`;
 }
 
 export function inboxTitle(count: number): string {

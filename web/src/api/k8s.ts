@@ -28,6 +28,23 @@ export interface LiveProposal {
   };
 }
 
+/** A path in a repository deployed to this cluster (pkg/apis/v1alpha1 DeployPath). */
+export interface DeployPath {
+  name: string;
+  path: string;
+  tool?: string;
+  namespace?: string;
+}
+
+/** One registered git repository (pkg/apis/v1alpha1 Repository), as far as the UI shows it. */
+export interface Repository {
+  name: string;
+  url?: string;
+  targetBranch: string;
+  protectedPaths?: string[];
+  deployPaths?: DeployPath[];
+}
+
 export interface SreConfig {
   metadata?: { name?: string; resourceVersion?: string };
   spec?: {
@@ -36,7 +53,7 @@ export interface SreConfig {
     changedBy?: string;
     triggersPaused?: boolean;
     api?: { enabled?: boolean };
-    repositories?: unknown[];
+    repositories?: Repository[];
   };
 }
 

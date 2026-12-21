@@ -1,6 +1,7 @@
 import type { LiveProposal } from '../../api/k8s';
 import type { ProposalView, Refusal } from '../../api/exec';
-import { arr, obj, str, type Obj } from '../../components/records/decode';
+import type { ResourceAddress } from '../../api/resources';
+import { arr, obj, splitApiVersion, str, type Obj } from '../../components/records/decode';
 import type { SreModeState } from '../../components/ModeBanner';
 import { reasonOf, type Reason } from '../../components/HighRiskFlag';
 
@@ -13,6 +14,12 @@ export interface RequestFields {
   name: string;
   patchType: string;
   body: string;
+}
+
+/** The object a request addresses; the name is empty for a request that addresses a collection. */
+export function requestTarget(r: RequestFields): ResourceAddress {
+  const { group, version } = splitApiVersion(r.apiVersion);
+  return { group, version, resource: r.resource, namespace: r.namespace, name: r.name };
 }
 
 export function decodeRequest(v: unknown): RequestFields {
@@ -55,6 +62,14 @@ export function hasOutcome(p: LiveProposal): boolean {
     return st.approval?.phase === 'Dismissed' || st.pushFailure !== undefined || (st.pr !== undefined && st.pr.state !== 'Open');
   }
   return !!st.execution?.phase;
+}
+
+/** What a proposal ended in: its execution phase, or a closed or merged PR. Empty while it is open. */
+export function terminalOutcome(p: LiveProposal): string {
+  const st = p.status;
+  if (st?.execution?.phase) return st.execution.phase;
+  if (st?.pr?.state === 'Merged' || st?.pr?.state === 'Closed') return st.pr.state;
+  return '';
 }
 
 export function isExpired(p: LiveProposal, expirySeconds: number, now: number): boolean {

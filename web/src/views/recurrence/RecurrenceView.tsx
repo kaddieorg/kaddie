@@ -9,7 +9,8 @@ import { Text } from '../../components/Text';
 import { formatInt, formatTime } from '../../format';
 import { parseFilters, RECURRENCE_FILTER_KEYS, routes, type RecurrenceFilters } from '../../routes';
 import { FilterForm } from '../sessions/FilterForm';
-import { groupSessions, GROUPINGS, objectKey, recurring, type Group, type Grouping } from './model';
+import { objectFilter } from '../sessions/filters';
+import { groupSessions, GROUPINGS, NO_TRIGGER, recurring, type Group, type Grouping } from './model';
 import { useOutcomes, useRecurrence, useThreshold, type OutcomeState } from './useRecurrence';
 
 const TITLES: Record<Grouping, string> = { object: 'Object', namespace: 'Namespace', trigger: 'Trigger' };
@@ -48,7 +49,7 @@ function Row({ g, by, outcomes }: { g: Group; by: Grouping; outcomes: ReadonlyMa
       <th scope="row">
         {by === 'object' && g.object ? (
           <ObjectRef {...g.object} />
-        ) : by === 'trigger' && g.key !== '(started by a person)' ? (
+        ) : by === 'trigger' && g.key !== NO_TRIGGER ? (
           <AppLink to={routes.trigger(g.key)}>
             <Text value={g.key} />
           </AppLink>
@@ -58,7 +59,7 @@ function Row({ g, by, outcomes }: { g: Group; by: Grouping; outcomes: ReadonlyMa
         {g.possiblyUndercounted ? <div className="muted">Possibly under-counted: a session in this group listed only part of its objects.</div> : null}
         {by === 'object' && g.object ? (
           <div>
-            <AppLink to={routes.sessions({ object: objectKey(g.object) })}>sessions</AppLink>
+            <AppLink to={routes.sessions({ object: objectFilter(g.object) })}>sessions</AppLink>
           </div>
         ) : null}
       </th>

@@ -6,7 +6,7 @@ import { ErrorNotice } from '../../components/ErrorNotice';
 import { Text } from '../../components/Text';
 import { routes } from '../../routes';
 import { useServices } from '../../services';
-import { useLoad } from '../system/useLoad';
+import { useLoad } from '../../hooks/useLoad';
 import {
   agentStatus,
   discoverTypes,

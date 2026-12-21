@@ -1,34 +1,14 @@
 import type { LiveProposal } from '../../api/k8s';
-import type { GraphNode, KubeObject, ResourceAddress } from '../../api/resources';
+import { addressKey, type GraphNode, type KubeObject, type ResourceAddress, type ResourceType } from '../../api/resources';
 import { arr, num, obj, splitApiVersion, str } from '../../components/records/decode';
 import type { ObjectRefProps } from '../../components/ObjectRef';
-import { hasOutcome, proposalType, REQUESTS_OF, type RequestFields } from '../proposals/model';
+import { addressRef } from '../../components/ObjectRef/resource';
+import { formatAge } from '../../format';
+import { hasOutcome, proposalType, REQUESTS_OF, requestTarget, type RequestFields } from '../proposals/model';
 
-export function ageOf(ts: string | undefined, now: number): string {
-  const t = ts ? Date.parse(ts) : NaN;
-  if (Number.isNaN(t)) return 'unknown';
-  let s = Math.max(0, Math.floor((now - t) / 1000));
-  if (s < 60) return `${s}s`;
-  s = Math.floor(s / 60);
-  if (s < 60) return `${s}m`;
-  const h = Math.floor(s / 60);
-  if (h < 48) return `${h}h`;
-  return `${Math.floor(h / 24)}d`;
-}
+export const ageOf = (ts: string | undefined, now: number): string => formatAge(ts, now) ?? 'unknown';
 
-export function nodeRef(n: GraphNode): ObjectRefProps {
-  return {
-    apiGroup: n.group,
-    kind: n.kind,
-    resource: n.resource,
-    version: n.version,
-    namespace: n.namespace,
-    name: n.name,
-    state: n.state === 'noAccess' ? 'no-access' : n.state === 'notFound' ? 'not-found' : 'unknown',
-  };
-}
-
-export const nodeKey = (n: GraphNode): string => `${n.group}/${n.resource}/${n.namespace}/${n.name}`;
+export const nodeRef = (n: GraphNode): ObjectRefProps => ({ ...addressRef(n), kind: n.kind, state: n.state });
 
 const n2 = (v: unknown): number => num(v);
 const ratio = (a: unknown, b: unknown): string => `${n2(a)}/${n2(b)}`;
@@ -99,8 +79,8 @@ export function statusLine(o: KubeObject): string | null {
 export function targetsObject(p: LiveProposal, a: ResourceAddress): boolean {
   if (proposalType(p) !== 'Api' || hasOutcome(p)) return false;
   return REQUESTS_OF(p).some((r) => {
-    const { group } = splitApiVersion(r.apiVersion);
-    return r.resource === a.resource && group === a.group && r.namespace === a.namespace && r.name === a.name;
+    const t = requestTarget(r);
+    return t.resource === a.resource && t.group === a.group && t.namespace === a.namespace && t.name === a.name;
   });
 }
 
@@ -109,18 +89,54 @@ export function proposalTargets(requests: RequestFields[]): ResourceAddress[] {
   const seen = new Set<string>();
   const out: ResourceAddress[] = [];
   for (const r of requests) {
-    if (!r.name || !r.resource || r.resource === 'secrets') continue;
-    const { group, version } = splitApiVersion(r.apiVersion);
-    const a = { group, version, resource: r.resource, namespace: r.namespace, name: r.name };
-    const key = `${group}/${version}/${r.resource}/${r.namespace}/${r.name}`;
-    if (!seen.has(key)) {
-      seen.add(key);
-      out.push(a);
-    }
+    const t = requestTarget(r);
+    if (!t.name || !t.resource || t.resource === 'secrets' || seen.has(addressKey(t))) continue;
+    seen.add(addressKey(t));
+    out.push(t);
   }
   return out;
 }
 
-export function sessionObjectFilter(group: string, kind: string, namespace: string, name: string): string {
-  return `${group}/${kind}/${namespace}/${name}`;
+// ---- finding an object by kind and name ----
+
+const GROUP_ORDER = ['', 'apps', 'batch', 'autoscaling', 'policy', 'networking.k8s.io'];
+
+const groupRank = (g: string): number => {
+  const i = GROUP_ORDER.indexOf(g);
+  return i === -1 ? GROUP_ORDER.length : i;
+};
+
+export type SearchQuery = { kind: string; namespace: string; name: string };
+
+/** `kind namespace/name` or `kind/name`; null when the text is neither. */
+export function parseSearch(text: string): SearchQuery | null {
+  const parts = text.trim().split(/\s+/);
+  if (parts.length === 2) {
+    const [kind = '', ref = ''] = parts;
+    const [ns, name, ...rest] = ref.split('/');
+    if (rest.length > 0 || !ns || !name || !kind || kind.includes('/')) return null;
+    return { kind: kind.toLowerCase(), namespace: ns, name };
+  }
+  if (parts.length === 1 && (parts[0] ?? '').includes('/')) {
+    const [kind, name, ...rest] = (parts[0] ?? '').split('/');
+    if (rest.length > 0 || !kind || !name) return null;
+    return { kind: kind.toLowerCase(), namespace: '', name };
+  }
+  return null;
+}
+
+export type SearchResolution = { ok: true; target: ResourceAddress } | { ok: false; reason: string };
+
+export function resolveSearch(q: SearchQuery, types: ResourceType[]): SearchResolution {
+  const ranked = [...types].sort((a, b) => groupRank(a.group) - groupRank(b.group) || a.group.localeCompare(b.group) || a.resource.localeCompare(b.resource));
+  const t = ranked.find((x) => x.names.includes(q.kind));
+  if (!t) return { ok: false, reason: `The cluster serves no kind called "${q.kind}".` };
+  if (t.namespaced && q.namespace === '') return { ok: false, reason: `${t.kind} is namespaced: write "${q.kind} namespace/name".` };
+  if (!t.namespaced && q.namespace !== '') return { ok: false, reason: `${t.kind} is cluster-scoped: write "${q.kind}/name".` };
+  return { ok: true, target: { group: t.group, version: t.version, resource: t.resource, namespace: q.namespace, name: q.name } };
+}
+
+/** The version of a route that carried none ("_"): the preferred version of the group's resource. */
+export function versionOf(types: ResourceType[], group: string, resource: string): string | null {
+  return types.find((t) => t.group === group && t.resource === resource)?.version ?? null;
 }

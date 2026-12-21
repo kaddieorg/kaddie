@@ -1,7 +1,8 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { parseSearch, resolveSearch, type DependentsGraph, type GraphNode, type ResourceType } from '../../api/resources';
+import type { DependentsGraph, GraphNode, ResourceType } from '../../api/resources';
+import { parseSearch, resolveSearch } from './model';
 import { apiError, defaultBackend, kubeForbidden, renderApp, summary, type FakeBackend } from '../../test/harness';
 import { NAME, proposal, reviewBackend } from '../proposals/fixtures';
 import { statusLine } from './model';
@@ -107,8 +108,8 @@ describe('resource view (UT25, UT26)', () => {
   it('UT25 a reference the viewer cannot read, or that is gone, is a label and the page still renders', async () => {
     const g: DependentsGraph = {
       ...emptyGraph(node('Pod', 'pods', 'web-1')),
-      owners: [node('ReplicaSet', 'replicasets', 'web-abc', { state: 'noAccess' })],
-      controlled: [node('Pod', 'pods', 'old-pod', { state: 'notFound' })],
+      owners: [node('ReplicaSet', 'replicasets', 'web-abc', { state: 'no-access' })],
+      controlled: [node('Pod', 'pods', 'old-pod', { state: 'not-found' })],
       gaps: [{ what: 'services', reason: 'no access' }],
     };
     open(podBackend(g));

@@ -45,7 +45,8 @@ not add the source.
 ## Add a source
 
 1. **Pick a name.** Use lowercase letters, digits and `-`, up to 24
-   characters, unique across sources. The name prefixes every tool name the
+   characters, starting with a letter and not ending in `-`, unique across
+   sources. The name prefixes every tool name the
    LLM sees, such as `grafana__query_loki_logs`, so keep it short.
 2. **Create the credential Secret** in `kaddie-system`. Give it every key that
    `auth.keys` and `headers` name (see [Credentials](#credentials)). Skip this

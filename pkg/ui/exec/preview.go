@@ -215,12 +215,13 @@ func (s *session) previewRequest(ctx context.Context, i int, req v1alpha1.Reques
 	return rp, &proposal.Observed{Request: i, Live: live, DryRun: r.body}, nil
 }
 
-const secretValuesWithheld = "kaddie-ui never reads Secrets, so there is no live object or dry-run result to compare against, and no value is shown."
+const secretValuesWithheld = "kaddie-ui never reads Secrets: it does not read the live object or keep the dry-run answer, so no value is shown."
 
-// isSecret reports whether the request addresses a core Secret. Its preview
-// reads nothing and keeps nothing from the dry-run answer (ui Appendix A).
+// isSecret reports whether the request addresses secrets, in any group, as
+// the kube proxy allowlist does. Its preview reads nothing and keeps nothing
+// from the dry-run answer (ui Appendix A).
 func isSecret(req v1alpha1.RequestFields) bool {
-	return req.APIVersion == "v1" && req.Resource == "secrets"
+	return req.Resource == "secrets"
 }
 
 func schemaRoot(schemas schema.Provider, req v1alpha1.RequestFields) schema.Node {

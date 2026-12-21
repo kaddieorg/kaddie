@@ -186,7 +186,7 @@ describe('preview and Execute (UT10, T6.7)', () => {
   });
 
   it('a request to a Secret says why the preview shows no values, names the fields it sets, and shows no value', async () => {
-    const withheld = 'kaddie-ui never reads Secrets, so there is no live object or dry-run result to compare against, and no value is shown.';
+    const withheld = 'kaddie-ui never reads Secrets: it does not read the live object or keep the dry-run answer, so no value is shown.';
     const pv = highRiskPreview({
       requests: [
         { index: 0, resolved: true, dryRun: { ok: true }, diff: [{ path: 'data.password', admission: false }], findings: [], likelyToFail: false, valuesWithheld: withheld },

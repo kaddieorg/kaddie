@@ -195,8 +195,21 @@ func TestTT13_LoopbackAndMetadataAreRefusedAtDialTime(t *testing.T) {
 			if reason(err) != api.ReasonDestination {
 				t.Fatalf("err = %v, want Destination", err)
 			}
-			if addrs, returned := r.seen(); len(addrs) != 1 || addrs[0] == "" || !returned[0] {
-				t.Errorf("OnRefused saw %v %v, want the refused address once, as the one Do returns", addrs, returned)
+			// localhost can resolve to both ::1 and 127.0.0.1: each refused
+			// address is reported once, and exactly one is the one Do returns.
+			addrs, returned := r.seen()
+			seen, nReturned := map[string]bool{}, 0
+			for i, a := range addrs {
+				if a == "" || seen[a] {
+					t.Errorf("OnRefused saw %v, want each refused address once", addrs)
+				}
+				seen[a] = true
+				if returned[i] {
+					nReturned++
+				}
+			}
+			if len(addrs) == 0 || nReturned != 1 {
+				t.Errorf("OnRefused saw %v %v, want each refused address once and exactly one as the one Do returns", addrs, returned)
 			}
 		})
 	}

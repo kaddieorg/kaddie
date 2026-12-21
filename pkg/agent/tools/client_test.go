@@ -89,16 +89,16 @@ func TestClient_CallSendsHeadersTokenAndBody(t *testing.T) {
 		b, _ := io.ReadAll(req.Body)
 		got.method, got.path, got.body = req.Method, req.URL.Path, string(b)
 		got.auth, got.ctype = req.Header.Get("Authorization"), req.Header.Get("Content-Type")
-		got.session, got.run, got.catalog = req.Header.Get(api.HeaderSession), req.Header.Get(api.HeaderRun), req.Header.Get(api.HeaderCatalog)
+		got.session, got.run, got.catalog = req.Header.Get(api.HeaderSession), req.Header.Get(api.HeaderRun), req.Header.Get("Kaddie-Catalog")
 		reply(w, 200, api.CallResult{Tool: "list_resources", ContentType: "application/json", Content: "[]", Truncated: true, OmittedBytes: 7,
 			Attribution: api.Attribution{Namespaces: []string{"a"}, ClusterWide: false}})
 	})
-	res, err := r.client.Call(context.Background(), ids, "sha256:abc", "list_resources", json.RawMessage(`{"kind":"pods"}`))
+	res, err := r.client.Call(context.Background(), ids, "list_resources", json.RawMessage(`{"kind":"pods"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.method != "POST" || got.path != "/v1/tools/list_resources:call" || got.auth != "Bearer token-1" ||
-		got.session != "ses-1" || got.run != "run-1" || got.catalog != "sha256:abc" || got.ctype != "application/json" {
+		got.session != "ses-1" || got.run != "run-1" || got.catalog != "" || got.ctype != "application/json" {
 		t.Errorf("request = %+v", got)
 	}
 	if got.body != `{"arguments":{"kind":"pods"}}` {
@@ -116,7 +116,7 @@ func TestClient_CallWithoutArgumentsSendsAnEmptyObject(t *testing.T) {
 		body = string(b)
 		reply(w, 200, api.CallResult{})
 	})
-	if _, err := r.client.Call(context.Background(), ids, "h", "list_api_resources", nil); err != nil {
+	if _, err := r.client.Call(context.Background(), ids, "list_api_resources", nil); err != nil {
 		t.Fatal(err)
 	}
 	if body != `{"arguments":{}}` {
@@ -155,7 +155,7 @@ func TestClient_CatalogModeAndProposals(t *testing.T) {
 	r := newRig(t, func(w http.ResponseWriter, req *http.Request) {
 		switch req.URL.Path {
 		case api.PathCatalog:
-			reply(w, 200, api.Catalog{CatalogHash: "sha256:x", Tools: []api.ToolDef{{WireName: "get_resource"}}})
+			reply(w, 200, api.Catalog{Tools: []api.ToolDef{{WireName: "get_resource"}}})
 		case api.PathMode:
 			reply(w, 200, api.Mode{Mode: "Halted", ObservedAt: time.Unix(5, 0).UTC()})
 		case api.PathProposals:
@@ -166,7 +166,7 @@ func TestClient_CatalogModeAndProposals(t *testing.T) {
 		}
 	})
 	cat, err := r.client.Catalog(context.Background(), ids)
-	if err != nil || cat.CatalogHash != "sha256:x" || len(cat.Tools) != 1 {
+	if err != nil || len(cat.Tools) != 1 {
 		t.Errorf("catalog = %+v, %v", cat, err)
 	}
 	m, err := r.client.Mode(context.Background(), ids)
@@ -189,7 +189,7 @@ func TestClient_ErrorBodyComesBackAsAPIError(t *testing.T) {
 		e.Details = map[string]any{"violations": []any{"/kind"}}
 		fail(w, e)
 	})
-	_, err := r.client.Call(context.Background(), ids, "h", "get_resource", nil)
+	_, err := r.client.Call(context.Background(), ids, "get_resource", nil)
 	e := asAPIError(t, err)
 	if e.Reason != api.ReasonInvalidArguments || e.Message != "/kind is required" || e.Retryable || e.Details["violations"] == nil {
 		t.Errorf("error = %+v", e)
@@ -248,7 +248,7 @@ func TestClient_RetriesOnceOnANewConnection(t *testing.T) {
 			// Warm a pooled connection so a reused one would show.
 			_, _ = r.client.Mode(context.Background(), ids)
 			calls.Store(0)
-			res, err := r.client.Call(context.Background(), ids, "h", "get_resource", nil)
+			res, err := r.client.Call(context.Background(), ids, "get_resource", nil)
 			if got := calls.Load(); got != tc.wantCalls {
 				t.Fatalf("server saw %d calls, want %d", got, tc.wantCalls)
 			}
@@ -276,7 +276,7 @@ func TestClient_RetriesOnlyOnce(t *testing.T) {
 		e.Details = map[string]any{"retryAfterSeconds": 0.01}
 		fail(w, e)
 	})
-	_, err := r.client.Call(context.Background(), ids, "h", "get_resource", nil)
+	_, err := r.client.Call(context.Background(), ids, "get_resource", nil)
 	if e := asAPIError(t, err); e.Reason != api.ReasonRateLimited || !e.Retryable {
 		t.Errorf("error = %+v", e)
 	}
@@ -304,10 +304,23 @@ func TestClient_NoRetryOnceTheContextEnds(t *testing.T) {
 	}
 }
 
+func TestClient_ReadsALargeCatalog(t *testing.T) {
+	def := api.ToolDef{WireName: "g__t", InputSchema: json.RawMessage(`{"type":"object","description":"` + strings.Repeat("s", 16<<10) + `"}`)}
+	want := api.Catalog{}
+	for range 1000 {
+		want.Deferred = append(want.Deferred, def)
+	}
+	r := newRig(t, func(w http.ResponseWriter, _ *http.Request) { reply(w, 200, want) })
+	cat, err := r.client.Catalog(context.Background(), ids)
+	if err != nil || len(cat.Deferred) != 1000 {
+		t.Fatalf("a catalog of 1000 deferred tools with 16 KiB schemas: %d tools, %v", len(cat.Deferred), err)
+	}
+}
+
 func TestClient_CapsTheResponse(t *testing.T) {
 	r := newRig(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"mode":"` + strings.Repeat("a", 5<<20) + `"}`))
+		_, _ = w.Write([]byte(`{"mode":"` + strings.Repeat("a", 33<<20) + `"}`))
 	})
 	if _, err := r.client.Mode(context.Background(), ids); err == nil || !strings.Contains(err.Error(), "response over") {
 		t.Fatalf("err = %v", err)

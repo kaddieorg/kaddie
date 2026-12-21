@@ -60,15 +60,18 @@ const (
 
 // ToolResultData is a tool_result record: Content as kaddie-tools returned it
 // (at most maxResultBytes, already redacted for cluster reads), or Error.
+// Loaded is the wire names of the deferred tools a search_tools call added to
+// the run's active set (kaddie-tools tab §9.5).
 type ToolResultData struct {
-	CallID       string `json:"callId"`
-	Tool         string `json:"tool"`
-	Outcome      string `json:"outcome"`
-	Bytes        int    `json:"bytes"`
-	Content      string `json:"content,omitempty"`
-	Error        string `json:"error,omitempty"`
-	Truncated    bool   `json:"truncated,omitempty"`
-	OmittedBytes int    `json:"omittedBytes,omitempty"`
+	CallID       string   `json:"callId"`
+	Tool         string   `json:"tool"`
+	Outcome      string   `json:"outcome"`
+	Bytes        int      `json:"bytes"`
+	Content      string   `json:"content,omitempty"`
+	Error        string   `json:"error,omitempty"`
+	Truncated    bool     `json:"truncated,omitempty"`
+	OmittedBytes int      `json:"omittedBytes,omitempty"`
+	Loaded       []string `json:"loaded,omitempty"`
 }
 
 // ProposalCreatedData is the session's lasting copy of a proposal it drafted
@@ -93,15 +96,17 @@ type BudgetHitData struct {
 }
 
 // ContextAssembledData records what a run sent the model (harness §4.6.5).
+// LoadedTools is the run's active set of deferred tools at assembly, in load
+// order (kaddie-tools tab §9.5); a record written before it existed has nil.
 type ContextAssembledData struct {
-	PromptVersion   string `json:"promptVersion"`
-	PromptHash      string `json:"promptHash"`
-	HeaderHash      string `json:"headerHash"`
-	CaseFileVersion int    `json:"caseFileVersion"`
-	TailFromSeq     uint64 `json:"tailFromSeq"`
-	TailToSeq       uint64 `json:"tailToSeq"`
-	TokenEstimate   int64  `json:"tokenEstimate"`
-	CatalogHash     string `json:"catalogHash"`
+	PromptVersion   string   `json:"promptVersion"`
+	PromptHash      string   `json:"promptHash"`
+	HeaderHash      string   `json:"headerHash"`
+	CaseFileVersion int      `json:"caseFileVersion"`
+	TailFromSeq     uint64   `json:"tailFromSeq"`
+	TailToSeq       uint64   `json:"tailToSeq"`
+	TokenEstimate   int64    `json:"tokenEstimate"`
+	LoadedTools     []string `json:"loadedTools"`
 }
 
 const (

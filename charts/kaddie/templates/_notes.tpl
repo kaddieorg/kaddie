@@ -19,6 +19,7 @@ kaddie-tools needs the redaction key Secret {{ .Values.tools.redactionKeySecretN
 exits at startup. Create it once, with 32 random bytes:
 
   kubectl -n kaddie-system create secret generic {{ .Values.tools.redactionKeySecretName }} --from-literal=hmacKey="$(openssl rand -base64 32)"
+{{- include "kaddie.tools.sourceNotes" . }}
 {{- end }}
 {{- if and .Values.sessions.enabled (eq .Values.sessions.store.driver "custom") }}
 

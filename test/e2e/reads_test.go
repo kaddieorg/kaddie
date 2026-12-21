@@ -12,7 +12,6 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -48,7 +47,7 @@ func TestT32_PlantedSecretsInLogsAndEventsNeverReachTheAgent(t *testing.T) {
 
 	caPEM := installTools(t, repo, digest)
 	ensureEnabledSREConfig(t)
-	startLeakyPod(t)
+	startLeakyPod(t, readsNamespace)
 
 	forward := portForward(t, "svc/"+toolsService, toolsAPIPort)
 	dir := t.TempDir()
@@ -60,13 +59,9 @@ func TestT32_PlantedSecretsInLogsAndEventsNeverReachTheAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cat, err := agent.Catalog(ctx, e2eIDs)
-	if err != nil {
-		t.Fatal(err)
-	}
 	call := func(tool, args string) (api.CallResult, *api.Error) {
 		t.Helper()
-		res, err := agent.Call(ctx, e2eIDs, cat.CatalogHash, tool, json.RawMessage(args))
+		res, err := agent.Call(ctx, e2eIDs, tool, json.RawMessage(args))
 		var e *api.Error
 		if errors.As(err, &e) {
 			return res, e
@@ -132,17 +127,13 @@ func TestT32_PlantedSecretsInLogsAndEventsNeverReachTheAgent(t *testing.T) {
 	})
 }
 
-// startLeakyPod runs a pod that prints the planted text once and then sleeps,
-// and writes an event about it carrying the same text.
-func startLeakyPod(t *testing.T) {
+// startLeakyPod runs a pod in namespace that prints the planted text once and
+// then sleeps, and writes an event about it carrying the same text.
+func startLeakyPod(t *testing.T, namespace string) {
 	t.Helper()
-	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: readsNamespace}}
-	if err := admin.Create(ctx, ns); err != nil && !apierrors.IsAlreadyExists(err) {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = admin.Delete(ctx, ns) })
+	ensureNamespace(t, namespace)
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: readsPod, Namespace: readsNamespace},
+		ObjectMeta: metav1.ObjectMeta{Name: readsPod, Namespace: namespace},
 		Spec: corev1.PodSpec{
 			TerminationGracePeriodSeconds: new(int64),
 			Containers: []corev1.Container{{
@@ -167,8 +158,8 @@ func startLeakyPod(t *testing.T) {
 	}
 	now := metav1.NewTime(time.Now())
 	ev := &corev1.Event{
-		ObjectMeta:     metav1.ObjectMeta{Name: readsPod + ".planted", Namespace: readsNamespace},
-		InvolvedObject: corev1.ObjectReference{APIVersion: "v1", Kind: "Pod", Name: readsPod, Namespace: readsNamespace},
+		ObjectMeta:     metav1.ObjectMeta{Name: readsPod + ".planted", Namespace: namespace},
+		InvolvedObject: corev1.ObjectReference{APIVersion: "v1", Kind: "Pod", Name: readsPod, Namespace: namespace},
 		Type:           corev1.EventTypeWarning, Reason: "BackOff", Message: readsPlanted, Count: 1,
 		FirstTimestamp: now, LastTimestamp: now, Source: corev1.EventSource{Component: "kubelet"},
 	}

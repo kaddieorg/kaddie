@@ -34,7 +34,6 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/authn"
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/pkg/tools/app"
-	"github.com/kaddieorg/kaddie/pkg/tools/server"
 )
 
 const (
@@ -178,7 +177,6 @@ func buildTools(t *testing.T) (*app.App, *syncBuffer) {
 	logs := &syncBuffer{}
 	a, err := app.New(app.Config{
 		Rest: rc, Key: bytes.Repeat([]byte("k"), 40), Namespace: systemNamespace,
-		Limits:            server.Limits{MaxResultBytes: 64 << 10},
 		Log:               slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		DiscoveryInterval: 500 * time.Millisecond,
 	})
@@ -233,7 +231,7 @@ func newToolsRig(t *testing.T) *toolsRig {
 }
 
 func (r *toolsRig) call(tool string, args string) (api.CallResult, *api.Error) {
-	res, err := r.client.Call(ctx, toolsIDs, r.catalog.CatalogHash, tool, json.RawMessage(args))
+	res, err := r.client.Call(ctx, toolsIDs, tool, json.RawMessage(args))
 	var e *api.Error
 	if errors.As(err, &e) {
 		return res, e
@@ -702,7 +700,7 @@ func TestTools_MetricsCountTheCalls(t *testing.T) {
 	for _, f := range families {
 		seen[f.GetName()] = true
 	}
-	for _, want := range []string{"kaddie_tools_calls_total", "kaddie_tools_call_duration_seconds", "kaddie_tools_catalog_info", "kaddie_control_mode"} {
+	for _, want := range []string{"kaddie_tools_calls_total", "kaddie_tools_call_duration_seconds", "kaddie_control_mode"} {
 		if !seen[want] {
 			t.Errorf("metric %s is not exported", want)
 		}

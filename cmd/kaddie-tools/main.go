@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/kaddieorg/kaddie/pkg/redact"
 	"github.com/kaddieorg/kaddie/pkg/servingcert"
+	"github.com/kaddieorg/kaddie/pkg/tools/config"
 	"github.com/kaddieorg/kaddie/pkg/version"
 )
 
@@ -71,7 +73,7 @@ func run(args []string, stderr io.Writer) int {
 		return exitOK
 	}
 
-	st, err := loadSettings(f.config)
+	file, err := config.Load(f.config)
 	if err != nil {
 		fmt.Fprintln(stderr, "kaddie-tools:", err)
 		return exitBadConfig
@@ -100,8 +102,11 @@ func run(args []string, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	log.Info("kaddie-tools starting", "version", version.String("kaddie-tools"))
-	if err := serve(ctx, st, f, key, tlsCfg, log); err != nil {
+	if err := serve(ctx, file, f, key, tlsCfg, log); err != nil {
 		log.Error("kaddie-tools stopped", "error", err.Error())
+		if errors.As(err, new(*config.Error)) {
+			return exitBadConfig
+		}
 		return exitFailure
 	}
 	return exitOK

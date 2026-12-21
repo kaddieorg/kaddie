@@ -38,9 +38,7 @@ const captureSessionsAuditEnv = "KADDIE_CAPTURE_SESSIONS_AUDIT"
 //
 // Needs the images of test/infra/e2e-images.sh (skips without them).
 func TestT31_BreakGlassLevelsTakeEffect(t *testing.T) {
-	// A high start quota: the shared cluster's store remembers the starts of
-	// earlier tests, and L4 starts a session.
-	st := installAgentStack(t, stackOption{helm: []string{"--set", "sessions.quotas.human.startsPerHour=1000"}})
+	st := installAgentStack(t)
 	createBrokenWorkload(t)
 	t.Cleanup(func() { deleteAllProposals(t) })
 
@@ -53,13 +51,9 @@ func TestT31_BreakGlassLevelsTakeEffect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cat, err := tools.Catalog(ctx, breakGlassIDs)
-	if err != nil {
-		t.Fatal(err)
-	}
 	call := func(tool, args string) (api.CallResult, *api.Error) {
 		t.Helper()
-		res, err := tools.Call(ctx, breakGlassIDs, cat.CatalogHash, tool, json.RawMessage(args))
+		res, err := tools.Call(ctx, breakGlassIDs, tool, json.RawMessage(args))
 		var e *api.Error
 		if errors.As(err, &e) {
 			return res, e

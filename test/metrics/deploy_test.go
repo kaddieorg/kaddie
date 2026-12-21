@@ -132,7 +132,7 @@ func TestDetections_EveryPrometheusRuleParsesAndQueriesOnlyV1Metrics(t *testing.
 func TestCheck_RejectsWhatTheDashboardsAndRulesMustNeverDo(t *testing.T) {
 	for name, expr := range map[string]string{
 		"syntax error":                 `sum(rate(kaddie_ui_auth_total[5m])`,
-		"a metric outside the v1 set":  `kaddie_tools_source_up == 0`,
+		"a metric outside the v1 set":  `kaddie_tools_token_refresh_total > 0`,
 		"a metric that doesn't exist":  `rate(kaddie_made_up_total[5m])`,
 		"a label the metric lacks":     `kaddie_ui_auth_total{user="alice"}`,
 		"grouping by a label it lacks": `sum by (user) (rate(kaddie_ui_auth_total[5m]))`,

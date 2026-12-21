@@ -182,7 +182,7 @@ describe('header, runs and the model-saw panel', () => {
       rec(2, 'signal', { trigger: 'crashloop', triggerInstance: 'inst-1', fire: 3, goal: 'find out why', object: { apiVersion: 'v1', resource: 'pods', namespace: 'prod', name: 'web-1' } }, { actor: 'trigger:crashloop' }),
       rec(3, 'run_queued', { attempt: 1, queuedBy: 'Trigger', reason: 'Signal', inputThroughSeq: 2 }, { run: 'run_1', actor: 'kaddie-sessions' }),
       rec(4, 'run_claimed', { attempt: 1, leaseSeconds: 60, leaseTokenHash: 'a' }, { run: 'run_1', actor: 'kaddie-sessions' }),
-      rec(5, 'context_assembled', { promptVersion: 'v1', promptHash: 'hash-p1', headerHash: 'hash-h1', caseFileVersion: 0, tailFromSeq: 1, tailToSeq: 2, tokenEstimate: 4200, catalogHash: 'c' }, { run: 'run_1' }),
+      rec(5, 'context_assembled', { promptVersion: 'v1', promptHash: 'hash-p1', headerHash: 'hash-h1', caseFileVersion: 0, tailFromSeq: 1, tailToSeq: 2, tokenEstimate: 4200 }, { run: 'run_1' }),
       rec(6, 'llm_turn', { model: 'm', promptVersion: 'v1', promptHash: 'p', inputTokens: 1000, outputTokens: 10, assistantText: 'one', toolCalls: [] }, { run: 'run_1' }),
       rec(7, 'tool_call', { callId: 'a', tool: 'get_resource', arguments: {}, namespaces: ['prod'], clusterWide: false, objects: [] }, { run: 'run_1' }),
       rec(8, 'tool_call', { callId: 'b', tool: 'get_events', arguments: {}, namespaces: ['stage'], clusterWide: false, objects: [] }, { run: 'run_1' }),
@@ -193,7 +193,7 @@ describe('header, runs and the model-saw panel', () => {
       rec(13, 'message', { text: 'keep going' }, { actor: 'human:bob' }),
       rec(14, 'run_queued', { attempt: 1, queuedBy: 'Human', reason: 'Message', inputThroughSeq: 13 }, { run: 'run_2', actor: 'kaddie-sessions' }),
       rec(15, 'run_claimed', { attempt: 1, leaseSeconds: 60, leaseTokenHash: 'b' }, { run: 'run_2', actor: 'kaddie-sessions' }),
-      rec(16, 'context_assembled', { promptVersion: 'v1', promptHash: 'hash-p2', headerHash: 'hash-h2', caseFileVersion: 2, tailFromSeq: 9, tailToSeq: 13, tokenEstimate: 3100, catalogHash: 'c' }, { run: 'run_2' }),
+      rec(16, 'context_assembled', { promptVersion: 'v1', promptHash: 'hash-p2', headerHash: 'hash-h2', caseFileVersion: 2, tailFromSeq: 9, tailToSeq: 13, tokenEstimate: 3100 }, { run: 'run_2' }),
       rec(17, 'compaction', { kind: 'Summarized', coversSeq: [3, 11], tokensBefore: 9000, tokensAfter: 800, summary: 'SUMMARY-TEXT', promptVersion: 'v1' }, { run: 'run_2' }),
       rec(18, 'run_claimed', { attempt: 2, leaseSeconds: 60, leaseTokenHash: 'c' }, { run: 'run_2', actor: 'kaddie-sessions' }),
       rec(19, 'run_resumed', { attempt: 2, reason: 'LeaseLost', resumedFromSeq: 17, reconciledProposals: ['p-1'], reexecutedToolCalls: ['x1'], interruptedToolCalls: ['x2'] }, { run: 'run_2' }),
@@ -332,8 +332,8 @@ describe('deep links', () => {
   it('?run={runId} opens that run\'s "what the model saw" and leaves the others closed', async () => {
     const records = [
       ...basicRecords(),
-      rec(9, 'context_assembled', { promptVersion: 'v1', promptHash: 'ph-a', headerHash: 'hh', caseFileVersion: 1, tailFromSeq: 1, tailToSeq: 8, tokenEstimate: 10, catalogHash: 'c' }, { run: 'run_a' }),
-      rec(10, 'context_assembled', { promptVersion: 'v2', promptHash: 'ph-b', headerHash: 'hh', caseFileVersion: 2, tailFromSeq: 1, tailToSeq: 9, tokenEstimate: 10, catalogHash: 'c' }, { run: 'run_b' }),
+      rec(9, 'context_assembled', { promptVersion: 'v1', promptHash: 'ph-a', headerHash: 'hh', caseFileVersion: 1, tailFromSeq: 1, tailToSeq: 8, tokenEstimate: 10 }, { run: 'run_a' }),
+      rec(10, 'context_assembled', { promptVersion: 'v2', promptHash: 'ph-b', headerHash: 'hh', caseFileVersion: 2, tailFromSeq: 1, tailToSeq: 9, tokenEstimate: 10 }, { run: 'run_b' }),
     ];
     open(records, {}, '?run=run_b');
     await loaded();

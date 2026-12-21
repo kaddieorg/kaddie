@@ -263,16 +263,40 @@ tools:
   # creates it: kaddie-tools refuses to start without it, and says how to
   # create it.
   redactionKeySecretName: kaddie-redaction-key
-  # Rendered into /etc/kaddie-tools/config.yaml (kaddie-tools tab §5).
+  # The cluster's DNS domain. An http:// source URL is allowed only for a host
+  # ending in .svc or .svc.<clusterDomain>; every other host needs https://.
+  clusterDomain: cluster.local
+  # Rendered into /etc/kaddie-tools/config.yaml. A change to defaults or
+  # sources reloads in place within about a minute, with no rollout, except
+  # one that adds or removes a Secret volume (docs/tools.md).
   defaults:
+    # Every source inherits these unless its own limits set them. The chart
+    # writes each source's limits out in full.
     limits:
-      timeout: 10s
-      maxConcurrent: 4
-      callsPerMinute: 60
-      maxResultBytes: 65536
-      maxResponseBytes: 8388608
-      maxArgumentBytes: 16384
-  # External tool sources arrive with T9.1 (v1.1). Must stay empty.
+      timeout: 10s                # per call, connect to last byte
+      maxConcurrent: 4            # calls in flight to one source, per replica
+      callsPerMinute: 60          # per source, per replica
+      maxResultBytes: 65536       # what the model receives from any tool, built-ins included; more is cut with a marker
+      maxResponseBytes: 8388608   # what kaddie-tools reads from a source before it fails the call
+      maxArgumentBytes: 16384     # a call's whole arguments as JSON
+  # External tool sources, each an mcp server or an http API that can only
+  # read. docs/tools.md explains every field and walks through examples.
+  # Each entry:
+  #   - name: catalog           # ^[a-z]([a-z0-9-]{0,22}[a-z0-9])?$, unique; prefixes every tool name (catalog__get_service_owner)
+  #     type: http              # mcp or http
+  #     enabled: true           # false keeps the entry but serves no tools
+  #     url: https://catalog.internal/api   # origin plus an optional base path
+  #     secret: tools-catalog   # the source's one Secret in kaddie-system, mounted at /var/run/secrets/kaddie/sources/<name>/
+  #     auth:                   # none (the default), bearer {keys: {token}} or basic {keys: {username, password}}
+  #       type: bearer
+  #       keys: { token: token }            # credential field -> key in secret, always written out
+  #     headers:                # a fixed value or a key in secret; never Authorization, Host or Mcp-*
+  #       X-Client: { value: kaddie }
+  #     tls:                    # optional
+  #       caConfigMap: internal-ca          # or caSecret; key ca.crt
+  #       clientCertSecret: catalog-client  # mTLS: a kubernetes.io/tls Secret
+  #     limits: { timeout: 15s }            # overrides defaults.limits for this source
+  #     tools: []               # http: the tools that exist; mcp: optional overrides of the server's tools
   sources: []
 
 ui:

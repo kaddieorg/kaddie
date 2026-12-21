@@ -257,7 +257,7 @@ func TestIDsComeFromTheCallNeverTheArguments(t *testing.T) {
 	}
 
 	// An argument named like an ID never reaches the handler: the input schema is closed.
-	cat, err := catalog.New(propose.Tools(r.d), nil)
+	cat, err := catalog.New(propose.Tools(r.d), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +272,7 @@ func TestIDsComeFromTheCallNeverTheArguments(t *testing.T) {
 
 func TestInputSchema(t *testing.T) {
 	r := newRig(t)
-	cat, err := catalog.New(propose.Tools(r.d), nil)
+	cat, err := catalog.New(propose.Tools(r.d), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -496,7 +496,7 @@ func TestAMalformedDraftIsRefusedWhateverTheRiskExplanation(t *testing.T) {
 // and the server answers a schema violation with InvalidArguments.
 func (r *rig) validate(args string) error {
 	r.t.Helper()
-	cat, err := catalog.New([]catalog.Builtin{r.tools["propose"]}, nil)
+	cat, err := catalog.New([]catalog.Builtin{r.tools["propose"]}, nil, nil)
 	if err != nil {
 		r.t.Fatal(err)
 	}

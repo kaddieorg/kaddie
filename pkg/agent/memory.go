@@ -18,9 +18,12 @@ type Rec struct {
 	Data any
 }
 
+// MemoryResult is a served tool's answer. Loaded is the deferred tools a
+// search_tools call adds to the run's active set.
 type MemoryResult struct {
 	Content string
 	Records []Rec
+	Loaded  []string
 }
 
 type MemoryEnv struct {

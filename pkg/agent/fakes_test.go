@@ -247,15 +247,12 @@ func (f *fakeTools) Mode(context.Context, api.IDs) (api.Mode, error) {
 
 func (f *fakeTools) setMode(m string) { f.mu.Lock(); f.mode = m; f.mu.Unlock() }
 
-func (f *fakeTools) Call(_ context.Context, _ api.IDs, hash, name string, args json.RawMessage) (api.CallResult, error) {
+func (f *fakeTools) Call(_ context.Context, _ api.IDs, name string, args json.RawMessage) (api.CallResult, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, name)
 	f.callArgs = append(f.callArgs, args)
 	h := f.handler
 	f.mu.Unlock()
-	if hash != f.catalog.CatalogHash {
-		return api.CallResult{}, api.NewError(api.ReasonCatalogChanged, "catalog changed")
-	}
 	if h == nil {
 		return api.CallResult{Tool: name, Content: "ok " + name}, nil
 	}
@@ -285,7 +282,6 @@ func (f *fakeTools) RunProposals(context.Context, api.IDs) (api.Proposals, error
 
 func testCatalog() api.Catalog {
 	return api.Catalog{
-		CatalogHash: "sha256:cat1",
 		Tools: []api.ToolDef{
 			{WireName: "get_resource", DisplayName: "get_resource", Kind: api.KindBuiltin, Description: "Returns one redacted object.",
 				InputSchema: json.RawMessage(`{"type":"object","properties":{"kind":{"type":"string"},"namespace":{"type":"string"},"name":{"type":"string"}},"required":["kind","name"],"additionalProperties":false}`)},

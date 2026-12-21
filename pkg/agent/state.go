@@ -92,8 +92,13 @@ type State struct {
 	Counters  Counters
 	BudgetHit *session.BudgetHitData
 	Assembled *session.ContextAssembledData
-	Ended     bool
-	LastSeq   uint64
+	// Loaded is the run's active set: the deferred tools search_tools loaded,
+	// in load order (kaddie-tools tab §9.5). Compaction never removes one; a
+	// resumed attempt's context_assembled restates it without the tools its
+	// catalog no longer has.
+	Loaded  []string
+	Ended   bool
+	LastSeq uint64
 
 	runningBefore time.Duration
 	attemptStart  time.Time
@@ -101,7 +106,9 @@ type State struct {
 
 	lastTurnTokens int64
 	bytesSince     int
-	pending        string
+	// loadedCounted is how many of Loaded lastTurnTokens counts.
+	loadedCounted int
+	pending       string
 }
 
 func NewState(sessionID, runID string) State { return State{Session: sessionID, Run: runID} }
@@ -212,12 +219,17 @@ func Apply(st State, rec session.Record) State {
 			st.Counters.Turns++
 			st.Counters.InputTokens += d.InputTokens
 			st.lastTurnTokens = d.InputTokens + d.OutputTokens
-			st.bytesSince = 0
+			st.bytesSince, st.loadedCounted = 0, len(st.Loaded)
 		}
 	case session.TypeToolResult:
 		if d, ok := decode[session.ToolResultData](rec); ok {
 			if ex := st.exchange(d.CallID); ex != nil {
 				ex.Result, ex.ResultSeq = &d, rec.Seq
+			}
+			for _, name := range d.Loaded {
+				if !slices.Contains(st.Loaded, name) {
+					st.Loaded = append(slices.Clip(st.Loaded), name)
+				}
 			}
 			st.pending = ""
 			st.bytesSince += len(rec.Data)
@@ -229,11 +241,14 @@ func Apply(st State, rec session.Record) State {
 	case session.TypeContextAssembled:
 		if d, ok := decode[session.ContextAssembledData](rec); ok {
 			st.Assembled = &d
+			if d.LoadedTools != nil {
+				st.Loaded = slices.Clone(d.LoadedTools)
+			}
 		}
 	case session.TypeCompaction:
 		if d, ok := decode[session.CompactionData](rec); ok {
 			st.Counters.InputTokens += d.InputTokens
-			st.lastTurnTokens, st.bytesSince = d.TokensAfter, 0
+			st.lastTurnTokens, st.bytesSince, st.loadedCounted = d.TokensAfter, 0, len(st.Loaded)
 			switch d.Kind {
 			case session.CompactionSummarized:
 				st.Counters.Compactions++

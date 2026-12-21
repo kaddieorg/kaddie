@@ -24,7 +24,7 @@ import (
 
 const (
 	defaultTimeout   = 30 * time.Second
-	maxResponseBytes = 4 << 20
+	maxResponseBytes = 32 << 20
 	retryPause       = 200 * time.Millisecond
 	maxRetryWait     = 2 * time.Second
 )
@@ -110,7 +110,7 @@ func loopback(host string) bool {
 
 func (c *Client) Catalog(ctx context.Context, ids api.IDs) (api.Catalog, error) {
 	var out api.Catalog
-	err := c.do(ctx, http.MethodGet, api.PathCatalog, ids, "", nil, &out)
+	err := c.do(ctx, http.MethodGet, api.PathCatalog, ids, nil, &out)
 	return out, err
 }
 
@@ -118,14 +118,12 @@ func (c *Client) Catalog(ctx context.Context, ids api.IDs) (api.Catalog, error) 
 // Halted, so the harness learns of the halt from it.
 func (c *Client) Mode(ctx context.Context, ids api.IDs) (api.Mode, error) {
 	var out api.Mode
-	err := c.do(ctx, http.MethodGet, api.PathMode, ids, "", nil, &out)
+	err := c.do(ctx, http.MethodGet, api.PathMode, ids, nil, &out)
 	return out, err
 }
 
-// Call is POST /v1/tools/{wireName}:call. catalogHash is the hash of the
-// catalog the model was shown; kaddie-tools answers CatalogChanged when it no
-// longer serves that tool as it was.
-func (c *Client) Call(ctx context.Context, ids api.IDs, catalogHash, wireName string, args json.RawMessage) (api.CallResult, error) {
+// Call is POST /v1/tools/{wireName}:call.
+func (c *Client) Call(ctx context.Context, ids api.IDs, wireName string, args json.RawMessage) (api.CallResult, error) {
 	if len(bytes.TrimSpace(args)) == 0 {
 		args = json.RawMessage(`{}`)
 	}
@@ -135,7 +133,7 @@ func (c *Client) Call(ctx context.Context, ids api.IDs, catalogHash, wireName st
 	}
 	var out api.CallResult
 	path := api.PathCallPrefix + url.PathEscape(wireName) + api.PathCallSuffix
-	err = c.do(ctx, http.MethodPost, path, ids, catalogHash, body, &out)
+	err = c.do(ctx, http.MethodPost, path, ids, body, &out)
 	return out, err
 }
 
@@ -149,12 +147,12 @@ func (c *Client) RunProposals(ctx context.Context, ids api.IDs) (api.Proposals, 
 
 func (c *Client) proposals(ctx context.Context, ids api.IDs, by, id string) (api.Proposals, error) {
 	var out api.Proposals
-	err := c.do(ctx, http.MethodGet, api.PathProposals+"?"+by+"="+url.QueryEscape(id), ids, "", nil, &out)
+	err := c.do(ctx, http.MethodGet, api.PathProposals+"?"+by+"="+url.QueryEscape(id), ids, nil, &out)
 	return out, err
 }
 
-func (c *Client) do(ctx context.Context, method, path string, ids api.IDs, catalogHash string, body []byte, out any) error {
-	err := c.once(ctx, c.http, method, path, ids, catalogHash, body, out)
+func (c *Client) do(ctx context.Context, method, path string, ids api.IDs, body []byte, out any) error {
+	err := c.once(ctx, c.http, method, path, ids, body, out)
 	wait, retry := retryAfter(ctx, err)
 	if !retry {
 		return err
@@ -164,7 +162,7 @@ func (c *Client) do(ctx context.Context, method, path string, ids api.IDs, catal
 		return err
 	case <-time.After(wait):
 	}
-	return c.once(ctx, c.fresh, method, path, ids, catalogHash, body, out)
+	return c.once(ctx, c.fresh, method, path, ids, body, out)
 }
 
 func retryAfter(ctx context.Context, err error) (time.Duration, bool) {
@@ -193,7 +191,7 @@ type transportError struct{ err error }
 func (e *transportError) Error() string { return "tools client: " + e.err.Error() }
 func (e *transportError) Unwrap() error { return e.err }
 
-func (c *Client) once(ctx context.Context, hc *http.Client, method, path string, ids api.IDs, catalogHash string, body []byte, out any) error {
+func (c *Client) once(ctx context.Context, hc *http.Client, method, path string, ids api.IDs, body []byte, out any) error {
 	token, err := c.token()
 	if err != nil {
 		return err
@@ -209,9 +207,6 @@ func (c *Client) once(ctx context.Context, hc *http.Client, method, path string,
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set(api.HeaderSession, ids.Session)
 	req.Header.Set(api.HeaderRun, ids.Run)
-	if catalogHash != "" {
-		req.Header.Set(api.HeaderCatalog, catalogHash)
-	}
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")

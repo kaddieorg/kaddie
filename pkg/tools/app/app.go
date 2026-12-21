@@ -1,7 +1,8 @@
 // Package app assembles kaddie-tools from its parts: the clients of the
-// cluster, the redactor, discovery, the built-in tools, the kill switch and the
-// server. cmd/kaddie-tools adds the listeners and the certificate; the
-// envtest suite runs the same assembly against a real API server.
+// cluster, the redactor, discovery, the built-in tools, the source registry,
+// the kill switch and the server. cmd/kaddie-tools adds the listeners and the
+// certificate; the envtest suite runs the same assembly against a real API
+// server.
 package app
 
 import (
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"sync/atomic"
 	"time"
 
@@ -33,7 +35,8 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/killswitch"
 	proposalschema "github.com/kaddieorg/kaddie/pkg/proposal/schema"
 	"github.com/kaddieorg/kaddie/pkg/redact"
-	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
+	"github.com/kaddieorg/kaddie/pkg/tools/config"
+	httpsource "github.com/kaddieorg/kaddie/pkg/tools/http"
 	"github.com/kaddieorg/kaddie/pkg/tools/kube/discovery"
 	"github.com/kaddieorg/kaddie/pkg/tools/kube/events"
 	"github.com/kaddieorg/kaddie/pkg/tools/kube/logs"
@@ -42,9 +45,19 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/tools/kube/proposals"
 	"github.com/kaddieorg/kaddie/pkg/tools/kube/protections"
 	"github.com/kaddieorg/kaddie/pkg/tools/kube/topology"
+	"github.com/kaddieorg/kaddie/pkg/tools/mcp"
 	"github.com/kaddieorg/kaddie/pkg/tools/propose"
+	"github.com/kaddieorg/kaddie/pkg/tools/registry"
 	"github.com/kaddieorg/kaddie/pkg/tools/server"
 )
+
+// SourceTypes are the external source types this build serves (kaddie-tools
+// tab §7). A config naming any other type is refused at startup and on
+// reload.
+var SourceTypes = registry.Factories{
+	config.TypeHTTP: httpsource.New,
+	config.TypeMCP:  mcp.New,
+}
 
 const (
 	// KubeQPS and KubeBurst lift client-go's defaults: discovery runs one
@@ -62,23 +75,23 @@ type Config struct {
 	Rest      *rest.Config
 	Key       []byte
 	Namespace string
-	Limits    server.Limits
-	Log       *slog.Logger
+	// Tools is config.yaml as loaded; the registry reloads it from its path.
+	// nil means the defaults and no sources, with no file to watch.
+	Tools *config.File
+	Log   *slog.Logger
 	// ExtraReady adds a check to /readyz, such as the TLS pair being readable.
 	ExtraReady func() error
 	// DiscoveryInterval defaults to discovery.DefaultInterval.
 	DiscoveryInterval time.Duration
 	// ModeMaxAge defaults to killswitch.DefaultMaxAge.
 	ModeMaxAge time.Duration
-	// ProposalExpiry is proposals.expirySeconds; zero means proposals never expire.
-	ProposalExpiry time.Duration
 }
 
 type App struct {
-	Server      *server.Server
-	Registry    *prometheus.Registry
-	Discovery   *discovery.Service
-	CatalogHash string
+	Server    *server.Server
+	Registry  *prometheus.Registry
+	Discovery *discovery.Service
+	Sources   *registry.Registry
 
 	log     *slog.Logger
 	meta    metadata.Interface
@@ -89,10 +102,18 @@ type App struct {
 	cacheOK atomic.Bool
 }
 
+// kubeConfig is the API server client's config. It ignores proxy variables
+// in the environment, as the sources' client does (kaddie-tools tab §10.1).
+func kubeConfig(c *rest.Config) *rest.Config {
+	rc := rest.CopyConfig(c)
+	rc.QPS, rc.Burst = KubeQPS, KubeBurst
+	rc.Proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
+	return rc
+}
+
 // New builds the parts. Nothing runs until Run.
 func New(cfg Config) (*App, error) {
-	rc := rest.CopyConfig(cfg.Rest)
-	rc.QPS, rc.Burst = KubeQPS, KubeBurst
+	rc := kubeConfig(cfg.Rest)
 	kube, err := kubernetes.NewForConfig(rc)
 	if err != nil {
 		return nil, fmt.Errorf("kube client: %w", err)
@@ -121,6 +142,16 @@ func New(cfg Config) (*App, error) {
 	if log == nil {
 		log = slog.Default()
 	}
+	file := cfg.Tools
+	if file == nil {
+		c, err := config.Parse(nil)
+		if err != nil {
+			return nil, err
+		}
+		file = &config.File{Config: c}
+	}
+	d := file.Config.Defaults
+	limits := server.Limits{MaxResultBytes: d.MaxResultBytes, MaxArgumentBytes: d.MaxArgumentBytes, Timeout: d.Timeout}
 
 	a := &App{log: log, meta: meta}
 	var svc *discovery.Service
@@ -152,18 +183,13 @@ func New(cfg Config) (*App, error) {
 	})
 	builtins = append(builtins, objects.Tools(objects.Deps{Dynamic: dyn, Types: svc, Redactor: red})...)
 	builtins = append(builtins, events.Tools(events.Deps{Events: events.KubeLister{Client: kube}, Types: svc, Redactor: red})...)
-	builtins = append(builtins, logs.Tools(logs.Deps{Source: logs.KubeSource{Client: kube}, Types: svc, Redactor: red, MaxResultBytes: cfg.Limits.MaxResultBytes})...)
+	builtins = append(builtins, logs.Tools(logs.Deps{Source: logs.KubeSource{Client: kube}, Types: svc, Redactor: red, MaxResultBytes: limits.MaxResultBytes})...)
 	builtins = append(builtins, topology.Tools(topology.Deps{Dynamic: dyn, Types: svc, Redactor: red})...)
 	builtins = append(builtins, kubemetrics.Tools(kubemetrics.Deps{Dynamic: dyn, Types: svc, Redactor: red})...)
 	builtins = append(builtins, protections.Tools()...)
 	builtins = append(builtins, propose.Tools(propose.Deps{
-		Cluster: control, Namespace: cfg.Namespace, Redactor: red, Schemas: proposalschema.Vendored(), Types: svc, Expiry: cfg.ProposalExpiry,
+		Cluster: control, Namespace: cfg.Namespace, Redactor: red, Schemas: proposalschema.Vendored(), Types: svc, Expiry: file.Config.Proposals.Expiry,
 	})...)
-	cat, err := catalog.New(builtins, nil)
-	if err != nil {
-		return nil, fmt.Errorf("catalog: %w", err)
-	}
-	a.CatalogHash = cat.Hash()
 
 	modeGauge := killswitch.NewModeGauge()
 	a.sw = killswitch.New(killswitch.Config{Client: control, Mode: modeGauge, MaxAge: cfg.ModeMaxAge, Logger: log})
@@ -172,30 +198,45 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 	a.Registry = reg
+	a.Sources, err = registry.New(registry.Options{File: file, Builtins: builtins, Types: SourceTypes, Log: log, Metrics: metrics.Sources})
+	if err != nil {
+		return nil, err
+	}
 
 	a.Server = server.New(server.Config{
 		Authn: authn.NewAuthenticator(authn.AuthenticatorConfig{
 			Reviewer: authn.NewKubeTokenReviewer(kube), Audience: authn.ToolsAudience, TTL: tokenReviewTTL, Log: log,
 		}),
-		Catalog: catalog.NewStore(cat), Mode: a.sw, Redactor: red, Proposals: a.pstore,
-		Limits: cfg.Limits, Metrics: metrics, Log: log,
+		Catalog: a.Sources.Store(), Mode: a.sw, Redactor: red, Proposals: a.pstore,
+		Limits: limits, Metrics: metrics.Server, Log: log,
 		Ready: func() error { return a.ready(cfg.ExtraReady) },
 	})
 	return a, nil
 }
 
+// Metrics are the collectors of the server and of the source registry.
+type Metrics struct {
+	Server  *server.Metrics
+	Sources *registry.Metrics
+}
+
 // NewRegistry is the registry kaddie-tools serves: the Go and process
-// collectors, the redactor's, the mode gauge and the server's own.
-func NewRegistry(red *redact.Redactor, mode *prometheus.GaugeVec) (*prometheus.Registry, *server.Metrics, error) {
+// collectors, the redactor's, the mode gauge, the server's and the source
+// registry's.
+func NewRegistry(red *redact.Redactor, mode *prometheus.GaugeVec) (*prometheus.Registry, Metrics, error) {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	reg.MustRegister(red.Collectors()...)
 	reg.MustRegister(mode)
-	metrics := server.NewMetrics()
-	if err := metrics.Register(reg); err != nil {
-		return nil, nil, err
+	m := Metrics{Server: server.NewMetrics()}
+	m.Sources = registry.NewMetrics(m.Server.Rejected)
+	if err := m.Server.Register(reg); err != nil {
+		return nil, Metrics{}, err
 	}
-	return reg, metrics, nil
+	if err := m.Sources.Register(reg); err != nil {
+		return nil, Metrics{}, err
+	}
+	return reg, m, nil
 }
 
 func (a *App) MetricsHandler() http.Handler { return server.MetricsHandler(a.Registry) }
@@ -223,6 +264,7 @@ func (a *App) Run(ctx context.Context) error {
 	errc := make(chan error, 1)
 	go a.sw.Watch(ctx)
 	go a.Discovery.Run(ctx)
+	go a.Sources.Run(ctx)
 	go func() { errc <- a.pcache.Start(ctx) }()
 	go a.confirmModeRead(ctx)
 	go func() {

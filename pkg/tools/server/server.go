@@ -1,6 +1,6 @@
 // Package server is the network face of kaddie-tools (kaddie-tools tab §9.1,
 // §10.2, §13, §14): the routes of pkg/tools/api, authentication of the agent,
-// the session and run headers, the kill switch, the catalog check, argument
+// the session and run headers, the kill switch, the tool lookup, argument
 // validation, truncation, the error model and the call's metrics and log
 // line. A tool does none of that: it gets validated arguments and returns a
 // result or an error.
@@ -30,6 +30,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/redact"
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
+	"github.com/kaddieorg/kaddie/pkg/tools/result"
 	"github.com/kaddieorg/kaddie/pkg/tools/schema"
 )
 
@@ -111,7 +112,6 @@ func New(cfg Config) *Server {
 		cfg.Metrics = NewMetrics()
 	}
 	s := &Server{Config: cfg}
-	s.Metrics.setCatalog(s.Catalog.Current().Hash())
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+api.PathCatalog, s.catalog)
 	mux.HandleFunc("GET "+api.PathMode, s.mode)
@@ -234,7 +234,7 @@ func (s *Server) proposals(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	out, err := s.Proposals.List(ctx, by, id)
 	if err != nil {
-		e := s.toolError(ctx, err)
+		e := s.toolError(ctx, err, s.Limits.Timeout)
 		s.Log.Warn("proposal list failed", "sessionId", ids.Session, "runId", ids.Run, "reason", e.Reason)
 		s.refuse(w, e)
 		return
@@ -284,18 +284,9 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request) {
 		finish(api.NewError(api.ReasonUnknownTool, "no such route"), OutcomeRefused)
 		return
 	}
-	hash := r.Header.Get(api.HeaderCatalog)
-	if hash == "" {
-		finish(api.NewError(api.ReasonMissingIDs, api.HeaderCatalog+" is required on a tool call"), OutcomeRefused)
-		return
-	}
-	entry, err := s.Catalog.Resolve(wire, hash)
-	switch {
-	case errors.Is(err, catalog.ErrUnknownTool):
+	entry, err := s.Catalog.Resolve(wire)
+	if err != nil {
 		finish(api.NewError(api.ReasonUnknownTool, "no tool named "+quote(wire)), OutcomeRefused)
-		return
-	case err != nil:
-		finish(api.NewError(api.ReasonCatalogChanged, "tool "+quote(wire)+" is no longer available in the form this run was given"), OutcomeRefused)
 		return
 	}
 	rec.tool, rec.source = entry.Def.DisplayName, entry.Def.Source
@@ -325,7 +316,8 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithCancelCause(r.Context())
 	defer cancel(nil)
-	ctx, stop := context.WithTimeout(ctx, s.Limits.Timeout)
+	timeout := cmp.Or(entry.Timeout, s.Limits.Timeout)
+	ctx, stop := context.WithTimeout(ctx, timeout)
 	defer stop()
 	go s.watchHalt(ctx, cancel)
 
@@ -335,13 +327,13 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request) {
 			finish(api.NewError(api.ReasonHalted, "kaddie was halted while this call ran: it was cancelled"), OutcomeInterrupted)
 			return
 		}
-		finish(s.toolError(ctx, err), OutcomeError)
+		finish(s.toolError(ctx, err, timeout), OutcomeError)
 		return
 	}
 
 	content, omitted := res.Content, 0
 	if !isProposalCreated(entry.Def, res) {
-		content, omitted = truncate(res.Content, s.Limits.MaxResultBytes)
+		content, omitted = result.Truncate(res.Content, cmp.Or(entry.MaxResultBytes, s.Limits.MaxResultBytes))
 	}
 	out := api.CallResult{
 		Source: entry.Def.Source, Tool: entry.Def.DisplayName, ContentType: res.ContentType,
@@ -374,17 +366,19 @@ func (s *Server) watchHalt(ctx context.Context, cancel context.CancelCauseFunc) 
 	}
 }
 
-func (s *Server) toolError(ctx context.Context, err error) *api.Error {
+func (s *Server) toolError(ctx context.Context, err error, timeout time.Duration) *api.Error {
 	var ae *api.Error
 	switch {
 	case errors.As(err, &ae):
 		cp := *ae
-		_, cp.Retryable = api.Status(cp.Reason)
+		if cp.Reason != api.ReasonHTTPStatus { // its creator sets Retryable: 5xx is, 4xx isn't
+			_, cp.Retryable = api.Status(cp.Reason)
+		}
 		return &cp
 	case errors.Is(err, redact.ErrRedactionFailed):
 		return api.NewError(api.ReasonRedactionFailed, "redaction failed: nothing from this read was returned")
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return api.NewError(api.ReasonTimeout, "the call took longer than "+s.Limits.Timeout.String())
+		return api.NewError(api.ReasonTimeout, "the call took longer than "+timeout.String())
 	}
 	s.logInternal(err)
 	return api.NewError(api.ReasonInternal, "internal error")
@@ -405,7 +399,7 @@ func (s *Server) logInternal(err error) {
 // whole error (fail closed).
 func (s *Server) redactError(e *api.Error) *api.Error {
 	switch e.Reason {
-	case api.ReasonUnauthenticated, api.ReasonMissingIDs, api.ReasonHalted, api.ReasonRedactionFailed, api.ReasonCatalogChanged:
+	case api.ReasonUnauthenticated, api.ReasonMissingIDs, api.ReasonHalted, api.ReasonRedactionFailed:
 		return e
 	}
 	ctx := context.Background()
@@ -453,4 +447,8 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(v)
+}
+
+func isProposalCreated(def api.ToolDef, res catalog.Result) bool {
+	return def.Kind == api.KindBuiltin && def.Source == "" && res.ContentType == api.ContentTypeProposalCreated
 }

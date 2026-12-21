@@ -451,7 +451,7 @@ func TestResumedRequestsAreWhatTheRecordsRenderTo(t *testing.T) {
 	reqs := h.mock().Requests()
 	all := h.conn.all()
 	set, _ := prompts.Load(prompts.DefaultVersion)
-	static, err := NewStatic(set, prompts.SourceHuman, reqs[0].Tools, LiveProposals{}, h.cfg)
+	static, err := NewStatic(set, prompts.SourceHuman, Offer{Tools: reqs[0].Tools}, LiveProposals{}, h.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

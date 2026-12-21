@@ -123,7 +123,7 @@ func Forbidden(group, resource string) error {
 }
 
 func Run(builtins []catalog.Builtin, wire, args string) (catalog.Result, error) {
-	cat, err := catalog.New(builtins, nil)
+	cat, err := catalog.New(builtins, nil, nil)
 	if err != nil {
 		return catalog.Result{}, err
 	}

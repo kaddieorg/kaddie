@@ -65,6 +65,9 @@ var defaultValues = []string{
 	"--set", "rbac.operators[0].kind=Group",
 	"--set", "rbac.operators[0].name=" + operatorGroup,
 	"--set", "sessions.enabled=false",
+	// The store outlives each install and remembers every test's starts, so
+	// the default limit of 20 an hour is spent within one full run.
+	"--set", "sessions.quotas.human.startsPerHour=1000",
 	// The tools image is a zero-digest placeholder that pulls nothing, so a
 	// Deployment of it would hang helm --wait. Tests that need kaddie-tools
 	// build and load the image, then pass tools.enabled=true.

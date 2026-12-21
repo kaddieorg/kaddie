@@ -18,6 +18,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -51,6 +52,7 @@ import (
 const (
 	agentImageEnv   = "KADDIE_AGENT_IMAGE"
 	mockImageEnv    = "KADDIE_MOCKLLM_IMAGE"
+	mockMCPImageEnv = "KADDIE_MOCKMCP_IMAGE"
 	agentDeployment = "kaddie-agent"
 	mockService     = "kaddie-mockllm"
 	mockAPIPort     = 8443
@@ -71,6 +73,8 @@ type stackOption struct {
 	helm             []string
 	onceSecretsExist []func(t *testing.T, ca *testCA)
 	rollouts         []string
+	// caServers are the stack's other TLS servers ensureStackCA checks.
+	caServers []caServer
 	// certManager installs in the default tls.mode: cert-manager issues every
 	// serving certificate from the chart's kaddie-ca, the mock LLM's included,
 	// instead of the test's own CA. onceSecretsExist then gets no CA.
@@ -197,6 +201,7 @@ func installAgentStack(t *testing.T, opts ...stackOption) *agentStack {
 	if !pool.AppendCertsFromPEM(caPEM) {
 		t.Fatal("kaddie-ca's ca.crt holds no certificate")
 	}
+	ensureStackCA(t, caPEM, pool, opt.caServers)
 	st := &agentStack{
 		sessionsAPI: portForward(t, "svc/"+sessionsService, sessionsAPIPort),
 		sessionsCA:  pool,
@@ -254,8 +259,21 @@ func (ca *testCA) pool() *x509.CertPool {
 	return p
 }
 
-// serving upserts a kubernetes.io/tls Secret whose certificate the CA signed.
+// serving upserts a kubernetes.io/tls Secret in kaddie-system whose
+// certificate the CA signed.
 func (ca *testCA) serving(t *testing.T, secret string, dns ...string) {
+	t.Helper()
+	ca.issue(t, systemNamespace, secret, x509.ExtKeyUsageServerAuth, dns...)
+}
+
+// client upserts a kubernetes.io/tls Secret holding a client certificate for
+// cn, for mTLS.
+func (ca *testCA) client(t *testing.T, secret, cn string) {
+	t.Helper()
+	ca.issue(t, systemNamespace, secret, x509.ExtKeyUsageClientAuth, cn)
+}
+
+func (ca *testCA) issue(t *testing.T, namespace, secret string, usage x509.ExtKeyUsage, dns ...string) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -268,8 +286,10 @@ func (ca *testCA) serving(t *testing.T, secret string, dns ...string) {
 	tmpl := &x509.Certificate{
 		SerialNumber: serial, Subject: pkix.Name{CommonName: dns[0]},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
-		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		DNSNames: dns, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{usage},
+	}
+	if usage == x509.ExtKeyUsageServerAuth {
+		tmpl.DNSNames, tmpl.IPAddresses = dns, []net.IP{net.ParseIP("127.0.0.1")}
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &key.PublicKey, ca.key)
 	if err != nil {
@@ -280,7 +300,7 @@ func (ca *testCA) serving(t *testing.T, secret string, dns ...string) {
 		t.Fatal(err)
 	}
 	upsertSecret(t, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: secret, Namespace: systemNamespace}, Type: corev1.SecretTypeTLS,
+		ObjectMeta: metav1.ObjectMeta{Name: secret, Namespace: namespace}, Type: corev1.SecretTypeTLS,
 		Data: map[string][]byte{
 			corev1.TLSCertKey:       pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
 			corev1.TLSPrivateKeyKey: pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}),
@@ -393,6 +413,114 @@ func patchAgentEnv(t *testing.T) {
 	}
 }
 
+// caServer is a Deployment serving TLS with a certificate from the stack's
+// CA. With clientSecret it also requires a client certificate, and must
+// accept the one in that Secret (tls.crt, tls.key), which the stack's CA
+// signed.
+type caServer struct {
+	deploy, dns  string
+	port         int
+	clientSecret string
+}
+
+// check is why the server doesn't use this stack's CA, or "".
+func (s caServer) check(t *testing.T, pool *x509.CertPool) string {
+	t.Helper()
+	cfg := &tls.Config{RootCAs: pool, ServerName: s.dns, MinVersion: tls.VersionTLS12}
+	addr := portForward(t, "svc/"+s.deploy, s.port)
+	if s.clientSecret == "" {
+		conn, err := tls.Dial("tcp", addr, cfg)
+		if err != nil {
+			return "its certificate is not from this stack's CA: " + err.Error()
+		}
+		_ = conn.Close()
+		return ""
+	}
+	cert, err := tls.X509KeyPair(secretKey(t, s.clientSecret, "tls.crt"), secretKey(t, s.clientSecret, "tls.key"))
+	if err != nil {
+		t.Fatalf("Secret %s: %v", s.clientSecret, err)
+	}
+	cfg.Certificates = []tls.Certificate{cert}
+	// The server checks a TLS 1.3 client certificate after the client's
+	// handshake returns, so only an answer shows it accepted this one.
+	hc := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: cfg}}
+	resp, err := hc.Get("https://" + addr + "/")
+	if err != nil {
+		return "it does not serve from, or accept a client of, this stack's CA: " + err.Error()
+	}
+	_ = resp.Body.Close()
+	return ""
+}
+
+// ensureStackCA restarts each component until it uses this stack's CA. Each
+// stack replaces the Secrets of the stack before it under the same names, and
+// a pod started soon after can still mount the old content, which kubelet
+// serves from its cache and later replaces in place: a process that read its
+// certificates at start keeps the old CA. The agent then trusts one CA while
+// the mock LLM serves a certificate from the other, and the first model call
+// of the next agent pod fails.
+func ensureStackCA(t *testing.T, caPEM []byte, pool *x509.CertPool, extra []caServer) {
+	t.Helper()
+	servers := append([]caServer{
+		{deploy: mockService, dns: mockDNS, port: mockAPIPort},
+		{deploy: sessionsService, dns: sessionsDNS, port: sessionsAPIPort},
+		{deploy: toolsService, dns: toolsDNS, port: toolsAPIPort},
+	}, extra...)
+	waitFor(t, 4*time.Minute, "every component to use this stack's CA", func() bool {
+		fresh := true
+		restart := func(deploy, why string) {
+			t.Logf("restarting %s: %s", deploy, why)
+			kubectl(t, "-n", systemNamespace, "rollout", "restart", "deploy/"+deploy)
+			waitRolledOut(t, deploy)
+			fresh = false
+		}
+		for _, s := range servers {
+			if why := s.check(t, pool); why != "" {
+				restart(s.deploy, why)
+			}
+		}
+		if why := agentCAStale(t, caPEM); why != "" {
+			restart(agentDeployment, why)
+		}
+		return fresh
+	})
+}
+
+// agentCAStale is why the agent process may hold a CA other than caPEM, or
+// "". kubelet's atomic writer changes a Secret volume by pointing its ..data
+// symlink at a new directory, so the symlink's mtime is when the content last
+// changed. A process that started after that can only have read the content
+// mounted now, whenever it read it.
+func agentCAStale(t *testing.T, caPEM []byte) string {
+	t.Helper()
+	pid := containerPID(t, agentDeployment)
+	root := "/proc/" + pid + "/root"
+	if got := nodeExec(t, "cat", root+agentCAFile); strings.TrimSpace(got) != strings.TrimSpace(string(caPEM)) {
+		return "it mounts another stack's CA"
+	}
+	dataDir := root + agentCAFile[:strings.LastIndex(agentCAFile, "/")] + "/..data"
+	out := strings.Fields(nodeExec(t, "sh", "-c", "stat -c %.9Y "+dataDir+"; cut -d' ' -f1 /proc/uptime; date +%s.%N; cut -d')' -f2 /proc/"+pid+"/stat"))
+	// out: ..data mtime, uptime, now, then /proc/<pid>/stat from its state
+	// field (field 3), so its starttime (field 22) is out[3+19].
+	if len(out) < 23 {
+		t.Fatalf("reading the agent's CA mount and start time: %v", out)
+	}
+	num := func(s string) float64 {
+		v, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			t.Fatalf("reading the agent's CA mount and start time: %q in %v", s, out)
+		}
+		return v
+	}
+	changed, uptime, now := num(out[0]), num(out[1]), num(out[2])
+	// starttime is in clock ticks since boot; Linux reports them at 100 Hz.
+	started := now - uptime + num(out[22])/100
+	if changed >= started {
+		return fmt.Sprintf("its CA mount changed %.2fs after the process started", changed-started)
+	}
+	return ""
+}
+
 func waitRolledOut(t *testing.T, name string) {
 	t.Helper()
 	var last appsv1.DeploymentStatus
@@ -459,7 +587,14 @@ func (s *agentStack) dumpDiagnostics(t *testing.T) {
 // SelfSubjectReview of their token (HT15).
 func operatorAssertion(t *testing.T) string {
 	t.Helper()
-	cs, err := kubernetes.NewForConfig(tokenConfig(oidcToken(t, operatorEmail, strings.TrimPrefix(operatorGroup, "oidc:"))))
+	return assertionFor(t, operatorEmail, strings.TrimPrefix(operatorGroup, "oidc:"))
+}
+
+// assertionFor is the identity assertion kaddie-ui sends for an OIDC user, as
+// the API server authenticates them.
+func assertionFor(t *testing.T, email string, groups ...string) string {
+	t.Helper()
+	cs, err := kubernetes.NewForConfig(tokenConfig(oidcToken(t, email, groups...)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -482,6 +617,12 @@ func operatorAssertion(t *testing.T) string {
 // do calls a human route as kaddie-ui acting for the operator.
 func (s *agentStack) do(t *testing.T, method, path string, body any) (int, []byte) {
 	t.Helper()
+	return s.doAs(t, operatorAssertion(t), method, path, body)
+}
+
+// doAs calls a human route as kaddie-ui sending the given identity assertion.
+func (s *agentStack) doAs(t *testing.T, assertion, method, path string, body any) (int, []byte) {
+	t.Helper()
 	var r io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -492,7 +633,7 @@ func (s *agentStack) do(t *testing.T, method, path string, body any) (int, []byt
 		t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+audienceToken(t, "kaddie-ui", "kaddie-sessions"))
-	req.Header.Set(authn.AssertionHeader, operatorAssertion(t))
+	req.Header.Set(authn.AssertionHeader, assertion)
 	res, err := s.httpc.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
@@ -507,7 +648,7 @@ func (s *agentStack) do(t *testing.T, method, path string, body any) (int, []byt
 func (s *agentStack) postUntilLeaderElected(t *testing.T, path string, body any) (int, []byte) {
 	t.Helper()
 	for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(2 * time.Second) {
-		code, resp := s.do(t, "POST", path, body)
+		code, resp := s.doAs(t, operatorAssertion(t), "POST", path, body)
 		if code != http.StatusServiceUnavailable || time.Now().After(deadline) {
 			return code, resp
 		}

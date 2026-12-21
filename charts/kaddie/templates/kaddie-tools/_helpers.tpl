@@ -20,7 +20,11 @@ app.kubernetes.io/name: kaddie-tools
 {{- toJson (dict "config" "/etc/kaddie-tools" "sa-token" "/var/run/secrets/kubernetes.io/serviceaccount" "tls" "/var/run/secrets/kaddie/tls" "redaction-key" "/var/run/secrets/kaddie/redaction" "tmp" "/tmp") -}}
 {{- end -}}
 
-{{/* config.yaml, the contract pkg/tools/config parses. */}}
+{{/*
+config.yaml, the contract pkg/tools/config parses. It is JSON, which is
+YAML: toJson quotes every key and escapes U+2028 and U+2029, so a key "<<"
+is not a merge key and no text in tools.sources reads as a line break.
+*/}}
 {{- define "kaddie.tools.config" -}}
 {{- $t := .Values.tools -}}
 {{- $cfg := dict
@@ -29,5 +33,5 @@ app.kubernetes.io/name: kaddie-tools
   "sources" $t.sources
   "agentRead" (dict "ownership" .Values.agentRead.ownership)
   "proposals" (dict "expirySeconds" .Values.proposals.expirySeconds) -}}
-{{- toYaml $cfg -}}
+{{- toPrettyJson $cfg -}}
 {{- end -}}

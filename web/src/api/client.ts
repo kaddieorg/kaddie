@@ -44,6 +44,11 @@ export class ApiClient {
     return this.send('GET', path, opts, 'text/event-stream');
   }
 
+  /** A plain-text body, for the viewer's own pods/log read; the caller may read it as a stream. */
+  text(path: string, opts: RequestOptions = {}): Promise<Response> {
+    return this.send('GET', path, opts, 'text/plain');
+  }
+
   private async send(method: string, path: string, opts: RequestOptions, accept: string): Promise<Response> {
     const token = this.tokens.idToken();
     if (!token) {

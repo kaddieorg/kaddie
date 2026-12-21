@@ -105,7 +105,7 @@ export interface ClusterRole {
 
 export interface ApiResourceList {
   groupVersion?: string;
-  resources?: { name: string; kind?: string; verbs?: string[]; namespaced?: boolean }[];
+  resources?: { name: string; kind?: string; singularName?: string; shortNames?: string[]; verbs?: string[]; namespaced?: boolean }[];
 }
 
 export interface ApiGroupList {

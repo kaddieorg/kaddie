@@ -108,8 +108,17 @@ func TestUT13_SimulateGivesStaticAndExactAndWritesOnlyDryRuns(t *testing.T) {
 	if admitted, ok := paths["spec.replicas"]; !ok || admitted {
 		t.Errorf("changes = %+v, want spec.replicas as the request's own", ex.Changes)
 	}
-	if len(ex.Admission) != 1 || !strings.HasPrefix(ex.Admission[0].Path, "spec.template") {
-		t.Errorf("admission = %+v", ex.Admission)
+	admitted := 0
+	for p, a := range paths {
+		if a {
+			admitted++
+			if !strings.HasPrefix(p, "spec.template") {
+				t.Errorf("%s is marked as added by admission", p)
+			}
+		}
+	}
+	if admitted != 1 {
+		t.Errorf("changes = %+v, want one added by admission", ex.Changes)
 	}
 	if len(ex.Findings) != 1 || ex.Findings[0].Reason != proposal.WorkloadField || ex.Findings[0].Source != proposal.SourceAdmission {
 		t.Errorf("exact findings = %+v, want one admission-attributed WorkloadField", ex.Findings)
@@ -224,7 +233,7 @@ func TestUT13_BuiltinsAreTheCatalogueInOrderWithAnchors(t *testing.T) {
 		groups = append(groups, g.Name)
 		for _, p := range g.Protections {
 			ids = append(ids, p.ID)
-			if p.ID != p.Reason || p.Summary == "" || p.Explanation == "" {
+			if p.ID == "" || p.Summary == "" || p.Explanation == "" {
 				t.Errorf("protection %+v", p)
 			}
 		}

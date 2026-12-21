@@ -107,12 +107,12 @@ func TestUIGraph_DegradesInsteadOfFailing(t *testing.T) {
 	f = graphWorld()
 	f.deny["/apis/apps/v1/namespaces/prod/deployments/api"] = true
 	code, out = getGraph(t, f, "/api/resources/apps/v1/deployments/prod/api/graph")
-	if code != 200 || out["root"].(map[string]any)["state"] != "noAccess" {
+	if code != 200 || out["root"].(map[string]any)["state"] != "no-access" {
 		t.Errorf("%d %v", code, out)
 	}
 
 	code, out = getGraph(t, graphWorld(), "/api/resources/apps/v1/deployments/prod/missing/graph")
-	if code != 200 || out["root"].(map[string]any)["state"] != "notFound" {
+	if code != 200 || out["root"].(map[string]any)["state"] != "not-found" {
 		t.Errorf("%d %v", code, out)
 	}
 }
@@ -124,7 +124,7 @@ func TestUIGraph_NeverReadsASecretThroughTheOwnerChain(t *testing.T) {
 	f.pages["/api/v1/namespaces/prod/secrets/tls"] = `{"kind":"Secret","metadata":{"name":"tls"},"data":{"k":"c2VjcmV0"}}`
 	code, out := getGraph(t, f, "/api/resources/core/v1/pods/prod/p/graph")
 	owners, _ := out["owners"].([]any)
-	if code != 200 || len(owners) != 1 || owners[0].(map[string]any)["state"] != "noAccess" {
+	if code != 200 || len(owners) != 1 || owners[0].(map[string]any)["state"] != "no-access" {
 		t.Errorf("%d %v", code, out)
 	}
 	for _, c := range f.calls {
@@ -180,7 +180,7 @@ func TestUIGraph_Refusals(t *testing.T) {
 		{"namespaced without namespace", "/api/resources/core/v1/pods/_/x/graph", 400, "BadRequest"},
 		{"cluster scoped with namespace", "/api/resources/core/v1/nodes/prod/x/graph", 400, "BadRequest"},
 		{"secrets", "/api/resources/core/v1/secrets/prod/x/graph", 403, "NotAllowed"},
-		{"bad version", "/api/resources/apps/vee/deployments/prod/x/graph", 400, "BadRequest"},
+		{"bad version", "/api/resources/apps/V1/deployments/prod/x/graph", 400, "BadRequest"},
 		{"bad name", "/api/resources/apps/v1/deployments/prod/..%2Fx/graph", 400, "BadRequest"},
 	}
 	for _, c := range cases {

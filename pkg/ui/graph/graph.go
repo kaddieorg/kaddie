@@ -12,6 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -32,8 +33,8 @@ type State string
 
 const (
 	StateOK       State = "ok"
-	StateNoAccess State = "noAccess"
-	StateNotFound State = "notFound"
+	StateNoAccess State = "no-access"
+	StateNotFound State = "not-found"
 )
 
 type Node struct {
@@ -90,24 +91,53 @@ type kindInfo struct {
 }
 
 var (
-	rsKind   = kindInfo{"apps", "v1", "replicasets", "ReplicaSet"}
-	podKind  = kindInfo{"", "v1", "pods", "Pod"}
-	jobKind  = kindInfo{"batch", "v1", "jobs", "Job"}
-	svcKind  = kindInfo{"", "v1", "services", "Service"}
-	pdbKind  = kindInfo{"policy", "v1", "poddisruptionbudgets", "PodDisruptionBudget"}
-	hpaKind  = kindInfo{"autoscaling", "v2", "horizontalpodautoscalers", "HorizontalPodAutoscaler"}
-	rootKind = map[string]kindInfo{ // kinds whose children are listed
-		"Deployment":  rsKind,
-		"ReplicaSet":  podKind,
-		"StatefulSet": podKind,
-		"DaemonSet":   podKind,
-		"Job":         podKind,
-		"CronJob":     jobKind,
-	}
+	rsKind  = kindInfo{"apps", "v1", "replicasets", "ReplicaSet"}
+	podKind = kindInfo{"", "v1", "pods", "Pod"}
+	jobKind = kindInfo{"batch", "v1", "jobs", "Job"}
+	svcKind = kindInfo{"", "v1", "services", "Service"}
+	pdbKind = kindInfo{"policy", "v1", "poddisruptionbudgets", "PodDisruptionBudget"}
+	hpaKind = kindInfo{"autoscaling", "v2", "horizontalpodautoscalers", "HorizontalPodAutoscaler"}
 )
 
 func (k kindInfo) node(namespace, name string) Node {
 	return Node{Ref: Ref{Group: k.group, Version: k.version, Resource: k.resource, Kind: k.kind, Namespace: namespace, Name: name}, State: StateOK}
+}
+
+// shape says what a root kind owns: the kind of its children, listed beneath
+// it, and where the labels of its pods are.
+type shape struct {
+	group string
+	// child is the kind listed beneath it; nil for a kind with no children.
+	child *kindInfo
+	// podLabels is the path of the labels its pods carry.
+	podLabels []string
+}
+
+var (
+	templateLabels = []string{"spec", "template", "metadata", "labels"}
+	shapes         = map[string]shape{
+		"Deployment":  {"apps", &rsKind, templateLabels},
+		"ReplicaSet":  {"apps", &podKind, templateLabels},
+		"StatefulSet": {"apps", &podKind, templateLabels},
+		"DaemonSet":   {"apps", &podKind, templateLabels},
+		"Job":         {"batch", &podKind, templateLabels},
+		"CronJob":     {"batch", &jobKind, []string{"spec", "jobTemplate", "spec", "template", "metadata", "labels"}},
+		"Pod":         {"", nil, []string{"metadata", "labels"}},
+	}
+)
+
+// stateOf maps a read error to a node state. ok is false for any other
+// error, which fails the build.
+func stateOf(err error) (state State, ok bool) {
+	switch {
+	case err == nil:
+		return StateOK, true
+	case errors.Is(err, ErrForbidden):
+		return StateNoAccess, true
+	case errors.Is(err, ErrNotFound):
+		return StateNotFound, true
+	}
+	return "", false
 }
 
 // Build derives the graph of root. root needs Group, Version, Resource, Kind
@@ -119,28 +149,32 @@ func Build(ctx context.Context, r Reader, root Ref) (Graph, error) {
 		PodDisruptionBudgets: []Node{}, HorizontalPodAutoscalers: []Node{}, Gaps: []Gap{},
 	}
 	obj, err := r.Get(ctx, root)
-	switch {
-	case errors.Is(err, ErrForbidden):
-		g.Root = Node{Ref: root, State: StateNoAccess}
-		return g, nil
-	case errors.Is(err, ErrNotFound):
-		g.Root = Node{Ref: root, State: StateNotFound}
-		return g, nil
-	case err != nil:
+	state, ok := stateOf(err)
+	if !ok {
 		return g, err
 	}
-	g.Root = Node{Ref: root, State: StateOK}
+	g.Root = Node{Ref: root, State: state}
+	if state != StateOK {
+		return g, nil
+	}
 
 	if err := g.owners(ctx, r, obj); err != nil {
 		return g, err
 	}
-	if err := g.controlled(ctx, r, root, obj); err != nil {
-		return g, err
+	sh, known := shapes[root.Kind]
+	known = known && sh.group == root.Group
+	if known && root.Namespace != "" {
+		if err := g.controlled(ctx, r, root, sh, obj); err != nil {
+			return g, err
+		}
 	}
 	if root.Namespace == "" {
 		return g, nil
 	}
-	podLabels := podLabelsOf(root.Kind, obj)
+	var podLabels map[string]string
+	if known {
+		podLabels, _, _ = unstructured.NestedStringMap(obj.Object, sh.podLabels...)
+	}
 	if err := g.matching(ctx, r, root.Namespace, podLabels); err != nil {
 		return g, err
 	}
@@ -171,108 +205,80 @@ func (g *Graph) owners(ctx context.Context, r Reader, obj *unstructured.Unstruct
 			return nil
 		}
 		resource, namespaced, err := r.Resolve(ctx, o.APIVersion, o.Kind)
+		if errors.Is(err, ErrNotFound) {
+			g.Gaps = append(g.Gaps, Gap{What: o.Kind + " " + o.Name, Reason: "the cluster does not serve this kind"})
+			return nil
+		}
 		ref := Ref{Group: gv.Group, Version: gv.Version, Resource: resource, Kind: o.Kind, Name: o.Name}
 		if namespaced {
 			ref.Namespace = cur.GetNamespace()
 		}
-		switch {
-		case errors.Is(err, ErrForbidden):
-			g.Owners = append(g.Owners, Node{Ref: ref, State: StateNoAccess})
-			return nil
-		case errors.Is(err, ErrNotFound):
-			g.Gaps = append(g.Gaps, Gap{What: o.Kind + " " + o.Name, Reason: "the cluster does not serve this kind"})
-			return nil
-		case err != nil:
+		state, ok := stateOf(err)
+		var next *unstructured.Unstructured
+		if ok && state == StateOK {
+			next, err = r.Get(ctx, ref)
+			state, ok = stateOf(err)
+		}
+		if !ok {
 			return err
 		}
-		next, err := r.Get(ctx, ref)
-		switch {
-		case errors.Is(err, ErrForbidden):
-			g.Owners = append(g.Owners, Node{Ref: ref, State: StateNoAccess})
+		g.Owners = append(g.Owners, Node{Ref: ref, State: state})
+		if state != StateOK {
 			return nil
-		case errors.Is(err, ErrNotFound):
-			g.Owners = append(g.Owners, Node{Ref: ref, State: StateNotFound})
-			return nil
-		case err != nil:
-			return err
 		}
-		g.Owners = append(g.Owners, Node{Ref: ref, State: StateOK})
 		cur = next
 	}
 	return nil
 }
 
-func (g *Graph) controlled(ctx context.Context, r Reader, root Ref, obj *unstructured.Unstructured) error {
-	k, ok := rootKind[root.Kind]
-	if !ok || root.Group != groupOfRoot(root.Kind) || root.Namespace == "" {
-		return nil
-	}
-	req := ListRequest{Group: k.group, Version: k.version, Resource: k.resource, Namespace: root.Namespace}
-	if sel, found, _ := unstructured.NestedMap(obj.Object, "spec", "selector"); found {
-		if s, err := selectorOf(sel); err == nil && !s.Empty() {
-			req.Selector = s.String()
-		}
-	}
-	items, more, err := r.List(ctx, req)
-	if gap, handled := listGap(k.resource, err); handled {
-		if gap != nil {
-			g.Gaps = append(g.Gaps, *gap)
-		}
-		return nil
-	} else if err != nil {
-		return err
-	}
-	for i := range items {
-		if c := controllerRef(&items[i]); c != nil && c.UID == obj.GetUID() {
-			g.Controlled = append(g.Controlled, k.node(root.Namespace, items[i].GetName()))
-		}
+// list reads one kind in one namespace. ok is false when the viewer could not
+// read it, which is recorded as a gap; a partial read is a gap too.
+func (g *Graph) list(ctx context.Context, r Reader, k kindInfo, namespace, selector string) (items []unstructured.Unstructured, ok bool, err error) {
+	items, more, err := r.List(ctx, ListRequest{Group: k.group, Version: k.version, Resource: k.resource, Namespace: namespace, Selector: selector})
+	switch {
+	case errors.Is(err, ErrForbidden):
+		g.Gaps = append(g.Gaps, Gap{What: k.resource, Reason: "no access"})
+		return nil, false, nil
+	case errors.Is(err, ErrNotFound):
+		g.Gaps = append(g.Gaps, Gap{What: k.resource, Reason: "the cluster does not serve this kind"})
+		return nil, false, nil
+	case err != nil:
+		return nil, false, err
 	}
 	if more {
 		g.Gaps = append(g.Gaps, Gap{What: k.resource, Reason: "more objects than were read; the list is partial"})
 	}
+	return items, true, nil
+}
+
+func (g *Graph) controlled(ctx context.Context, r Reader, root Ref, sh shape, obj *unstructured.Unstructured) error {
+	if sh.child == nil {
+		return nil
+	}
+	selector := ""
+	if sel, found, _ := unstructured.NestedMap(obj.Object, "spec", "selector"); found {
+		if s, err := selectorOf(sel); err == nil && !s.Empty() {
+			selector = s.String()
+		}
+	}
+	items, ok, err := g.list(ctx, r, *sh.child, root.Namespace, selector)
+	if !ok {
+		return err
+	}
+	for i := range items {
+		if c := controllerRef(&items[i]); c != nil && c.UID == obj.GetUID() {
+			g.Controlled = append(g.Controlled, sh.child.node(root.Namespace, items[i].GetName()))
+		}
+	}
 	return nil
-}
-
-func groupOfRoot(kind string) string {
-	switch kind {
-	case "Job", "CronJob":
-		return "batch"
-	}
-	return "apps"
-}
-
-// listGap turns a 403 or 404 on a list into a gap. handled is false for any
-// other outcome, including success.
-func listGap(what string, err error) (gap *Gap, handled bool) {
-	switch {
-	case errors.Is(err, ErrForbidden):
-		return &Gap{What: what, Reason: "no access"}, true
-	case errors.Is(err, ErrNotFound):
-		return &Gap{What: what, Reason: "the cluster does not serve this kind"}, true
-	}
-	return nil, false
 }
 
 func selectorOf(m map[string]any) (labels.Selector, error) {
 	var ls metav1.LabelSelector
-	if err := runtimeFromMap(m, &ls); err != nil {
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(m, &ls); err != nil {
 		return nil, err
 	}
 	return metav1.LabelSelectorAsSelector(&ls)
-}
-
-func podLabelsOf(kind string, obj *unstructured.Unstructured) map[string]string {
-	switch kind {
-	case "Pod":
-		return obj.GetLabels()
-	case "Deployment", "ReplicaSet", "StatefulSet", "DaemonSet", "Job":
-		l, _, _ := unstructured.NestedStringMap(obj.Object, "spec", "template", "metadata", "labels")
-		return l
-	case "CronJob":
-		l, _, _ := unstructured.NestedStringMap(obj.Object, "spec", "jobTemplate", "spec", "template", "metadata", "labels")
-		return l
-	}
-	return nil
 }
 
 func (g *Graph) matching(ctx context.Context, r Reader, ns string, podLabels map[string]string) error {
@@ -280,27 +286,24 @@ func (g *Graph) matching(ctx context.Context, r Reader, ns string, podLabels map
 		return nil
 	}
 	set := labels.Set(podLabels)
-	items, more, err := r.List(ctx, ListRequest{Group: svcKind.group, Version: svcKind.version, Resource: svcKind.resource, Namespace: ns})
-	if gap, handled := listGap(svcKind.resource, err); handled {
-		g.addGap(gap)
-	} else if err != nil {
+	items, ok, err := g.list(ctx, r, svcKind, ns, "")
+	if err != nil {
 		return err
-	} else {
+	}
+	if ok {
 		for i := range items {
 			sel, _, _ := unstructured.NestedStringMap(items[i].Object, "spec", "selector")
 			if len(sel) > 0 && labels.SelectorFromSet(sel).Matches(set) {
 				g.Services = append(g.Services, svcKind.node(ns, items[i].GetName()))
 			}
 		}
-		g.partial(svcKind.resource, more)
 	}
 
-	items, more, err = r.List(ctx, ListRequest{Group: pdbKind.group, Version: pdbKind.version, Resource: pdbKind.resource, Namespace: ns})
-	if gap, handled := listGap(pdbKind.resource, err); handled {
-		g.addGap(gap)
-	} else if err != nil {
+	items, ok, err = g.list(ctx, r, pdbKind, ns, "")
+	if err != nil {
 		return err
-	} else {
+	}
+	if ok {
 		for i := range items {
 			m, found, _ := unstructured.NestedMap(items[i].Object, "spec", "selector")
 			if !found {
@@ -310,29 +313,13 @@ func (g *Graph) matching(ctx context.Context, r Reader, ns string, podLabels map
 				g.PodDisruptionBudgets = append(g.PodDisruptionBudgets, pdbKind.node(ns, items[i].GetName()))
 			}
 		}
-		g.partial(pdbKind.resource, more)
 	}
 	return nil
 }
 
-func (g *Graph) addGap(gap *Gap) {
-	if gap != nil {
-		g.Gaps = append(g.Gaps, *gap)
-	}
-}
-
-func (g *Graph) partial(what string, more bool) {
-	if more {
-		g.Gaps = append(g.Gaps, Gap{What: what, Reason: "more objects than were read; the list is partial"})
-	}
-}
-
 func (g *Graph) autoscalers(ctx context.Context, r Reader, root Ref) error {
-	items, more, err := r.List(ctx, ListRequest{Group: hpaKind.group, Version: hpaKind.version, Resource: hpaKind.resource, Namespace: root.Namespace})
-	if gap, handled := listGap(hpaKind.resource, err); handled {
-		g.addGap(gap)
-		return nil
-	} else if err != nil {
+	items, ok, err := g.list(ctx, r, hpaKind, root.Namespace, "")
+	if !ok {
 		return err
 	}
 	targets := append([]Ref{root}, nodeRefs(g.Owners)...)
@@ -351,7 +338,6 @@ func (g *Graph) autoscalers(ctx context.Context, r Reader, root Ref) error {
 			}
 		}
 	}
-	g.partial(hpaKind.resource, more)
 	return nil
 }
 

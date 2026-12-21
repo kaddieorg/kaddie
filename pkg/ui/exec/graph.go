@@ -7,16 +7,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/discovery"
 
+	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
+	"github.com/kaddieorg/kaddie/pkg/proposal"
 	"github.com/kaddieorg/kaddie/pkg/ui/graph"
 	"github.com/kaddieorg/kaddie/pkg/ui/server"
 )
@@ -27,8 +26,6 @@ const (
 	coreGroupToken = "core"
 	clusterNSToken = "_"
 )
-
-var versionRE = regexp.MustCompile(`^v[0-9]+((alpha|beta)[0-9]+)?$`)
 
 // graph answers GET /api/resources/{group}/{version}/{resource}/{namespace}/{name}/graph
 // with the dependents graph of one object, read as the viewer (ui §6.5). Nothing
@@ -42,11 +39,12 @@ func (e *Engine) graph(w http.ResponseWriter, r *http.Request) {
 	if ns == clusterNSToken {
 		ns = ""
 	}
-	if !validRef(group, version, resource, ns, name) {
+	req := v1alpha1.RequestFields{APIVersion: apiVersionOf(group, version), Resource: resource, Namespace: ns, Name: name}
+	if len(proposal.AddressViolations(req)) > 0 {
 		server.WriteError(w, r, http.StatusBadRequest, server.CodeBadRequest, "the object address is not valid")
 		return
 	}
-	if resource == "secrets" {
+	if resource == "secrets" && group == "" {
 		server.WriteError(w, r, http.StatusForbidden, server.CodeNotAllowed, "secrets are never read by kaddie-ui")
 		return
 	}
@@ -59,32 +57,20 @@ func (e *Engine) graph(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer e.slots.release()
-	gv := version
-	if group != "" {
-		gv = group + "/" + version
-	}
-	list, err := s.disc.ServerResourcesForGroupVersion(gv)
+	t, why, err := resolve(s.disc, req)
 	if err != nil {
-		if apierrors.IsNotFound(err) {
-			server.WriteError(w, r, http.StatusNotFound, server.CodeNotFound, "the cluster does not serve "+clip(gv))
-			return
-		}
-		e.fail(w, r, fmt.Errorf("%w: %w", errUnavailable, err), server.CodeUpstreamError)
+		e.fail(w, r, fmt.Errorf("%w: discovery: %w", errUnavailable, err), server.CodeUpstreamError)
 		return
 	}
-	root, found := resourceRef(list.APIResources, group, version, resource, ns, name)
 	switch {
-	case !found:
-		server.WriteError(w, r, http.StatusNotFound, server.CodeNotFound, "the cluster does not serve "+clip(resource)+" in "+clip(gv))
+	case why != "" && !t.served:
+		server.WriteError(w, r, http.StatusNotFound, server.CodeNotFound, why)
 		return
-	case root.namespaced && ns == "":
-		server.WriteError(w, r, http.StatusBadRequest, server.CodeBadRequest, resource+" is namespaced; the address names no namespace")
-		return
-	case !root.namespaced && ns != "":
-		server.WriteError(w, r, http.StatusBadRequest, server.CodeBadRequest, resource+" is cluster-scoped; the address names a namespace")
+	case why != "":
+		server.WriteError(w, r, http.StatusBadRequest, server.CodeBadRequest, why)
 		return
 	}
-	g, err := graph.Build(r.Context(), kubeReader{k: s.kube, disc: s.disc}, root.ref)
+	g, err := graph.Build(r.Context(), kubeReader{k: s.kube, disc: s.disc}, graph.Ref{Group: group, Version: version, Resource: resource, Kind: t.kind, Namespace: ns, Name: name})
 	if err != nil {
 		e.fail(w, r, err, server.CodeUpstreamError)
 		return
@@ -92,54 +78,10 @@ func (e *Engine) graph(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, g)
 }
 
-type resolved struct {
-	ref        graph.Ref
-	namespaced bool
-}
-
-func resourceRef(entries []metav1.APIResource, group, version, resource, ns, name string) (resolved, bool) {
-	for _, e := range entries {
-		if e.Name == resource {
-			return resolved{
-				ref:        graph.Ref{Group: group, Version: version, Resource: resource, Kind: e.Kind, Namespace: ns, Name: name},
-				namespaced: e.Namespaced,
-			}, true
-		}
-	}
-	return resolved{}, false
-}
-
-func validRef(group, version, resource, ns, name string) bool {
-	if group != "" && len(validation.IsDNS1123Subdomain(group)) > 0 {
-		return false
-	}
-	if !versionRE.MatchString(version) || len(validation.IsDNS1123Label(resource)) > 0 {
-		return false
-	}
-	if ns != "" && len(validation.IsDNS1123Label(ns)) > 0 {
-		return false
-	}
-	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/?#%") && len(name) <= 253
-}
-
 // kubeReader implements graph.Reader with the viewer's calls.
 type kubeReader struct {
 	k    *kube
 	disc discovery.DiscoveryInterface
-}
-
-func objectPath(group, version, resource, ns string) string {
-	var b strings.Builder
-	if group == "" {
-		b.WriteString("/api/" + version)
-	} else {
-		b.WriteString("/apis/" + group + "/" + version)
-	}
-	if ns != "" {
-		b.WriteString("/namespaces/" + url.PathEscape(ns))
-	}
-	b.WriteString("/" + resource)
-	return b.String()
 }
 
 func readErr(r response, what string) error {
@@ -156,7 +98,7 @@ func (kr kubeReader) Get(ctx context.Context, ref graph.Ref) (*unstructured.Unst
 	if ref.Resource == "secrets" && ref.Group == "" {
 		return nil, graph.ErrForbidden
 	}
-	path := objectPath(ref.Group, ref.Version, ref.Resource, ref.Namespace) + "/" + url.PathEscape(ref.Name)
+	path := collectionPath(apiVersionOf(ref.Group, ref.Version), ref.Namespace, ref.Resource) + "/" + url.PathEscape(ref.Name)
 	r, err := kr.k.do(ctx, http.MethodGet, path, nil, "", nil)
 	if err != nil {
 		return nil, err
@@ -175,7 +117,7 @@ func (kr kubeReader) List(ctx context.Context, req graph.ListRequest) ([]unstruc
 	if req.Namespace == "" {
 		return nil, false, errors.New("refusing to list a kind across all namespaces")
 	}
-	path := objectPath(req.Group, req.Version, req.Resource, req.Namespace)
+	path := collectionPath(apiVersionOf(req.Group, req.Version), req.Namespace, req.Resource)
 	var out []unstructured.Unstructured
 	cont := ""
 	for page := 0; page < graphMaxPages; page++ {

@@ -108,8 +108,12 @@ func (g cachedGroupVersion) Schema(contentType string) ([]byte, error) {
 	})
 }
 
+// target is what discovery says about a request's resource. served is true
+// when the cluster serves it, even if the request's scope does not fit.
 type target struct {
+	kind       string
 	namespaced bool
+	served     bool
 }
 
 func unsendable(req v1alpha1.RequestFields) string {
@@ -154,37 +158,54 @@ func resolve(d discovery.DiscoveryInterface, req v1alpha1.RequestFields) (t targ
 		if e.Name != name {
 			continue
 		}
+		t = target{kind: e.Kind, namespaced: e.Namespaced, served: true}
 		if e.Namespaced != (req.Namespace != "") {
 			if e.Namespaced {
-				return target{}, fmt.Sprintf("%s is namespaced and the request names no namespace", clip(name)), nil
+				return t, fmt.Sprintf("%s is namespaced and the request names no namespace", clip(name)), nil
 			}
-			return target{}, fmt.Sprintf("%s is cluster-scoped and the request names a namespace", clip(name)), nil
+			return t, fmt.Sprintf("%s is cluster-scoped and the request names a namespace", clip(name)), nil
 		}
-		return target{namespaced: e.Namespaced}, "", nil
+		return t, "", nil
 	}
 	return target{}, fmt.Sprintf("the cluster does not serve %s in %s", clip(name), clip(req.APIVersion)), nil
 }
 
 func clip(s string) string { return truncate(s, 80) }
 
-func callPath(req v1alpha1.RequestFields) string {
+// apiVersionOf joins a group and a version; the core group is empty.
+func apiVersionOf(group, version string) string {
+	if group == "" {
+		return version
+	}
+	return group + "/" + version
+}
+
+// collectionPath is the path of a resource's collection, in a namespace when
+// one is given: /api/v1 or /apis/{group}/{version}, then the namespace, then
+// the resource.
+func collectionPath(apiVersion, namespace, resource string) string {
 	var b strings.Builder
-	if req.APIVersion == "v1" {
+	if apiVersion == "v1" {
 		b.WriteString("/api/v1")
 	} else {
-		b.WriteString("/apis/" + req.APIVersion)
+		b.WriteString("/apis/" + apiVersion)
 	}
-	if req.Namespace != "" {
-		b.WriteString("/namespaces/" + url.PathEscape(req.Namespace))
+	if namespace != "" {
+		b.WriteString("/namespaces/" + url.PathEscape(namespace))
 	}
-	b.WriteString("/" + req.Resource)
+	b.WriteString("/" + resource)
+	return b.String()
+}
+
+func callPath(req v1alpha1.RequestFields) string {
+	path := collectionPath(req.APIVersion, req.Namespace, req.Resource)
 	if req.Name != "" && (req.Verb != v1alpha1.RequestVerbCreate || req.Subresource != "") {
-		b.WriteString("/" + url.PathEscape(req.Name))
+		path += "/" + url.PathEscape(req.Name)
 		if req.Subresource != "" {
-			b.WriteString("/" + req.Subresource)
+			path += "/" + req.Subresource
 		}
 	}
-	return b.String()
+	return path
 }
 
 func contentTypeOf(req v1alpha1.RequestFields) string {

@@ -157,7 +157,8 @@ type Route struct {
 	// Repeat sends Body this many times.
 	Repeat int `json:"repeat,omitempty"`
 	// Echo answers application/json describing the request: method, path,
-	// rawPath, query and headers.
+	// rawPath, query and headers other than the credential ones, which only
+	// the request log keeps.
 	Echo  bool     `json:"echo,omitempty"`
 	Delay Duration `json:"delay,omitempty"`
 }
@@ -449,7 +450,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, routes []Route, r
 			}
 		case rt.Echo:
 			w.Header().Set("Content-Type", "application/json")
-			rt.Body = string(mustJSON(Echo{Method: r.Method, Path: r.URL.Path, RawPath: path, Query: r.URL.RawQuery, Header: r.Header}))
+			rt.Body = string(mustJSON(Echo{Method: r.Method, Path: r.URL.Path, RawPath: path, Query: r.URL.RawQuery, Header: echoedHeader(r.Header)}))
 		case rt.ContentType != "":
 			w.Header().Set("Content-Type", rt.ContentType)
 		}
@@ -463,6 +464,18 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, routes []Route, r
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusNotFound)
 	_, _ = io.WriteString(w, `{"error":"no route"}`)
+}
+
+// credentialHeaders are left out of an echo: a source that echoes a
+// credential fails admission (spec §6.1), so the echo models one that passes.
+var credentialHeaders = []string{"Authorization", "Proxy-Authorization", "X-Api-Key", "Cookie"}
+
+func echoedHeader(h http.Header) http.Header {
+	out := h.Clone()
+	for _, k := range credentialHeaders {
+		out.Del(k)
+	}
+	return out
 }
 
 // wait sleeps d, or until the client goes away, which it records.

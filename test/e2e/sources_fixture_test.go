@@ -446,7 +446,8 @@ func installSourcesStack(t *testing.T, o sourcesOptions) *sourcesStack {
 		}
 	})
 	s.agentStack = installAgentStack(t, stackOption{
-		helm: []string{"-f", values},
+		helm:      []string{"-f", values},
+		caServers: []caServer{{deploy: mcpMockTLS, dns: mcpMockTLS + ".kaddie-system.svc", port: mcpTLSPort, clientSecret: "tools-e2e-client"}},
 		onceSecretsExist: []func(*testing.T, *testCA){func(t *testing.T, ca *testCA) {
 			s.ca = ca
 			for name, data := range sourceSecrets {

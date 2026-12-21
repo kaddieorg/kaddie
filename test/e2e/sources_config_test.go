@@ -275,16 +275,13 @@ func TestTT1_TT3_TT4_TT5_TT6_TT7_TT18_TT24_SourceConfigAndCredentialsOnKind(t *t
 	})
 
 	t.Run("TT18 the log lines match the catalog kaddie-tools serves, and an MCP re-list logs again", func(t *testing.T) {
-		checkLogLinesMatchCatalog(t, tools, tools.logs(t), tools.catalog(t))
+		checkLogLinesMatchCatalog(t, tools.logs(t), tools.catalog(t))
 
-		before := countMsg(tools.logs(t), "source ready", "mock")
+		notified := time.Now()
 		if err := st.mcp.NotifyListChanged(ctx); err != nil {
 			t.Fatal(err)
 		}
-		waitFor(t, time.Minute, "a source ready line for the re-listed mcp source", func() bool {
-			return countMsg(tools.logs(t), "source ready", "mock") > before
-		})
-		checkLogLinesMatchCatalog(t, tools, tools.logs(t), tools.catalog(t))
+		checkLogLinesMatchCatalog(t, relistLines(t, tools, notified), tools.catalog(t), "mock")
 	})
 
 	t.Run("TT24 a ConfigMap edit adds a tool within 2 minutes with no restart, and a running run keeps its tools", func(t *testing.T) {
@@ -341,7 +338,7 @@ func TestTT1_TT3_TT4_TT5_TT6_TT7_TT18_TT24_SourceConfigAndCredentialsOnKind(t *t
 		if !reloaded {
 			t.Fatal("no config reloaded line since the edit")
 		}
-		checkLogLinesMatchCatalog(t, tools, reloadLines, tools.catalog(t))
+		checkLogLinesMatchCatalog(t, reloadLines, tools.catalog(t))
 
 		if served := st.mock.state(t).Served; served != 2 {
 			t.Fatalf("the running run asked the model again (%d steps served) before the catalog changed; the test proves nothing", served)
@@ -585,10 +582,15 @@ func applyEdit(t *testing.T, text string, edit func(map[string]any)) string {
 	return string(out)
 }
 
+// overriddenMCPTools are the mcp tools the fixture config overlays.
+var overriddenMCPTools = map[string]bool{"mock.search_logs": true, "mock.get_dashboard": true, "mock.run_report": true}
+
 // checkLogLinesMatchCatalog checks TT18: in lines, the last line about each
-// source and each tool agrees with the catalog.
-func checkLogLinesMatchCatalog(t *testing.T, tools *toolsAPI, lines []logLine, c api.Catalog) {
+// source and each tool agrees with the catalog. With sources, only those
+// sources and their tools are checked, so lines can be one re-list's.
+func checkLogLinesMatchCatalog(t *testing.T, lines []logLine, c api.Catalog, sources ...string) {
 	t.Helper()
+	checked := func(src string) bool { return len(sources) == 0 || slices.Contains(sources, src) }
 	sourceLine := map[string]logLine{}
 	toolLine := map[string]logLine{} // by display name
 	for _, l := range lines {
@@ -601,6 +603,9 @@ func checkLogLinesMatchCatalog(t *testing.T, tools *toolsAPI, lines []logLine, c
 	}
 	unavailableSource := map[string]string{}
 	for _, u := range c.Unavailable {
+		if !checked(u.Source) {
+			continue
+		}
 		if u.Tool == "" {
 			unavailableSource[u.Source] = u.Reason
 			continue
@@ -611,6 +616,9 @@ func checkLogLinesMatchCatalog(t *testing.T, tools *toolsAPI, lines []logLine, c
 		}
 	}
 	for _, src := range configuredSources(t) {
+		if !checked(src) {
+			continue
+		}
 		l, ok := sourceLine[src]
 		switch reason := unavailableSource[src]; {
 		case !ok:
@@ -622,7 +630,7 @@ func checkLogLinesMatchCatalog(t *testing.T, tools *toolsAPI, lines []logLine, c
 		}
 	}
 	for _, d := range c.Tools {
-		if d.Source == "" {
+		if d.Source == "" || !checked(d.Source) {
 			continue
 		}
 		l := toolLine[d.DisplayName]
@@ -630,15 +638,20 @@ func checkLogLinesMatchCatalog(t *testing.T, tools *toolsAPI, lines []logLine, c
 			t.Errorf("http tool %s (%s) is served, and its last line is %v", d.DisplayName, d.WireName, l)
 		}
 	}
-	overridden := map[string]bool{"mock.search_logs": true, "mock.get_dashboard": true, "mock.run_report": true}
 	for _, d := range c.Deferred {
+		if !checked(d.Source) {
+			continue
+		}
 		l, logged := toolLine[d.DisplayName]
-		if overridden[d.DisplayName] != (logged && l.str("msg") == "tool overridden") {
-			t.Errorf("deferred tool %s (overridden %v) has the line %v", d.DisplayName, overridden[d.DisplayName], l)
+		if overriddenMCPTools[d.DisplayName] != (logged && l.str("msg") == "tool overridden") {
+			t.Errorf("deferred tool %s (overridden %v) has the line %v", d.DisplayName, overriddenMCPTools[d.DisplayName], l)
 		}
 		if logged && l.str("wire") != d.WireName {
 			t.Errorf("tool %s is served as %s but logged as %s", d.DisplayName, d.WireName, l.str("wire"))
 		}
+	}
+	if !checked("mock") {
+		return
 	}
 	if l := sourceLine["mock"]; unavailableSource["mock"] == "" {
 		if got, ok := l["indexed"].(float64); !ok || int(got) != len(c.Deferred) {
@@ -659,6 +672,35 @@ func configuredSources(t *testing.T) []string {
 		}
 	})
 	return names
+}
+
+// relistLines waits for the lines a re-list of the mcp source logs after
+// since: its source line and a fresh line for each overridden tool it serves.
+func relistLines(t *testing.T, tools *toolsAPI, since time.Time) []logLine {
+	t.Helper()
+	var fresh []logLine
+	waitFor(t, time.Minute, "the re-listed mcp source's lines", func() bool {
+		fresh = fresh[:0]
+		for _, l := range tools.logs(t) {
+			if ts, err := time.Parse(time.RFC3339Nano, l.str("ts")); err == nil && !ts.Before(since) {
+				fresh = append(fresh, l)
+			}
+		}
+		want := 0
+		for _, d := range tools.catalog(t).Deferred {
+			if overriddenMCPTools[d.DisplayName] {
+				want++
+			}
+		}
+		got := 0
+		for _, l := range fresh {
+			if l.str("msg") == "tool overridden" && strings.HasPrefix(l.str("tool"), "mock.") {
+				got++
+			}
+		}
+		return countMsg(fresh, "source ready", "mock") > 0 && got >= want
+	})
+	return fresh
 }
 
 func countMsg(lines []logLine, msg, source string) int {

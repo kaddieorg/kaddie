@@ -213,7 +213,12 @@ func TestMock_HTTPRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := http.Get(h.api.URL + "/services/a%2Fb?view=owners&x=1")
+	req, _ := http.NewRequest(http.MethodGet, h.api.URL+"/services/a%2Fb?view=owners&x=1", nil)
+	req.Header.Set("Authorization", "Bearer t0k")
+	req.Header.Set("X-Api-Key", "k3y")
+	req.Header.Set("Cookie", "c=1")
+	req.Header.Set("Accept", "application/json")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,6 +229,14 @@ func TestMock_HTTPRoutes(t *testing.T) {
 	resp.Body.Close()
 	if echo.RawPath != "/services/a%2Fb" || echo.Path != "/services/a/b" || echo.Query != "view=owners&x=1" {
 		t.Errorf("echo %+v", echo)
+	}
+	// Credential headers stay out of the echo and in the request log.
+	if echo.Header.Get("Accept") != "application/json" || echo.Header.Get("Authorization") != "" || echo.Header.Get("X-Api-Key") != "" || echo.Header.Get("Cookie") != "" {
+		t.Errorf("echoed headers %v", echo.Header)
+	}
+	reqs, err := h.admin.Requests(context.Background())
+	if err != nil || len(reqs) == 0 || reqs[len(reqs)-1].Header.Get("Authorization") != "Bearer t0k" || reqs[len(reqs)-1].Header.Get("X-Api-Key") != "k3y" {
+		t.Errorf("the request log lost the credentials: %v %+v", err, reqs)
 	}
 	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err = noFollow.Get(h.api.URL + "/moved")

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -265,6 +266,7 @@ func TestTT9_TT12_TT13_TT14_TT15_TT19_HT23_T51_EgressLimitsAndHTTPSourcesOnKind(
 			"meta6.e2e-dns.svc.cluster.local":  "fd00:ec2::254",
 		})
 		mcpReset(t, st.mcp)
+		loopback := countLoopbackSYNs(t)
 		var last *api.Error
 		waitFor(t, time.Minute, "the re-resolved rebind source to be refused", func() bool {
 			_, last = tools.call(t, "rebind__ping", map[string]any{})
@@ -285,9 +287,12 @@ func TestTT9_TT12_TT13_TT14_TT15_TT19_HT23_T51_EgressLimitsAndHTTPSourcesOnKind(
 			}
 		}
 		for f := range watch.snapshot() {
-			if f.dst == "169.254.169.254" || f.dst == "fd00:ec2::254" || strings.HasPrefix(f.dst, "127.") {
+			if f.dst == "169.254.169.254" || f.dst == "fd00:ec2::254" {
 				t.Errorf("the capture shows a connection to %s", f)
 			}
+		}
+		if n := loopback.syns(t); n != 0 {
+			t.Errorf("kaddie-tools opened %d loopback connections while the rebind source resolved to 127.0.0.1", n)
 		}
 	})
 
@@ -528,4 +533,50 @@ func kernelHasIPv6(t *testing.T) bool {
 	t.Helper()
 	_, err := runCmd("docker", "exec", cluster+"-control-plane", "test", "-e", "/proc/net/if_inet6")
 	return err == nil
+}
+
+// loopbackSYNs counts the TCP connections the kaddie-tools container opens to
+// 127.0.0.0/8, with a counting rule in its network namespace. Loopback
+// traffic never leaves that namespace, so the node's connection table can't
+// see it, and the pod's own table is empty: no rule there needs conntrack.
+type loopbackSYNs struct{ pid string }
+
+const loopbackRule = "kaddie-e2e-loopback"
+
+// countLoopbackSYNs installs the rule, proves it counts with a probe of its
+// own, and returns a counter that starts after the probe.
+func countLoopbackSYNs(t *testing.T) *loopbackSYNs {
+	t.Helper()
+	c := &loopbackSYNs{pid: containerPID(t, "kaddie-tools")}
+	rule := []string{"OUTPUT", "-o", "lo", "-d", "127.0.0.0/8", "-p", "tcp", "--syn", "-m", "comment", "--comment", loopbackRule, "-j", "ACCEPT"}
+	c.iptables(t, append([]string{"-I"}, rule...)...)
+	t.Cleanup(func() {
+		_, _ = runCmd("docker", append([]string{"exec", cluster + "-control-plane", "nsenter", "-t", c.pid, "-n", "iptables", "-w", "-D"}, rule...)...)
+	})
+	nodeExec(t, "sh", "-c", "nsenter -t "+c.pid+" -n curl -s -m 2 -o /dev/null http://127.0.0.1:1/ || true")
+	if n := c.syns(t); n != 1 {
+		t.Fatalf("the loopback rule counted %d connections for one probe; the check would prove nothing", n)
+	}
+	c.iptables(t, "-Z", "OUTPUT")
+	return c
+}
+
+func (c *loopbackSYNs) iptables(t *testing.T, args ...string) string {
+	t.Helper()
+	return nodeExec(t, append([]string{"nsenter", "-t", c.pid, "-n", "iptables", "-w"}, args...)...)
+}
+
+func (c *loopbackSYNs) syns(t *testing.T) int {
+	t.Helper()
+	for _, line := range strings.Split(c.iptables(t, "-L", "OUTPUT", "-v", "-x", "-n"), "\n") {
+		if f := strings.Fields(line); len(f) > 0 && strings.Contains(line, loopbackRule) {
+			n, err := strconv.Atoi(f[0])
+			if err != nil {
+				t.Fatalf("the loopback rule's line %q", line)
+			}
+			return n
+		}
+	}
+	t.Fatal("the loopback rule is gone")
+	return 0
 }

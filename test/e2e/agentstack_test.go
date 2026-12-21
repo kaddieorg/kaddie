@@ -18,6 +18,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +73,8 @@ type stackOption struct {
 	helm             []string
 	onceSecretsExist []func(t *testing.T, ca *testCA)
 	rollouts         []string
+	// caServers are the stack's other TLS servers ensureStackCA checks.
+	caServers []caServer
 	// certManager installs in the default tls.mode: cert-manager issues every
 	// serving certificate from the chart's kaddie-ca, the mock LLM's included,
 	// instead of the test's own CA. onceSecretsExist then gets no CA.
@@ -198,7 +201,7 @@ func installAgentStack(t *testing.T, opts ...stackOption) *agentStack {
 	if !pool.AppendCertsFromPEM(caPEM) {
 		t.Fatal("kaddie-ca's ca.crt holds no certificate")
 	}
-	ensureStackCA(t, caPEM, pool)
+	ensureStackCA(t, caPEM, pool, opt.caServers)
 	st := &agentStack{
 		sessionsAPI: portForward(t, "svc/"+sessionsService, sessionsAPIPort),
 		sessionsCA:  pool,
@@ -410,22 +413,59 @@ func patchAgentEnv(t *testing.T) {
 	}
 }
 
+// caServer is a Deployment serving TLS with a certificate from the stack's
+// CA. With clientSecret it also requires a client certificate, and must
+// accept the one in that Secret (tls.crt, tls.key), which the stack's CA
+// signed.
+type caServer struct {
+	deploy, dns  string
+	port         int
+	clientSecret string
+}
+
+// check is why the server doesn't use this stack's CA, or "".
+func (s caServer) check(t *testing.T, pool *x509.CertPool) string {
+	t.Helper()
+	cfg := &tls.Config{RootCAs: pool, ServerName: s.dns, MinVersion: tls.VersionTLS12}
+	addr := portForward(t, "svc/"+s.deploy, s.port)
+	if s.clientSecret == "" {
+		conn, err := tls.Dial("tcp", addr, cfg)
+		if err != nil {
+			return "its certificate is not from this stack's CA: " + err.Error()
+		}
+		_ = conn.Close()
+		return ""
+	}
+	cert, err := tls.X509KeyPair(secretKey(t, s.clientSecret, "tls.crt"), secretKey(t, s.clientSecret, "tls.key"))
+	if err != nil {
+		t.Fatalf("Secret %s: %v", s.clientSecret, err)
+	}
+	cfg.Certificates = []tls.Certificate{cert}
+	// The server checks a TLS 1.3 client certificate after the client's
+	// handshake returns, so only an answer shows it accepted this one.
+	hc := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: cfg}}
+	resp, err := hc.Get("https://" + addr + "/")
+	if err != nil {
+		return "it does not serve from, or accept a client of, this stack's CA: " + err.Error()
+	}
+	_ = resp.Body.Close()
+	return ""
+}
+
 // ensureStackCA restarts each component until it uses this stack's CA. Each
 // stack replaces the Secrets of the stack before it under the same names, and
 // a pod started soon after can still mount the old content, which kubelet
-// serves from its cache: the agent then trusts one CA while the mock LLM
-// serves a certificate from the other, and the first model call of the next
-// agent pod fails.
-func ensureStackCA(t *testing.T, caPEM []byte, pool *x509.CertPool) {
+// serves from its cache and later replaces in place: a process that read its
+// certificates at start keeps the old CA. The agent then trusts one CA while
+// the mock LLM serves a certificate from the other, and the first model call
+// of the next agent pod fails.
+func ensureStackCA(t *testing.T, caPEM []byte, pool *x509.CertPool, extra []caServer) {
 	t.Helper()
-	servers := []struct {
-		deploy, dns string
-		port        int
-	}{
-		{mockService, mockDNS, mockAPIPort},
-		{sessionsService, sessionsDNS, sessionsAPIPort},
-		{toolsService, toolsDNS, toolsAPIPort},
-	}
+	servers := append([]caServer{
+		{deploy: mockService, dns: mockDNS, port: mockAPIPort},
+		{deploy: sessionsService, dns: sessionsDNS, port: sessionsAPIPort},
+		{deploy: toolsService, dns: toolsDNS, port: toolsAPIPort},
+	}, extra...)
 	waitFor(t, 4*time.Minute, "every component to use this stack's CA", func() bool {
 		fresh := true
 		restart := func(deploy, why string) {
@@ -435,18 +475,50 @@ func ensureStackCA(t *testing.T, caPEM []byte, pool *x509.CertPool) {
 			fresh = false
 		}
 		for _, s := range servers {
-			conn, err := tls.Dial("tcp", portForward(t, "svc/"+s.deploy, s.port), &tls.Config{RootCAs: pool, ServerName: s.dns, MinVersion: tls.VersionTLS12})
-			if err != nil {
-				restart(s.deploy, "its certificate is not from this stack's CA: "+err.Error())
-				continue
+			if why := s.check(t, pool); why != "" {
+				restart(s.deploy, why)
 			}
-			_ = conn.Close()
 		}
-		if got := nodeExec(t, "cat", "/proc/"+containerPID(t, agentDeployment)+"/root"+agentCAFile); strings.TrimSpace(got) != strings.TrimSpace(string(caPEM)) {
-			restart(agentDeployment, "it mounted another stack's CA")
+		if why := agentCAStale(t, caPEM); why != "" {
+			restart(agentDeployment, why)
 		}
 		return fresh
 	})
+}
+
+// agentCAStale is why the agent process may hold a CA other than caPEM, or
+// "". kubelet's atomic writer changes a Secret volume by pointing its ..data
+// symlink at a new directory, so the symlink's mtime is when the content last
+// changed. A process that started after that can only have read the content
+// mounted now, whenever it read it.
+func agentCAStale(t *testing.T, caPEM []byte) string {
+	t.Helper()
+	pid := containerPID(t, agentDeployment)
+	root := "/proc/" + pid + "/root"
+	if got := nodeExec(t, "cat", root+agentCAFile); strings.TrimSpace(got) != strings.TrimSpace(string(caPEM)) {
+		return "it mounts another stack's CA"
+	}
+	dataDir := root + agentCAFile[:strings.LastIndex(agentCAFile, "/")] + "/..data"
+	out := strings.Fields(nodeExec(t, "sh", "-c", "stat -c %.9Y "+dataDir+"; cut -d' ' -f1 /proc/uptime; date +%s.%N; cut -d')' -f2 /proc/"+pid+"/stat"))
+	// out: ..data mtime, uptime, now, then /proc/<pid>/stat from its state
+	// field (field 3), so its starttime (field 22) is out[3+19].
+	if len(out) < 23 {
+		t.Fatalf("reading the agent's CA mount and start time: %v", out)
+	}
+	num := func(s string) float64 {
+		v, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			t.Fatalf("reading the agent's CA mount and start time: %q in %v", s, out)
+		}
+		return v
+	}
+	changed, uptime, now := num(out[0]), num(out[1]), num(out[2])
+	// starttime is in clock ticks since boot; Linux reports them at 100 Hz.
+	started := now - uptime + num(out[22])/100
+	if changed >= started {
+		return fmt.Sprintf("its CA mount changed %.2fs after the process started", changed-started)
+	}
+	return ""
 }
 
 func waitRolledOut(t *testing.T, name string) {

@@ -56,6 +56,8 @@ func TestTT8_TT16_TT17_TT21_TT22_TT23_TT25_HT22_HT23_HT24_HT25_ExternalToolsThro
 				use("toolu_tt25_u", "mock__fail_tool", map[string]any{})),
 			textStep("The panel renders."),
 		)
+		calls := tools.metric(t, "kaddie_tools_calls_total", nil)
+		unknown := tools.metric(t, "kaddie_tools_calls_total", map[string]string{"tool": "unknown"})
 		sid, _ := st.startSession(t, "Render the checkout latency panel.")
 		v := st.waitRunEnded(t, sid, 4*time.Minute)
 		reqs := st.mock.state(t).Requests
@@ -110,8 +112,14 @@ func TestTT8_TT16_TT17_TT21_TT22_TT23_TT25_HT22_HT23_HT24_HT25_ExternalToolsThro
 		if got := requestToolNames(t, reqs[1].Body)[len(a):]; !slices.Equal(got, loaded) {
 			t.Errorf("the appended tools are %v, want the loaded ones in load order %v", got, loaded)
 		}
-		if n := tools.metric(t, "kaddie_tools_calls_total", map[string]string{"tool": agent.ToolSearchTools}); n != 0 {
-			t.Errorf("kaddie-tools counted %v search_tools calls; the agent must answer it", n)
+		// kaddie-tools counts a wire name it can't resolve as tool="unknown",
+		// so a forwarded search_tools or unloaded call would show there; the
+		// run's only call it may see is the render.
+		if n := tools.metric(t, "kaddie_tools_calls_total", map[string]string{"tool": "unknown"}) - unknown; n != 0 {
+			t.Errorf("kaddie-tools counted %v calls to an unknown tool during the run; the agent must answer search_tools itself", n)
+		}
+		if n := tools.metric(t, "kaddie_tools_calls_total", nil) - calls; n != 1 {
+			t.Errorf("kaddie-tools counted %v calls during the run, want 1 (the render)", n)
 		}
 
 		// TT22: the call reached the server under its own name and is
@@ -255,7 +263,7 @@ func TestTT8_TT16_TT17_TT21_TT22_TT23_TT25_HT22_HT23_HT24_HT25_ExternalToolsThro
 		changed := mcpTools()
 		changed = slices.DeleteFunc(changed, func(tl mcp.Tool) bool { return tl.Name == "get_dashboard" })
 		changed[0].Description = newDesc
-		before := countMsg(tools.logs(t), "source ready", "mock")
+		changedAt := time.Now()
 		if err := st.mcp.SetTools(ctx, changed); err != nil {
 			t.Fatal(err)
 		}
@@ -282,9 +290,7 @@ func TestTT8_TT16_TT17_TT21_TT22_TT23_TT25_HT22_HT23_HT24_HT25_ExternalToolsThro
 		if r := unavailableReason(c, "mock", "get_dashboard"); r != api.AvailToolNotOffered {
 			t.Errorf("the overridden get_dashboard the server stopped offering is %q, want %s", r, api.AvailToolNotOffered)
 		}
-		if after := countMsg(tools.logs(t), "source ready", "mock"); after <= before {
-			t.Error("no source ready line after the re-list (TT18)")
-		}
+		checkLogLinesMatchCatalog(t, relistLines(t, tools, changedAt), c, "mock")
 		tools.mustCall(t, "mock__search_logs", map[string]any{"query": "still served"})
 
 		st.mock.push(t,
@@ -388,13 +394,14 @@ func TestTT8_TT16_TT17_TT21_TT22_TT23_TT25_HT22_HT23_HT24_HT25_ExternalToolsThro
 				use("toolu_cr_api", "api__status", map[string]any{}),
 				use("toolu_cr_basic", "basic__status", map[string]any{}),
 				use("toolu_cr_mtls", "mtls__status", map[string]any{}),
-				use("toolu_cr_denied", "api__denied", map[string]any{})),
+				use("toolu_cr_denied", "api__denied", map[string]any{}),
+				use("toolu_cr_echo", "api__echo", map[string]any{"item": "creds"})),
 			textStep("All checked."),
 		)
 		sid, _ := st.startSession(t, "Check every source's status.")
 		v := st.waitRunEnded(t, sid, 4*time.Minute)
 		res := resultsByCall(t, v)
-		for _, id := range []string{"toolu_cr_api", "toolu_cr_basic", "toolu_cr_mtls"} {
+		for _, id := range []string{"toolu_cr_api", "toolu_cr_basic", "toolu_cr_mtls", "toolu_cr_echo"} {
 			if res[id].Outcome != session.ToolOutcomeOk {
 				t.Errorf("%s: %+v", id, res[id])
 			}
@@ -415,6 +422,22 @@ func TestTT8_TT16_TT17_TT21_TT22_TT23_TT25_HT22_HT23_HT24_HT25_ExternalToolsThro
 		h = basicReq[0].Header
 		if h.Get("Authorization") != basicAuth(canaryUser, canaryPassword) || h.Get("X-Api-Key") != "" || h.Get("X-Client") != "" {
 			t.Errorf("the basic source sent Authorization %q and the bearer source's headers %q %q", h.Get("Authorization"), h.Get("X-Api-Key"), h.Get("X-Client"))
+		}
+		// The echo's result is the request as the source saw it, less the
+		// credentials an admitted source never echoes (spec §6.1): it reaches
+		// the LLM and the records, and must not carry what kaddie sent.
+		echoReq := requestsUnder(reqs, "/api/echo/creds")
+		if len(echoReq) != 1 || echoReq[0].Header.Get("Authorization") != "Bearer "+canaryToken || echoReq[0].Header.Get("X-Api-Key") != canaryAPIKey {
+			t.Errorf("the echo call reached the mock as %+v, want one request with both credentials", echoReq)
+		}
+		echoed := decodeEcho(t, res["toolu_cr_echo"].Content)
+		if echoed.RawPath != "/api/echo/creds" || echoed.Header.Get("X-Client") != "kaddie" {
+			t.Errorf("the echo's result is not the request the mock saw: %+v", echoed)
+		}
+		for _, canary := range []string{canaryToken, canaryAPIKey} {
+			if strings.Contains(res["toolu_cr_echo"].Content, canary) {
+				t.Error("the echo's tool result carries a canary credential")
+			}
 		}
 		tlsReqs := mcpRequests(t, st.mcpTLS)
 		if len(tlsReqs) != 1 || tlsReqs[0].ClientCN != clientCN || tlsReqs[0].Header.Get("Authorization") != "" || tlsReqs[0].Status != http.StatusOK {

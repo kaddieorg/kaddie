@@ -49,6 +49,11 @@ export function Shell() {
         <nav aria-label="Main">
           <ul>
             <li>
+              <AppLink nav to={routes.home()} className="nav-link" end>
+                Inbox
+              </AppLink>
+            </li>
+            <li>
               <AppLink nav to={routes.sessions()} className="nav-link">
                 Sessions
               </AppLink>
@@ -56,6 +61,21 @@ export function Shell() {
             <li>
               <AppLink nav to={routes.proposals()} className="nav-link">
                 Proposals
+              </AppLink>
+            </li>
+            <li>
+              <AppLink nav to={routes.timeline()} className="nav-link">
+                Timeline
+              </AppLink>
+            </li>
+            <li>
+              <AppLink nav to={routes.recurrence()} className="nav-link">
+                Recurrence
+              </AppLink>
+            </li>
+            <li>
+              <AppLink nav to={routes.policy()} className="nav-link">
+                Policy
               </AppLink>
             </li>
             <li>

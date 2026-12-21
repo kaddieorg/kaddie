@@ -6,7 +6,7 @@ import type { ProposalView } from '../../api/exec';
 import type { LiveProposal } from '../../api/k8s';
 import { AppLink } from '../../components/AppLink';
 import { ErrorNotice } from '../../components/ErrorNotice';
-import { HighRiskFlag } from '../../components/HighRiskFlag';
+import { HighRiskFlag, type Reason } from '../../components/HighRiskFlag';
 import { liveOutcome } from '../../components/records/ProposalCard';
 import { Text } from '../../components/Text';
 import { formatTime } from '../../format';
@@ -27,7 +27,7 @@ const isFilter = (v: string | null): v is FilterValue => FILTERS.some((f) => f.v
 interface Row {
   p: LiveProposal;
   highRisk: boolean;
-  risk: string[];
+  risk: Reason[];
   open: boolean;
   expired: boolean;
 }

@@ -2,6 +2,7 @@ import type { LiveProposal } from '../../api/k8s';
 import type { ProposalView, Refusal } from '../../api/exec';
 import { arr, obj, str, type Obj } from '../../components/records/decode';
 import type { SreModeState } from '../../components/ModeBanner';
+import { reasonOf, type Reason } from '../../components/HighRiskFlag';
 
 export interface RequestFields {
   verb: string;
@@ -62,8 +63,8 @@ export function isExpired(p: LiveProposal, expirySeconds: number, now: number): 
   return !Number.isNaN(created) && now >= created + expirySeconds * 1000;
 }
 
-export function riskReasons(v: ProposalView): string[] {
-  const out = v.static.map((f) => f.explanation);
+export function riskReasons(v: ProposalView): Reason[] {
+  const out: Reason[] = v.static.map(reasonOf);
   const render = renderFailureReason(v);
   if (render) out.push(render);
   return out;

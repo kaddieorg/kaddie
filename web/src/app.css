@@ -172,3 +172,12 @@ main:focus { outline: none; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem; }
 button.primary.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
 .runbook-code { margin: 0.5rem 0; }
+
+.protection { margin: 0.5rem 0 1rem; padding: 0.25rem 0.75rem; border: 1px solid var(--line); }
+.protection-target { border: 2px solid var(--fg); background: var(--panel); }
+.protection h3 { margin: 0.25rem 0; }
+.sim-side { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+.sim-side > section { border: 1px solid var(--line); padding: 0.25rem 0.75rem; min-width: 0; }
+.sim-body { width: 100%; font-family: var(--mono, monospace); }
+.badge { display: inline-block; border: 1px solid var(--line); border-radius: 3px; padding: 0 0.4rem; font-size: 0.78rem; font-weight: 600; font-family: inherit; }
+@media (max-width: 50rem) { .sim-side { grid-template-columns: 1fr; } }

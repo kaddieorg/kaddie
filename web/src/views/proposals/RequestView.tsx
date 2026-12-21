@@ -1,6 +1,6 @@
 import type { FieldChange, Finding, RequestPreview } from '../../api/exec';
 import { CopyButton } from '../../components/CopyLink';
-import { HighRiskFlag } from '../../components/HighRiskFlag';
+import { HighRiskFlag, reasonOf } from '../../components/HighRiskFlag';
 import { Text } from '../../components/Text';
 import type { RequestFields } from './model';
 
@@ -53,7 +53,7 @@ export function RequestView({ index, total, request: r, findings, preview, previ
       <h3>
         Request {n} of {total}: <Text value={`${r.verb} ${resource}${target ? ` ${target}` : ''}`} />
       </h3>
-      {findings.length > 0 ? <HighRiskFlag reasons={findings.map((f) => f.explanation)} /> : null}
+      {findings.length > 0 ? <HighRiskFlag reasons={findings.map(reasonOf)} /> : null}
       <dl className="request-fields">
         <dt>Verb</dt>
         <dd>

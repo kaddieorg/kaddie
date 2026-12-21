@@ -9,7 +9,7 @@ import { apiError, defaultBackend, kubeForbidden, kubeNotFound, renderWithServic
 import { AppLink } from './AppLink';
 import { CopyLink } from './CopyLink';
 import { Forbidden, canIAsk, shellQuote } from './Forbidden';
-import { HighRiskFlag } from './HighRiskFlag';
+import { HighRiskFlag, reasonOf } from './HighRiskFlag';
 import { MODEL_BADGE_TEXT, ModelText } from './ModelBadge';
 import { ModeBanner, ModeProvider, useSreMode } from './ModeBanner';
 import { ObjectRef, objectRoute } from './ObjectRef';
@@ -97,6 +97,28 @@ describe('HighRiskFlag', () => {
     expect(screen.getByText('High risk')).toBeTruthy();
     expect(container.querySelector('svg.danger-icon')?.getAttribute('aria-hidden')).toBe('true');
     expect(screen.getByText(/changes the image of deployment/)).toBeTruthy();
+  });
+});
+
+describe('HighRiskFlag links', () => {
+  it('links a catalogue reason to its protection in the policy viewer, and a reason with none to nothing', () => {
+    render(
+      <MemoryRouter>
+        <HighRiskFlag
+          reasons={[
+            reasonOf({ reason: 'WorkloadField', explanation: 'changes the image' }),
+            reasonOf({ reason: 'Malformed', explanation: 'breaks the format' }),
+            reasonOf({ reason: 'ReadRoleRule', explanation: 'adds a write rule' }),
+            'The render failed.',
+          ]}
+        />
+      </MemoryRouter>,
+    );
+    const links = screen.getAllByRole('link');
+    expect(links).toHaveLength(1);
+    expect(links[0]!.getAttribute('href')).toBe('/policy/WorkloadField');
+    expect(screen.getByText(/changes the image/)).toBeTruthy();
+    expect(screen.getByText(/breaks the format/)).toBeTruthy();
   });
 });
 

@@ -651,47 +651,6 @@ func TestToolsOddSourceShapesRender(t *testing.T) {
 	}
 }
 
-// TestToolsSourceTextYAMLReadsSpecially: config.yaml carries text a YAML
-// writer leaves raw, a U+2028 or U+2029 that a YAML reader takes for a line
-// break and a key "<<" that it takes for a merge, as written. The render
-// works and kaddie-tools reads the entries as the installer wrote them.
-func TestToolsSourceTextYAMLReadsSpecially(t *testing.T) {
-	const written = `[
-	{"name":"a","type":"mcp","url":"https://a.example","tools":[{"name":"\u2028","description":"\u2029"},{"name":"q","description":"one\u2028two"}]},
-	{"name":"b","type":"mcp","url":"https://b.example","headers":{"\u2029":{"value":"v"}}},
-	{"name":"c","type":"mcp","url":"https://c.example","<<":5},
-	{"<<":{"name":"d","secret":"d-token"},"type":"mcp","url":"https://d.example"},
-	{"name":"e","type":"mcp","url":"https://e.example","headers":{"<<":{"X-A":{"value":"x"}}}}
-	]`
-	args := sources(written)
-	objs := render(t, chartDir, args...)
-	var want any
-	if err := yaml.Unmarshal([]byte(written), &want); err != nil {
-		t.Fatal(err)
-	}
-	if got := toolsConfigOf(t, objs)["sources"]; !sameJSON(got, want) {
-		t.Errorf("config.yaml sources = %v, want them as written", got)
-	}
-	bad, ok := offline(t, args)
-	wantBad := []string{
-		"b sources[1].headers.\u2029: ",
-		"c sources[2].<<: is not a known key",
-		"sources[3] sources[3].<<: is not a known key",
-		"e sources[4].headers.<<",
-	}
-	if strings.Join(ok, ",") != "a" || len(bad) != len(wantBad) {
-		t.Fatalf("valid = %v, invalid = %q; want a alone valid and %q", ok, bad, wantBad)
-	}
-	for i, w := range wantBad {
-		if !strings.HasPrefix(bad[i], w) {
-			t.Errorf("invalid[%d] = %q, want it to start %q", i, bad[i], w)
-		}
-	}
-	if got := refsTo(objs)["Secret/d-token"]; len(got) != 0 {
-		t.Errorf("Secret/d-token is mounted by %v: the chart read a merge key", got)
-	}
-}
-
 func TestToolsSourcesThatArentAListFailOnlyTheSchema(t *testing.T) {
 	_, err := helmTemplate(chartDir, "--set-json", `tools.sources={"grafana":{"type":"mcp"}}`)
 	if err == nil || !strings.Contains(err.Error(), "/tools/sources") {

@@ -16,6 +16,7 @@ Thumbs.db
 # Web
 /web/node_modules/
 /web/dist/
+/web/tsconfig.tsbuildinfo
 # The embedded SPA: `make web` copies the build here; only the placeholder is tracked.
 /cmd/kaddie-ui/dist/*
 !/cmd/kaddie-ui/dist/index.html

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 
 import { AppLink } from '../../components/AppLink';
 import { ErrorNotice } from '../../components/ErrorNotice';
@@ -8,54 +8,26 @@ import { ObjectRef } from '../../components/ObjectRef';
 import { Text } from '../../components/Text';
 import { formatInt, formatTime } from '../../format';
 import { parseFilters, RECURRENCE_FILTER_KEYS, routes, type RecurrenceFilters } from '../../routes';
-import { fromLocalInput, objectFilterError, toLocalInput } from '../sessions/filters';
+import { FilterForm } from '../sessions/FilterForm';
 import { groupSessions, GROUPINGS, objectKey, recurring, type Group, type Grouping } from './model';
 import { useOutcomes, useRecurrence, useThreshold, type OutcomeState } from './useRecurrence';
 
 const TITLES: Record<Grouping, string> = { object: 'Object', namespace: 'Namespace', trigger: 'Trigger' };
 
-function FilterForm({ filters }: { filters: RecurrenceFilters }) {
-  const navigate = useNavigate();
-  const [draft, setDraft] = useState<RecurrenceFilters>(filters);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => setDraft(filters), [filters]);
-  const set = (k: keyof RecurrenceFilters, v: string) => setDraft((d) => ({ ...d, [k]: v }));
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const err = objectFilterError(draft.object?.trim() ?? '');
-    setError(err);
-    if (err) return;
-    const clean: RecurrenceFilters = {};
-    for (const k of RECURRENCE_FILTER_KEYS) if (draft[k]?.trim()) clean[k] = draft[k]!.trim();
-    navigate(routes.recurrence(clean));
-  };
-  const text = (k: 'object' | 'namespace' | 'trigger', label: string) => (
-    <div className="field">
-      <label htmlFor={`r-${k}`}>{label}</label>
-      <input id={`r-${k}`} type="text" value={draft[k] ?? ''} onChange={(e) => set(k, e.target.value)} aria-invalid={k === 'object' && error !== null} />
-    </div>
-  );
+function RecurrenceFilterForm({ filters }: { filters: RecurrenceFilters }) {
   return (
-    <form className="filters" onSubmit={submit} aria-label="Filter the recurrence view">
-      {text('object', 'Object')}
-      {text('namespace', 'Namespace')}
-      {text('trigger', 'Trigger')}
-      <div className="field">
-        <label htmlFor="r-from">Sessions started from</label>
-        <input id="r-from" type="datetime-local" value={toLocalInput(draft.from)} onChange={(e) => set('from', fromLocalInput(e.target.value))} />
-      </div>
-      <div className="field">
-        <label htmlFor="r-to">Sessions started until</label>
-        <input id="r-to" type="datetime-local" value={toLocalInput(draft.to)} onChange={(e) => set('to', fromLocalInput(e.target.value))} />
-      </div>
-      <div className="field">
-        <label htmlFor="r-recurring">
-          <input id="r-recurring" type="checkbox" checked={draft.recurring === '1'} onChange={(e) => set('recurring', e.target.checked ? '1' : '')} /> Recurring only
-        </label>
-      </div>
-      {error ? <p role="alert">{error}</p> : null}
-      <button type="submit">Apply</button>
-    </form>
+    <FilterForm label="Filter the recurrence view" idPrefix="r" filters={filters} keys={RECURRENCE_FILTER_KEYS} to={routes.recurrence}>
+      {({ text, time, check }) => (
+        <>
+          {text('object', 'Object')}
+          {text('namespace', 'Namespace')}
+          {text('trigger', 'Trigger')}
+          {time('from', 'Sessions started from')}
+          {time('to', 'Sessions started until')}
+          {check('recurring', 'Recurring only', '1')}
+        </>
+      )}
+    </FilterForm>
   );
 }
 
@@ -151,7 +123,7 @@ export function RecurrenceView() {
         this page is how you see what it cannot. It is computed from session summaries on each request and stored nowhere.
       </p>
       <p className="muted">Window: sessions started in the last 30 days unless you set one. Recurring means more than {threshold} sessions in the window.</p>
-      <FilterForm filters={filters} />
+      <RecurrenceFilterForm filters={filters} />
       <nav aria-label="Grouping">
         {GROUPINGS.map((g) => (
           <AppLink key={g} to={routes.recurrence({ ...filters, group: g })} className={g === by ? 'nav-link active' : 'nav-link'}>

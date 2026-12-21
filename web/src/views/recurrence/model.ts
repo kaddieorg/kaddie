@@ -1,40 +1,9 @@
-import type { SessionsApi } from '../../api/sessions';
 import type { ObjectRefData, SessionSummary, WireRecord } from '../../api/types';
 import { arr, obj, objectRefs, splitApiVersion, str } from '../../components/records/decode';
-import type { SessionFilters } from '../../routes';
 
-export const DAY_MS = 86_400_000;
-export const DEFAULT_WINDOW_DAYS = 30;
 export const DEFAULT_RECURRENCE_THRESHOLD = 2;
-/** Pages of 50 sessions one view reads before it says the list is partial. */
-export const MAX_SESSION_PAGES = 10;
 
 export const objectKey = (o: ObjectRefData): string => `${o.apiGroup}/${o.kind}/${o.namespace}/${o.name}`;
-
-export interface Listed {
-  sessions: SessionSummary[];
-  /** True when the pages ran out before the server did. */
-  partial: boolean;
-}
-
-/** Pages ListSessions for one filter set, stopping at maxPages. Nothing is kept past the call. */
-export async function listWindow(
-  api: SessionsApi,
-  filters: SessionFilters,
-  opts: { maxPages?: number; signal?: AbortSignal; onPage?: (sessions: SessionSummary[]) => void } = {},
-): Promise<Listed> {
-  const maxPages = opts.maxPages ?? MAX_SESSION_PAGES;
-  const sessions: SessionSummary[] = [];
-  let token: string | undefined;
-  for (let page = 0; page < maxPages; page++) {
-    const r = await api.list(filters, token, opts.signal);
-    sessions.push(...r.sessions);
-    opts.onPage?.(sessions);
-    token = r.nextPageToken || undefined;
-    if (!token) return { sessions, partial: false };
-  }
-  return { sessions, partial: true };
-}
 
 export interface Group {
   key: string;
@@ -100,10 +69,6 @@ export function groupSessions(sessions: readonly SessionSummary[], by: Grouping)
 
 /** Objects with more than `threshold` sessions in the window. */
 export const recurring = (groups: readonly Group[], threshold: number): Group[] => groups.filter((g) => g.sessions.length > threshold);
-
-export function windowFrom(filters: SessionFilters, now: number): string {
-  return filters.from || new Date(now - DEFAULT_WINDOW_DAYS * DAY_MS).toISOString();
-}
 
 // ---- the session header strip ----
 

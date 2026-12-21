@@ -27,16 +27,7 @@ export const SESSION_FILTER_KEYS = [
 export type SessionFilterKey = (typeof SESSION_FILTER_KEYS)[number];
 export type SessionFilters = Partial<Record<SessionFilterKey, string>>;
 
-export function parseSessionFilters(search: URLSearchParams): SessionFilters {
-  const out: SessionFilters = {};
-  for (const k of SESSION_FILTER_KEYS) {
-    const v = search.get(k);
-    if (v) out[k] = v;
-  }
-  return out;
-}
-
-export const TIMELINE_FILTER_KEYS = ['namespace', 'object', 'type', 'actor', 'trigger', 'outcome', 'from', 'to', 'group'] as const;
+export const TIMELINE_FILTER_KEYS = ['namespace', 'object', 'type', 'trigger', 'outcome', 'from', 'to', 'group'] as const;
 export type TimelineFilters = Partial<Record<(typeof TIMELINE_FILTER_KEYS)[number], string>>;
 
 export const RECURRENCE_FILTER_KEYS = ['object', 'namespace', 'trigger', 'from', 'to', 'group', 'recurring'] as const;
@@ -46,6 +37,16 @@ export function parseFilters<K extends string>(search: URLSearchParams, keys: re
   const out: Partial<Record<K, string>> = {};
   for (const k of keys) {
     const v = search.get(k);
+    if (v) out[k] = v;
+  }
+  return out;
+}
+
+/** The set filters, trimmed, in key order. */
+export function cleanFilters<K extends string>(f: Partial<Record<K, string>>, keys: readonly K[]): Partial<Record<K, string>> {
+  const out: Partial<Record<K, string>> = {};
+  for (const k of keys) {
+    const v = f[k]?.trim();
     if (v) out[k] = v;
   }
   return out;

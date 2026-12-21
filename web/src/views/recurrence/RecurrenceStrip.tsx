@@ -5,7 +5,9 @@ import { AppLink } from '../../components/AppLink';
 import { ObjectRef } from '../../components/ObjectRef';
 import { routes } from '../../routes';
 import { useSessionsApi } from '../../services';
-import { DAY_MS, objectKey, stripCandidates, STRIP_QUERY_BUDGET } from './model';
+import { DAY_MS } from '../../format';
+import { DEFAULT_WINDOW_DAYS } from '../../sessionWindow';
+import { objectKey, stripCandidates, STRIP_QUERY_BUDGET } from './model';
 
 interface Count {
   others: number;
@@ -25,7 +27,7 @@ export function RecurrenceStrip({ summary, records }: { summary: SessionSummary;
   const sessionId = summary.id;
 
   useEffect(() => {
-    const from = new Date(Date.now() - 30 * DAY_MS).toISOString();
+    const from = new Date(Date.now() - DEFAULT_WINDOW_DAYS * DAY_MS).toISOString();
     for (const o of candidates) {
       const k = objectKey(o);
       if (asked.current.has(k) || asked.current.size >= STRIP_QUERY_BUDGET) continue;

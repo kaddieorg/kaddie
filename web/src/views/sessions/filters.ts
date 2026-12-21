@@ -1,4 +1,4 @@
-import { SESSION_FILTER_KEYS, type SessionFilterKey, type SessionFilters } from '../../routes';
+import type { SessionFilterKey } from '../../routes';
 
 export const FILTER_LABELS: Record<SessionFilterKey, string> = {
   source: 'Source',
@@ -32,13 +32,4 @@ export function toLocalInput(iso: string | undefined): string {
 export function fromLocalInput(v: string): string {
   const d = new Date(v);
   return Number.isNaN(d.getTime()) ? '' : d.toISOString();
-}
-
-export function cleanFilters(f: SessionFilters): SessionFilters {
-  const out: SessionFilters = {};
-  for (const k of SESSION_FILTER_KEYS) {
-    const v = f[k]?.trim();
-    if (v) out[k] = v;
-  }
-  return out;
 }

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 
 import { AppLink } from '../../components/AppLink';
 import { ErrorNotice } from '../../components/ErrorNotice';
@@ -8,7 +8,7 @@ import { ObjectRef } from '../../components/ObjectRef';
 import { Text } from '../../components/Text';
 import { formatTime } from '../../format';
 import { parseFilters, routes, TIMELINE_FILTER_KEYS, type TimelineFilters } from '../../routes';
-import { fromLocalInput, objectFilterError, toLocalInput } from '../sessions/filters';
+import { FilterForm } from '../sessions/FilterForm';
 import {
   groupByObject,
   matchesFilters,
@@ -24,7 +24,6 @@ const LABELS: Record<(typeof TIMELINE_FILTER_KEYS)[number], string> = {
   namespace: 'Namespace',
   object: 'Object',
   type: 'Type',
-  actor: 'Actor',
   trigger: 'Trigger',
   outcome: 'Outcome',
   from: 'Sessions started from',
@@ -32,58 +31,22 @@ const LABELS: Record<(typeof TIMELINE_FILTER_KEYS)[number], string> = {
   group: 'Group by object',
 };
 
-function FilterForm({ filters }: { filters: TimelineFilters }) {
-  const navigate = useNavigate();
-  const [draft, setDraft] = useState<TimelineFilters>(filters);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => setDraft(filters), [filters]);
-  const set = (k: keyof TimelineFilters, v: string) => setDraft((d) => ({ ...d, [k]: v }));
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const err = objectFilterError(draft.object?.trim() ?? '');
-    setError(err);
-    if (err) return;
-    const clean: TimelineFilters = {};
-    for (const k of TIMELINE_FILTER_KEYS) if (draft[k]?.trim()) clean[k] = draft[k]!.trim();
-    navigate(routes.timeline(clean));
-  };
-  const text = (k: 'namespace' | 'object' | 'actor' | 'trigger' | 'outcome') => (
-    <div className="field" key={k}>
-      <label htmlFor={`t-${k}`}>{LABELS[k]}</label>
-      <input id={`t-${k}`} type="text" value={draft[k] ?? ''} onChange={(e) => set(k, e.target.value)} aria-invalid={k === 'object' && error !== null} />
-    </div>
-  );
+function TimelineFilterForm({ filters }: { filters: TimelineFilters }) {
   return (
-    <form className="filters" onSubmit={submit} aria-label="Filter the timeline">
-      {text('namespace')}
-      {text('object')}
-      <div className="field">
-        <label htmlFor="t-type">{LABELS.type}</label>
-        <select id="t-type" value={draft.type ?? ''} onChange={(e) => set('type', e.target.value)}>
-          <option value="">Any</option>
-          <option value="Api">Api</option>
-          <option value="Git">Git</option>
-        </select>
-      </div>
-      {text('actor')}
-      {text('trigger')}
-      {text('outcome')}
-      <div className="field">
-        <label htmlFor="t-from">{LABELS.from}</label>
-        <input id="t-from" type="datetime-local" value={toLocalInput(draft.from)} onChange={(e) => set('from', fromLocalInput(e.target.value))} />
-      </div>
-      <div className="field">
-        <label htmlFor="t-to">{LABELS.to}</label>
-        <input id="t-to" type="datetime-local" value={toLocalInput(draft.to)} onChange={(e) => set('to', fromLocalInput(e.target.value))} />
-      </div>
-      <div className="field">
-        <label htmlFor="t-group">
-          <input id="t-group" type="checkbox" checked={draft.group === 'object'} onChange={(e) => set('group', e.target.checked ? 'object' : '')} /> {LABELS.group}
-        </label>
-      </div>
-      {error ? <p role="alert">{error}</p> : null}
-      <button type="submit">Apply</button>
-    </form>
+    <FilterForm label="Filter the timeline" idPrefix="t" filters={filters} keys={TIMELINE_FILTER_KEYS} to={routes.timeline}>
+      {({ text, time, select, check }) => (
+        <>
+          {text('namespace', LABELS.namespace)}
+          {text('object', LABELS.object)}
+          {select('type', LABELS.type, ['Api', 'Git'])}
+          {text('trigger', LABELS.trigger)}
+          {text('outcome', LABELS.outcome)}
+          {time('from', LABELS.from)}
+          {time('to', LABELS.to)}
+          {check('group', LABELS.group, 'object')}
+        </>
+      )}
+    </FilterForm>
   );
 }
 
@@ -293,16 +256,12 @@ export function TimelineView() {
   }, []);
   const [search] = useSearchParams();
   const filters = useMemo(() => parseFilters(search, TIMELINE_FILTER_KEYS), [search]);
-  const { entries, progress, error, loadRecords } = useTimeline({
-    ...(filters.namespace ? { namespace: filters.namespace } : {}),
-    ...(filters.object ? { object: filters.object } : {}),
-    ...(filters.trigger ? { trigger: filters.trigger } : {}),
-    ...(filters.from ? { from: filters.from } : {}),
-    ...(filters.to ? { to: filters.to } : {}),
-  });
+  // A username never goes in a URL (ui §7), so the actor filter lives here and applies as you type.
+  const [actor, setActor] = useState('');
+  const { entries, progress, error, loadRecords } = useTimeline(filters);
   const shown = useMemo(
-    () => entries.filter((e) => matchesFilters(e, filters)).sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0)),
-    [entries, filters],
+    () => entries.filter((e) => matchesFilters(e, { ...filters, actor })).sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0)),
+    [entries, filters, actor],
   );
   return (
     <div className="view">
@@ -311,7 +270,11 @@ export function TimelineView() {
         Every proposal with an outcome, newest first. This page only reads: it never acts and never re-proposes. It is not a cluster change log. Time window: sessions
         started in the last 30 days unless you set one.
       </p>
-      <FilterForm filters={filters} />
+      <TimelineFilterForm filters={filters} />
+      <div className="field">
+        <label htmlFor="t-actor">Actor</label>
+        <input id="t-actor" type="text" value={actor} onChange={(e) => setActor(e.target.value)} />
+      </div>
       <ProgressLine p={progress} />
       {error ? <ErrorNotice error={error} doing="read the timeline" /> : null}
       {filters.group === 'object' ? (

@@ -7,7 +7,6 @@ import { proposalType } from '../proposals/model';
 
 /** Bounds that keep one timeline view's cost per request fixed, whatever is stored. */
 export const MAX_PROPOSALS = 300;
-export const FETCH_CONCURRENCY = 6;
 export const RECORD_PAGE = 1000;
 export const MAX_RECORD_PAGES = 5;
 
@@ -164,15 +163,6 @@ export async function fetchRecords(api: SessionsApi, id: string, signal?: AbortS
     if (!r.more) return { records, partial: false };
   }
   return { records, partial: true };
-}
-
-export async function pool<T>(items: readonly T[], size: number, work: (item: T) => Promise<void>, stop: () => boolean = () => false): Promise<void> {
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(size, items.length) }, async () => {
-      while (next < items.length && !stop()) await work(items[next++]!);
-    }),
-  );
 }
 
 // ---- filters (client side, over the entries a window produced) ----

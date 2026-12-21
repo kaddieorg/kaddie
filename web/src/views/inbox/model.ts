@@ -1,9 +1,8 @@
 import type { ProposalView } from '../../api/exec';
 import type { SessionSummary } from '../../api/types';
 import type { Reason } from '../../components/HighRiskFlag';
+import { DAY_MS } from '../../format';
 import { hasOutcome, isExpired, proposalType, riskReasons } from '../proposals/model';
-
-export const DAY_MS = 24 * 3600 * 1000;
 
 /** End reasons that mean a run was stopped rather than finished (harness run end reasons, Session Store §5.2). */
 export const STOPPED_REASONS: ReadonlySet<string> = new Set([

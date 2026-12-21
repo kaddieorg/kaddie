@@ -13,3 +13,5 @@ export function utf8Length(s: string): number {
   }
   return n;
 }
+
+export const DAY_MS = 86_400_000;

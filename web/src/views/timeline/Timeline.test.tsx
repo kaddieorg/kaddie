@@ -115,12 +115,18 @@ describe('agent change timeline', () => {
     expect((screen.getByLabelText('Trigger') as HTMLInputElement).value).toBe('crashloop');
   });
 
-  it('filters by type and by actor', async () => {
+  it('filters by type', async () => {
     renderApp({ path: `/timeline?type=Git&${FROM}`, backend: backend() });
     await screen.findByText(/No proposal with an outcome matches/);
-    renderApp({ path: `/timeline?actor=ali&${FROM}`, backend: backend() });
-    await waitFor(() => expect(screen.getAllByText('prop-live').length).toBeGreaterThan(0));
-    expect(screen.queryByText('prop-gone')).toBeNull();
+  });
+
+  it('filters by actor as page state, never in the URL', async () => {
+    const { container } = renderApp({ path: `/timeline?${FROM}`, backend: backend() });
+    await screen.findByText('prop-gone');
+    fireEvent.change(screen.getByLabelText('Actor'), { target: { value: 'ali' } });
+    await waitFor(() => expect(screen.queryByText('prop-gone')).toBeNull());
+    expect(screen.getAllByText('prop-live').length).toBeGreaterThan(0);
+    expect(container.querySelector('a[href*="actor"]')).toBeNull();
   });
 
   it('groups by object', async () => {

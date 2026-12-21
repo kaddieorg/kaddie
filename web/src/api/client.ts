@@ -44,9 +44,13 @@ export class ApiClient {
     return this.send('GET', path, opts, 'text/event-stream');
   }
 
-  /** A plain-text body, for the viewer's own pods/log read; the caller may read it as a stream. */
+  /**
+   * A plain-text body, for the viewer's own pods/log read; the caller may read it as a stream.
+   * JSON stays acceptable because the kube-apiserver answers every error but 403 as a Status
+   * object and, given text/plain alone, replaces the real reason with 406 NotAcceptable.
+   */
   text(path: string, opts: RequestOptions = {}): Promise<Response> {
-    return this.send('GET', path, opts, 'text/plain');
+    return this.send('GET', path, opts, 'text/plain, application/json;q=0.9');
   }
 
   private async send(method: string, path: string, opts: RequestOptions, accept: string): Promise<Response> {

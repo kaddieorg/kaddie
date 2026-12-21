@@ -198,6 +198,7 @@ func installAgentStack(t *testing.T, opts ...stackOption) *agentStack {
 	if !pool.AppendCertsFromPEM(caPEM) {
 		t.Fatal("kaddie-ca's ca.crt holds no certificate")
 	}
+	ensureStackCA(t, caPEM, pool)
 	st := &agentStack{
 		sessionsAPI: portForward(t, "svc/"+sessionsService, sessionsAPIPort),
 		sessionsCA:  pool,
@@ -407,6 +408,45 @@ func patchAgentEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("setting SSL_CERT_FILE on %s: %v", agentDeployment, err)
 	}
+}
+
+// ensureStackCA restarts each component until it uses this stack's CA. Each
+// stack replaces the Secrets of the stack before it under the same names, and
+// a pod started soon after can still mount the old content, which kubelet
+// serves from its cache: the agent then trusts one CA while the mock LLM
+// serves a certificate from the other, and the first model call of the next
+// agent pod fails.
+func ensureStackCA(t *testing.T, caPEM []byte, pool *x509.CertPool) {
+	t.Helper()
+	servers := []struct {
+		deploy, dns string
+		port        int
+	}{
+		{mockService, mockDNS, mockAPIPort},
+		{sessionsService, sessionsDNS, sessionsAPIPort},
+		{toolsService, toolsDNS, toolsAPIPort},
+	}
+	waitFor(t, 4*time.Minute, "every component to use this stack's CA", func() bool {
+		fresh := true
+		restart := func(deploy, why string) {
+			t.Logf("restarting %s: %s", deploy, why)
+			kubectl(t, "-n", systemNamespace, "rollout", "restart", "deploy/"+deploy)
+			waitRolledOut(t, deploy)
+			fresh = false
+		}
+		for _, s := range servers {
+			conn, err := tls.Dial("tcp", portForward(t, "svc/"+s.deploy, s.port), &tls.Config{RootCAs: pool, ServerName: s.dns, MinVersion: tls.VersionTLS12})
+			if err != nil {
+				restart(s.deploy, "its certificate is not from this stack's CA: "+err.Error())
+				continue
+			}
+			_ = conn.Close()
+		}
+		if got := nodeExec(t, "cat", "/proc/"+containerPID(t, agentDeployment)+"/root"+agentCAFile); strings.TrimSpace(got) != strings.TrimSpace(string(caPEM)) {
+			restart(agentDeployment, "it mounted another stack's CA")
+		}
+		return fresh
+	})
 }
 
 func waitRolledOut(t *testing.T, name string) {

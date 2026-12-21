@@ -469,11 +469,25 @@ func TestTT1_TT3_TT4_TT5_TT6_TT7_TT18_TT24_SourceConfigAndCredentialsOnKind(t *t
 			}
 			return false
 		})
-		out, _ := kubectlE("-n", systemNamespace, "logs", "pod/"+crashed.Name, "--previous")
-		if out == "" {
-			out, _ = kubectlE("-n", systemNamespace, "logs", "pod/"+crashed.Name)
-		}
-		if !strings.Contains(out, bad.path) {
+		// The container restarts and fails again, and kubelet can drop the
+		// exited one's log in between: read whichever of the two is there.
+		var out string
+		named := wait.PollUntilContextTimeout(ctx, 2*time.Second, time.Minute, true, func(context.Context) (bool, error) {
+			for _, previous := range []bool{true, false} {
+				args := []string{"-n", systemNamespace, "logs", "pod/" + crashed.Name}
+				if previous {
+					args = append(args, "--previous")
+				}
+				if o, err := kubectlE(args...); err == nil && strings.TrimSpace(o) != "" {
+					out = o
+					if strings.Contains(o, bad.path) {
+						return true, nil
+					}
+				}
+			}
+			return false, nil
+		})
+		if named != nil {
 			t.Errorf("the chart's pod logged %q, which does not name %s", strings.TrimSpace(out), bad.path)
 		}
 	})

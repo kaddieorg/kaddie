@@ -373,6 +373,12 @@ kaddie-tools still starts. That one source is unavailable, with
 `SecretNotMounted` or `SecretKeyMissing`, and every other source keeps
 working. The source comes back by itself once the Secret and its keys exist.
 
+`SecretNotMounted` also covers a Secret that exists but mounts no key: an
+empty Secret, or a `tls.clientCertSecret` that has neither `tls.crt` nor
+`tls.key`, because only those two keys are mounted from it. The kubelet's
+mount of such a Secret looks the same as the mount of a missing Secret. Any
+other missing key gives `SecretKeyMissing`.
+
 ### Rotate a credential
 
 Update the Secret in place. The kubelet refreshes the mounted files, and
@@ -432,7 +438,7 @@ answers. They don't show whether an `http` backend answers: only calls do.
 | Reason | Applies to | Clears when |
 | --- | --- | --- |
 | `Disabled` | A source with `enabled: false` | The values change |
-| `SecretNotMounted`, `SecretKeyMissing` | A source | The Secret or the key appears |
+| `SecretNotMounted`, `SecretKeyMissing` | A source. `SecretNotMounted` includes a Secret that mounts no key. | The Secret or the key appears |
 | `CAInvalid` | A source | The CA bundle parses |
 | `Unreachable` | An `mcp` source whose `initialize` or `tools/list` failed at startup | A retry succeeds. Retries back off from 5 seconds to 5 minutes. |
 | `ProtocolUnsupported` | An `mcp` source | The server changes |

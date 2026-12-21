@@ -6,11 +6,12 @@ import { LoadSection } from '../../components/LoadSection';
 import { HighRiskFlag } from '../../components/HighRiskFlag';
 import { ModelText } from '../../components/ModelBadge';
 import { ObjectRef } from '../../components/ObjectRef';
-import { arr, objectRefs, splitApiVersion } from '../../components/records/decode';
+import { addressRef } from '../../components/ObjectRef/resource';
+import { arr } from '../../components/records/decode';
 import { Text } from '../../components/Text';
 import { formatTime } from '../../format';
 import { routes } from '../../routes';
-import { REQUESTS_OF, decodeEdit } from '../proposals/model';
+import { REQUESTS_OF, decodeEdit, requestTarget } from '../proposals/model';
 import { ageText, runState, type FindingGroup, type ProposalRow } from './model';
 import type { Load } from '../../hooks/useLoad';
 import type { Paged } from './useInbox';
@@ -81,10 +82,10 @@ function Targets({ row }: { row: ProposalRow }) {
   return (
     <ul className="refs">
       {REQUESTS_OF(p).map((r, i) => {
-        const { group, version } = splitApiVersion(r.apiVersion);
+        const t = requestTarget(r);
         return (
           <li key={i}>
-            <ObjectRef apiGroup={group} version={version} resource={r.resource} namespace={r.namespace} name={r.name || '(all)'} />
+            <ObjectRef {...addressRef(t)} name={t.name || '(all)'} />
           </li>
         );
       })}
@@ -191,16 +192,15 @@ export function FindingsList({ groups }: { groups: FindingGroup[] }) {
 }
 
 function FindingItem({ s }: { s: SessionSummary }) {
-  const objects = objectRefs(s.objects);
   return (
     <li className="inbox-item">
       <p>
         <SessionLink id={s.id} title={s.title} /> · ended {s.lastRun ? formatTime(s.lastRun.endedAt) : ''} ({s.lastRun?.outcome}, <Text value={s.lastRun?.reason ?? ''} />)
       </p>
       {s.lastRun?.summary ? <ModelText value={s.lastRun.summary} /> : null}
-      {objects.length > 0 ? (
+      {s.objects.length > 0 ? (
         <ul className="refs">
-          {objects.map((o, i) => (
+          {s.objects.map((o, i) => (
             <li key={i}>
               <ObjectRef {...o} />
             </li>

@@ -276,7 +276,7 @@ func TestUT13_TheSPAKnowsExactlyTheCataloguesProtections(t *testing.T) {
 	}
 }
 
-func TestUT13_SimulateNeverReadsSecretsOrOpensStreams(t *testing.T) {
+func TestSimulateNeverReadsSecretsOrOpensStreams(t *testing.T) {
 	for name, body := range map[string]string{
 		"secret patch":  `{"request":{"verb":"patch","apiVersion":"v1","resource":"secrets","namespace":"payments","name":"s","patchType":"application/merge-patch+json","body":"{\"stringData\":{\"a\":\"b\"}}"}}`,
 		"secret create": `{"request":{"verb":"create","apiVersion":"v1","resource":"secrets","namespace":"payments","body":"{\"apiVersion\":\"v1\",\"kind\":\"Secret\",\"metadata\":{\"name\":\"s\"}}"}}`,

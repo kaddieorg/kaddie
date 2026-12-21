@@ -55,6 +55,16 @@ export function useTimeline(query: WindowFilters) {
   const recordCache = useRef(new Map<string, Promise<Fetched>>());
   const key = JSON.stringify(pickWindow(query));
 
+  // One read of a session's records serves the rebuilt entries and a later follow-up request.
+  const cachedRecords = useCallback(
+    (id: string, signal?: AbortSignal) => {
+      let r = recordCache.current.get(id);
+      if (!r) recordCache.current.set(id, (r = fetchRecords(sessionsApi, id, signal)));
+      return r;
+    },
+    [sessionsApi],
+  );
+
   useEffect(() => {
     const ctl = new AbortController();
     const { signal } = ctl;
@@ -72,12 +82,6 @@ export function useTimeline(query: WindowFilters) {
     setEntries([]);
     setError(null);
     setProgress(EMPTY);
-
-    const records = (id: string) => {
-      let r = recordCache.current.get(id);
-      if (!r) recordCache.current.set(id, (r = fetchRecords(sessionsApi, id, signal)));
-      return r;
-    };
 
     void (async () => {
       try {
@@ -127,7 +131,7 @@ export function useTimeline(query: WindowFilters) {
         publish({ stage: 'rebuilding' });
         await pool([...gone.values()], FETCH_CONCURRENCY, async ({ s, names }) => {
           try {
-            const r = await records(s.id);
+            const r = await cachedRecords(s.id, signal);
             if (r.partial) p.recordsPartial = true;
             for (const name of names) {
               const e = recordEntry(s, r.records, name);
@@ -147,16 +151,7 @@ export function useTimeline(query: WindowFilters) {
       }
     })();
     return () => ctl.abort();
-  }, [key, sessionsApi, exec]);
+  }, [key, sessionsApi, exec, cachedRecords]);
 
-  const loadRecords = useCallback(
-    (id: string) => {
-      let r = recordCache.current.get(id);
-      if (!r) recordCache.current.set(id, (r = fetchRecords(sessionsApi, id)));
-      return r;
-    },
-    [sessionsApi],
-  );
-
-  return { entries, progress, error, loadRecords };
+  return { entries, progress, error, loadRecords: cachedRecords };
 }

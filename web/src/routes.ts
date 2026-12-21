@@ -1,3 +1,5 @@
+import type { ResourceAddress } from './api/resources';
+
 declare const appRouteBrand: unique symbol;
 export type AppRoute = string & { readonly [appRouteBrand]: true };
 
@@ -52,14 +54,6 @@ export function cleanFilters<K extends string>(f: Partial<Record<K, string>>, ke
   return out;
 }
 
-export interface ResourceRouteRef {
-  group: string;
-  version: string;
-  resource: string;
-  namespace: string;
-  name: string;
-}
-
 export const routes = {
   home: () => route('/'),
   sessions: (filters: SessionFilters = {}) => withQuery('/sessions', filters),
@@ -69,7 +63,7 @@ export const routes = {
   proposal: (name: string) => route(`/proposals/${seg(name)}`),
   triggers: () => route('/triggers'),
   trigger: (name: string, tab?: string) => withQuery(`/triggers/${seg(name)}`, { tab }),
-  resource: (r: ResourceRouteRef) =>
+  resource: (r: ResourceAddress) =>
     route(
       `/resources/${seg(r.group || 'core')}/${seg(r.version || '_')}/${seg(r.resource)}/${seg(r.namespace || '_')}/${seg(r.name)}`,
     ),

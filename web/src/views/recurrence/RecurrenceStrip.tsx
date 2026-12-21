@@ -23,9 +23,19 @@ export function RecurrenceStrip({ summary, records }: { summary: SessionSummary;
   const sessions = useSessionsApi();
   const [counts, setCounts] = useState<ReadonlyMap<string, Count>>(new Map());
   const asked = useRef(new Set<string>());
+  const abort = useRef<AbortController | null>(null);
   const candidates = stripCandidates(summary, records);
   const candidateKey = candidates.map(objectFilter).join('\n');
   const sessionId = summary.id;
+
+  // A new session starts a new budget and drops what the last one asked.
+  useEffect(() => {
+    const ctl = new AbortController();
+    abort.current = ctl;
+    asked.current = new Set();
+    setCounts(new Map());
+    return () => ctl.abort();
+  }, [sessionId]);
 
   useEffect(() => {
     const from = new Date(Date.now() - DEFAULT_WINDOW_DAYS * DAY_MS).toISOString();
@@ -33,7 +43,7 @@ export function RecurrenceStrip({ summary, records }: { summary: SessionSummary;
       const k = objectFilter(o);
       if (asked.current.has(k) || asked.current.size >= STRIP_QUERY_BUDGET) continue;
       asked.current.add(k);
-      sessions.list({ object: k, from }, undefined).then(
+      sessions.list({ object: k, from }, undefined, abort.current?.signal).then(
         (r) => {
           const others = r.sessions.filter((s) => s.id !== sessionId).length;
           setCounts((m) => new Map(m).set(k, { others, more: !!r.nextPageToken }));

@@ -3,17 +3,15 @@ import { useEffect, useId, useState } from 'react';
 import { ApiError } from '../../api/errors';
 import { clampTail, MAX_TAIL_LINES, type KubeObject, type ResourceAddress } from '../../api/resources';
 import { ErrorNotice } from '../../components/ErrorNotice';
+import { arr, obj, str } from '../../components/records/decode';
 import { Text } from '../../components/Text';
 import { useResourcesApi } from '../../services';
 
 const MAX_KEPT_LINES = 5000;
 const DEFAULT_TAIL = 200;
 
-export function containersOf(pod: KubeObject): string[] {
-  const names = (v: unknown): string[] =>
-    Array.isArray(v) ? v.flatMap((c) => (typeof c === 'object' && c !== null && typeof (c as { name?: unknown }).name === 'string' ? [(c as { name: string }).name] : [])) : [];
-  return [...names(pod.spec?.containers), ...names(pod.spec?.initContainers)];
-}
+export const containersOf = (pod: KubeObject): string[] =>
+  [...arr(pod.spec?.containers), ...arr(pod.spec?.initContainers)].map((c) => str(obj(c).name)).filter(Boolean);
 
 const lastLines = (text: string): string => {
   const lines = text.split('\n');

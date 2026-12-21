@@ -12,6 +12,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/proposal"
 	"github.com/kaddieorg/kaddie/pkg/proposal/changes"
 	"github.com/kaddieorg/kaddie/pkg/proposal/fieldpath"
+	"github.com/kaddieorg/kaddie/pkg/ui/proxy"
 	"github.com/kaddieorg/kaddie/pkg/ui/server"
 )
 
@@ -161,6 +162,12 @@ func (e *Engine) simulateExact(r *http.Request, s *session, p *v1alpha1.SREPropo
 	req := p.Spec.API.Requests[0].RequestFields
 	if reason := unsendable(req); reason != "" {
 		return ExactResult{Reason: "The request can't be sent: " + reason + "."}, nil
+	}
+	if proxy.ForbiddenSubresource(req.Subresource) {
+		return ExactResult{Reason: "kaddie-ui never sends " + req.Subresource + " requests, so there is no dry run."}, nil
+	}
+	if req.Resource == "secrets" && req.APIVersion == "v1" {
+		return ExactResult{Reason: "kaddie-ui never reads Secrets, so there is no dry run to compare against."}, nil
 	}
 	if err := e.slots.acquire(ctx); err != nil {
 		return ExactResult{}, err

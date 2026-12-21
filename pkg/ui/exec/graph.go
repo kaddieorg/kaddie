@@ -54,6 +54,11 @@ func (e *Engine) graph(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if err := e.slots.acquire(r.Context()); err != nil {
+		e.fail(w, r, err, server.CodeUpstreamError)
+		return
+	}
+	defer e.slots.release()
 	gv := version
 	if group != "" {
 		gv = group + "/" + version
@@ -148,6 +153,9 @@ func readErr(r response, what string) error {
 }
 
 func (kr kubeReader) Get(ctx context.Context, ref graph.Ref) (*unstructured.Unstructured, error) {
+	if ref.Resource == "secrets" && ref.Group == "" {
+		return nil, graph.ErrForbidden
+	}
 	path := objectPath(ref.Group, ref.Version, ref.Resource, ref.Namespace) + "/" + url.PathEscape(ref.Name)
 	r, err := kr.k.do(ctx, http.MethodGet, path, nil, "", nil)
 	if err != nil {
@@ -214,6 +222,9 @@ func (kr kubeReader) Resolve(_ context.Context, apiVersion, kind string) (string
 	}
 	for _, e := range list.APIResources {
 		if e.Kind == kind && !strings.Contains(e.Name, "/") {
+			if apiVersion == "v1" && e.Name == "secrets" {
+				return e.Name, e.Namespaced, graph.ErrForbidden
+			}
 			return e.Name, e.Namespaced, nil
 		}
 	}

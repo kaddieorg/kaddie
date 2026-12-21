@@ -266,3 +266,25 @@ func TestUT13_TheSPAKnowsExactlyTheCataloguesProtections(t *testing.T) {
 		t.Errorf("web PROTECTION_IDS = %v, catalogue = %v", got, want)
 	}
 }
+
+func TestUT13_SimulateNeverReadsSecretsOrOpensStreams(t *testing.T) {
+	for name, body := range map[string]string{
+		"secret patch":  `{"request":{"verb":"patch","apiVersion":"v1","resource":"secrets","namespace":"payments","name":"s","patchType":"application/merge-patch+json","body":"{\"stringData\":{\"a\":\"b\"}}"}}`,
+		"secret create": `{"request":{"verb":"create","apiVersion":"v1","resource":"secrets","namespace":"payments","body":"{\"apiVersion\":\"v1\",\"kind\":\"Secret\",\"metadata\":{\"name\":\"s\"}}"}}`,
+		"exec":          `{"request":{"verb":"create","apiVersion":"v1","resource":"pods","subresource":"exec","namespace":"payments","name":"p","body":"{}"}}`,
+		"portforward":   `{"request":{"verb":"create","apiVersion":"v1","resource":"pods","subresource":"portforward","namespace":"payments","name":"p","body":"{}"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := &simKube{dryRun: okDryRun}
+			got := decodeSim(t, simulateCall(engineOn(k), "viewer", body))
+			if got.Exact.Available || got.Exact.Reason == "" || len(got.Exact.Changes) != 0 || got.Static.Findings == nil {
+				t.Errorf("exact = %+v", got.Exact)
+			}
+			for _, c := range k.calls {
+				if strings.Contains(c, "/namespaces/") || !strings.HasPrefix(c, "GET ") {
+					t.Errorf("reached the object: %s", c)
+				}
+			}
+		})
+	}
+}

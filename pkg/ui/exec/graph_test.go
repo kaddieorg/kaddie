@@ -1,12 +1,15 @@
 package exec
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // graphKube serves discovery and a few objects by exact request path; a path
@@ -111,6 +114,51 @@ func TestUIGraph_DegradesInsteadOfFailing(t *testing.T) {
 	code, out = getGraph(t, graphWorld(), "/api/resources/apps/v1/deployments/prod/missing/graph")
 	if code != 200 || out["root"].(map[string]any)["state"] != "notFound" {
 		t.Errorf("%d %v", code, out)
+	}
+}
+
+func TestUIGraph_NeverReadsASecretThroughTheOwnerChain(t *testing.T) {
+	f := graphWorld()
+	f.pages["/api/v1"] = `{"kind":"APIResourceList","groupVersion":"v1","resources":[{"name":"pods","kind":"Pod","namespaced":true},{"name":"secrets","kind":"Secret","namespaced":true}]}`
+	f.pages["/api/v1/namespaces/prod/pods/p"] = `{"kind":"Pod","metadata":{"name":"p","namespace":"prod","uid":"p1","ownerReferences":[{"apiVersion":"v1","kind":"Secret","name":"tls","uid":"s1","controller":true}]}}`
+	f.pages["/api/v1/namespaces/prod/secrets/tls"] = `{"kind":"Secret","metadata":{"name":"tls"},"data":{"k":"c2VjcmV0"}}`
+	code, out := getGraph(t, f, "/api/resources/core/v1/pods/prod/p/graph")
+	owners, _ := out["owners"].([]any)
+	if code != 200 || len(owners) != 1 || owners[0].(map[string]any)["state"] != "noAccess" {
+		t.Errorf("%d %v", code, out)
+	}
+	for _, c := range f.calls {
+		if strings.Contains(c, "/secrets") {
+			t.Errorf("read a secret: %s", c)
+		}
+	}
+}
+
+func TestUIGraph_WaitsForAPreviewSlot(t *testing.T) {
+	f := graphWorld()
+	e := New(Deps{KubeAPIServer: "https://kube.invalid", Transport: f, MaxConcurrentPreviews: 1})
+	mux := http.NewServeMux()
+	e.Routes(mux)
+	if err := e.slots.acquire(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	req := httptest.NewRequest(http.MethodGet, "/api/resources/apps/v1/deployments/prod/api/graph", nil).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer viewer-token")
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+	if rr.Code == 200 {
+		t.Errorf("the graph was built while every slot was taken: %s", rr.Body)
+	}
+	for _, c := range f.calls {
+		if strings.Contains(c, "/deployments/api") {
+			t.Errorf("read the object without a slot: %s", c)
+		}
+	}
+	e.slots.release()
+	if rr := serve(mux, "/api/resources/apps/v1/deployments/prod/api/graph", "viewer-token"); rr.Code != 200 {
+		t.Errorf("%d after the slot was freed", rr.Code)
 	}
 }
 

@@ -36,6 +36,7 @@ import (
 	"time"
 	"unicode"
 
+	yaml3 "go.yaml.in/yaml/v3"
 	"sigs.k8s.io/yaml"
 )
 
@@ -186,7 +187,8 @@ const (
 // values of the wrong type are errors, as is anything §5.3 refuses. An error
 // inside a source lands in Config.Invalid; any other is returned.
 func Parse(data []byte) (*Config, error) {
-	js, err := yaml.YAMLToJSONStrict(data)
+	rest, nodes, split := splitSources(data)
+	js, err := yaml.YAMLToJSONStrict(rest)
 	if err != nil {
 		return nil, &Error{Path: "(file)", Problem: err.Error()}
 	}
@@ -210,8 +212,52 @@ func Parse(data []byte) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.addSources(raw.Sources, entries)
+	if !split {
+		c.addSources(sourceEntries(raw.Sources, entries))
+		return c, nil
+	}
+	c.addSources(convertEntries(nodes))
 	return c, nil
+}
+
+// sourceEntry is one entry of sources: its JSON and generic form, or the
+// error that converting it to JSON gave.
+type sourceEntry struct {
+	js      json.RawMessage
+	generic any
+	err     *Error
+	// name is the entry's name when it didn't convert.
+	name string
+}
+
+func sourceEntries(raws []json.RawMessage, generics []any) []sourceEntry {
+	out := make([]sourceEntry, len(raws))
+	for i := range raws {
+		out[i] = sourceEntry{js: raws[i], generic: generics[i]}
+	}
+	return out
+}
+
+// convertEntries converts each entry as YAML decoding of the whole file
+// would, so that a conversion error is only that entry's.
+func convertEntries(nodes []*yaml3.Node) []sourceEntry {
+	out := make([]sourceEntry, len(nodes))
+	for i, n := range nodes {
+		p := fmt.Sprintf("sources[%d]", i)
+		e := &out[i]
+		e.name = nodeName(n)
+		doc, err := entryYAML(n)
+		if err == nil {
+			e.js, err = yaml.YAMLToJSONStrict(doc)
+		}
+		if err == nil {
+			err = json.Unmarshal(e.js, &e.generic)
+		}
+		if err != nil {
+			e.err = bad(p, "is not valid YAML for a source: %v", err)
+		}
+	}
+	return out
 }
 
 // decodeStrict decodes js, whose generic form is generic, into v. An error

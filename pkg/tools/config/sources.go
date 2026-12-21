@@ -44,21 +44,31 @@ const MaxHTTPArrayItems = 20
 
 // addSources parses each entry of sources on its own. An entry with an error,
 // or one that conflicts with another, goes to Invalid; the rest to Sources.
-func (c *Config) addSources(raws []json.RawMessage, entries []any) {
-	errs := make([]*Error, len(raws))
-	sources := make([]Source, len(raws))
-	for i, js := range raws {
+func (c *Config) addSources(entries []sourceEntry) {
+	errs := make([]*Error, len(entries))
+	sources := make([]Source, len(entries))
+	generics := make([]any, len(entries))
+	for i, e := range entries {
+		generics[i] = e.generic
+		if e.err != nil {
+			errs[i] = e.err
+			continue
+		}
 		p := fmt.Sprintf("sources[%d]", i)
 		var err error
-		sources[i], err = parseSource(p, js, entries[i], c)
+		sources[i], err = parseSource(p, e.js, e.generic, c)
 		if err != nil {
 			errs[i] = asError(p, err)
 		}
 	}
-	conflicts(entries, errs)
-	for i := range raws {
+	conflicts(generics, errs)
+	for i, e := range entries {
 		if errs[i] != nil {
-			c.Invalid = append(c.Invalid, InvalidSource{Index: i, Name: entryName(entries[i], i), Err: errs[i]})
+			name := entryName(e.generic, i)
+			if e.err != nil && e.name != "" {
+				name = result.Cut(e.name, catalog.MaxNameBytes)
+			}
+			c.Invalid = append(c.Invalid, InvalidSource{Index: i, Name: name, Err: errs[i]})
 			continue
 		}
 		sources[i].Index = i

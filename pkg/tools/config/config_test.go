@@ -350,6 +350,57 @@ func TestTT5_ASourceErrorMakesOnlyThatSourceInvalid(t *testing.T) {
 	}
 }
 
+// An entry that YAML can't turn into JSON is only that entry's error, named
+// sources[i] when its name can't be read. The same mistake outside sources
+// still fails the file.
+func TestTT5_AnEntryThatIsntJSONFailsOnlyItself(t *testing.T) {
+	const sibling = "\n  - { name: sibling, type: mcp, url: \"https://sibling.example\" }"
+	tests := []struct {
+		name, entry, want string
+	}{
+		{"an infinite limit", `{ name: a, type: mcp, url: "https://a.example", limits: { maxConcurrent: .inf } }`, "a sources[0]: "},
+		{"a key that isn't a scalar", "{ name: a, type: mcp, url: \"https://a.example\", ? [1, 2] : x }", "a sources[0]: "},
+		{"a merge key that isn't a mapping", `{ name: a, type: mcp, url: "https://a.example", <<: 5 }`, "a sources[0]: "},
+		{"a merge key in a nested mapping", `{ name: a, type: mcp, url: "https://a.example", tls: { <<: [1] } }`, "a sources[0]: "},
+		{"no readable name", `{ name: [a], type: mcp, <<: x }`, "sources[0] sources[0]: "},
+		{"an alias that names its own entry", `&x { name: a, type: mcp, url: "https://a.example", tools: [ *x ] }`, "a sources[0]: "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bad, ok := invalid(t, "sources:\n  - "+tt.entry+sibling)
+			if len(bad) != 1 || !strings.HasPrefix(bad[0], tt.want) || !strings.Contains(bad[0], "not valid YAML") {
+				t.Errorf("invalid = %q, want one starting %q", bad, tt.want)
+			}
+			if strings.Join(ok, ",") != "sibling" {
+				t.Errorf("valid = %v, want the sibling alone", ok)
+			}
+		})
+	}
+	if _, err := parse(t, "defaults: { limits: { maxConcurrent: .inf } }"+"\nsources:"+sibling); err == nil {
+		t.Error("an infinite default limit parsed")
+	}
+	if _, err := parse(t, "proposals: {expirySeconds: 1}\nproposals: {expirySeconds: 2}\nsources:"+sibling); err == nil {
+		t.Error("a duplicate top-level key parsed")
+	}
+}
+
+// Anchors and aliases work across entries and between sources and the rest
+// of the file, as YAML decoding of the whole file reads them.
+func TestParse_AliasesCrossEntries(t *testing.T) {
+	c := mustParse(t, `
+sources:
+  - { name: a, type: mcp, url: "https://a.example", limits: &lim { maxConcurrent: 2 }, headers: &h { X-A: { value: "on" } } }
+  - { name: b, type: mcp, url: "https://b.example", headers: *h, <<: { secret: b-token } }
+defaults: { limits: *lim }
+`)
+	if len(c.Invalid) != 0 || len(c.Sources) != 2 {
+		t.Fatalf("sources = %+v, invalid = %+v", c.Sources, c.Invalid)
+	}
+	if c.Defaults.MaxConcurrent != 2 || *c.Sources[1].Headers["X-A"].Value != "on" || c.Sources[1].SecretDir == "" {
+		t.Errorf("defaults = %+v, b = %+v", c.Defaults, c.Sources[1])
+	}
+}
+
 func TestTT5_ConflictsMakeEverySourceInvolvedInvalid(t *testing.T) {
 	tests := []struct {
 		name, doc string

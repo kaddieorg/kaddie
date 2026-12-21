@@ -254,8 +254,10 @@ is not a supported integration.
 
 ## Source fields
 
-Every field means the same thing in both source types. `values.schema.json`
-refuses a field a type doesn't take, and names its path.
+Every field means the same thing in both source types. kaddie-tools checks
+each source, not Helm: a field a type doesn't take makes that source
+`ConfigInvalid`, and the log line names its path. See
+[A misconfigured source](#a-misconfigured-source).
 
 | Field | Meaning |
 | --- | --- |
@@ -323,11 +325,33 @@ The LLM sees each tool by its wire name, `<source>__<tool>`, with every
 character outside `[A-Za-z0-9_-]` changed to `-`. A wire name can be at most
 64 characters, and two http tools can't share one.
 
-`helm template` and `helm upgrade` fail, naming the field, for a bad source
-name, two equal wire names, a wire name over 64 characters, an `http://` URL
-to a host outside the cluster, and a path placeholder without a `pathParams`
-entry. kaddie-tools checks the same rules again at startup and on every
-reload.
+kaddie-tools checks every rule on this page at startup and on every reload,
+for example a bad source name, two equal wire names, a wire name over 64
+characters, an `http://` URL to a host outside the cluster, or a path
+placeholder without a `pathParams` entry. Helm doesn't check sources, so
+`helm template` and `helm upgrade` succeed with a bad one.
+
+### A misconfigured source
+
+A mistake anywhere in a source, even in one of its tools, takes that whole
+source offline, and every other source keeps serving. kaddie-tools doesn't
+stop and doesn't restart. You see:
+
+- the log line `source unavailable` with `"reason": "ConfigInvalid"` and an
+  `error` that names the key, such as
+  `config key sources[1].tools[0].description: an http tool needs a description of at least 20 characters`;
+- the source in the catalog's `unavailable[]` with the reason
+  `ConfigInvalid`, and in each run's instructions;
+- `kaddie_tools_source_up` at 0 for the source.
+
+The LLM can't call any of its tools. The source stays offline until you fix
+its values and the fixed config reloads. A reload that makes a serving
+source invalid takes it offline: kaddie-tools doesn't keep the source's
+previous config.
+
+Two sources with the same name are both offline, and so are two sources
+whose files would mount in the same directory, such as a source `foo` with a
+CA and a source `foo-ca` with a Secret. Rename one of them.
 
 ## Credentials
 
@@ -404,11 +428,16 @@ doesn't roll the pods.
 Each replica reloads on its own. For about a minute, two replicas can serve
 different tool lists.
 
-If a reloaded config breaks a rule, kaddie-tools keeps serving the previous
-config. It logs the error and sets `kaddie_tools_config_reload_failed` to 1
-until a valid config loads. A reload never stops the process. A config that
-breaks a rule at startup stops kaddie-tools with one log line that names the
-problem.
+A mistake inside a source takes only that source offline, at startup and
+on a reload (see [A misconfigured source](#a-misconfigured-source)). A
+mistake anywhere else in the config, such as `tools.clusterDomain`,
+`tools.defaults.limits`, `agentRead` or `proposals`, or a config that isn't
+valid YAML, is different. If a reloaded config has one, kaddie-tools keeps
+serving the previous config. It logs the error and sets
+`kaddie_tools_config_reload_failed` to 1 until a valid config loads. A reload
+never stops the process. At startup, such a mistake stops kaddie-tools with
+one log line that names the problem. Helm's schema checks these values
+before anything changes.
 
 ## Read the result
 
@@ -438,6 +467,7 @@ answers. They don't show whether an `http` backend answers: only calls do.
 | Reason | Applies to | Clears when |
 | --- | --- | --- |
 | `Disabled` | A source with `enabled: false` | The values change |
+| `ConfigInvalid` | A source with a mistake in its values, or that clashes with another source | The values are fixed and reload |
 | `SecretNotMounted`, `SecretKeyMissing` | A source. `SecretNotMounted` includes a Secret that mounts no key. | The Secret or the key appears |
 | `CAInvalid` | A source | The CA bundle parses |
 | `Unreachable` | An `mcp` source whose `initialize` or `tools/list` failed at startup | A retry succeeds. Retries back off from 5 seconds to 5 minutes. |
@@ -539,10 +569,10 @@ read or send out. By adding one, you accept these risks:
   reach the LLM within about a minute. Only the installer can write to
   `kaddie-system`, the cluster audit log records the write, and kaddie-tools
   logs every reload.
-- **Mistakes show up after the change is live.** Helm catches structural
-  mistakes before anything changes. A source or tool that kaddie-tools
-  refuses at run time affects only that source or tool, and the log lines
-  name the reason.
+- **Mistakes show up after the change is live.** Helm doesn't check sources.
+  A source that kaddie-tools refuses, at startup, on a reload or at run
+  time, affects only that source or tool, and the log lines name the reason
+  and the key.
 
 ## What doesn't fit
 

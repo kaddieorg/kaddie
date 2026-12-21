@@ -24,14 +24,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"reflect"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"sigs.k8s.io/yaml"
 )
@@ -452,6 +455,8 @@ func validURL(path, raw, clusterDomain string) (*url.URL, error) {
 	}
 	u, err := url.Parse(raw)
 	switch {
+	case strings.IndexFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0:
+		return nil, bad(path, "%q holds whitespace or a control character", raw)
 	case err != nil:
 		return nil, bad(path, "%q is not a URL", raw)
 	case u.Scheme != "https" && u.Scheme != "http":
@@ -460,6 +465,10 @@ func validURL(path, raw, clusterDomain string) (*url.URL, error) {
 		return nil, bad(path, "%q has no host", raw)
 	case u.User != nil:
 		return nil, bad(path, "%q holds userinfo: put credentials in the source's secret and auth", raw)
+	case !validHost(u):
+		return nil, bad(path, "%q has the host %q: a host is a DNS name or an IP address", raw, u.Hostname())
+	case !validPort(u):
+		return nil, bad(path, "%q has the port %q: a port is a number from 1 to 65535", raw, u.Port())
 	case u.RawQuery != "" || u.ForceQuery:
 		return nil, bad(path, "%q has a query: a tool's request adds query parameters", raw)
 	case u.Fragment != "" || strings.Contains(raw, "#"):
@@ -468,6 +477,30 @@ func validURL(path, raw, clusterDomain string) (*url.URL, error) {
 		return nil, bad(path, "%q uses http:// to a host outside the cluster: only hosts ending in .svc or .svc.%s may use http://, anything else needs https://", raw, clusterDomain)
 	}
 	return u, nil
+}
+
+// urlHostName is a DNS name of any case, which takes in an IPv4 address.
+var urlHostName = regexp.MustCompile(`^[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?(\.[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?)*$`)
+
+func validHost(u *url.URL) bool {
+	h := u.Hostname()
+	if strings.HasPrefix(u.Host, "[") {
+		ip := net.ParseIP(h)
+		return ip != nil && strings.Contains(h, ":")
+	}
+	return urlHostName.MatchString(h)
+}
+
+func validPort(u *url.URL) bool {
+	if strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	p := u.Port()
+	if p == "" {
+		return true
+	}
+	n, err := strconv.Atoi(p)
+	return err == nil && n >= 1 && n <= 65535
 }
 
 func sortedKeys[V any](m map[string]V) []string {

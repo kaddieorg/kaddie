@@ -270,6 +270,16 @@ func TestTT5_ASourceErrorMakesOnlyThatSourceInvalid(t *testing.T) {
 		{"userinfo", `sources: [ { name: a, type: mcp, url: "https://u:p@a.example" } ]`, "sources[0].url", "userinfo"},
 		{"query", `sources: [ { name: a, type: mcp, url: "https://a.example/x?y=1" } ]`, "sources[0].url", "query"},
 		{"fragment", `sources: [ { name: a, type: mcp, url: "https://a.example/x#y" } ]`, "sources[0].url", "fragment"},
+		{"port over 65535", `sources: [ { name: a, type: mcp, url: "https://a.example:9999999/mcp" } ]`, "sources[0].url", "1 to 65535"},
+		{"port 0", `sources: [ { name: a, type: mcp, url: "https://a.example:0" } ]`, "sources[0].url", "1 to 65535"},
+		{"empty port", `sources: [ { name: a, type: mcp, url: "https://a.example:/mcp" } ]`, "sources[0].url", "1 to 65535"},
+		{"underscore in the host", `sources: [ { name: a, type: mcp, url: "https://g_x.example.com/mcp" } ]`, "sources[0].url", "DNS name or an IP"},
+		{"host ending in -", `sources: [ { name: a, type: mcp, url: "https://a-.example.com" } ]`, "sources[0].url", "DNS name or an IP"},
+		{"escaped host", `sources: [ { name: a, type: mcp, url: "https://a%2eexample.com" } ]`, "sources[0].url", ""},
+		{"bracketed host that isn't IPv6", `sources: [ { name: a, type: mcp, url: "https://[10.0.0.1]/" } ]`, "sources[0].url", ""},
+		{"space in the path", `sources: [ { name: a, type: mcp, url: "https://a.example/m cp" } ]`, "sources[0].url", "whitespace"},
+		{"tab in the path", "sources: [ { name: a, type: mcp, url: \"https://a.example/m\\tcp\" } ]", "sources[0].url", "whitespace"},
+		{"no-break space in the path", "sources: [ { name: a, type: mcp, url: \"https://a.example/m\u00a0cp\" } ]", "sources[0].url", "whitespace"},
 		{"TT14 http outside the cluster", `sources: [ { name: a, type: mcp, url: "http://grafana.example.com/mcp" } ]`, "sources[0].url", "outside the cluster"},
 		{"http to another cluster domain", `sources: [ { name: a, type: mcp, url: "http://g.monitoring.svc.other.local/mcp" } ]`, "sources[0].url", "outside the cluster"},
 		{"oauth2 before v1.2", `sources: [ { name: a, type: mcp, url: "https://a.example", auth: { type: oauth2 } } ]`, "sources[0].auth.type", "v1.2"},
@@ -406,7 +416,8 @@ func TestMounts_FollowTheChartGuards(t *testing.T) {
 }
 
 func TestParse_InClusterHTTP(t *testing.T) {
-	for _, u := range []string{"http://grafana-mcp.monitoring.svc:8000/mcp", "http://grafana-mcp.monitoring.svc.cluster.local/mcp", "https://grafana.example.com"} {
+	for _, u := range []string{"http://grafana-mcp.monitoring.svc:8000/mcp", "http://grafana-mcp.monitoring.svc.cluster.local/mcp", "https://grafana.example.com",
+		"https://10.0.0.7:8443/mcp", "https://[fd00::7]:65535/x", "https://A.Example.COM:1/p-q/r~s"} {
 		if _, err := parse(t, `sources: [ { name: a, type: mcp, url: "`+u+`" } ]`); err != nil {
 			t.Errorf("%s: %v", u, err)
 		}

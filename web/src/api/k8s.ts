@@ -22,8 +22,8 @@ export interface LiveProposal {
   status?: {
     execution?: { phase?: string; actedBy?: string; actedAt?: string; results?: unknown[] };
     render?: { phase?: string; reason?: string; headTreeSHA?: string; targets?: unknown[]; requests?: unknown[] };
-    approval?: { phase?: string; actedBy?: string };
-    pr?: { state?: string; url?: string; number?: number };
+    approval?: { phase?: string; actedBy?: string; actedAt?: string };
+    pr?: { state?: string; url?: string; number?: number; mergedBy?: string; approvedBy?: string[] };
     pushFailure?: { reason?: string; details?: unknown[] };
   };
 }

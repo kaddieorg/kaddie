@@ -36,6 +36,21 @@ export function parseSessionFilters(search: URLSearchParams): SessionFilters {
   return out;
 }
 
+export const TIMELINE_FILTER_KEYS = ['namespace', 'object', 'type', 'actor', 'trigger', 'outcome', 'from', 'to', 'group'] as const;
+export type TimelineFilters = Partial<Record<(typeof TIMELINE_FILTER_KEYS)[number], string>>;
+
+export const RECURRENCE_FILTER_KEYS = ['object', 'namespace', 'trigger', 'from', 'to', 'group', 'recurring'] as const;
+export type RecurrenceFilters = Partial<Record<(typeof RECURRENCE_FILTER_KEYS)[number], string>>;
+
+export function parseFilters<K extends string>(search: URLSearchParams, keys: readonly K[]): Partial<Record<K, string>> {
+  const out: Partial<Record<K, string>> = {};
+  for (const k of keys) {
+    const v = search.get(k);
+    if (v) out[k] = v;
+  }
+  return out;
+}
+
 export interface ResourceRouteRef {
   group: string;
   version: string;
@@ -57,8 +72,8 @@ export const routes = {
     route(
       `/resources/${seg(r.group || 'core')}/${seg(r.version || '_')}/${seg(r.resource)}/${seg(r.namespace || '_')}/${seg(r.name)}`,
     ),
-  timeline: () => route('/timeline'),
-  recurrence: () => route('/recurrence'),
+  timeline: (filters: TimelineFilters = {}) => withQuery('/timeline', filters),
+  recurrence: (filters: RecurrenceFilters = {}) => withQuery('/recurrence', filters),
   policy: () => route('/policy'),
   policyProtection: (name: string) => route(`/policy/${seg(name)}`),
   policySimulate: () => route('/policy/simulate'),

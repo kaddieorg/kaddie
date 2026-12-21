@@ -29,8 +29,8 @@ import (
 // told is unavailable (TT1), a Secret missing at startup and created
 // later (TT6), rotated credentials (TT7), the mounts (TT3), the §6.5 log
 // lines against the served catalog (TT18), a ConfigMap edit that adds a tool
-// while a run is going (TT24), structural errors applied by hand on a reload
-// and at startup (TT5), and readiness with every source down (TT4).
+// while a run is going (TT24), a bad source and a bad file applied by hand on
+// a reload and at startup (TT5), and readiness with every source down (TT4).
 func TestTT1_TT3_TT4_TT5_TT6_TT7_TT18_TT24_SourceConfigAndCredentialsOnKind(t *testing.T) {
 	st := installSourcesStack(t, sourcesOptions{withoutLateSecret: true})
 	tools := st.tools
@@ -366,9 +366,54 @@ func TestTT1_TT3_TT4_TT5_TT6_TT7_TT18_TT24_SourceConfigAndCredentialsOnKind(t *t
 
 	good := toolsConfigMap(t).Data["config.yaml"]
 
+	t.Run("TT5 helm template renders a bad source: kaddie-tools, not Helm, checks sources", func(t *testing.T) {
+		bad := `[{"name":"Bad_Name","type":"mcp","url":"http://catalog.example.com/api","tools":[{"name":"t","request":{"path":"x"}}]}]`
+		args := append([]string{"template", releaseName, chartPath(), "--namespace", releaseNamespace, "--set", "tls.mode=existing"}, defaultValues...)
+		if _, err := helmE(append(args, "--set-json", "tools.sources="+bad)...); err != nil {
+			t.Errorf("helm template refused a bad source: %v", err)
+		}
+	})
+
+	t.Run("TT5 TT19 a source error applied by hand takes only that source offline, naming the key, with no restart", func(t *testing.T) {
+		for _, tc := range sourceCases(t) {
+			applied := tools.metric(t, "kaddie_tools_config_reloads_total", map[string]string{"outcome": registry.ReloadApplied})
+			editToolsConfig(t, tc.edit)
+			tools.waitReloads(t, registry.ReloadApplied, applied, 3*time.Minute, true)
+			c := tools.catalog(t)
+			if r := unavailableReason(c, tc.source, ""); r != api.AvailConfigInvalid {
+				t.Errorf("%s: source %s is listed %q, want %s; unavailable = %v", tc.name, tc.source, r, api.AvailConfigInvalid, c.Unavailable)
+			}
+			for _, d := range c.Tools {
+				if d.Source == "api" {
+					t.Errorf("%s: the misconfigured source still serves %s", tc.name, d.WireName)
+				}
+			}
+			if r := unavailableReason(c, "mock", ""); r != "" {
+				t.Errorf("%s: the mcp source mock went offline too: %s", tc.name, r)
+			}
+			var line logLine
+			for _, l := range tools.logs(t) {
+				if l.str("msg") == "source unavailable" && l.str("source") == tc.source {
+					line = l
+				}
+			}
+			if line.str("reason") != api.AvailConfigInvalid || !strings.Contains(line.str("error"), tc.path) {
+				t.Errorf("%s: the source unavailable line %v doesn't give ConfigInvalid naming %s", tc.name, line, tc.path)
+			}
+			if got := tools.metric(t, "kaddie_tools_config_reload_failed", nil); got != 0 {
+				t.Errorf("%s: kaddie_tools_config_reload_failed = %v, want 0: a source error is not a rejected reload", tc.name, got)
+			}
+			applied = tools.metric(t, "kaddie_tools_config_reloads_total", map[string]string{"outcome": registry.ReloadApplied})
+			setToolsConfigText(t, good)
+			tools.waitReloads(t, registry.ReloadApplied, applied, 3*time.Minute, true)
+			tools.mustCall(t, "api__status", map[string]any{})
+		}
+		assertNoRestart(t, startPod)
+	})
+
 	rejections := map[string]string{} // case name -> the reload's "config key ..." message
-	t.Run("TT5 TT19 a structural error applied by hand is rejected on reload, and the previous config keeps serving", func(t *testing.T) {
-		for _, tc := range structuralCases(t) {
+	t.Run("TT5 an error outside the sources is rejected on reload, and the previous config keeps serving", func(t *testing.T) {
+		for _, tc := range fileCases() {
 			rejected := tools.metric(t, "kaddie_tools_config_reloads_total", map[string]string{"outcome": registry.ReloadRejected})
 			editToolsConfig(t, tc.edit)
 			tools.waitReloads(t, registry.ReloadRejected, rejected, 3*time.Minute, true)
@@ -401,10 +446,10 @@ func TestTT1_TT3_TT4_TT5_TT6_TT7_TT18_TT24_SourceConfigAndCredentialsOnKind(t *t
 		assertNoRestart(t, startPod)
 	})
 
-	t.Run("TT5 TT14 the same ConfigMap makes kaddie-tools exit 2 at startup, naming the key", func(t *testing.T) {
-		cases := structuralCases(t)
-		// Each case in a pod of its own: the kaddie-tools image with the bad
-		// config.yaml mounted, as the Deployment mounts it.
+	t.Run("TT5 TT14 at startup a bad source goes offline and an error outside the sources exits 2, naming the key", func(t *testing.T) {
+		cases := fileCases()
+		// Each file case in a pod of its own: the kaddie-tools image with the
+		// bad config.yaml mounted, as the Deployment mounts it.
 		repo, digest := splitImage(t, toolsImageEnv)
 		var pods []*corev1.Pod
 		for i, tc := range cases {
@@ -434,17 +479,35 @@ func TestTT1_TT3_TT4_TT5_TT6_TT7_TT18_TT24_SourceConfigAndCredentialsOnKind(t *t
 			}
 		}
 
-		// And the chart's own Deployment: its pod restarted with a bad
-		// ConfigMap fails the same way.
-		bad := cases[slices.IndexFunc(cases, func(c structuralCase) bool { return c.name == "an http:// URL to a host outside the cluster" })]
-		editToolsConfig(t, bad.edit)
 		t.Cleanup(func() {
 			setToolsConfigText(t, good)
 			deleteIfPresent(t, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: runningOrAnyToolsPod(t), Namespace: systemNamespace}})
 			waitRolledOut(t, toolsService)
 			tools.reconnect(t)
 		})
+
+		// The chart's own Deployment, restarted with a bad source: the new
+		// pod becomes ready and lists the source ConfigInvalid.
+		badSource := sourceCases(t)[slices.IndexFunc(sourceCases(t), func(c configCase) bool { return c.name == "an http:// URL to a host outside the cluster" })]
+		editToolsConfig(t, badSource.edit)
 		old := tools.pod
+		deleteIfPresent(t, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: old, Namespace: systemNamespace}})
+		waitFor(t, 3*time.Minute, "a new ready kaddie-tools pod", func() bool {
+			p := runningOrAnyToolsPod(t)
+			return p != old && p != "" && podNamedReady(p)
+		})
+		tools.reconnect(t)
+		if r := unavailableReason(tools.catalog(t), "api", ""); r != api.AvailConfigInvalid {
+			t.Errorf("after a restart with a bad source, api is listed %q, want %s", r, api.AvailConfigInvalid)
+		}
+		if r := unavailableReason(tools.catalog(t), "mock", ""); r != "" {
+			t.Errorf("after a restart with a bad api source, mock is listed %q", r)
+		}
+
+		// And with an error outside the sources it exits 2.
+		bad := cases[0]
+		editToolsConfig(t, bad.edit)
+		old = tools.pod
 		deleteIfPresent(t, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: old, Namespace: systemNamespace}})
 		var crashed corev1.Pod
 		waitFor(t, 3*time.Minute, "the new kaddie-tools pod to exit 2", func() bool {
@@ -523,14 +586,16 @@ func TestTT1_TT3_TT4_TT5_TT6_TT7_TT18_TT24_SourceConfigAndCredentialsOnKind(t *t
 	})
 }
 
-type structuralCase struct {
+type configCase struct {
 	name, path string
-	edit       func(cfg map[string]any)
+	// source is the name the catalog lists the misconfigured source under.
+	source string
+	edit   func(cfg map[string]any)
 }
 
-// structuralCases are TT5's five refusals, and TT19's config refusals, as
-// edits of the rendered config.yaml. The api source is sources[1].
-func structuralCases(t *testing.T) []structuralCase {
+// sourceCases are TT5's five mistakes and TT19's request mistakes, as edits
+// of the api source in the live config.yaml, where it is sources[1].
+func sourceCases(t *testing.T) []configCase {
 	api := func(cfg map[string]any) map[string]any { return configSource(t, cfg, "api") }
 	echo := func(cfg map[string]any) map[string]any { return api(cfg)["tools"].([]any)[0].(map[string]any) }
 	addTools := func(cfg map[string]any, tools ...map[string]any) {
@@ -542,20 +607,28 @@ func structuralCases(t *testing.T) []structuralCase {
 		return map[string]any{"name": name, "description": "A tool added by hand to break a rule.", "request": map[string]any{"path": "/status"}}
 	}
 	n := len(sourcesToolsOf(t, "api"))
-	return []structuralCase{
-		{"a bad source name", "sources[1].name", func(cfg map[string]any) { api(cfg)["name"] = "Bad_Name" }},
-		{"two equal wire names", fmt.Sprintf("sources[1].tools[%d].name", n+1), func(cfg map[string]any) { addTools(cfg, tool("a.b"), tool("a/b")) }},
-		{"a wire name over 64 characters", fmt.Sprintf("sources[1].tools[%d].name", n), func(cfg map[string]any) { addTools(cfg, tool(strings.Repeat("w", 60))) }},
-		{"an http:// URL to a host outside the cluster", "sources[1].url", func(cfg map[string]any) { api(cfg)["url"] = "http://catalog.example.com/api" }},
-		{"an http placeholder with no parameter", "sources[1].tools[0].request.pathParams", func(cfg map[string]any) {
+	return []configCase{
+		{"a bad source name", "sources[1].name", "Bad_Name", func(cfg map[string]any) { api(cfg)["name"] = "Bad_Name" }},
+		{"two equal wire names", fmt.Sprintf("sources[1].tools[%d].name", n+1), "api", func(cfg map[string]any) { addTools(cfg, tool("a.b"), tool("a/b")) }},
+		{"a wire name over 64 characters", fmt.Sprintf("sources[1].tools[%d].name", n), "api", func(cfg map[string]any) { addTools(cfg, tool(strings.Repeat("w", 60))) }},
+		{"an http:// URL to a host outside the cluster", "sources[1].url", "api", func(cfg map[string]any) { api(cfg)["url"] = "http://catalog.example.com/api" }},
+		{"an http placeholder with no parameter", "sources[1].tools[0].request.pathParams", "api", func(cfg map[string]any) {
 			echo(cfg)["request"].(map[string]any)["path"] = "/echo/{item}/{missing}"
 		}},
-		{"an unused input", "sources[1].tools[0].inputs.unused", func(cfg map[string]any) {
+		{"an unused input", "sources[1].tools[0].inputs.unused", "api", func(cfg map[string]any) {
 			echo(cfg)["inputs"].(map[string]any)["unused"] = map[string]any{"type": "string"}
 		}},
-		{"an undeclared reference", "sources[1].tools[0].request.queryParams.extra.input", func(cfg map[string]any) {
+		{"an undeclared reference", "sources[1].tools[0].request.queryParams.extra.input", "api", func(cfg map[string]any) {
 			echo(cfg)["request"].(map[string]any)["queryParams"].(map[string]any)["extra"] = map[string]any{"input": "nope"}
 		}},
+	}
+}
+
+// fileCases are errors outside the sources: the whole file is refused.
+func fileCases() []configCase {
+	return []configCase{
+		{"sources that aren't a list", "sources", "", func(cfg map[string]any) { cfg["sources"] = map[string]any{"api": cfg["sources"]} }},
+		{"a negative proposal expiry", "proposals.expirySeconds", "", func(cfg map[string]any) { cfg["proposals"] = map[string]any{"expirySeconds": -1} }},
 	}
 }
 

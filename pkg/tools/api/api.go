@@ -191,6 +191,7 @@ const (
 	AvailSchemaInvalid       = "SchemaInvalid"
 	AvailOverlayLoosens      = "OverlayLoosens"
 	AvailNameInvalid         = "NameInvalid"
+	AvailConfigInvalid       = "ConfigInvalid"
 )
 
 // Error is every error body: {"error": {...}}. Message never holds a

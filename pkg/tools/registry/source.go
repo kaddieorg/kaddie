@@ -3,7 +3,6 @@ package registry
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 
 	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
@@ -94,18 +93,9 @@ type Env struct {
 }
 
 // Factory builds the Source of one configured source. An error is a
-// configuration error: it fails startup and rejects a reload.
+// configuration error of that source alone: it is unavailable with
+// ConfigInvalid.
 type Factory func(Env) (Source, error)
 
 // Factories are the source types this build serves.
 type Factories map[config.SourceType]Factory
-
-// Check refuses a config naming a source type this build has no Factory for.
-func (f Factories) Check(c *config.Config) error {
-	for i, s := range c.Sources {
-		if f[s.Type] == nil {
-			return &config.Error{Path: fmt.Sprintf("sources[%d].type", i), Problem: fmt.Sprintf("source type %s is not built into this kaddie-tools", s.Type)}
-		}
-	}
-	return nil
-}

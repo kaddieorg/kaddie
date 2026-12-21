@@ -24,7 +24,7 @@ sources:
   - name: catalog
     type: http
     url: %[1]s/api
-    secretDir: %[2]s/catalog
+    secret: catalog-api
     auth: { type: bearer, keys: { token: token } }
     headers:
       X-API-Key: { secretKey: apiKey }
@@ -263,7 +263,7 @@ func TestTT8_CredentialsAndHeadersGoOnEveryRequest(t *testing.T) {
   - name: basic
     type: http
     url: %[1]s
-    secretDir: %[2]s/basic
+    secret: basic-auth
     auth: { type: basic, keys: { username: user, password: pass } }
     tools:
       - name: get
@@ -440,8 +440,6 @@ func prometheusExample(t *testing.T, r *rig) string {
 		if src["secret"] != "tools-prometheus" {
 			t.Fatalf("the example's secret is %v", src["secret"])
 		}
-		delete(src, "secret")
-		src["secretDir"] = r.dir + "/prometheus"
 		src["url"] = r.srv.URL
 		out, err := yaml.Marshal(map[string]any{"sources": []any{src}})
 		if err != nil {

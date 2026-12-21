@@ -66,7 +66,7 @@ func newRig(t *testing.T, cfg mock.Config, edit ...func(*options)) *rig {
 	for _, e := range edit {
 		e(&o)
 	}
-	r := &rig{t: t, mock: mock.New(cfg), logs: &syncBuffer{}, prom: prometheus.NewRegistry(), dir: t.TempDir(), isDown: o.down}
+	r := &rig{t: t, mock: mock.New(cfg), logs: &syncBuffer{}, prom: prometheus.NewRegistry(), dir: mountRoot(t), isDown: o.down}
 	handler := r.mock.Handler()
 	if o.handler != nil {
 		handler = o.handler
@@ -90,7 +90,7 @@ func newRig(t *testing.T, cfg mock.Config, edit ...func(*options)) *rig {
 	r.srv.Config.ErrorLog = log.New(io.Discard, "", 0)
 	r.srv.StartTLS()
 	t.Cleanup(r.srv.Close)
-	r.write("ca.crt", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: r.srv.Certificate().Raw})))
+	r.write("grafana-ca/ca.crt", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: r.srv.Certificate().Raw})))
 	for name, content := range o.files {
 		r.write(name, content)
 	}
@@ -99,8 +99,8 @@ sources:
   - name: grafana
     type: mcp
     url: %s/mcp
-    tls: { caFile: %s }
-%s`, r.srv.URL, filepath.Join(r.dir, "ca.crt"), strings.ReplaceAll(o.source, "$DIR", r.dir))
+    tls: { caConfigMap: grafana-ca }
+%s`, r.srv.URL, o.source)
 	cfgFile, err := config.Parse([]byte(doc))
 	if err != nil {
 		t.Fatalf("config: %v\n%s", err, doc)

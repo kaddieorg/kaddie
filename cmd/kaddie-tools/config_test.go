@@ -85,21 +85,32 @@ func TestRun_ExitCodes(t *testing.T) {
 			t.Errorf("exit %d, stderr %q", code, msg)
 		}
 	})
-	t.Run("structural error names the key", func(t *testing.T) {
+	t.Run("a file error names the key", func(t *testing.T) {
 		cfg := chartConfig(t)
-		cfg["sources"] = []any{map[string]any{"name": "Bad_Name", "type": "http", "url": "https://x.example"}}
+		cfg["proposals"] = map[string]any{"expirySeconds": -1}
 		code, msg := startup(t, "--config", writeConfig(t, cfg))
-		if code != exitBadConfig || !strings.Contains(msg, "sources[0].name") {
+		if code != exitBadConfig || !strings.Contains(msg, "proposals.expirySeconds") {
 			t.Errorf("exit %d, stderr %q", code, msg)
 		}
 	})
-	t.Run("a source type this build lacks", func(t *testing.T) {
+	t.Run("sources that aren't a list", func(t *testing.T) {
+		cfg := chartConfig(t)
+		cfg["sources"] = map[string]any{"grafana": map[string]any{"type": "mcp"}}
+		code, msg := startup(t, "--config", writeConfig(t, cfg))
+		if code != exitBadConfig || !strings.Contains(msg, "config key sources: must be a list") {
+			t.Errorf("exit %d, stderr %q", code, msg)
+		}
+	})
+	t.Run("a misconfigured source doesn't stop startup", func(t *testing.T) {
 		withoutType(t, config.TypeMCP)
 		cfg := chartConfig(t)
-		cfg["sources"] = []any{map[string]any{"name": "grafana", "type": "mcp", "url": "https://grafana.example/mcp"}}
-		code, msg := startup(t, "--config", writeConfig(t, cfg))
-		if code != exitBadConfig || !strings.Contains(msg, "sources[0].type") || !strings.Contains(msg, "not built into") {
-			t.Errorf("exit %d, stderr %q", code, msg)
+		cfg["sources"] = []any{
+			map[string]any{"name": "Bad_Name", "type": "http", "url": "https://x.example"},
+			map[string]any{"name": "grafana", "type": "mcp", "url": "https://grafana.example/mcp"},
+		}
+		code, msg := startup(t, "--config", writeConfig(t, cfg), "--redaction-key-file", filepath.Join(t.TempDir(), "hmacKey"))
+		if code != exitFailure || strings.Contains(msg, "config key") {
+			t.Errorf("exit %d, stderr %q: the config should pass and startup stop at the missing key", code, msg)
 		}
 	})
 	t.Run("http is built in", func(t *testing.T) {

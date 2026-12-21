@@ -45,8 +45,11 @@
 // Run polls the config file every 5 s by content hash, since the kubelet
 // swaps a symlink rather than writing the file. A valid change applies at
 // once; sources whose config is unchanged keep their runtime, so a session a
-// source holds survives. An invalid one leaves the previous config in force,
-// is logged, and holds kaddie_tools_config_reload_failed at 1 until a valid
+// source holds survives. A source whose config is invalid, whose type this
+// build lacks or whose type refuses its config serves nothing: it is
+// unavailable with ConfigInvalid and its §6.5 line carries the error. A file
+// that is invalid outside its sources leaves the previous config in force, is
+// logged, and holds kaddie_tools_config_reload_failed at 1 until a valid
 // config loads. Credentials and CA bundles are re-read every 30 s. Readiness
 // never depends on any of this (D17).
 package registry
@@ -61,6 +64,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -118,8 +122,10 @@ type runtime struct {
 	creds   *Credentials
 	client  *egress.Client
 	ca      []byte
-	// reason is a fixed catalog-level reason: Disabled or CAInvalid.
+	// reason is a fixed catalog-level reason: Disabled, CAInvalid or
+	// ConfigInvalid, the last with the error in err.
 	reason string
+	err    string
 	src    Source
 	cancel context.CancelFunc
 	dirty  atomic.Bool
@@ -129,7 +135,7 @@ type runtime struct {
 }
 
 // New builds the runtimes and the first catalog, and logs the §6.5 lines.
-// Nothing runs until Run. A source type's Factory error is a *config.Error.
+// Nothing runs until Run.
 func New(o Options) (*Registry, error) {
 	if o.Log == nil {
 		o.Log = slog.Default()
@@ -143,13 +149,7 @@ func New(o Options) (*Registry, error) {
 	o.ReloadInterval = cmp.Or(o.ReloadInterval, ReloadInterval)
 	o.CredentialInterval = cmp.Or(o.CredentialInterval, CredentialInterval)
 	r := &Registry{opts: o, wake: make(chan struct{}, 1), series: map[[2]string]bool{}, known: map[string][]string{}}
-	if err := o.Types.Check(o.File.Config); err != nil {
-		return nil, err
-	}
-	rts, _, _, err := r.build(o.File.Config, nil)
-	if err != nil {
-		return nil, err
-	}
+	rts, _, _ := r.build(o.File.Config, nil)
 	r.cfg, r.runtimes, r.seen = o.File.Config, rts, o.File.Hash
 	if err := r.rebuild(func(*runtime) bool { return true }); err != nil {
 		return nil, err
@@ -216,37 +216,41 @@ func stop(rt *runtime) {
 	}
 }
 
-// build makes the runtimes of cfg, reusing those of prev whose source config
-// is unchanged. created are new, dropped are prev's that cfg no longer uses.
-func (r *Registry) build(cfg *config.Config, prev []*runtime) (rts, created, dropped []*runtime, err error) {
+// build makes the runtimes of cfg in file order, reusing those of prev whose
+// source config is unchanged. created are new, dropped are prev's that cfg
+// no longer uses.
+func (r *Registry) build(cfg *config.Config, prev []*runtime) (rts, created, dropped []*runtime) {
 	byKey := map[string]*runtime{}
 	for _, rt := range prev {
 		byKey[rt.key] = rt
 	}
-	for i, s := range cfg.Sources {
+	for _, s := range cfg.Sources {
 		key := runtimeKey(cfg.ClusterDomain, s)
 		if old, ok := byKey[key]; ok {
 			delete(byKey, key)
-			old.index = i
+			old.index = s.Index
 			rts = append(rts, old)
 			continue
 		}
-		rt, err := r.newRuntime(i, s, cfg.ClusterDomain)
-		if err != nil {
-			for _, c := range created {
-				stop(c)
-			}
-			return nil, nil, nil, err
-		}
+		rt := r.newRuntime(s, cfg.ClusterDomain)
 		rts = append(rts, rt)
 		created = append(created, rt)
 	}
+	for _, inv := range cfg.Invalid {
+		rts = append(rts, invalid(inv.Index, inv.Name, inv.Err))
+	}
+	slices.SortFunc(rts, func(a, b *runtime) int { return a.index - b.index })
 	for _, rt := range prev {
 		if _, unused := byKey[rt.key]; unused {
 			dropped = append(dropped, rt)
 		}
 	}
-	return rts, created, dropped, nil
+	return rts, created, dropped
+}
+
+// invalid is the runtime of a source that serves nothing because of err.
+func invalid(index int, name string, err error) *runtime {
+	return &runtime{index: index, cfg: config.Source{Index: index, Name: name}, reason: api.AvailConfigInvalid, err: err.Error()}
 }
 
 // runtimeKey is equal for two sources exactly when their runtimes would be.
@@ -258,18 +262,22 @@ func runtimeKey(clusterDomain string, s config.Source) string {
 	return string(b)
 }
 
-func (r *Registry) newRuntime(i int, s config.Source, clusterDomain string) (*runtime, error) {
-	rt := &runtime{index: i, cfg: s, key: runtimeKey(clusterDomain, s), limiter: limits.New(s.Limits.MaxConcurrent, s.Limits.CallsPerMinute)}
-	if !s.Enabled {
+func (r *Registry) newRuntime(s config.Source, clusterDomain string) *runtime {
+	rt := &runtime{index: s.Index, cfg: s, key: runtimeKey(clusterDomain, s), limiter: limits.New(s.Limits.MaxConcurrent, s.Limits.CallsPerMinute)}
+	factory := r.opts.Types[s.Type]
+	switch {
+	case !s.Enabled:
 		rt.reason = api.AvailDisabled
-		return rt, nil
+		return rt
+	case factory == nil:
+		return misconfigured(rt, &config.Error{Path: fmt.Sprintf("sources[%d].type", s.Index), Problem: fmt.Sprintf("source type %s is not built into this kaddie-tools", s.Type)})
 	}
 	rt.creds = newCredentials(s)
 	if s.TLS.CAFile != "" {
 		ca, err := os.ReadFile(s.TLS.CAFile)
 		if err != nil {
 			rt.reason = api.AvailCAInvalid
-			return rt, nil
+			return rt
 		}
 		rt.ca = ca
 	}
@@ -280,20 +288,29 @@ func (r *Registry) newRuntime(i int, s config.Source, clusterDomain string) (*ru
 	client, err := r.opts.NewClient(ecfg)
 	if errors.Is(err, egress.ErrCAInvalid) {
 		rt.reason = api.AvailCAInvalid
-		return rt, nil
+		return rt
 	}
 	if err != nil {
-		return nil, &config.Error{Path: fmt.Sprintf("sources[%d].url", i), Problem: err.Error()}
+		return misconfigured(rt, &config.Error{Path: fmt.Sprintf("sources[%d].url", s.Index), Problem: err.Error()})
 	}
-	src, err := r.opts.Types[s.Type](Env{
+	src, err := factory(Env{
 		Config: s, HTTP: client, Creds: rt.creds, Metrics: r.opts.Metrics,
 		Log: r.opts.Log.With("source", s.Name),
 	})
 	if err != nil {
-		return nil, &config.Error{Path: fmt.Sprintf("sources[%d]", i), Problem: err.Error()}
+		return misconfigured(rt, &config.Error{Path: fmt.Sprintf("sources[%d]", s.Index), Problem: err.Error()})
 	}
 	rt.src, rt.client = src, client
-	return rt, nil
+	return rt
+}
+
+// misconfigured makes rt serve nothing because of err, keeping its key so an
+// unchanged config doesn't rebuild it.
+func misconfigured(rt *runtime, err error) *runtime {
+	bad := invalid(rt.index, rt.cfg.Name, err)
+	bad.cfg, bad.key = rt.cfg, rt.key
+	bad.cfg.Enabled = false
+	return bad
 }
 
 type inCallKey struct{}
@@ -348,18 +365,11 @@ func (r *Registry) reload() {
 	}
 	r.seen = h
 	cfg, err := config.Parse(data)
-	if err == nil {
-		err = r.opts.Types.Check(cfg)
-	}
 	if err != nil {
 		r.reject(err)
 		return
 	}
-	rts, created, dropped, err := r.build(cfg, r.runtimes)
-	if err != nil {
-		r.reject(err)
-		return
-	}
+	rts, created, dropped := r.build(cfg, r.runtimes)
 	prev := r.cfg
 	r.cfg, r.runtimes = cfg, rts
 	for _, rt := range dropped {
@@ -376,7 +386,7 @@ func (r *Registry) reload() {
 	}
 	r.opts.Metrics.ConfigReloads.WithLabelValues(ReloadApplied).Inc()
 	r.opts.Metrics.ConfigReloadFailed.Set(0)
-	r.opts.Log.Info("config reloaded", "file", path, "sources", len(cfg.Sources))
+	r.opts.Log.Info("config reloaded", "file", path, "sources", len(cfg.Sources), "invalid", len(cfg.Invalid))
 }
 
 func (r *Registry) reject(err error) {
@@ -394,11 +404,7 @@ func (r *Registry) refresh() {
 		if rt.cfg.Enabled && rt.cfg.TLS.CAFile != "" {
 			ca, _ := os.ReadFile(rt.cfg.TLS.CAFile)
 			if !bytes.Equal(ca, rt.ca) {
-				nrt, err := r.newRuntime(rt.index, rt.cfg, r.cfg.ClusterDomain)
-				if err != nil {
-					r.opts.Log.Error("source not rebuilt after its CA bundle changed", "source", rt.cfg.Name, "error", err.Error())
-					continue
-				}
+				nrt := r.newRuntime(rt.cfg, r.cfg.ClusterDomain)
 				stop(rt)
 				r.runtimes[i] = nrt
 				r.start(nrt)
@@ -640,7 +646,11 @@ func (r *Registry) logLines(v view) {
 	log, rt := r.opts.Log, v.rt
 	name, typ := rt.cfg.Name, string(rt.cfg.Type)
 	if v.reason != "" {
-		log.Warn("source unavailable", "source", name, "type", typ, "reason", v.reason)
+		attrs := []any{"source", name, "type", typ, "reason", v.reason}
+		if rt.err != "" {
+			attrs = append(attrs, "error", rt.err)
+		}
+		log.Warn("source unavailable", attrs...)
 		return
 	}
 	deferred := rt.cfg.Type == config.TypeMCP

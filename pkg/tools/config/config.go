@@ -1,10 +1,16 @@
 // Package config parses kaddie-tools' config.yaml, the ConfigMap the chart
-// renders from tools.* (kaddie-tools tab §5). kaddie-tools trusts nothing Helm
-// checked: Parse decodes strictly and repeats every structural rule of §5.3
-// step 3, so a hand-edited or reconciled ConfigMap is held to the same rules
-// at startup and on every reload. Problems that depend on the far side (a
-// missing Secret, an unreachable server, a schema an MCP server sends) are
-// not structural: the source registry reports them as unavailability.
+// renders from tools.* (kaddie-tools tab §5). The chart copies tools.sources
+// into it as written, and kaddie-tools alone checks them: Parse decodes
+// strictly and applies every structural rule of §5.3, at startup and on every
+// reload.
+//
+// A problem inside one source makes only that source invalid: Config.Invalid
+// lists it and the registry reports it unavailable with ConfigInvalid. A
+// problem anywhere else (the file, clusterDomain, defaults, agentRead,
+// proposals) is an error for the whole file. Problems that depend on the far
+// side (a missing Secret, an unreachable server, a schema an MCP server
+// sends) are not structural: the source registry reports them as
+// unavailability.
 //
 // Every error is an *Error naming the key path, such as
 // sources[0].tools[1].request.pathParams.
@@ -12,6 +18,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -19,7 +26,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"path"
 	"reflect"
 	"regexp"
 	"slices"
@@ -50,9 +56,21 @@ const (
 type Config struct {
 	ClusterDomain string
 	Defaults      Limits
-	Sources       []Source
-	AgentRead     AgentRead
-	Proposals     Proposals
+	// Sources are the valid sources and Invalid the rest, each in file order.
+	Sources   []Source
+	Invalid   []InvalidSource
+	AgentRead AgentRead
+	Proposals Proposals
+}
+
+// InvalidSource is a source with a structural error. It serves nothing.
+type InvalidSource struct {
+	// Index is the source's position in sources.
+	Index int
+	// Name is the source's name, cut to catalog.MaxNameBytes, or sources[i]
+	// when it has none.
+	Name string
+	Err  *Error
 }
 
 type AgentRead struct {
@@ -76,6 +94,8 @@ type Limits struct {
 }
 
 type Source struct {
+	// Index is the source's position in sources.
+	Index   int `json:"-"`
 	Name    string
 	Type    SourceType
 	Enabled bool
@@ -160,7 +180,8 @@ const (
 )
 
 // Parse decodes and validates config.yaml. Unknown keys, duplicate keys and
-// values of the wrong type are errors, as is anything §5.3 step 3 refuses.
+// values of the wrong type are errors, as is anything §5.3 refuses. An error
+// inside a source lands in Config.Invalid; any other is returned.
 func Parse(data []byte) (*Config, error) {
 	js, err := yaml.YAMLToJSONStrict(data)
 	if err != nil {
@@ -170,25 +191,42 @@ func Parse(data []byte) (*Config, error) {
 	if err := json.Unmarshal(js, &generic); err != nil {
 		return nil, &Error{Path: "(file)", Problem: err.Error()}
 	}
-	if generic != nil {
-		if _, ok := generic.(map[string]any); !ok {
-			return nil, &Error{Path: "(file)", Problem: "the document must be a mapping"}
-		}
+	doc, isMap := generic.(map[string]any)
+	if generic != nil && !isMap {
+		return nil, &Error{Path: "(file)", Problem: "the document must be a mapping"}
 	}
-	if path, ok := unknownKey(generic, reflect.TypeFor[rawConfig](), ""); ok {
-		return nil, bad(path, "is not a known key")
+	entries, isList := doc["sources"].([]any)
+	if doc["sources"] != nil && !isList {
+		return nil, bad("sources", "must be a list of sources")
 	}
 	var raw rawConfig
+	if err := decodeStrict(js, generic, &raw, ""); err != nil {
+		return nil, err
+	}
+	c, err := raw.resolve()
+	if err != nil {
+		return nil, err
+	}
+	c.addSources(raw.Sources, entries)
+	return c, nil
+}
+
+// decodeStrict decodes js, whose generic form is generic, into v. An error
+// names the key under prefix.
+func decodeStrict(js []byte, generic, v any, prefix string) *Error {
+	if path, ok := unknownKey(generic, reflect.TypeOf(v), prefix); ok {
+		return bad(path, "is not a known key")
+	}
 	dec := json.NewDecoder(bytes.NewReader(js))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&raw); err != nil && !errors.Is(err, io.EOF) {
+	if err := dec.Decode(v); err != nil && !errors.Is(err, io.EOF) {
 		var te *json.UnmarshalTypeError
 		if errors.As(err, &te) {
-			return nil, bad(indexPath.ReplaceAllString(te.Field, "[$1]"), "must be a %s, not a JSON %s", te.Type, te.Value)
+			return bad(join(prefix, indexPath.ReplaceAllString(te.Field, "[$1]")), "must be a %s, not a JSON %s", te.Type, te.Value)
 		}
-		return nil, &Error{Path: "(file)", Problem: err.Error()}
+		return &Error{Path: cmp.Or(prefix, "(file)"), Problem: err.Error()}
 	}
-	return raw.resolve()
+	return nil
 }
 
 // indexPath turns encoding/json's "sources.0.url" into "sources[0].url".
@@ -247,8 +285,11 @@ func unknownKey(v any, t reflect.Type, path string) (string, bool) {
 }
 
 func join(path, key string) string {
-	if path == "" {
+	switch {
+	case path == "":
 		return key
+	case key == "" || strings.HasPrefix(key, "["):
+		return path + key
 	}
 	return path + "." + key
 }
@@ -258,7 +299,7 @@ type rawConfig struct {
 	Defaults      struct {
 		Limits rawLimits `json:"limits"`
 	} `json:"defaults"`
-	Sources   []rawSource `json:"sources"`
+	Sources   []json.RawMessage `json:"sources"`
 	AgentRead struct {
 		Ownership *string `json:"ownership"`
 	} `json:"agentRead"`
@@ -276,17 +317,19 @@ type rawLimits struct {
 	MaxArgumentBytes *int    `json:"maxArgumentBytes"`
 }
 
+// rawSource is one entry of tools.sources as the installer wrote it in
+// values.
 type rawSource struct {
-	Name      string               `json:"name"`
-	Type      string               `json:"type"`
-	Enabled   *bool                `json:"enabled"`
-	URL       string               `json:"url"`
-	SecretDir string               `json:"secretDir"`
-	Auth      *rawAuth             `json:"auth"`
-	Headers   map[string]rawHeader `json:"headers"`
-	TLS       *rawTLS              `json:"tls"`
-	Limits    rawLimits            `json:"limits"`
-	Tools     []rawTool            `json:"tools"`
+	Name    string               `json:"name"`
+	Type    string               `json:"type"`
+	Enabled *bool                `json:"enabled"`
+	URL     string               `json:"url"`
+	Secret  string               `json:"secret"`
+	Auth    *rawAuth             `json:"auth"`
+	Headers map[string]rawHeader `json:"headers"`
+	TLS     *rawTLS              `json:"tls"`
+	Limits  rawLimits            `json:"limits"`
+	Tools   []rawTool            `json:"tools"`
 }
 
 type rawAuth struct {
@@ -300,8 +343,9 @@ type rawHeader struct {
 }
 
 type rawTLS struct {
-	CAFile        string `json:"caFile"`
-	ClientCertDir string `json:"clientCertDir"`
+	CAConfigMap      string `json:"caConfigMap"`
+	CASecret         string `json:"caSecret"`
+	ClientCertSecret string `json:"clientCertSecret"`
 }
 
 type rawTool struct {
@@ -351,65 +395,7 @@ func (r *rawConfig) resolve() (*Config, error) {
 		}
 		c.Proposals.Expiry = time.Duration(*e) * time.Second
 	}
-	names := map[string]int{}
-	for i, rs := range r.Sources {
-		path := fmt.Sprintf("sources[%d]", i)
-		s, err := rs.resolve(path, c)
-		if err != nil {
-			return nil, err
-		}
-		if j, dup := names[s.Name]; dup {
-			return nil, bad(path+".name", "%q is also the name of sources[%d]: source names are unique", s.Name, j)
-		}
-		names[s.Name] = i
-		c.Sources = append(c.Sources, s)
-	}
-	if err := mountsOverlap(c.Sources); err != nil {
-		return nil, err
-	}
 	return c, nil
-}
-
-// mountsOverlap refuses two sources whose mounted directories (secretDir,
-// the directory of tls.caFile, tls.clientCertDir) are the same or nest: one
-// source would read the other's credential. A source foo-ca and a source
-// foo with a CA both resolve to .../sources/foo-ca/, for example.
-func mountsOverlap(sources []Source) error {
-	type mount struct {
-		source int
-		key    string
-		dir    string
-	}
-	var mounts []mount
-	for i, s := range sources {
-		for key, dir := range map[string]string{"secretDir": s.SecretDir, "tls.caFile": dirOf(s.TLS.CAFile), "tls.clientCertDir": s.TLS.ClientCertDir} {
-			if dir != "" {
-				mounts = append(mounts, mount{i, key, dir})
-			}
-		}
-	}
-	sort.Slice(mounts, func(a, b int) bool {
-		return mounts[a].source < mounts[b].source || mounts[a].source == mounts[b].source && mounts[a].key < mounts[b].key
-	})
-	for a, m := range mounts {
-		for _, o := range mounts[:a] {
-			if o.source != m.source && nests(o.dir, m.dir) {
-				return bad(fmt.Sprintf("sources[%d].%s", m.source, m.key), "%s overlaps sources[%d].%s (%s): sources %q and %q would read each other's mounted files", m.dir, o.source, o.key, o.dir, sources[m.source].Name, sources[o.source].Name)
-			}
-		}
-	}
-	return nil
-}
-
-func dirOf(file string) string {
-	if file == "" {
-		return ""
-	}
-	return path.Dir(file)
-}
-
-func nests(a, b string) bool {
-	return a == b || strings.HasPrefix(b, strings.TrimSuffix(a, "/")+"/") || strings.HasPrefix(a, strings.TrimSuffix(b, "/")+"/")
 }
 
 func (r rawLimits) resolve(path string, base Limits) (Limits, error) {

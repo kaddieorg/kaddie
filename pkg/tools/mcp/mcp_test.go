@@ -474,8 +474,8 @@ func TestMCP_TheCredentialIsOnEveryRequest(t *testing.T) {
 	cfg := grafana(tool("a", "d", mock.Result{Text: []string{"ok"}}))
 	cfg.Auth = mock.Auth{Bearer: "viewer-token", Headers: map[string]string{"X-Scope-OrgID": "platform"}}
 	r := newRig(t, cfg, func(o *options) {
-		o.files = map[string]string{"secret/token": "viewer-token\n"}
-		o.source = "    secretDir: $DIR/secret\n    auth: { type: bearer, keys: { token: token } }\n    headers: { X-Scope-OrgID: { value: platform } }"
+		o.files = map[string]string{"grafana/token": "viewer-token\n"}
+		o.source = "    secret: grafana-token\n    auth: { type: bearer, keys: { token: token } }\n    headers: { X-Scope-OrgID: { value: platform } }"
 	})
 	r.listed()
 	r.mustCall("grafana__a", `{}`)
@@ -751,7 +751,7 @@ func TestMCP_ACredentialThatArrivesWakesTheSource(t *testing.T) {
 	cfg.Auth = mock.Auth{Bearer: "viewer-token"}
 	r := newRig(t, cfg, func(o *options) {
 		o.backoffMin, o.backoffMax = time.Hour, time.Hour
-		o.source = "    secretDir: $DIR/secret\n    auth: { type: bearer, keys: { token: token } }"
+		o.source = "    secret: grafana-token\n    auth: { type: bearer, keys: { token: token } }"
 	})
 	r.await("SecretNotMounted", func(c api.Catalog) error {
 		if unavailable(c) != fmt.Sprint([]api.Unavailable{{Source: "grafana", Reason: api.AvailSecretNotMounted}}) {
@@ -765,7 +765,7 @@ func TestMCP_ACredentialThatArrivesWakesTheSource(t *testing.T) {
 		}
 		return nil
 	})
-	r.write("secret/token", "viewer-token\n")
+	r.write("grafana/token", "viewer-token\n")
 	r.listed()
 	r.mustCall("grafana__a", `{}`)
 }

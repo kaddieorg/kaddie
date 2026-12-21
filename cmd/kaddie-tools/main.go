@@ -18,7 +18,6 @@ import (
 
 	"github.com/kaddieorg/kaddie/pkg/redact"
 	"github.com/kaddieorg/kaddie/pkg/servingcert"
-	"github.com/kaddieorg/kaddie/pkg/tools/app"
 	"github.com/kaddieorg/kaddie/pkg/tools/config"
 	"github.com/kaddieorg/kaddie/pkg/version"
 )
@@ -75,9 +74,6 @@ func run(args []string, stderr io.Writer) int {
 	}
 
 	file, err := config.Load(f.config)
-	if err == nil {
-		err = app.SourceTypes.Check(file.Config)
-	}
 	if err != nil {
 		fmt.Fprintln(stderr, "kaddie-tools:", err)
 		return exitBadConfig

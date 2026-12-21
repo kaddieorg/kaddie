@@ -1,15 +1,17 @@
 package http_test
 
 import (
-	"os"
 	"testing"
 
 	"github.com/kaddieorg/kaddie/pkg/tools/config"
 )
 
-// TestMain puts the source mount root at the temporary directory, where the
-// tests mount Secrets and CA bundles.
-func TestMain(m *testing.M) {
-	config.SetSourcesRootForTest(os.TempDir())
-	os.Exit(m.Run())
+// mountRoot makes a temporary directory the root the sources' Secrets and CA
+// bundles mount under, as the chart's /var/run/secrets/kaddie/sources is,
+// for the rest of the test.
+func mountRoot(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Cleanup(config.SetSourcesRootForTest(dir))
+	return dir
 }

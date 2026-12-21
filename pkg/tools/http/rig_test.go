@@ -75,7 +75,7 @@ func jsonReply(body string) http.HandlerFunc {
 // newServer starts the recording test server; respond answers each request.
 func newServer(t *testing.T) *rig {
 	t.Helper()
-	r := &rig{t: t, dir: t.TempDir(), logs: &syncBuffer{}, respond: jsonReply(`{"ok":true}`)}
+	r := &rig{t: t, dir: mountRoot(t), logs: &syncBuffer{}, respond: jsonReply(`{"ok":true}`)}
 	r.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.mu.Lock()
 		r.got = append(r.got, seen{host: req.Host, uri: req.RequestURI, path: req.URL.EscapedPath(), query: req.URL.Query(), header: req.Header.Clone()})

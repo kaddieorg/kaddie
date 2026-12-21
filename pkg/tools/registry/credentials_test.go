@@ -144,25 +144,25 @@ sources:
   - name: cat
     type: http
     url: %[1]s
-    secretDir: %[2]s/cat
+    secret: cat-creds
     auth: { type: bearer, keys: { token: token } }
     headers: { X-API-Key: { secretKey: apiKey }, X-Client: { value: kaddie } }
-    tls: { caFile: %[2]s/cat-ca/ca.crt, clientCertDir: %[2]s/cat-client }
-    tools:` + "%[3]s" + `
+    tls: { caSecret: cat-ca, clientCertSecret: cat-client }
+    tools:` + "%[2]s" + `
   - name: basic
     type: http
     url: %[1]s
-    secretDir: %[2]s/basic
+    secret: basic-creds
     auth: { type: basic, keys: { username: user, password: pass } }
-    tls: { caFile: %[2]s/basic-ca/ca.crt }
-    tools:` + "%[4]s" + `
+    tls: { caSecret: basic-ca }
+    tools:` + "%[3]s" + `
   - name: late
     type: http
     url: %[1]s
-    secretDir: %[2]s/late
+    secret: late-creds
     auth: { type: bearer, keys: { token: token } }
-    tls: { caFile: %[2]s/late-ca/ca.crt }
-    tools:` + "%[5]s" + `
+    tls: { caSecret: late-ca }
+    tools:` + "%[4]s" + `
 `
 
 func TestTT6_TT7_TT8_CredentialsReachTheSourceAndRotateWithoutARestart(t *testing.T) {
@@ -170,7 +170,7 @@ func TestTT6_TT7_TT8_CredentialsReachTheSourceAndRotateWithoutARestart(t *testin
 	crt1, key1 := clientCert(t, "client-1", pool)
 	crt2, key2 := clientCert(t, "client-2", pool)
 	mock := newMockSource(t, pool)
-	dir := t.TempDir()
+	dir := mountRoot(t)
 	for _, s := range []string{"cat", "basic", "late"} {
 		writeFile(t, filepath.Join(dir, s+"-ca", "ca.crt"), caPEM(mock.Server))
 	}
@@ -178,7 +178,7 @@ func TestTT6_TT7_TT8_CredentialsReachTheSourceAndRotateWithoutARestart(t *testin
 	mountSecret(t, filepath.Join(dir, "cat-client"), map[string][]byte{"tls.crt": crt1, "tls.key": key1})
 	mountSecret(t, filepath.Join(dir, "basic"), map[string][]byte{"user": []byte("ops"), "pass": []byte("canary-pass")})
 	mountSecret(t, filepath.Join(dir, "late"), nil) // kubelet's optional Secret volume whose Secret is missing
-	r := newRig(t, fmt.Sprintf(credentialsDoc, mock.URL, dir, httpTools("t"), httpTools("t"), httpTools("t")))
+	r := newRig(t, fmt.Sprintf(credentialsDoc, mock.URL, httpTools("t"), httpTools("t"), httpTools("t")))
 	r.run()
 
 	// TT8: each credential is sent exactly as configured.
@@ -265,17 +265,16 @@ func TestTT6_TT7_TT8_CredentialsReachTheSourceAndRotateWithoutARestart(t *testin
 
 func TestCAInvalid_UntilTheBundleParses(t *testing.T) {
 	mock := newMockSource(t, x509.NewCertPool())
-	dir := t.TempDir()
-	caFile := filepath.Join(dir, "cat-ca", "ca.crt")
+	caFile := filepath.Join(mountRoot(t), "cat-ca", "ca.crt")
 	writeFile(t, caFile, []byte("not a certificate"))
 	r := newRig(t, fmt.Sprintf(`
 sources:
   - name: cat
     type: http
     url: %s
-    tls: { caFile: %s }
+    tls: { caConfigMap: internal-ca }
     tools:%s
-`, mock.URL, caFile, httpTools("t")))
+`, mock.URL, httpTools("t")))
 	r.run()
 	if !strings.Contains(fmt.Sprint(r.catalog().Unavailable), "{cat  CAInvalid}") {
 		t.Fatalf("catalog = %+v", r.catalog())
@@ -293,16 +292,13 @@ sources:
 }
 
 func TestClientCertDir_MissingOrIncomplete(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "half"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(dir, "half", "tls.crt"), []byte("x"))
-	r := newRig(t, fmt.Sprintf(`
+	dir := mountRoot(t)
+	writeFile(t, filepath.Join(dir, "half-client", "tls.crt"), []byte("x"))
+	r := newRig(t, `
 sources:
-  - { name: absent, type: mcp, url: "https://a.example", tls: { clientCertDir: %[1]s/none } }
-  - { name: half, type: mcp, url: "https://b.example", tls: { clientCertDir: %[1]s/half } }
-`, dir))
+  - { name: absent, type: mcp, url: "https://a.example", tls: { clientCertSecret: absent-pair } }
+  - { name: half, type: mcp, url: "https://b.example", tls: { clientCertSecret: half-pair } }
+`)
 	got := fmt.Sprint(r.catalog().Unavailable)
 	if got != "[{absent  SecretNotMounted} {half  SecretKeyMissing}]" {
 		t.Errorf("unavailable = %s", got)

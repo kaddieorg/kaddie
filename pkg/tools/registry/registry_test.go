@@ -396,15 +396,86 @@ func TestDestination_RefusalsOutsideACallAreCountedAndLogged(t *testing.T) {
 	}
 }
 
-func TestFactories_CheckNamesTheMissingType(t *testing.T) {
-	c, err := config.Parse([]byte(`sources: [ { name: a, type: http, url: "https://a.example" }, { name: b, type: mcp, url: "https://b.example" } ]`))
-	if err != nil {
-		t.Fatal(err)
+// sourceLine is the §6.5 "source unavailable" line of source, or nil.
+func (r *rig) sourceLine(source string) map[string]any {
+	var last map[string]any
+	for _, l := range r.lines("source unavailable") {
+		if l["source"] == source {
+			last = l
+		}
 	}
-	err = registry.Factories{config.TypeHTTP: func(registry.Env) (registry.Source, error) { return nil, nil }}.Check(c)
-	var ce *config.Error
-	if !errors.As(err, &ce) || ce.Path != "sources[1].type" {
-		t.Fatalf("err = %v", err)
+	return last
+}
+
+func TestConfigInvalid_OnlyTheMisconfiguredSourcesServeNothing(t *testing.T) {
+	refused := errors.New("the server refuses this config")
+	r := newRig(t, `
+sources:
+  - name: badtool
+    type: http
+    url: https://a.example
+    tools: [ { name: t, description: short, request: { path: /t } } ]
+  - { name: badurl, type: mcp, url: "http://grafana.example.com/mcp" }
+  - { name: ftp, type: ftp, url: "https://f.example" }
+  - { type: mcp, url: "https://noname.example" }
+  - { name: twin, type: mcp, url: "https://t1.example" }
+  - { name: twin, type: mcp, url: "https://t2.example" }
+  - { name: foo, type: mcp, url: "https://foo.example", tls: { caSecret: foo-ca } }
+  - { name: foo-ca, type: mcp, url: "https://fooca.example", secret: token }
+  - { name: graf, type: mcp, url: "https://graf.example/mcp" }
+  - { name: refused, type: mcp, url: "https://r.example" }
+  - name: cat
+    type: http
+    url: https://cat.example
+    tools:`+httpTools("t")+`
+`, func(r *rig) {
+		r.listings["graf"] = registry.Listing{Summary: "g", Tools: []registry.Tool{tool(&fake{}, "q", "query", objSchema)}}
+		r.types = registry.Factories{config.TypeHTTP: r.factory, config.TypeMCP: func(env registry.Env) (registry.Source, error) {
+			if env.Config.Name == "refused" {
+				return nil, refused
+			}
+			return r.factory(env)
+		}}
+	})
+	r.run()
+	c := r.catalog()
+	if got := wires(c.Tools); got != "list_resources,get_resource,cat__t" {
+		t.Errorf("tools = %s", got)
+	}
+	if got := wires(c.Deferred); got != "graf__q" {
+		t.Errorf("deferred = %s", got)
+	}
+	want := "[{badtool  ConfigInvalid} {badurl  ConfigInvalid} {ftp  ConfigInvalid} {sources[3]  ConfigInvalid} {twin  ConfigInvalid} {twin  ConfigInvalid} {foo  ConfigInvalid} {foo-ca  ConfigInvalid} {refused  ConfigInvalid}]"
+	if got := fmt.Sprint(c.Unavailable); got != want {
+		t.Errorf("unavailable = %s, want %s", got, want)
+	}
+	for source, key := range map[string]string{
+		"badtool": "sources[0].tools[0].description", "badurl": "sources[1].url", "ftp": "sources[2].type",
+		"sources[3]": "sources[3].name", "twin": "sources[5].name", "foo": "sources[6].tls.caSecret",
+		"foo-ca": "sources[7].secret", "refused": "sources[9]: the server refuses this config",
+	} {
+		l := r.sourceLine(source)
+		if l == nil || l["reason"] != api.AvailConfigInvalid || !strings.Contains(fmt.Sprint(l["error"]), key) {
+			t.Errorf("%s's line = %v, want ConfigInvalid naming %s", source, l, key)
+		}
+		if v, ok := r.metric("kaddie_tools_source_up", "source", source); !ok || v != 0 {
+			t.Errorf("source_up{%s} = %v, %v", source, v, ok)
+		}
+	}
+	if r.built("refused") != 0 || r.built("twin") != 0 || r.built("graf") != 1 || r.built("cat") != 1 {
+		t.Error("a misconfigured source was built, or a valid one wasn't")
+	}
+}
+
+func TestConfigInvalid_ASourceTypeThisBuildLacks(t *testing.T) {
+	r := newRig(t, `sources: [ { name: a, type: http, url: "https://a.example" }, { name: b, type: mcp, url: "https://b.example" } ]`, func(r *rig) {
+		r.types = registry.Factories{config.TypeHTTP: r.factory}
+	})
+	if got := fmt.Sprint(r.catalog().Unavailable); got != "[{b  ConfigInvalid}]" {
+		t.Errorf("unavailable = %s", got)
+	}
+	if l := r.sourceLine("b"); l == nil || !strings.Contains(fmt.Sprint(l["error"]), "sources[1].type") || !strings.Contains(fmt.Sprint(l["error"]), "not built into") {
+		t.Errorf("line = %v", l)
 	}
 }
 

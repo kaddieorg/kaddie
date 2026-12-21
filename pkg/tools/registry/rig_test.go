@@ -117,6 +117,8 @@ type rig struct {
 	// listings seed each mcp fake when it is built, by source name.
 	listings map[string]registry.Listing
 	runs     map[string]func(context.Context, registry.Env)
+	// types are the source types the registry builds; nil means both fakes.
+	types registry.Factories
 
 	mu     sync.Mutex
 	fakes  map[string]*fake
@@ -166,6 +168,9 @@ func newRig(t *testing.T, doc string, edit ...func(*rig)) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if r.types == nil {
+		r.types = registry.Factories{config.TypeHTTP: r.factory, config.TypeMCP: r.factory}
+	}
 	r.rejects = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "kaddie_tools_rejected_total"}, []string{"source", "reason"})
 	m := registry.NewMetrics(r.rejects)
 	if err := m.Register(r.prom); err != nil {
@@ -174,7 +179,7 @@ func newRig(t *testing.T, doc string, edit ...func(*rig)) *rig {
 	r.prom.MustRegister(r.rejects)
 	r.reg, err = registry.New(registry.Options{
 		File: file, Builtins: builtins(), Log: slog.New(slog.NewJSONHandler(r.logs, nil)), Metrics: m,
-		Types:          registry.Factories{config.TypeHTTP: r.factory, config.TypeMCP: r.factory},
+		Types:          r.types,
 		NewClient:      func(c egress.Config) (*egress.Client, error) { c.AllowLoopback = true; return egress.New(c) },
 		ReloadInterval: pollInterval, CredentialInterval: pollInterval,
 	})

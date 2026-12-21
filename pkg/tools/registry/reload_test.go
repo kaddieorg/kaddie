@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/pkg/tools/registry"
 )
 
@@ -84,13 +85,10 @@ func TestTT24_AValidReloadAppliesAndKeepsUnchangedSources(t *testing.T) {
 
 func TestTT24_AnInvalidReloadKeepsThePreviousConfig(t *testing.T) {
 	r := reloadRig(t)
-	r.write(fmt.Sprintf(reloadDoc, httpTools("t1")) + `  - name: Bad_Name
-    type: mcp
-    url: https://x.example
-`)
+	r.write(fmt.Sprintf(reloadDoc, httpTools("t1", "t2")) + "proposals: { expirySeconds: -1 }\n")
 	r.waitFor("the reload is rejected", func() bool { return len(r.lines("config reload rejected: the previous config stays in force")) == 1 })
 	l := r.lines("config reload rejected: the previous config stays in force")[0]
-	if !strings.Contains(l["error"].(string), "sources[2].name") {
+	if !strings.Contains(l["error"].(string), "proposals.expirySeconds") {
 		t.Errorf("line = %v", l)
 	}
 	if v, _ := r.metric("kaddie_tools_config_reload_failed"); v != 1 {
@@ -106,7 +104,7 @@ func TestTT24_AnInvalidReloadKeepsThePreviousConfig(t *testing.T) {
 		t.Error("a rejected reload rebuilt a source")
 	}
 
-	r.write(fmt.Sprintf(reloadDoc, httpTools("t1")) + "  - { name: x, type: git, url: \"https://git.example\" }\n")
+	r.write("sources: { cat: { type: http } }\n")
 	r.waitFor("a second rejection", func() bool {
 		v, _ := r.metric("kaddie_tools_config_reloads_total", "outcome", registry.ReloadRejected)
 		return v == 2
@@ -116,6 +114,44 @@ func TestTT24_AnInvalidReloadKeepsThePreviousConfig(t *testing.T) {
 	r.waitFor("a valid config loads", func() bool { return strings.Contains(wires(r.catalog().Tools), "cat__t3") })
 	if v, _ := r.metric("kaddie_tools_config_reload_failed"); v != 0 {
 		t.Errorf("reload_failed = %v after a valid config", v)
+	}
+}
+
+func TestReload_ASourceThatBreaksStopsServingAndTheOthersStay(t *testing.T) {
+	r := reloadRig(t)
+	cat, graf := r.fake("cat"), r.fake("graf")
+	r.write(fmt.Sprintf(reloadDoc, "\n      - { name: t1, description: short, request: { path: /t1 } }"))
+	r.waitFor("cat goes offline", func() bool { return !strings.Contains(wires(r.catalog().Tools), "cat__t1") })
+	if got := fmt.Sprint(r.catalog().Unavailable); got != "[{cat  ConfigInvalid}]" {
+		t.Errorf("unavailable = %s", got)
+	}
+	if got := wires(r.catalog().Deferred); got != "graf__q" {
+		t.Errorf("deferred = %s, want graf's tool still served", got)
+	}
+	r.waitFor("cat's runtime stops", cat.stopped.Load)
+	if r.fake("graf") != graf || r.built("graf") != 1 || graf.stopped.Load() {
+		t.Error("graf lost its runtime")
+	}
+	if l := r.sourceLine("cat"); l == nil || l["reason"] != api.AvailConfigInvalid || !strings.Contains(fmt.Sprint(l["error"]), "sources[0].tools[0].description") {
+		t.Errorf("cat's line = %v", l)
+	}
+	if v, _ := r.metric("kaddie_tools_source_up", "source", "cat"); v != 0 {
+		t.Errorf("source_up{cat} = %v", v)
+	}
+	if v, _ := r.metric("kaddie_tools_tool_available", "source", "cat", "tool", "cat.t1"); v != 0 {
+		t.Errorf("tool_available{cat.t1} = %v", v)
+	}
+	if v, _ := r.metric("kaddie_tools_config_reload_failed"); v != 0 {
+		t.Errorf("reload_failed = %v: a source error is not a rejected reload", v)
+	}
+	if v, _ := r.metric("kaddie_tools_config_reloads_total", "outcome", registry.ReloadApplied); v != 1 {
+		t.Errorf("reloads_total{applied} = %v", v)
+	}
+
+	r.write(fmt.Sprintf(reloadDoc, httpTools("t1")))
+	r.waitFor("cat is back", func() bool { return strings.Contains(wires(r.catalog().Tools), "cat__t1") })
+	if len(r.catalog().Unavailable) != 0 {
+		t.Errorf("unavailable = %v", r.catalog().Unavailable)
 	}
 }
 

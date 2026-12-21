@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,12 +85,12 @@ sources:
     type: http
     enabled: true
     url: https://catalog.internal/api
-    secretDir: /var/run/secrets/kaddie/sources/catalog
+    secret: catalog-api
     auth: { type: none }
     headers: { X-API-Key: { secretKey: apiKey }, X-Client: { value: kaddie } }
     tls:
-      caFile: /var/run/secrets/kaddie/sources/catalog-ca/ca.crt
-      clientCertDir: /var/run/secrets/kaddie/sources/catalog-client
+      caSecret: catalog-ca
+      clientCertSecret: catalog-client
     limits: { timeout: 15s, maxConcurrent: 2, callsPerMinute: 30, maxResultBytes: 131072, maxResponseBytes: 1048576, maxArgumentBytes: 4096 }
     tools:
       - name: get_service_owner
@@ -107,7 +108,8 @@ sources:
     type: mcp
     enabled: false
     url: http://grafana-mcp.monitoring.svc:8000/mcp
-    secretDir: /var/run/secrets/kaddie/sources/grafana
+    secret: grafana
+    tls: { caConfigMap: internal-ca }
     auth: { type: bearer, keys: { token: token } }
     limits: { timeout: 10s, maxConcurrent: 4, callsPerMinute: 60, maxResultBytes: 65536, maxResponseBytes: 8388608, maxArgumentBytes: 16384 }
     tools:
@@ -126,8 +128,18 @@ func TestParse_TheContractShape(t *testing.T) {
 	if cat.Type != config.TypeHTTP || !cat.Enabled || cat.URL.String() != "https://catalog.internal/api" || cat.Limits.Timeout != 15*time.Second || cat.Limits.MaxResultBytes != 131072 {
 		t.Errorf("catalog = %+v", cat)
 	}
-	if cat.Headers["X-API-Key"].SecretKey != "apiKey" || *cat.Headers["X-Client"].Value != "kaddie" || cat.TLS.ClientCertDir == "" {
-		t.Errorf("catalog headers/tls = %+v %+v", cat.Headers, cat.TLS)
+	if cat.Headers["X-API-Key"].SecretKey != "apiKey" || *cat.Headers["X-Client"].Value != "kaddie" {
+		t.Errorf("catalog headers = %+v", cat.Headers)
+	}
+	root := "/var/run/secrets/kaddie/sources/"
+	if cat.SecretDir != root+"catalog" || cat.TLS != (config.TLS{CAFile: root + "catalog-ca/ca.crt", ClientCertDir: root + "catalog-client"}) {
+		t.Errorf("catalog mounts = %q %+v", cat.SecretDir, cat.TLS)
+	}
+	if graf.SecretDir != root+"grafana" || graf.TLS != (config.TLS{CAFile: root + "grafana-ca/ca.crt"}) {
+		t.Errorf("grafana mounts = %q %+v", graf.SecretDir, graf.TLS)
+	}
+	if len(c.Invalid) != 0 {
+		t.Errorf("invalid = %+v", c.Invalid)
 	}
 	tool := cat.Tools[0]
 	if tool.Request.PathParams["service"].Input != "service" || *tool.Request.QueryParams["view"].Value != "owners" || tool.Request.QueryParams["tag[]"].Input != "tags" {
@@ -148,7 +160,7 @@ sources:
 	if got.Timeout != 20*time.Second || got.CallsPerMinute != 10 || got.MaxConcurrent != 1 || got.MaxResultBytes != 65536 {
 		t.Fatalf("limits = %+v", got)
 	}
-	if !c.Sources[0].Enabled || c.Sources[0].Auth.Type != config.AuthNone {
+	if !c.Sources[0].Enabled || c.Sources[0].Auth.Type != config.AuthNone || c.Sources[0].SecretDir != "" || c.Sources[0].TLS != (config.TLS{}) {
 		t.Fatalf("source = %+v", c.Sources[0])
 	}
 }
@@ -166,16 +178,13 @@ sources:
 
 const okTool = `{ name: get, description: "Returns the owner of one service by name.", inputs: { svc: { type: string } }, required: [svc], request: { path: "/s/{svc}", pathParams: { svc: { input: svc } } } }`
 
-func TestTT5_StructuralRefusalsNameTheKey(t *testing.T) {
+func TestTT5_FileErrorsNameTheKey(t *testing.T) {
 	tests := []struct {
 		name, doc, path, want string
 	}{
 		{"unknown top-level key", `surprise: true`, "surprise", "not a known key"},
 		{"unknown nested key", `defaults: { limits: { timout: 5s } }`, "defaults.limits.timout", "not a known key"},
-		{"unknown source key", `sources: [ { name: a, type: mcp, url: "https://a.example", secret: x } ]`, "sources[0].secret", "not a known key"},
-		{"credentialsSecret alias", `sources: [ { name: a, type: mcp, url: "https://a.example", credentialsSecret: x } ]`, "sources[0].credentialsSecret", "not a known key"},
 		{"wrong type", `defaults: { limits: { maxConcurrent: four } }`, "defaults.limits.maxConcurrent", "int"},
-		{"wrong type in a list", `sources: [ { name: a, type: mcp, url: "https://a.example", enabled: maybe } ]`, "sources[0].enabled", "bool"},
 		{"duplicate key", "proposals: {expirySeconds: 1}\nproposals: {expirySeconds: 2}", "(file)", "already set"},
 		{"timeout not a duration", `defaults: { limits: { timeout: ten } }`, "defaults.limits.timeout", "duration"},
 		{"timeout not positive", `defaults: { limits: { timeout: 0s } }`, "defaults.limits.timeout", "positive"},
@@ -184,19 +193,76 @@ func TestTT5_StructuralRefusalsNameTheKey(t *testing.T) {
 		{"result cap under the marker", `defaults: { limits: { maxResultBytes: 100 } }`, "defaults.limits.maxResultBytes", "at least 1024"},
 		{"no response cap", `defaults: { limits: { maxResponseBytes: 0 } }`, "defaults.limits.maxResponseBytes", "at least 1"},
 		{"no argument cap", `defaults: { limits: { maxArgumentBytes: 0 } }`, "defaults.limits.maxArgumentBytes", "at least 1"},
-		{"source limit", `sources: [ { name: a, type: mcp, url: "https://a.example", limits: { timeout: -1s } } ]`, "sources[0].limits.timeout", "positive"},
 		{"unknown ownership", `agentRead: { ownership: both }`, "agentRead.ownership", "cluster or git"},
 		{"git ownership before T12.10", `agentRead: { ownership: git }`, "agentRead.ownership", "T12.10"},
 		{"negative expiry", `proposals: { expirySeconds: -1 }`, "proposals.expirySeconds", "negative"},
 		{"bad cluster domain", `clusterDomain: "Cluster Local"`, "clusterDomain", "DNS name"},
+		{"sources not a list", `sources: { a: { type: mcp } }`, "sources", "must be a list"},
+		{"not a mapping", `[ 1, 2 ]`, "(file)", "mapping"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := parse(t, tt.doc)
+			var ce *config.Error
+			if !errors.As(err, &ce) {
+				t.Fatalf("err = %v, want a *config.Error", err)
+			}
+			if ce.Path != tt.path || !strings.Contains(ce.Error(), tt.want) {
+				t.Errorf("err = %q at %q, want %q naming %q", ce.Error(), ce.Path, tt.want, tt.path)
+			}
+		})
+	}
+}
 
+// withSibling adds a valid source after the doc's sources.
+func withSibling(t *testing.T, doc string) string {
+	t.Helper()
+	var m map[string]any
+	if err := yaml.Unmarshal([]byte(doc), &m); err != nil {
+		t.Fatal(err)
+	}
+	sources, _ := m["sources"].([]any)
+	m["sources"] = append(sources, map[string]any{"name": "sibling", "type": "mcp", "url": "https://sibling.example"})
+	b, err := yaml.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// invalid parses doc and returns what it says of each invalid source, as
+// "name path: problem", and the names of the valid ones.
+func invalid(t *testing.T, doc string) (bad []string, ok []string) {
+	t.Helper()
+	c, err := parse(t, doc)
+	if err != nil {
+		t.Fatalf("a source error failed the file: %v", err)
+	}
+	for _, inv := range c.Invalid {
+		if inv.Err == nil || inv.Index < 0 {
+			t.Fatalf("invalid = %+v", inv)
+		}
+		bad = append(bad, inv.Name+" "+inv.Err.Path+": "+inv.Err.Problem)
+	}
+	for _, s := range c.Sources {
+		ok = append(ok, s.Name)
+	}
+	return bad, ok
+}
+
+func TestTT5_ASourceErrorMakesOnlyThatSourceInvalid(t *testing.T) {
+	tests := []struct {
+		name, doc, path, want string
+	}{
+		{"unknown source key", `sources: [ { name: a, type: mcp, url: "https://a.example", secretDir: /var/run/secrets/kaddie/sources/a } ]`, "sources[0].secretDir", "not a known key"},
+		{"credentialsSecret alias", `sources: [ { name: a, type: mcp, url: "https://a.example", credentialsSecret: x } ]`, "sources[0].credentialsSecret", "not a known key"},
+		{"wrong type in a list", `sources: [ { name: a, type: mcp, url: "https://a.example", enabled: maybe } ]`, "sources[0].enabled", "bool"},
+		{"source limit", `sources: [ { name: a, type: mcp, url: "https://a.example", limits: { timeout: -1s } } ]`, "sources[0].limits.timeout", "positive"},
 		{"bad source name", `sources: [ { name: Grafana_1, type: mcp, url: "https://a.example" } ]`, "sources[0].name", "must match"},
 		{"source name too long", `sources: [ { name: abcdefghijklmnopqrstuvwxy, type: mcp, url: "https://a.example" } ]`, "sources[0].name", "must match"},
-		{"duplicate source name", `sources: [ { name: a, type: mcp, url: "https://a.example" }, { name: a, type: mcp, url: "https://b.example" } ]`, "sources[1].name", "unique"},
 		{"unknown type", `sources: [ { name: a, type: ftp, url: "https://a.example" } ]`, "sources[0].type", "mcp or http"},
 		{"git before v2", `sources: [ { name: a, type: git, url: "https://a.example" } ]`, "sources[0].type", "v2"},
 		{"prometheus withdrawn", `sources: [ { name: a, type: prometheus, url: "https://a.example" } ]`, "sources[0].type", "http source"},
-
 		{"no url", `sources: [ { name: a, type: mcp } ]`, "sources[0].url", "required"},
 		{"not a url scheme", `sources: [ { name: a, type: mcp, url: "ftp://a.example" } ]`, "sources[0].url", "https://"},
 		{"no host", `sources: [ { name: a, type: mcp, url: "https:///x" } ]`, "sources[0].url", "no host"},
@@ -205,42 +271,28 @@ func TestTT5_StructuralRefusalsNameTheKey(t *testing.T) {
 		{"fragment", `sources: [ { name: a, type: mcp, url: "https://a.example/x#y" } ]`, "sources[0].url", "fragment"},
 		{"TT14 http outside the cluster", `sources: [ { name: a, type: mcp, url: "http://grafana.example.com/mcp" } ]`, "sources[0].url", "outside the cluster"},
 		{"http to another cluster domain", `sources: [ { name: a, type: mcp, url: "http://g.monitoring.svc.other.local/mcp" } ]`, "sources[0].url", "outside the cluster"},
-
-		{"relative secretDir", `sources: [ { name: a, type: mcp, url: "https://a.example", secretDir: "secrets/a" } ]`, "sources[0].secretDir", "absolute"},
 		{"oauth2 before v1.2", `sources: [ { name: a, type: mcp, url: "https://a.example", auth: { type: oauth2 } } ]`, "sources[0].auth.type", "v1.2"},
 		{"unknown auth", `sources: [ { name: a, type: mcp, url: "https://a.example", auth: { type: digest } } ]`, "sources[0].auth.type", "none, bearer or basic"},
-		{"bearer without token key", `sources: [ { name: a, type: mcp, url: "https://a.example", secretDir: /var/run/secrets/kaddie/sources/a, auth: { type: bearer, keys: { password: p } } } ]`, "sources[0].auth.keys", "token"},
-		{"basic missing password", `sources: [ { name: a, type: mcp, url: "https://a.example", secretDir: /var/run/secrets/kaddie/sources/a, auth: { type: basic, keys: { username: u } } } ]`, "sources[0].auth.keys", "password and username"},
+		{"bearer without token key", `sources: [ { name: a, type: mcp, url: "https://a.example", secret: a, auth: { type: bearer, keys: { password: p } } } ]`, "sources[0].auth.keys", "token"},
+		{"basic missing password", `sources: [ { name: a, type: mcp, url: "https://a.example", secret: a, auth: { type: basic, keys: { username: u } } } ]`, "sources[0].auth.keys", "password and username"},
 		{"none with keys", `sources: [ { name: a, type: mcp, url: "https://a.example", auth: { type: none, keys: { token: t } } } ]`, "sources[0].auth.keys", "no keys"},
 		{"auth key without a secret", `sources: [ { name: a, type: mcp, url: "https://a.example", auth: { type: bearer, keys: { token: token } } } ]`, "sources[0].auth.keys.token", "no secret"},
-		{"bad secret key name", `sources: [ { name: a, type: mcp, url: "https://a.example", secretDir: /var/run/secrets/kaddie/sources/a, auth: { type: bearer, keys: { token: "a/b" } } } ]`, "sources[0].auth.keys.token", "Secret key name"},
-
+		{"bad secret key name", `sources: [ { name: a, type: mcp, url: "https://a.example", secret: a, auth: { type: bearer, keys: { token: "a/b" } } } ]`, "sources[0].auth.keys.token", "Secret key name"},
 		{"Authorization header", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { authorization: { value: x } } } ]`, "sources[0].headers.authorization", "auth"},
 		{"Host header", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { Host: { value: x } } } ]`, "sources[0].headers.Host", "may not"},
 		{"Content-Length header", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { Content-Length: { value: "1" } } } ]`, "sources[0].headers.Content-Length", "may not"},
 		{"Transfer-Encoding header", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { Transfer-Encoding: { value: x } } } ]`, "sources[0].headers.Transfer-Encoding", "may not"},
 		{"Connection header", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { Connection: { value: x } } } ]`, "sources[0].headers.Connection", "may not"},
 		{"Mcp header", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { MCP-Session-Id: { value: x } } } ]`, "sources[0].headers.MCP-Session-Id", "Mcp-*"},
-		{"header with both", `sources: [ { name: a, type: mcp, url: "https://a.example", secretDir: /var/run/secrets/kaddie/sources/a, headers: { X-A: { value: x, secretKey: k } } } ]`, "sources[0].headers.X-A", "exactly one"},
+		{"header with both", `sources: [ { name: a, type: mcp, url: "https://a.example", secret: a, headers: { X-A: { value: x, secretKey: k } } } ]`, "sources[0].headers.X-A", "exactly one"},
 		{"header with neither", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { X-A: {} } } ]`, "sources[0].headers.X-A", "exactly one"},
 		{"header secret without a secret", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { X-A: { secretKey: k } } } ]`, "sources[0].headers.X-A.secretKey", "no secret"},
 		{"header value with newline", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { X-A: { value: "a\nb" } } } ]`, "sources[0].headers.X-A.value", "control"},
 		{"bad header name", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { "X A": { value: x } } } ]`, "sources[0].headers.X A", "header name"},
-		{"mount collision with a CA dir", `sources: [ { name: foo, type: mcp, url: "https://a.example", tls: { caFile: /var/run/secrets/kaddie/sources/foo-ca/ca.crt } }, { name: foo-ca, type: mcp, url: "https://b.example", secretDir: /var/run/secrets/kaddie/sources/foo-ca } ]`, "sources[1].secretDir", "\"foo-ca\" and \"foo\""},
-		{"nested mounts", `sources: [ { name: a, type: mcp, url: "https://a.example", secretDir: /var/run/secrets/kaddie/sources/a } , { name: b, type: mcp, url: "https://b.example", tls: { clientCertDir: /var/run/secrets/kaddie/sources/a/client } } ]`, "sources[1].tls.clientCertDir", "overlaps sources[0].secretDir"},
-		{"relative caFile", `sources: [ { name: a, type: mcp, url: "https://a.example", tls: { caFile: ca.crt } } ]`, "sources[0].tls.caFile", "absolute"},
-		{"secretDir outside the sources root", `sources: [ { name: a, type: mcp, url: "https://a.example", secretDir: /var/run/secrets/kubernetes.io/serviceaccount, auth: { type: bearer, keys: { token: token } } } ]`, "sources[0].secretDir", "under /var/run/secrets/kaddie/sources/"},
-		{"secretDir the sources root itself", `sources: [ { name: a, type: mcp, url: "https://a.example", secretDir: /var/run/secrets/kaddie/sources } ]`, "sources[0].secretDir", "under"},
-		{"secretDir a sibling of the root", `sources: [ { name: a, type: mcp, url: "https://a.example", secretDir: /var/run/secrets/kaddie/sources-x/a } ]`, "sources[0].secretDir", "under"},
-		{"caFile in the sources root itself", `sources: [ { name: a, type: mcp, url: "https://a.example", tls: { caFile: /var/run/secrets/kaddie/sources/ca.crt } } ]`, "sources[0].tls.caFile", "under"},
-		{"caFile elsewhere", `sources: [ { name: a, type: mcp, url: "https://a.example", tls: { caFile: /var/run/secrets/kaddie/redaction/key } } ]`, "sources[0].tls.caFile", "under"},
-		{"clientCertDir elsewhere", `sources: [ { name: a, type: mcp, url: "https://a.example", tls: { clientCertDir: /etc/ssl } } ]`, "sources[0].tls.clientCertDir", "under"},
-
 		{"mcp override with request", `sources: [ { name: a, type: mcp, url: "https://a.example", tools: [ { name: t, request: { path: /x } } ] } ]`, "sources[0].tools[0].request", "no request"},
 		{"mcp override with required", `sources: [ { name: a, type: mcp, url: "https://a.example", tools: [ { name: t, required: [x] } ] } ]`, "sources[0].tools[0].required", "no required"},
 		{"mcp override without a name", `sources: [ { name: a, type: mcp, url: "https://a.example", tools: [ { description: x } ] } ]`, "sources[0].tools[0].name", "required"},
 		{"mcp overrides naming one tool twice", `sources: [ { name: a, type: mcp, url: "https://a.example", tools: [ { name: t }, { name: t } ] } ]`, "sources[0].tools[1].name", "unique"},
-
 		{"http short description", httpSource(`{ name: get, description: "Too short.", request: { path: /x } }`), "sources[0].tools[0].description", "at least 20"},
 		{"http without a request", httpSource(`{ name: get, description: "Returns the owner of one service by name." }`), "sources[0].tools[0].request", "required"},
 		{"http without a name", httpSource(`{ description: "Returns the owner of one service by name.", request: { path: /x } }`), "sources[0].tools[0].name", "required"},
@@ -265,18 +317,89 @@ func TestTT5_StructuralRefusalsNameTheKey(t *testing.T) {
 		{"TT5 wire name over 64", httpSource(`{ name: ` + strings.Repeat("x", 60) + `, description: "Returns the owner of one service by name.", request: { path: "/s" } }`), "sources[0].tools[0].name", "64"},
 		{"TT5 two equal wire names", httpSource(okTool + "\n      - " + okTool), "sources[0].tools[1].name", "unique"},
 		{"equal after mapping", httpSource(strings.Replace(okTool, "name: get", "name: a.b", 1) + "\n      - " + strings.Replace(okTool, "name: get", "name: a/b", 1)), "sources[0].tools[1].name", "cat__a-b"},
+		{"no name", `sources: [ { type: mcp, url: "https://a.example" } ]`, "sources[0].name", "required"},
+		{"name not a string", `sources: [ { name: 7, type: mcp, url: "https://a.example" } ]`, "sources[0].name", "string"},
+		{"entry not a mapping", `sources: [ grafana ]`, "sources[0]", "mapping"},
+		{"secret not an object name", `sources: [ { name: a, type: mcp, url: "https://a.example", secret: Grafana_Token } ]`, "sources[0].secret", "object name"},
+		{"caConfigMap not an object name", `sources: [ { name: a, type: mcp, url: "https://a.example", tls: { caConfigMap: "a/b" } } ]`, "sources[0].tls.caConfigMap", "object name"},
+		{"clientCertSecret over 253", `sources: [ { name: a, type: mcp, url: "https://a.example", tls: { clientCertSecret: ` + "" + strings.Repeat("a", 254) + "" + ` } } ]`, "sources[0].tls.clientCertSecret", "object name"},
+		{"two CA bundles", `sources: [ { name: a, type: mcp, url: "https://a.example", tls: { caConfigMap: ca, caSecret: ca } } ]`, "sources[0].tls.caSecret", "one of them"},
+		{"tls not a mapping", `sources: [ { name: a, type: mcp, url: "https://a.example", tls: on } ]`, "sources[0].tls", "rawTLS"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := parse(t, tt.doc)
-			var ce *config.Error
-			if !errors.As(err, &ce) {
-				t.Fatalf("err = %v, want a *config.Error", err)
+			bad, ok := invalid(t, withSibling(t, tt.doc))
+			if len(bad) != 1 || !strings.Contains(bad[0], " "+tt.path+": ") || !strings.Contains(bad[0], tt.want) {
+				t.Errorf("invalid = %q, want one at %q saying %q", bad, tt.path, tt.want)
 			}
-			if ce.Path != tt.path || !strings.Contains(ce.Error(), tt.want) {
-				t.Errorf("err = %q at %q, want %q naming %q", ce.Error(), ce.Path, tt.want, tt.path)
+			if strings.Join(ok, ",") != "sibling" {
+				t.Errorf("valid = %v, want the sibling alone", ok)
 			}
 		})
+	}
+}
+
+func TestTT5_ConflictsMakeEverySourceInvolvedInvalid(t *testing.T) {
+	tests := []struct {
+		name, doc string
+		want      []string
+	}{
+		{"two sources with one name", `sources: [ { name: a, type: mcp, url: "https://a.example" }, { name: a, type: http, url: "https://b.example" } ]`,
+			[]string{`a sources[0].name: "a" is also the name of sources[1]`, `a sources[1].name: "a" is also the name of sources[0]`}},
+		{"three sources with one name", `sources: [ { name: a, type: mcp, url: "https://a.example" }, { name: a, type: mcp, url: "https://b.example" }, { name: a, type: mcp, url: "ftp://c" } ]`,
+			[]string{"sources[0].name: \"a\" is also the name of sources[1], sources[2]", "sources[1].name: \"a\" is also the name of sources[0], sources[2]", "sources[2].url"}},
+		{"a CA directory that is another source's Secret directory", `sources: [ { name: foo, type: mcp, url: "https://a.example", tls: { caSecret: foo-ca } }, { name: foo-ca, type: mcp, url: "https://b.example", secret: token } ]`,
+			[]string{"foo sources[0].tls.caSecret: mounts at /var/run/secrets/kaddie/sources/foo-ca, as sources[1].secret does", "foo-ca sources[1].secret: mounts at /var/run/secrets/kaddie/sources/foo-ca, as sources[0].tls.caSecret does"}},
+		{"a client directory that is an invalid source's Secret directory", `sources: [ { name: a-client, type: mcp, url: "ftp://a", secret: x }, { name: a, type: mcp, url: "https://b.example", tls: { clientCertSecret: pair } } ]`,
+			[]string{"a-client sources[0].url", "a sources[1].tls.clientCertSecret: mounts at /var/run/secrets/kaddie/sources/a-client, as sources[0].secret does"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bad, ok := invalid(t, withSibling(t, tt.doc))
+			if len(bad) != len(tt.want) {
+				t.Fatalf("invalid = %q, want %d", bad, len(tt.want))
+			}
+			for i, w := range tt.want {
+				if !strings.Contains(bad[i], w) {
+					t.Errorf("invalid[%d] = %q, want %q", i, bad[i], w)
+				}
+			}
+			if strings.Join(ok, ",") != "sibling" {
+				t.Errorf("valid = %v, want the sibling alone", ok)
+			}
+		})
+	}
+}
+
+func TestParse_InvalidSourcesKeepTheirNameAndPlace(t *testing.T) {
+	c := mustParse(t, `sources: [ { name: ok1, type: mcp, url: "https://a.example" }, { type: mcp }, { name: `+strings.Repeat("x", 100)+` }, { name: ok2, type: mcp, url: "https://b.example" } ]`)
+	if len(c.Sources) != 2 || c.Sources[0].Index != 0 || c.Sources[1].Index != 3 {
+		t.Fatalf("sources = %+v", c.Sources)
+	}
+	if len(c.Invalid) != 2 || c.Invalid[0].Index != 1 || c.Invalid[0].Name != "sources[1]" || c.Invalid[1].Index != 2 || c.Invalid[1].Name != strings.Repeat("x", 64) {
+		t.Fatalf("invalid = %+v", c.Invalid)
+	}
+}
+
+// The mounts Go derives are the ones the chart guards accept, so every valid
+// source has its files.
+func TestMounts_FollowTheChartGuards(t *testing.T) {
+	root := "/var/run/secrets/kaddie/sources/"
+	tests := []struct {
+		entry any
+		want  string
+	}{
+		{map[string]any{"name": "a", "secret": "s", "tls": map[string]any{"caConfigMap": "c", "clientCertSecret": "p"}}, "[{secret " + root + "a} {tls.caConfigMap " + root + "a-ca} {tls.clientCertSecret " + root + "a-client}]"},
+		{map[string]any{"name": "a", "tls": map[string]any{"caConfigMap": "Bad", "caSecret": "c"}}, "[{tls.caSecret " + root + "a-ca}]"},
+		{map[string]any{"name": "Bad", "secret": "s"}, "[]"},
+		{map[string]any{"name": 5, "secret": "s"}, "[]"},
+		{map[string]any{"name": "a", "secret": 5, "tls": "x"}, "[]"},
+		{"a", "[]"},
+	}
+	for _, tt := range tests {
+		if got := fmt.Sprint(config.Mounts(tt.entry)); got != tt.want {
+			t.Errorf("Mounts(%v) = %s, want %s", tt.entry, got, tt.want)
+		}
 	}
 }
 
@@ -313,7 +436,7 @@ func TestLoad(t *testing.T) {
 	if _, err := config.Load(filepath.Join(dir, "absent.yaml")); err == nil || !strings.Contains(err.Error(), "ConfigMap kaddie-tools") {
 		t.Errorf("a missing file: %v", err)
 	}
-	if err := os.WriteFile(p, []byte("sources: [ { name: A } ]\n"), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte("proposals: { expirySeconds: -1 }\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	_, err = config.Load(p)

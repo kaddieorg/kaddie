@@ -2,13 +2,14 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"path"
 	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
+	"github.com/kaddieorg/kaddie/pkg/tools/result"
 )
 
 var (
@@ -40,9 +41,189 @@ const MinHTTPDescription = 20
 // MaxHTTPArrayItems caps an http array input (§7.3).
 const MaxHTTPArrayItems = 20
 
+// addSources parses each entry of sources on its own. An entry with an error,
+// or one that conflicts with another, goes to Invalid; the rest to Sources.
+func (c *Config) addSources(raws []json.RawMessage, entries []any) {
+	errs := make([]*Error, len(raws))
+	sources := make([]Source, len(raws))
+	for i, js := range raws {
+		p := fmt.Sprintf("sources[%d]", i)
+		var err error
+		sources[i], err = parseSource(p, js, entries[i], c)
+		if err != nil {
+			errs[i] = asError(p, err)
+		}
+	}
+	conflicts(entries, errs)
+	for i := range raws {
+		if errs[i] != nil {
+			c.Invalid = append(c.Invalid, InvalidSource{Index: i, Name: entryName(entries[i], i), Err: errs[i]})
+			continue
+		}
+		sources[i].Index = i
+		c.Sources = append(c.Sources, sources[i])
+	}
+}
+
+func asError(p string, err error) *Error {
+	var ce *Error
+	if errors.As(err, &ce) {
+		return ce
+	}
+	return &Error{Path: p, Problem: err.Error()}
+}
+
+func parseSource(p string, js json.RawMessage, entry any, c *Config) (Source, error) {
+	if _, ok := entry.(map[string]any); !ok {
+		return Source{}, bad(p, "must be a mapping")
+	}
+	var r rawSource
+	if err := decodeStrict(js, entry, &r, p); err != nil {
+		return Source{}, err
+	}
+	return r.resolve(p, c)
+}
+
+// entryName is what the catalog and the logs call an entry: its name, or
+// sources[i] when it has none.
+func entryName(entry any, i int) string {
+	if m, ok := entry.(map[string]any); ok {
+		if n, ok := m["name"].(string); ok && n != "" {
+			return result.Cut(n, catalog.MaxNameBytes)
+		}
+	}
+	return fmt.Sprintf("sources[%d]", i)
+}
+
+// conflicts sets the error of every entry that shares its name with another,
+// or whose mounted directory is another's: one source would read the other's
+// credential. A source foo-ca and a source foo with a CA both mount
+// .../sources/foo-ca/, for example. It reads the entries as the chart's
+// kaddie.tools.sourceMounts does, whether or not they are valid, so a
+// directory the chart gave one entry is never another valid source's.
+func conflicts(entries []any, errs []*Error) {
+	byName := map[string][]int{}
+	for i, e := range entries {
+		if m, ok := e.(map[string]any); ok {
+			if n, ok := m["name"].(string); ok && n != "" {
+				byName[n] = append(byName[n], i)
+			}
+		}
+	}
+	for i, e := range entries {
+		m, _ := e.(map[string]any)
+		n, _ := m["name"].(string)
+		same := byName[n]
+		if len(same) < 2 || errs[i] != nil {
+			continue
+		}
+		var others []string
+		for _, j := range same {
+			if j != i {
+				others = append(others, fmt.Sprintf("sources[%d]", j))
+			}
+		}
+		errs[i] = bad(fmt.Sprintf("sources[%d].name", i), "%q is also the name of %s: source names are unique, so none of them is served", n, strings.Join(others, ", "))
+	}
+	type owner struct {
+		source int
+		key    string
+	}
+	byDir := map[string][]owner{}
+	var dirs []string
+	for i, e := range entries {
+		for _, m := range Mounts(e) {
+			if byDir[m.Dir] == nil {
+				dirs = append(dirs, m.Dir)
+			}
+			byDir[m.Dir] = append(byDir[m.Dir], owner{i, m.Key})
+		}
+	}
+	for _, dir := range dirs {
+		owners := byDir[dir]
+		if len(owners) < 2 {
+			continue
+		}
+		for _, o := range owners {
+			if errs[o.source] != nil {
+				continue
+			}
+			var others []string
+			for _, x := range owners {
+				if x.source != o.source {
+					others = append(others, fmt.Sprintf("sources[%d].%s", x.source, x.key))
+				}
+			}
+			errs[o.source] = bad(fmt.Sprintf("sources[%d].%s", o.source, o.key), "mounts at %s, as %s does: the sources would read each other's mounted files, so neither is served", dir, strings.Join(others, ", "))
+		}
+	}
+}
+
+// Mount is one directory the chart mounts for a source: Key is the values
+// key that names the Secret or ConfigMap.
+type Mount struct {
+	Key string
+	Dir string
+}
+
+// Mounts are the directories the chart's kaddie.tools.sourceMounts mounts for
+// one entry of tools.sources, with the same guards: none for an entry that
+// isn't a mapping or whose name breaks SourceNamePattern, and none for a
+// Secret or ConfigMap name that isn't a Kubernetes object name.
+func Mounts(entry any) []Mount {
+	m, _ := entry.(map[string]any)
+	name, _ := m["name"].(string)
+	if !SourceNamePattern.MatchString(name) {
+		return nil
+	}
+	dir := sourceDir(name)
+	named := func(v any) bool {
+		s, ok := v.(string)
+		return ok && objectName(s)
+	}
+	var out []Mount
+	if named(m["secret"]) {
+		out = append(out, Mount{"secret", dir})
+	}
+	tls, _ := m["tls"].(map[string]any)
+	switch {
+	case named(tls["caConfigMap"]):
+		out = append(out, Mount{"tls.caConfigMap", dir + "-ca"})
+	case named(tls["caSecret"]):
+		out = append(out, Mount{"tls.caSecret", dir + "-ca"})
+	}
+	if named(tls["clientCertSecret"]) {
+		out = append(out, Mount{"tls.clientCertSecret", dir + "-client"})
+	}
+	return out
+}
+
+func sourceDir(name string) string {
+	return strings.TrimSuffix(sourcesRoot, "/") + "/" + name
+}
+
+// objectName reports whether s is a Kubernetes object name (a DNS-1123
+// subdomain), as a Secret or ConfigMap name must be.
+func objectName(s string) bool {
+	return len(s) <= 253 && dnsName.MatchString(s)
+}
+
+func checkObjectName(p, v string) error {
+	if v != "" && !objectName(v) {
+		return bad(p, "%q is not a Kubernetes object name: lowercase letters, digits, - and ., up to 253 characters", v)
+	}
+	return nil
+}
+
+// resolve checks a source and derives its mounted paths from its name, as
+// the chart mounts them: the Secret at <root>/<name>, the CA bundle at
+// <root>/<name>-ca/ca.crt and the client certificate in <root>/<name>-client.
 func (r rawSource) resolve(p string, c *Config) (Source, error) {
-	s := Source{Name: r.Name, Enabled: true, SecretDir: r.SecretDir}
-	if !SourceNamePattern.MatchString(r.Name) {
+	s := Source{Name: r.Name, Enabled: true}
+	switch {
+	case r.Name == "":
+		return s, bad(p+".name", "is required")
+	case !SourceNamePattern.MatchString(r.Name):
 		return s, bad(p+".name", "%q must match %s: lowercase letters, digits and -, up to 24 characters", r.Name, SourceNamePattern)
 	}
 	switch SourceType(r.Type) {
@@ -62,22 +243,33 @@ func (r rawSource) resolve(p string, c *Config) (Source, error) {
 	if s.URL, err = validURL(p+".url", r.URL, c.ClusterDomain); err != nil {
 		return s, err
 	}
-	if err := mountedPath(p+".secretDir", r.SecretDir, r.SecretDir); err != nil {
+	dir := sourceDir(r.Name)
+	if err := checkObjectName(p+".secret", r.Secret); err != nil {
 		return s, err
 	}
-	if s.Auth, err = r.Auth.resolve(p+".auth", s.SecretDir != ""); err != nil {
+	if r.Secret != "" {
+		s.SecretDir = dir
+	}
+	if s.Auth, err = r.Auth.resolve(p+".auth", r.Secret != ""); err != nil {
 		return s, err
 	}
-	if s.Headers, err = resolveHeaders(p+".headers", r.Headers, s.SecretDir != ""); err != nil {
+	if s.Headers, err = resolveHeaders(p+".headers", r.Headers, r.Secret != ""); err != nil {
 		return s, err
 	}
-	if r.TLS != nil {
-		s.TLS = TLS{CAFile: r.TLS.CAFile, ClientCertDir: r.TLS.ClientCertDir}
-		if err := mountedPath(p+".tls.caFile", s.TLS.CAFile, path.Dir(s.TLS.CAFile)); err != nil {
-			return s, err
+	if t := r.TLS; t != nil {
+		for _, f := range []struct{ key, v string }{{"caConfigMap", t.CAConfigMap}, {"caSecret", t.CASecret}, {"clientCertSecret", t.ClientCertSecret}} {
+			if err := checkObjectName(p+".tls."+f.key, f.v); err != nil {
+				return s, err
+			}
 		}
-		if err := mountedPath(p+".tls.clientCertDir", s.TLS.ClientCertDir, s.TLS.ClientCertDir); err != nil {
-			return s, err
+		if t.CAConfigMap != "" && t.CASecret != "" {
+			return s, bad(p+".tls.caSecret", "is set as well as tls.caConfigMap: give the CA bundle in one of them")
+		}
+		if t.CAConfigMap != "" || t.CASecret != "" {
+			s.TLS.CAFile = dir + "-ca/ca.crt"
+		}
+		if t.ClientCertSecret != "" {
+			s.TLS.ClientCertDir = dir + "-client"
 		}
 	}
 	if s.Limits, err = r.Limits.resolve(p+".limits", c.Defaults); err != nil {
@@ -109,35 +301,17 @@ func (r rawSource) resolve(p string, c *Config) (Source, error) {
 }
 
 // SourcesRoot is where the chart mounts each source's Secret, CA bundle
-// and client certificate. secretDir, tls.caFile's directory and
-// tls.clientCertDir must be under it, so that a config can't make a source
-// send another mounted file, such as the ServiceAccount token, as its
-// credential.
+// and client certificate, one directory per source named after it.
 const SourcesRoot = "/var/run/secrets/kaddie/sources"
 
 var sourcesRoot = SourcesRoot
 
-// SetSourcesRootForTest makes the rule of SourcesRoot use dir until restore
-// is called. TESTS ONLY: a forbidigo rule bans it outside _test.go files.
+// SetSourcesRootForTest makes sources mount under dir until restore is
+// called. TESTS ONLY: a forbidigo rule bans it outside _test.go files.
 func SetSourcesRootForTest(dir string) (restore func()) {
 	prev := sourcesRoot
 	sourcesRoot = dir
 	return func() { sourcesRoot = prev }
-}
-
-// mountedPath checks v, a clean absolute path whose dir must be under
-// sourcesRoot.
-func mountedPath(p, v, dir string) error {
-	if v == "" {
-		return nil
-	}
-	if !path.IsAbs(v) || path.Clean(v) != v {
-		return bad(p, "%q must be a clean absolute path", v)
-	}
-	if !strings.HasPrefix(dir, strings.TrimSuffix(sourcesRoot, "/")+"/") {
-		return bad(p, "%q must be under %s/, where the chart mounts each source's files", v, sourcesRoot)
-	}
-	return nil
 }
 
 func (r *rawAuth) resolve(p string, hasSecret bool) (Auth, error) {
@@ -175,7 +349,7 @@ func secretKey(p, key string, hasSecret bool) error {
 	case !secretKeyPattern.MatchString(key):
 		return bad(p, "%q is not a Secret key name", key)
 	case !hasSecret:
-		return bad(p, "names the Secret key %q, but the source has no secret (secretDir)", key)
+		return bad(p, "names the Secret key %q, but the source sets no secret", key)
 	}
 	return nil
 }

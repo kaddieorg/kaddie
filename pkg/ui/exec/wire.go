@@ -58,6 +58,10 @@ type RequestPreview struct {
 	// without managedFields, for a request that patches it: the resulting
 	// role a reviewer of a read proposal sees in full (ui §6.7, UT12).
 	Role json.RawMessage `json:"role,omitempty"`
+	// ValuesWithheld, set for a request to a Secret, says why Diff names
+	// fields but holds no values: kaddie-ui never reads a Secret, nor keeps
+	// one from a dry-run answer.
+	ValuesWithheld string `json:"valuesWithheld,omitempty"`
 }
 
 // Preview is the answer to POST /api/proposals/{name}/preview.

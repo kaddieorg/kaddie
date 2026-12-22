@@ -118,6 +118,10 @@ type rule struct {
 
 var forbiddenSubresources = []string{"exec", "attach", "portforward", "proxy"}
 
+// ForbiddenSubresource reports whether the subresource is one kaddie-ui never
+// sends to the kube-apiserver for anyone.
+func ForbiddenSubresource(sub string) bool { return slices.Contains(forbiddenSubresources, sub) }
+
 func editorTarget(t Target, method string) bool {
 	if t.Kind != KindResource || t.Subresource != "" {
 		return false
@@ -195,7 +199,7 @@ func Classify(r Request) Decision {
 		switch {
 		case t.Resource == "secrets":
 			return refuse(RefusedSecrets, "secrets are never forwarded", t)
-		case slices.Contains(forbiddenSubresources, t.Subresource):
+		case ForbiddenSubresource(t.Subresource):
 			return refuse(RefusedSubresource, "exec, attach, portforward and proxy subresources are never forwarded", t)
 		case t.Resource == "proxy" || t.Resource == "watch" || t.Resource == "redirect":
 			return refuse(RefusedLegacy, "the legacy proxy, watch and redirect paths are never forwarded", t)

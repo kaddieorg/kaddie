@@ -15,9 +15,13 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
 )
 
+// refusedAlways is the one protection propose never creates a proposal for.
+const refusedAlways = "The exception is " + string(proposal.ConnectSubresource) + ": a proposal can't carry such a request out, so propose always refuses it."
+
 const description = "Return the built-in protections: the changes that make a proposal high risk. " +
 	"Each has a reason code, a one-line match summary and what a matching change could do. " +
 	"A proposal that matches one is still created, but only with a riskExplanation that addresses each match. " +
+	refusedAlways + " " +
 	"It takes no arguments and reads nothing from the cluster."
 
 func Tools() []catalog.Builtin {
@@ -39,7 +43,7 @@ func Tools() []catalog.Builtin {
 func Render() string {
 	var b strings.Builder
 	b.WriteString("Built-in protections, version " + proposal.ProtectionsVersion + ". " +
-		"A proposal that matches one is flagged high risk and needs a riskExplanation.\n")
+		"A proposal that matches one is flagged high risk and needs a riskExplanation. " + refusedAlways + "\n")
 	for _, p := range proposal.Protections() {
 		b.WriteString("\n" + p.Group + ": " + p.Summary + "\n")
 		b.WriteString("  Reason " + string(p.Reason) + ": " + p.Explanation + "\n")

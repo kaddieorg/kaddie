@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -488,6 +489,53 @@ func TestAMalformedDraftIsRefusedWhateverTheRiskExplanation(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// connectArgs drafts a harmless scale and then one create on a subresource, so
+// a test also shows that one such request is enough to refuse the proposal.
+func connectArgs(resource, subresource, body, extra string) string {
+	return fmt.Sprintf(`{"requests":[`+
+		`{"verb":"patch","apiVersion":"apps/v1","resource":"deployments","subresource":"scale","namespace":"payments","name":"api","patchType":"application/merge-patch+json","body":"{\"spec\":{\"replicas\":3}}"},`+
+		`{"verb":"create","apiVersion":"v1","resource":%q,"subresource":%q,"namespace":"payments","name":"api-0","body":%q}`+
+		`],"justification":"j"%s}`, resource, subresource, body, extra)
+}
+
+func TestAConnectSubresourceIsRefusedWhateverTheRiskExplanation(t *testing.T) {
+	for _, target := range [][2]string{
+		{"pods", "exec"}, {"pods", "attach"}, {"pods", "portforward"}, {"pods", "proxy"}, {"services", "proxy"},
+	} {
+		for _, explanation := range []string{"", `,"riskExplanation":"ConnectSubresource: it can't be avoided."`} {
+			t.Run(fmt.Sprintf("%s/%s/explained=%t", target[0], target[1], explanation != ""), func(t *testing.T) {
+				r := newRig(t)
+				_, e := r.propose(connectArgs(target[0], target[1], "{}", explanation))
+				if e == nil || e.Reason != api.ReasonInvalidArguments {
+					t.Fatalf("got %v, want InvalidArguments", e)
+				}
+				// The model must learn which request, why, that explaining the
+				// risk won't help, and what to do instead.
+				for _, want := range []string{"request 1", "exec, attach, portforward or proxy", "no field for the command", "riskExplanation doesn't change", "Rethink"} {
+					if !strings.Contains(e.Message, want) {
+						t.Errorf("the refusal doesn't say %q:\n%s", want, e.Message)
+					}
+				}
+				if strings.Contains(e.Message, "request 0") {
+					t.Errorf("the refusal blames the harmless request:\n%s", e.Message)
+				}
+				if got := reasons(findingsOf(t, e)); !slices.Contains(got, "ConnectSubresource@1") {
+					t.Errorf("findings %v lack ConnectSubresource@1", got)
+				}
+				r.wantNothingCreated()
+			})
+		}
+	}
+}
+
+func TestOtherSubresourcesAreStillProposed(t *testing.T) {
+	r := newRig(t)
+	r.mustPropose(connectArgs("pods", "eviction", `{"apiVersion":"policy/v1","kind":"Eviction","metadata":{"name":"api-0"}}`, ""))
+	if n := len(r.stored()); n != 1 {
+		t.Errorf("%d proposals, want 1", n)
 	}
 }
 

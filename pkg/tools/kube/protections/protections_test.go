@@ -29,6 +29,9 @@ func TestGetProtections_RendersTheWholeCatalogueInOrder(t *testing.T) {
 			last = i
 		}
 	}
+	if !strings.Contains(res.Content, "exception is ConnectSubresource") {
+		t.Error("the rendering doesn't say propose always refuses a connect subresource")
+	}
 	if !strings.Contains(res.Content, "version "+proposal.ProtectionsVersion) {
 		t.Error("the protections version is not named")
 	}

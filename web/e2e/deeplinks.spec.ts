@@ -5,9 +5,7 @@ import { expect, operator, test, testCase, uiURL } from './fixtures';
 // ui UT26 for the routes this release serves: every deep link of ui §7 goes
 // through sign-in when signed out and lands on the same route, opens for a
 // viewer who may read it, shows the §5.5 message for one who may not, and no
-// URL the UI produces holds a token or content. Resource, trigger, timeline,
-// recurrence, policy and scope views are later releases (T10.2, T11.7): they
-// say so here.
+// URL the UI produces holds a token or content.
 
 interface Case {
   session: string;
@@ -30,10 +28,6 @@ interface RouteCase {
 const heading = (name: string | RegExp) => async (page: Page) => {
   await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
 };
-const notInRelease = (title: string) => async (page: Page) => {
-  await heading(title)(page);
-  await expect(page.getByText('This view is not in this release.')).toBeVisible();
-};
 /** A §5.5 message: the verb, the resource and where, and the kubectl line that checks it. */
 const lacks = (resource: RegExp) => async (page: Page) => {
   // Inside the page: the system banner above it also names sreconfigs for a viewer who can't read it.
@@ -44,7 +38,7 @@ const lacks = (resource: RegExp) => async (page: Page) => {
 };
 
 const routesOf = (c: Case): RouteCase[] => [
-  { path: '/', opens: heading('Sessions') },
+  { path: '/', opens: heading('Inbox') },
   { path: '/sessions', opens: async (p) => { await heading('Sessions')(p); await expect(p.locator(`a[href^="/sessions/${c.session}"]`).first()).toBeVisible(); }, denied: lacks(/list on sresessions\.kaddie\.org at cluster scope/) },
   { path: '/sessions?namespace=kaddie-system', opens: heading('Sessions') },
   {
@@ -68,13 +62,13 @@ const routesOf = (c: Case): RouteCase[] => [
   { path: '/system/runbook', opens: heading('Break-glass runbook') },
   { path: '/triggers', opens: heading('Trigger workbench'), denied: lacks(/sretriggers/) },
   { path: '/triggers/nightly?tab=instances', opens: heading('Trigger nightly'), denied: lacks(/sretriggers/) },
-  { path: '/resources/apps/v1/deployments/prod/web', opens: notInRelease('Resource view') },
-  { path: '/timeline?namespace=prod', opens: notInRelease('Agent change timeline') },
-  { path: '/recurrence', opens: notInRelease('Recurrence view') },
-  { path: '/policy', opens: notInRelease('Policy viewer') },
-  { path: '/policy/no-privileged', opens: notInRelease('Protection') },
-  { path: '/policy/simulate', opens: notInRelease('Policy simulator') },
-  { path: '/scope', opens: notInRelease('Read-scope manager') },
+  { path: '/resources/apps/v1/deployments/kaddie-system/kaddie-ui', opens: heading('Resource view'), denied: lacks(/deployments/) },
+  { path: '/timeline?namespace=prod', opens: heading('Agent change timeline') },
+  { path: '/recurrence', opens: heading('Recurrence view') },
+  { path: '/policy', opens: heading('Policy viewer') },
+  { path: '/policy/WorkloadField', opens: heading('Policy viewer') },
+  { path: '/policy/simulate', opens: heading('Policy simulator') },
+  { path: '/scope', opens: heading('Read-scope manager') },
   { path: '/nope/at/all', opens: heading('Page not found') },
 ];
 

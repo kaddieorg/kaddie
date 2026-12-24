@@ -167,7 +167,7 @@ describe('sign-in', () => {
     window.sessionStorage.setItem('kaddie.pkce', JSON.stringify({ ...p, returnTo: '//evil.example/x' }));
     const backend = defaultBackend().on('POST', '/api/auth/callback', tokenResponse());
     const { container } = renderApp({ path: `/auth/callback?code=c&state=${p.state}`, signedIn: false, backend });
-    await screen.findByRole('heading', { name: 'Sessions' });
+    await screen.findByRole('heading', { name: 'Inbox' });
     expect(container.textContent).not.toContain('evil.example');
   });
 

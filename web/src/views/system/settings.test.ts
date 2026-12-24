@@ -4,8 +4,8 @@ import { fieldChanges, mergeDiff, parseSettings, settingsOf, toYaml } from './se
 
 describe('settings editor model', () => {
   it('keeps only the settings fields of the spec, never the kill switch', () => {
-    const spec = { mode: 'Halted', reason: 'x', changedBy: 'a', triggersPaused: true, api: { enabled: true }, repositories: [{ name: 'r' }] };
-    expect(settingsOf(spec)).toEqual({ api: { enabled: true }, repositories: [{ name: 'r' }] });
+    const spec = { mode: 'Halted', reason: 'x', changedBy: 'a', triggersPaused: true, api: { enabled: true }, repositories: [{ name: 'r', targetBranch: 'main' }] };
+    expect(settingsOf(spec)).toEqual({ api: { enabled: true }, repositories: [{ name: 'r', targetBranch: 'main' }] });
     expect(toYaml(settingsOf(spec))).not.toMatch(/mode|reason|changedBy|triggersPaused/);
   });
 
@@ -24,10 +24,10 @@ describe('settings editor model', () => {
   });
 
   it('builds a merge patch of only what changed, with removed keys as null and lists replaced whole', () => {
-    const before = { api: { enabled: true }, repositories: [{ name: 'a' }] };
-    expect(mergeDiff(before, { api: { enabled: false }, repositories: [{ name: 'a' }] })).toEqual({ api: { enabled: false } });
-    expect(mergeDiff(before, { repositories: [{ name: 'a' }] })).toEqual({ api: null });
-    expect(mergeDiff(before, { api: { enabled: true }, repositories: [{ name: 'a' }, { name: 'b' }] })).toEqual({ repositories: [{ name: 'a' }, { name: 'b' }] });
+    const before = { api: { enabled: true }, repositories: [{ name: 'a', targetBranch: 'main' }] };
+    expect(mergeDiff(before, { api: { enabled: false }, repositories: [{ name: 'a', targetBranch: 'main' }] })).toEqual({ api: { enabled: false } });
+    expect(mergeDiff(before, { repositories: [{ name: 'a', targetBranch: 'main' }] })).toEqual({ api: null });
+    expect(mergeDiff(before, { api: { enabled: true }, repositories: [{ name: 'a', targetBranch: 'main' }, { name: 'b' }] })).toEqual({ repositories: [{ name: 'a', targetBranch: 'main' }, { name: 'b' }] });
     expect(mergeDiff(before, before)).toEqual({});
   });
 

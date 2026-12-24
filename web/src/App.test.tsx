@@ -14,7 +14,7 @@ function backendWithSession() {
 
 describe('routes', () => {
   const v1 = [
-    ['/', 'Sessions'],
+    ['/', 'Inbox'],
     ['/sessions', 'Sessions'],
     ['/sessions?source=Human&namespace=prod', 'Sessions'],
     [`/sessions/${SESSION_ID}`, 'Why is payments crashlooping?'],
@@ -24,25 +24,17 @@ describe('routes', () => {
     ['/scope', 'Read-scope manager'],
     ['/triggers', 'Trigger workbench'],
     ['/triggers/nightly?tab=instances', 'Trigger nightly'],
-  ] as const;
-  const notInRelease = [
     ['/resources/apps/v1/deployments/prod/web', 'Resource view'],
     ['/timeline?namespace=prod', 'Agent change timeline'],
     ['/recurrence', 'Recurrence view'],
     ['/policy', 'Policy viewer'],
-    ['/policy/no-privileged', 'Protection'],
+    ['/policy/no-privileged', 'Policy viewer'],
     ['/policy/simulate', 'Policy simulator'],
   ] as const;
 
   it.each(v1)('UT26 %s opens for an authorized viewer', async (path, heading) => {
     renderApp({ path, backend: backendWithSession() });
     expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeTruthy();
-  });
-
-  it.each(notInRelease)('UT26 %s says it is not in this release instead of a blank page', async (path, heading) => {
-    renderApp({ path });
-    expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeTruthy();
-    expect(screen.getByText('This view is not in this release.')).toBeTruthy();
   });
 
   it('an address with no page says so', async () => {

@@ -56,6 +56,8 @@ type Engine struct {
 	now   func() time.Time
 	slots limiter
 	disco *discoveryCache
+	// schemasFor builds a session's schema provider; tests replace it.
+	schemasFor func(discovery.DiscoveryInterface) schema.Provider
 
 	transportOnce sync.Once
 	transport     http.RoundTripper
@@ -63,7 +65,7 @@ type Engine struct {
 }
 
 func New(d Deps) *Engine {
-	e := &Engine{d: d, now: d.Now}
+	e := &Engine{d: d, now: d.Now, schemasFor: schema.Live}
 	if e.now == nil {
 		e.now = time.Now
 	}
@@ -87,6 +89,9 @@ func (e *Engine) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/proposals/{name}/execute", e.execute)
 	mux.HandleFunc("POST /api/proposals/{name}/dismiss", e.dismiss)
 	mux.HandleFunc("POST /api/scope/preview", e.scopePreview)
+	mux.HandleFunc("GET /api/resources/{group}/{version}/{resource}/{namespace}/{name}/graph", e.graph)
+	mux.HandleFunc("GET /api/policy/builtins", e.builtins)
+	mux.HandleFunc("POST /api/policy/simulate", e.simulate)
 }
 
 func (e *Engine) expiry() time.Duration {
@@ -149,7 +154,7 @@ func (e *Engine) newSession(token, userAgentSuffix string) (*session, error) {
 		return nil, fmt.Errorf("%w: %w", errUnavailable, err)
 	}
 	disc := e.disco.through(dc)
-	return &session{e: e, token: token, kube: k, disc: disc, schemas: schema.Live(disc)}, nil
+	return &session{e: e, token: token, kube: k, disc: disc, schemas: e.schemasFor(disc)}, nil
 }
 
 func (s *session) withProposalAgent(uid string) (*session, error) {

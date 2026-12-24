@@ -13,3 +13,16 @@ export function utf8Length(s: string): number {
   }
   return n;
 }
+
+export const DAY_MS = 86_400_000;
+
+/** How long ago `iso` was, to the largest whole unit: 5s, 3m, 2h, 4d. Null when it is not a time. */
+export function formatAge(iso: string | undefined, now: number): string | null {
+  const t = iso ? Date.parse(iso) : NaN;
+  if (Number.isNaN(t)) return null;
+  const s = Math.max(0, Math.round((now - t) / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < DAY_MS / 1000) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / (DAY_MS / 1000))}d`;
+}

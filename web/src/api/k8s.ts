@@ -22,10 +22,27 @@ export interface LiveProposal {
   status?: {
     execution?: { phase?: string; actedBy?: string; actedAt?: string; results?: unknown[] };
     render?: { phase?: string; reason?: string; headTreeSHA?: string; targets?: unknown[]; requests?: unknown[] };
-    approval?: { phase?: string; actedBy?: string };
-    pr?: { state?: string; url?: string; number?: number };
+    approval?: { phase?: string; actedBy?: string; actedAt?: string };
+    pr?: { state?: string; url?: string; number?: number; mergedBy?: string; approvedBy?: string[] };
     pushFailure?: { reason?: string; details?: unknown[] };
   };
+}
+
+/** A path in a repository deployed to this cluster (pkg/apis/v1alpha1 DeployPath). */
+export interface DeployPath {
+  name: string;
+  path: string;
+  tool?: string;
+  namespace?: string;
+}
+
+/** One registered git repository (pkg/apis/v1alpha1 Repository), as far as the UI shows it. */
+export interface Repository {
+  name: string;
+  url?: string;
+  targetBranch: string;
+  protectedPaths?: string[];
+  deployPaths?: DeployPath[];
 }
 
 export interface SreConfig {
@@ -36,7 +53,7 @@ export interface SreConfig {
     changedBy?: string;
     triggersPaused?: boolean;
     api?: { enabled?: boolean };
-    repositories?: unknown[];
+    repositories?: Repository[];
   };
 }
 
@@ -105,7 +122,7 @@ export interface ClusterRole {
 
 export interface ApiResourceList {
   groupVersion?: string;
-  resources?: { name: string; kind?: string; verbs?: string[]; namespaced?: boolean }[];
+  resources?: { name: string; kind?: string; singularName?: string; shortNames?: string[]; verbs?: string[]; namespaced?: boolean }[];
 }
 
 export interface ApiGroupList {

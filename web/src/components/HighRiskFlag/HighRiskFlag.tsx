@@ -1,3 +1,6 @@
+import { isProtection } from '../../api/policy';
+import { routes } from '../../routes';
+import { AppLink } from '../AppLink';
 import { Text } from '../Text';
 
 function DangerIcon() {
@@ -9,8 +12,15 @@ function DangerIcon() {
   );
 }
 
+/** A reason is plain text, or text with the built-in protection that matched, which the flag links to in the policy viewer. */
+export type Reason = string | { text: string; protection: string };
+
+/** The reason a finding shows: linked only when its code is a catalogue protection. */
+export const reasonOf = (f: { reason: string; explanation: string }): Reason =>
+  isProtection(f.reason) ? { text: f.explanation, protection: f.reason } : f.explanation;
+
 export interface HighRiskFlagProps {
-  reasons?: string[];
+  reasons?: Reason[];
   banner?: boolean;
 }
 
@@ -23,11 +33,21 @@ export function HighRiskFlag({ reasons = [], banner = false }: HighRiskFlagProps
       </span>
       {reasons.length > 0 ? (
         <ul className="high-risk-reasons">
-          {reasons.map((r, i) => (
-            <li key={i}>
-              <Text value={r} />
-            </li>
-          ))}
+          {reasons.map((r, i) => {
+            return (
+              <li key={i}>
+                <Text value={typeof r === 'string' ? r : r.text} />
+                {typeof r === 'string' ? null : (
+                  <>
+                    {' '}
+                    <AppLink to={routes.policyProtection(r.protection)} className="policy-link">
+                      Policy: {r.protection}
+                    </AppLink>
+                  </>
+                )}
+              </li>
+            );
+          })}
         </ul>
       ) : null}
     </>

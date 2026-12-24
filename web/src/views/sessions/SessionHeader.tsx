@@ -4,6 +4,7 @@ import { obj, str, num } from '../../components/records/decode';
 import { Text } from '../../components/Text';
 import { formatInt, formatTime } from '../../format';
 import { routes } from '../../routes';
+import { RecurrenceStrip } from '../recurrence/RecurrenceStrip';
 import { latestInput } from './model';
 
 export function ClusterWideNote({ clusterWide, namespaces }: { clusterWide: boolean; namespaces: string[] }) {
@@ -98,6 +99,7 @@ export function SessionHeader({ summary, records }: { summary: SessionSummary; r
         </dd>
       </dl>
       <ClusterWideNote clusterWide={summary.clusterWide} namespaces={summary.namespaces} />
+      <RecurrenceStrip summary={summary} records={records} />
     </header>
   );
 }

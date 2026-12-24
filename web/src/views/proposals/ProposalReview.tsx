@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 
 import { ApiError, PermissionError } from '../../api/errors';
 import type { ExecuteResponse, Finding, Preview, ProposalView, Refusal } from '../../api/exec';
+import { addressKey } from '../../api/resources';
 import { AppLink } from '../../components/AppLink';
 import { Dialog } from '../../components/Dialog';
 import { CopyButton, CopyLink } from '../../components/CopyLink';
 import { ErrorNotice } from '../../components/ErrorNotice';
 import { Forbidden } from '../../components/Forbidden';
-import { HighRiskFlag } from '../../components/HighRiskFlag';
+import { HighRiskFlag, reasonOf } from '../../components/HighRiskFlag';
 import { effectiveMode, haltedReason, useSreMode, type SreModeState } from '../../components/ModeBanner';
 import { ModelGenerated, ModelText } from '../../components/ModelBadge';
 import { ObjectRef } from '../../components/ObjectRef';
@@ -21,6 +22,7 @@ import { routes } from '../../routes';
 import { useServices } from '../../services';
 import { FindingList, where } from './Findings';
 import { decodeEdit, decodeRequest, NO_CONTROL_REASONS, plainRefusal, proposalType, REQUESTS_OF, renderFailureReason, standing } from './model';
+import { DependentsPanel, proposalTargets, useDependents } from '../resources';
 import { ReadProposalSection, ResultingRole } from './ReadProposal';
 import { RequestView } from './RequestView';
 
@@ -201,6 +203,12 @@ export function ProposalReview() {
   }, [lookAgain]);
 
   const type = proposal ? proposalType(proposal) : 'Unknown';
+  const renderedRequests = useMemo(() => arr(proposal?.status?.render?.requests).map(decodeRequest), [proposal]);
+  const targets = useMemo(
+    () => proposalTargets(type === 'Git' ? renderedRequests : proposal ? REQUESTS_OF(proposal) : []),
+    [proposal, type, renderedRequests],
+  );
+  const graphs = useDependents(targets);
   const canActRefusals = previewReady?.canAct ?? [];
   const noControl = canActRefusals.some((r) => NO_CONTROL_REASONS.has(r.reason));
   const paused = stand.kind === 'open' && stand.paused;
@@ -306,7 +314,7 @@ export function ProposalReview() {
   const requests = REQUESTS_OF(proposal);
   const findings: Finding[] = previewReady?.reasons ?? view.static;
   const renderFailure = renderFailureReason(view);
-  const bannerReasons = [...findings.map((f) => f.explanation), ...(renderFailure ? [renderFailure] : [])];
+  const bannerReasons = [...findings.map(reasonOf), ...(renderFailure ? [renderFailure] : [])];
   const flagged = bannerReasons.length > 0;
   const riskExplanation = str(spec.riskExplanation);
   const evidence = objectRefs(spec.evidence);
@@ -314,7 +322,6 @@ export function ProposalReview() {
   const runId = str(spec.runId);
   const git = obj(spec.git);
   const renderStatus = proposal.status?.render;
-  const renderedRequests = arr(renderStatus?.requests).map(decodeRequest);
   const likely = previewReady ? previewReady.requests.filter((r) => r.likelyToFail).map((r) => r.index + 1) : [];
 
   return (
@@ -526,6 +533,19 @@ export function ProposalReview() {
         </section>
       )}
 
+      {targets.length > 0 ? (
+        <section aria-label="Dependents of the targeted objects">
+          <h2>Dependents</h2>
+          <p className="muted">
+            Derived now, as you, for each object the requests change: what owns it, what it controls, and the Services, PodDisruptionBudgets and
+            HorizontalPodAutoscalers around it. Informational only. It never blocks anything.
+          </p>
+          {targets.map((t) => (
+            <DependentsPanel key={addressKey(t)} target={t} load={graphs.get(addressKey(t))} />
+          ))}
+        </section>
+      ) : null}
+
       {previewReady ? <ResultingRole requests={previewReady.requests} /> : null}
 
       <section aria-label="Preview">
@@ -646,6 +666,7 @@ export function ProposalReview() {
           <ul className="findings">
             {previewReady.reasons.map((f, i) => (
               <li key={i}>
+                {/* No links in the dialog: its focus trap is Cancel and Confirm, and the page behind links every reason. */}
                 <HighRiskFlag reasons={[f.explanation]} />
                 <p className="finding-meta">
                   {where(f)}. Protection <code>{f.reason}</code>.

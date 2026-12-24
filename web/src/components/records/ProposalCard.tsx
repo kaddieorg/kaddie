@@ -3,7 +3,7 @@ import type { LiveProposal } from '../../api/k8s';
 import { routes } from '../../routes';
 import { AppLink } from '../AppLink';
 import { ErrorNotice } from '../ErrorNotice';
-import { HighRiskFlag } from '../HighRiskFlag';
+import { HighRiskFlag, type Reason } from '../HighRiskFlag';
 import { ModelGenerated, ModelText } from '../ModelBadge';
 import { ObjectRef } from '../ObjectRef';
 import { Text } from '../Text';
@@ -14,7 +14,7 @@ import { Forbidden } from '../Forbidden';
 
 export interface ProposalRisk {
   highRisk: boolean;
-  reasons: string[];
+  reasons: Reason[];
 }
 
 export interface ProposalCardProps {

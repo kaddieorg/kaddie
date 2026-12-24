@@ -23,7 +23,11 @@ const (
 	ReasonUnresolvable      = "Unresolvable"
 )
 
-const reasonNotPreviewed = "NotPreviewed"
+// Reasons of a DryRun that was never made.
+const (
+	reasonNotPreviewed = "NotPreviewed"
+	reasonApplied      = "Applied"
+)
 
 // FieldChange is one leaf field a request changes. Before is absent for an
 // added field, After for a removed one. Admission marks a change a mutating
@@ -122,11 +126,15 @@ const (
 	ResultChanged   = "Changed"
 	ResultRefused   = "Refused"
 	ResultDismissed = "Dismissed"
+	ResultPaused    = "Paused"
+	ResultStopped   = "Stopped"
 )
 
-// ExecuteResponse is a union on Result. StatusRecorded is false only when
-// the writes ran but status.execution could not be recorded; StatusError
-// then says why, and an operator must record the outcome by hand.
+// ExecuteResponse is a union on Result. Paused means the run stopped before
+// request StoppedBefore, for StopReason, and the proposal is still open.
+// StatusRecorded is false only when the writes ran but status.execution could
+// not be recorded; StatusError then says why, and an operator must record the
+// outcome by hand.
 type ExecuteResponse struct {
 	Result         string          `json:"result"`
 	Phase          string          `json:"phase,omitempty"`
@@ -135,6 +143,8 @@ type ExecuteResponse struct {
 	StatusError    string          `json:"statusError,omitempty"`
 	Preview        *Preview        `json:"preview,omitempty"`
 	Refusals       []Refusal       `json:"refusals,omitempty"`
+	StoppedBefore  *int            `json:"stoppedBefore,omitempty"`
+	StopReason     string          `json:"stopReason,omitempty"`
 }
 
 // DismissRequest is the body of POST .../dismiss.
@@ -142,7 +152,8 @@ type DismissRequest struct {
 	UID string `json:"uid"`
 }
 
-// DismissResponse is Dismissed or Refused.
+// DismissResponse is Dismissed, Stopped (some requests had been applied, and
+// stay applied) or Refused.
 type DismissResponse struct {
 	Result   string    `json:"result"`
 	Refusals []Refusal `json:"refusals,omitempty"`

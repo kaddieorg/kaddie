@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
@@ -73,11 +74,15 @@ func (s *session) buildPreview(ctx context.Context, p *v1alpha1.SREProposal, cfg
 	}
 	pv := &Preview{
 		Name: p.Name, UID: string(p.UID), ResourceVersion: p.ResourceVersion,
-		Static:   staticFindings(p, s.schemas),
 		Requests: make([]RequestPreview, len(reqs)),
 	}
+	applied := p.Applied()
 	for i := range reqs {
-		pv.Requests[i] = RequestPreview{Index: i, DryRun: DryRun{Reason: reasonNotPreviewed}, Diff: []FieldChange{}, Findings: []Finding{}}
+		reason := reasonNotPreviewed
+		if i < applied {
+			reason = reasonApplied
+		}
+		pv.Requests[i] = RequestPreview{Index: i, DryRun: DryRun{Reason: reason}, Diff: []FieldChange{}, Findings: []Finding{}}
 	}
 
 	refusals := refusalsOf(proposal.CanAct(cfg, p, s.e.expiry(), s.e.now()))
@@ -89,7 +94,7 @@ func (s *session) buildPreview(ctx context.Context, p *v1alpha1.SREProposal, cfg
 
 	var perRequest [][]Finding
 	if len(refusals) == 0 {
-		unresolved, err := s.resolveAll(pv, reqs)
+		unresolved, err := s.resolveAll(pv, reqs, applied)
 		if err != nil {
 			return nil, err
 		}
@@ -102,6 +107,11 @@ func (s *session) buildPreview(ctx context.Context, p *v1alpha1.SREProposal, cfg
 		}
 	}
 
+	// What already ran is not asked about again.
+	pv.Static = slices.DeleteFunc(staticFindings(p, s.schemas), func(f Finding) bool {
+		return f.Request != proposal.NoRequest && f.Request < applied
+	})
+
 	pv.CanAct = append([]Refusal{}, refusals...)
 	pv.Reasons = mergeReasons(pv.Static, perRequest)
 	pv.HighRisk = isHighRisk(p, pv.Reasons)
@@ -113,7 +123,9 @@ func (s *session) buildPreview(ctx context.Context, p *v1alpha1.SREProposal, cfg
 	return pv, nil
 }
 
-func (s *session) resolveAll(pv *Preview, reqs []v1alpha1.APIRequest) ([]Refusal, error) {
+// resolveAll fills in what discovery says about each request. A request
+// already applied is never a refusal: it will not be sent again.
+func (s *session) resolveAll(pv *Preview, reqs []v1alpha1.APIRequest, applied int) ([]Refusal, error) {
 	var out []Refusal
 	for i, req := range reqs {
 		reason := unsendable(req.RequestFields)
@@ -130,6 +142,9 @@ func (s *session) resolveAll(pv *Preview, reqs []v1alpha1.APIRequest) ([]Refusal
 			}
 			reason = why
 		}
+		if i < applied {
+			continue
+		}
 		out = append(out, Refusal{Reason: ReasonUnresolvable, Explanation: fmt.Sprintf("Request %d can't be executed: %s.", i, reason)})
 	}
 	return out, nil
@@ -139,6 +154,9 @@ func (s *session) dryRunAll(ctx context.Context, p *v1alpha1.SREProposal, pv *Pr
 	reqs := p.Spec.API.Requests
 	var observed []proposal.Observed
 	for i, req := range reqs {
+		if pv.Requests[i].DryRun.Reason != reasonNotPreviewed {
+			continue
+		}
 		rp, obs, err := s.previewRequest(ctx, i, req.RequestFields)
 		if err != nil {
 			return nil, err
@@ -188,7 +206,9 @@ func (s *session) previewRequest(ctx context.Context, i int, req v1alpha1.Reques
 	if !r.ok() {
 		code, reason, msg := statusFailure(r)
 		rp.DryRun = DryRun{Status: code, Reason: reason, Message: cleanMessage(msg), Forbidden: code == http.StatusForbidden}
-		rp.LikelyToFail = rp.DryRun.Forbidden
+		// A later request's 403 can mean only that it depends on an earlier one,
+		// and execution stops before it.
+		rp.LikelyToFail = rp.DryRun.Forbidden && i == 0
 		return rp, nil, nil
 	}
 	rp.DryRun = DryRun{OK: true, Status: r.status}

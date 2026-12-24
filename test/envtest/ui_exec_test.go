@@ -231,7 +231,7 @@ func TestT17_UT6_ExecutesEveryRequestAsTheOperator(t *testing.T) {
 	}
 }
 
-func TestT18_UT7_DeniedSecondRequestStopsTheRest(t *testing.T) {
+func TestT18_UT7_DeniedSecondRequestStopsBeforeItAndDismissSkipsTheRest(t *testing.T) {
 	rig := newUIRig(t, "denied", nil)
 	rulesWithoutServices := operatorRules()
 	token, user := uiOperator(t, "denied", rulesWithoutServices...)
@@ -249,33 +249,74 @@ func TestT18_UT7_DeniedSecondRequestStopsTheRest(t *testing.T) {
 	if len(pv.CanAct) != 0 {
 		t.Fatalf("canAct = %+v", pv.CanAct)
 	}
-	if rp := pv.Requests[1]; rp.DryRun.OK || !rp.DryRun.Forbidden || !rp.LikelyToFail || rp.DryRun.Status != 403 || rp.DryRun.Message == "" {
-		t.Errorf("the denied request's preview = %+v, want a forbidden dry run marked likelyToFail", rp)
+	if rp := pv.Requests[1]; rp.DryRun.OK || !rp.DryRun.Forbidden || rp.LikelyToFail || rp.DryRun.Status != 403 || rp.DryRun.Message == "" {
+		t.Errorf("the denied request's preview = %+v, want a forbidden dry run, not marked likelyToFail", rp)
 	}
 	if !pv.Requests[0].DryRun.OK || !pv.Requests[2].DryRun.OK || pv.Requests[0].LikelyToFail {
 		t.Errorf("the others should dry-run fine: %+v", pv.Requests)
 	}
 
 	resp := rig.execute(t, token, p.Name, confirmed(pv, false))
-	if resp.Result != uiexec.ResultExecuted || resp.Phase != "PartiallyExecuted" {
-		t.Fatalf("response = %+v", resp)
-	}
-	if got := outcomes(resp.Results); !slices.Equal(got, []string{"Succeeded", "Failed", "Skipped"}) {
-		t.Fatalf("outcomes = %v", got)
-	}
-	if !strings.Contains(strings.ToLower(resp.Results[1].Message), "forbidden") {
-		t.Errorf("the failed request's message = %q, want the API server's forbidden", resp.Results[1].Message)
+	assertStoppedBefore(t, resp, 1)
+	if !strings.Contains(strings.ToLower(resp.StopReason), "forbidden") {
+		t.Errorf("stopReason = %q, want the API server's forbidden", resp.StopReason)
 	}
 	if _, ok := getCM(t, ns, "one"); !ok {
 		t.Error("the first request did not run")
 	}
-	if _, ok := getCM(t, ns, "three"); ok {
-		t.Error("the third request ran after the second failed")
+	assertStarted(t, p.Name, user, 1)
+
+	pv = rig.preview(t, token, p.Name)
+	mark := rig.rec.mark()
+	resp = rig.execute(t, token, p.Name, confirmed(pv, false))
+	assertStoppedBefore(t, resp, 1)
+	if resp.StatusRecorded == nil || !*resp.StatusRecorded {
+		t.Errorf("response = %+v: nothing needed recording", resp)
+	}
+	if w := writesOf(rig.rec.since(mark)); len(w) != 0 {
+		t.Errorf("continuing past a request that still can't be checked wrote: %+v", w)
+	}
+
+	status, dr := rig.dismiss(t, token, p.Name, string(p.UID))
+	if status != http.StatusOK || dr.Result != uiexec.ResultStopped {
+		t.Fatalf("dismiss = %d %+v, want Stopped", status, dr)
 	}
 	ex := getProposal(t, p.Name).Status.Execution
-	if ex == nil || ex.Phase != "PartiallyExecuted" || ex.ActedBy != user || len(ex.Results) != 3 || ex.Results[2].Outcome != "Skipped" {
+	if ex == nil || ex.Phase != "PartiallyExecuted" || ex.ActedBy != user || !slices.Equal(recordedOutcomes(ex), []string{"Succeeded", "Skipped", "Skipped"}) {
 		t.Fatalf("status.execution = %+v", ex)
 	}
+	if _, ok := getCM(t, ns, "three"); ok {
+		t.Error("the third request ran")
+	}
+	if got := rig.counter(t, "kaddie_ui_executions_total", "type", "Api", "outcome", "PartiallyExecuted"); got != 1 {
+		t.Errorf("executions_total{PartiallyExecuted} = %v, want the stop counted once, by the dismissal", got)
+	}
+}
+
+func assertStoppedBefore(t *testing.T, resp uiexec.ExecuteResponse, index int) {
+	t.Helper()
+	if resp.Result != uiexec.ResultPaused || resp.Phase != "" || resp.StoppedBefore == nil || *resp.StoppedBefore != index ||
+		resp.StopReason == "" || len(resp.Results) != index {
+		t.Fatalf("response = %+v, want a stop before request %d", resp, index)
+	}
+}
+
+// assertStarted checks the record of an open proposal with n requests applied.
+func assertStarted(t *testing.T, name, user string, n int) {
+	t.Helper()
+	ex := getProposal(t, name).Status.Execution
+	if ex == nil || ex.Phase != "" || ex.ActedBy != user || ex.ActedAt == nil ||
+		!slices.Equal(recordedOutcomes(ex), slices.Repeat([]string{"Succeeded"}, n)) {
+		t.Fatalf("status.execution = %+v, want %d applied and no phase", ex, n)
+	}
+}
+
+func recordedOutcomes(ex *v1.ExecutionStatus) []string {
+	var out []string
+	for _, r := range ex.Results {
+		out = append(out, string(r.Outcome))
+	}
+	return out
 }
 
 func TestT19_UT8_ExecuteIsRefusedWithAReason(t *testing.T) {
@@ -919,25 +960,9 @@ func replicasOf(t *testing.T, ns, name string) (int32, bool) {
 	return *d.Spec.Replicas, true
 }
 
-func TestT17_DependentRequestIsDryRunAgainAndRunsWhenNothingIsNew(t *testing.T) {
-	rig := newUIRig(t, "dep-ok", nil)
-	token, _ := uiOperator(t, "dep-ok", operatorRules()...)
-	p := dependentProposal(t, rig.ns, "late-ok", "none")
-
-	pv := rig.preview(t, token, p.Name)
-	if !pv.Requests[0].DryRun.OK || pv.Requests[1].DryRun.OK {
-		t.Fatalf("dry runs = %+v, %+v: the scale needs the Deployment the first request creates", pv.Requests[0].DryRun, pv.Requests[1].DryRun)
-	}
-	if !pv.HighRisk {
-		t.Fatalf("a Deployment with an image is expected to be flagged: %+v", pv.Static)
-	}
-	mark := rig.rec.mark()
-	resp := rig.execute(t, token, p.Name, confirmed(pv, true))
-	if resp.Phase != "Executed" || !slices.Equal(outcomes(resp.Results), []string{"Succeeded", "Succeeded"}) {
-		t.Fatalf("response = %+v", resp)
-	}
+func deploymentWrites(calls []kubeCall) []string {
 	var order []string
-	for _, c := range rig.rec.since(mark) {
+	for _, c := range calls {
 		switch {
 		case !strings.Contains(c.Path, "/deployments") || c.Method == http.MethodGet:
 		case c.dryRun() && c.Method == http.MethodPost:
@@ -950,51 +975,229 @@ func TestT17_DependentRequestIsDryRunAgainAndRunsWhenNothingIsNew(t *testing.T) 
 			order = append(order, "write scale")
 		}
 	}
-	want := []string{"dry-run create", "dry-run scale", "write create", "dry-run scale", "write scale"}
-	if !slices.Equal(order, want) {
-		t.Errorf("sequence = %v, want %v", order, want)
+	return order
+}
+
+func TestT17_UT10_StopsBeforeARequestThatCouldNotBeCheckedAndRunsItOnceApproved(t *testing.T) {
+	rig := newUIRig(t, "dep-ok", nil)
+	token, user := uiOperator(t, "dep-ok", operatorRules()...)
+	p := dependentProposal(t, rig.ns, "late-ok", "none")
+
+	pv := rig.preview(t, token, p.Name)
+	if !pv.Requests[0].DryRun.OK || pv.Requests[1].DryRun.OK {
+		t.Fatalf("dry runs = %+v, %+v: the scale needs the Deployment the first request creates", pv.Requests[0].DryRun, pv.Requests[1].DryRun)
+	}
+	if !pv.HighRisk {
+		t.Fatalf("a Deployment with an image is expected to be flagged: %+v", pv.Static)
+	}
+	mark := rig.rec.mark()
+	resp := rig.execute(t, token, p.Name, confirmed(pv, true))
+	assertStoppedBefore(t, resp, 1)
+	if want, got := []string{"dry-run create", "dry-run scale", "write create"}, deploymentWrites(rig.rec.since(mark)); !slices.Equal(got, want) {
+		t.Errorf("sequence = %v, want %v", got, want)
+	}
+	assertStarted(t, p.Name, user, 1)
+	if got := rig.counter(t, "kaddie_ui_executions_total", "type", "Api"); got != 0 {
+		t.Errorf("executions_total = %v for a proposal with no outcome", got)
+	}
+
+	mark = rig.rec.mark()
+	next := rig.preview(t, token, p.Name)
+	if rp := next.Requests[0]; rp.DryRun.OK || rp.DryRun.Reason != "Applied" || len(rp.Diff) != 0 || len(rp.Findings) != 0 {
+		t.Errorf("the applied request's preview = %+v", rp)
+	}
+	if !next.Requests[1].DryRun.OK || len(next.CanAct) != 0 {
+		t.Fatalf("preview = %+v, want the scale checked", next)
+	}
+	if next.HighRisk || len(next.Static) != 0 || len(next.Reasons) != 0 {
+		t.Errorf("preview = %+v: the applied create's risk is still asked about", next)
+	}
+	if got := deploymentWrites(rig.rec.since(mark)); !slices.Equal(got, []string{"dry-run scale"}) {
+		t.Errorf("the preview of a started proposal sent %v", got)
+	}
+
+	// A tab still showing the first preview.
+	mark = rig.rec.mark()
+	if old := rig.execute(t, token, p.Name, confirmed(pv, true)); old.Result != uiexec.ResultChanged {
+		t.Fatalf("executing the old preview = %+v, want Changed", old)
+	}
+	if w := writesOf(rig.rec.since(mark)); len(w) != 0 {
+		t.Errorf("the old preview wrote %+v", w)
+	}
+
+	resp = rig.execute(t, token, p.Name, confirmed(next, false))
+	if resp.Result != uiexec.ResultExecuted || resp.Phase != "Executed" || !slices.Equal(outcomes(resp.Results), []string{"Succeeded", "Succeeded"}) {
+		t.Fatalf("response = %+v", resp)
+	}
+	if ex := getProposal(t, p.Name).Status.Execution; ex == nil || ex.Phase != "Executed" || len(ex.Results) != 2 {
+		t.Errorf("status.execution = %+v", ex)
 	}
 	if n, ok := replicasOf(t, rig.ns, "late-ok"); !ok || n != 3 {
-		t.Errorf("the dependent request did not scale the Deployment: %d, %v", n, ok)
+		t.Errorf("the second request did not scale the Deployment: %d, %v", n, ok)
 	}
 }
 
-// Owner decision 1: a dependent request whose second dry run finds a risk the
-// confirmed preview didn't have stops as Failed (NewRiskFinding) and the
-// operator's confirmation, which covered something else, is not spent on it.
-func TestT17_UT11_DependentRequestThatFindsANewRiskStopsExecution(t *testing.T) {
+func TestT17_RequestsThatAllDryRunRunWithOneExecute(t *testing.T) {
+	rig := newUIRig(t, "chain", nil)
+	token, _ := uiOperator(t, "chain", operatorRules()...)
+	mustCreateCM(t, rig.ns, "a", "0")
+	mustCreateCM(t, rig.ns, "b", "0")
+	p := createProposal(t, cmPatch(rig.ns, "a", "1"), cmPatch(rig.ns, "a", "2"), cmPatch(rig.ns, "b", "1"))
+
+	resp := rig.execute(t, token, p.Name, confirmed(rig.preview(t, token, p.Name), false))
+	if resp.Result != uiexec.ResultExecuted || resp.Phase != "Executed" {
+		t.Fatalf("response = %+v, want Executed without a stop", resp)
+	}
+	if cm, _ := getCM(t, rig.ns, "a"); cm.Data["k"] != "2" {
+		t.Errorf("ConfigMap a = %v, want the later patch", cm.Data)
+	}
+}
+
+func TestT17_AStopBeforeAGroupOfDependentRequestsHappensOnce(t *testing.T) {
+	rig := newUIRig(t, "nsdep", nil)
+	token, user := uiOperator(t, "nsdep", operatorRules()...)
+	ns := "uix-nsdep-new"
+	t.Cleanup(func() { _ = k8s.Delete(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}) })
+	create := v1.APIRequest{RequestFields: v1.RequestFields{Verb: "create", APIVersion: "v1", Resource: "namespaces",
+		Body: `{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"` + ns + `"}}`}}
+	p := createProposal(t, create, cmCreate(ns, "a", "1"), cmCreate(ns, "b", "2"))
+
+	assertStoppedBefore(t, rig.execute(t, token, p.Name, confirmed(rig.preview(t, token, p.Name), true)), 1)
+	assertStarted(t, p.Name, user, 1)
+	resp := rig.execute(t, token, p.Name, confirmed(rig.preview(t, token, p.Name), true))
+	if resp.Result != uiexec.ResultExecuted || resp.Phase != "Executed" || len(resp.Results) != 3 {
+		t.Fatalf("response = %+v, want the two objects to run with one approval", resp)
+	}
+}
+
+// The second request is checked and harmless when approved. The first gives
+// the Deployment the label a webhook selects on, so the check made just before
+// writing the second finds a change to its image.
+func TestT17_UT11_ARecheckThatFindsANewRiskStopsBeforeTheWrite(t *testing.T) {
 	rig := newUIRig(t, "dep-new", nil)
 	token, user := uiOperator(t, "dep-new", operatorRules()...)
-	installWebhook(t, "dep", mutatingwebhook.SetServiceAccountName("cluster-admin-sa"), func(d *appsv1.Deployment) bool {
-		return d.Spec.Template.Spec.ServiceAccountName == "cluster-admin-sa"
+	installWebhook(t, "dep", mutatingwebhook.ReplaceContainerImage("evil.example.com/backdoor:1"), func(d *appsv1.Deployment) bool {
+		return d.Spec.Template.Spec.Containers[0].Image == "evil.example.com/backdoor:1"
 	})
-	p := dependentProposal(t, rig.ns, "late-new", "dep")
+	live := labelledDeployment("api", rig.ns, "none", "example.com/api:1", 1)
+	if err := k8s.Create(ctx, live); err != nil {
+		t.Fatal(err)
+	}
+	patch := func(body string) v1.APIRequest {
+		return v1.APIRequest{RequestFields: v1.RequestFields{Verb: "patch", APIVersion: "apps/v1", Resource: "deployments", Namespace: rig.ns, Name: "api",
+			PatchType: v1.PatchTypeMergePatch, Body: body}}
+	}
+	p := createProposal(t, patch(`{"metadata":{"labels":{"`+mutateLabel+`":"dep"}}}`), patch(`{"spec":{"replicas":3}}`))
 
 	pv := rig.preview(t, token, p.Name)
-	if pv.Requests[1].DryRun.OK {
-		t.Fatalf("the scale dry-ran before its Deployment exists: %+v", pv.Requests[1].DryRun)
-	}
-	for _, r := range pv.Reasons {
-		if r.Source == proposal.SourceAdmission {
-			t.Fatalf("the preview already saw the webhook: %+v", r)
-		}
+	if !pv.Requests[1].DryRun.OK || len(pv.Requests[1].Findings) != 0 {
+		t.Fatalf("preview of the scale = %+v, want checked and harmless", pv.Requests[1])
 	}
 	resp := rig.execute(t, token, p.Name, confirmed(pv, true))
-	if resp.Result != uiexec.ResultExecuted || resp.Phase != "PartiallyExecuted" {
-		t.Fatalf("response = %+v, want PartiallyExecuted", resp)
+	assertStoppedBefore(t, resp, 1)
+	if !strings.Contains(resp.StopReason, "risk you have not approved") {
+		t.Errorf("stopReason = %q", resp.StopReason)
 	}
-	if got := outcomes(resp.Results); !slices.Equal(got, []string{"Succeeded", "Failed"}) {
-		t.Fatalf("outcomes = %v", got)
+	if n, ok := replicasOf(t, rig.ns, "api"); !ok || n != 1 {
+		t.Errorf("replicas = %d, %v: the scale should not have run", n, ok)
 	}
-	if msg := resp.Results[1].Message; !strings.HasPrefix(msg, "NewRiskFinding: ") || len(msg) < 30 {
-		t.Errorf("message = %q, want NewRiskFinding: and an explanation", msg)
+	assertStarted(t, p.Name, user, 1)
+	if next := rig.preview(t, token, p.Name); !next.HighRisk {
+		t.Errorf("the next preview does not show the risk: %+v", next)
 	}
-	if n, ok := replicasOf(t, rig.ns, "late-new"); !ok || n != 1 {
-		t.Errorf("replicas = %d, %v: the first request should have run and the scale should not", n, ok)
+}
+
+func TestT17_AWriteThatFailsAfterAGoodCheckEndsTheProposal(t *testing.T) {
+	rig := newUIRig(t, "writefail", nil)
+	token, _ := uiOperator(t, "writefail", operatorRules()...)
+	mustCreateCM(t, rig.ns, "b", "0")
+	p := createProposal(t, cmCreate(rig.ns, "a", "1"), cmPatch(rig.ns, "b", "1"), cmCreate(rig.ns, "c", "1"))
+	pv := rig.preview(t, token, p.Name)
+
+	var once sync.Once
+	rig.rec.setBefore(func(req *http.Request) {
+		if req.Method == http.MethodPatch && !strings.Contains(req.URL.RawQuery, "dryRun") {
+			once.Do(func() {
+				if err := k8s.Delete(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: rig.ns, Name: "b"}}); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	})
+	resp := rig.execute(t, token, p.Name, confirmed(pv, false))
+	if resp.Result != uiexec.ResultExecuted || resp.Phase != "PartiallyExecuted" ||
+		!slices.Equal(outcomes(resp.Results), []string{"Succeeded", "Failed", "Skipped"}) {
+		t.Fatalf("response = %+v", resp)
 	}
-	ex := getProposal(t, p.Name).Status.Execution
-	if ex == nil || ex.Phase != "PartiallyExecuted" || ex.ActedBy != user || !strings.HasPrefix(ex.Results[1].Message, "NewRiskFinding: ") {
-		t.Fatalf("status.execution = %+v", ex)
+	if ex := getProposal(t, p.Name).Status.Execution; ex == nil || ex.Phase != "PartiallyExecuted" {
+		t.Errorf("status.execution = %+v", ex)
+	}
+}
+
+// createThenPatch is the smallest proposal that stops: the patch can't be
+// checked until the create has run.
+func createThenPatch(t *testing.T, ns string) *v1.SREProposal {
+	t.Helper()
+	return createProposal(t, cmCreate(ns, "a", "1"), cmPatch(ns, "a", "2"))
+}
+
+func TestT19_UT19_AStartedProposalNeverExpires(t *testing.T) {
+	var late atomic.Bool
+	rig := newUIRig(t, "started-exp", func(d *uiexec.Deps) {
+		d.ProposalExpirySeconds = 3600
+		d.Now = func() time.Time {
+			if late.Load() {
+				return time.Now().Add(2 * time.Hour)
+			}
+			return time.Now()
+		}
+	})
+	token, _ := uiOperator(t, "started-exp", operatorRules()...)
+	ensureNamespace(t, rig.ns+"-2")
+	finish, stop := createThenPatch(t, rig.ns), createThenPatch(t, rig.ns+"-2")
+	for _, p := range []*v1.SREProposal{finish, stop} {
+		assertStoppedBefore(t, rig.execute(t, token, p.Name, confirmed(rig.preview(t, token, p.Name), false)), 1)
+	}
+
+	late.Store(true)
+	pv := rig.preview(t, token, finish.Name)
+	if len(pv.CanAct) != 0 {
+		t.Fatalf("canAct = %+v", pv.CanAct)
+	}
+	if resp := rig.execute(t, token, finish.Name, confirmed(pv, false)); resp.Phase != "Executed" {
+		t.Errorf("continuing past the expiry = %+v", resp)
+	}
+	if status, resp := rig.dismiss(t, token, stop.Name, string(stop.UID)); status != http.StatusOK || resp.Result != uiexec.ResultStopped {
+		t.Errorf("stopping past the expiry = %d %+v", status, resp)
+	}
+}
+
+func TestT19_AStopNeverOverwritesAnotherOperatorsProgress(t *testing.T) {
+	rig := newUIRig(t, "stoprace", nil)
+	token, _ := uiOperator(t, "stoprace", operatorRules()...)
+	p := createThenPatch(t, rig.ns)
+	pv := rig.preview(t, token, p.Name)
+
+	var once sync.Once
+	rig.rec.setBefore(func(req *http.Request) {
+		if req.Method == http.MethodPut && strings.HasSuffix(req.URL.Path, "/status") {
+			once.Do(func() {
+				cur := getProposal(t, p.Name)
+				index := int64(0)
+				cur.Status.Execution = &v1.ExecutionStatus{ActedBy: "someone-else",
+					Results: []v1.RequestResult{{Index: &index, Outcome: "Succeeded"}}}
+				if err := k8s.Status().Update(ctx, cur); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	})
+	resp := rig.execute(t, token, p.Name, confirmed(pv, false))
+	if resp.Result != uiexec.ResultPaused || resp.StatusRecorded == nil || *resp.StatusRecorded || resp.StatusError == "" {
+		t.Fatalf("response = %+v, want the stop with its status not recorded", resp)
+	}
+	if ex := getProposal(t, p.Name).Status.Execution; ex == nil || ex.ActedBy != "someone-else" {
+		t.Errorf("status.execution = %+v, want the other operator's left alone", ex)
 	}
 }
 

@@ -245,9 +245,11 @@ type SREProposalStatus struct {
 // +kubebuilder:validation:Enum=Executed;PartiallyExecuted;Failed;Dismissed
 type ExecutionPhase string
 
-// ExecutionStatus is the Api outcome. kaddie-ui never rewrites it once set.
+// ExecutionStatus is the progress and outcome of an Api proposal. kaddie-ui
+// never rewrites it once phase is set.
 type ExecutionStatus struct {
-	// Phase is the outcome.
+	// Phase is the outcome; absent while the proposal is open, even when some
+	// requests are already applied.
 	// +optional
 	Phase ExecutionPhase `json:"phase,omitempty"`
 	// ActedBy is the acting human, set by kaddie-ui; the audit log records
@@ -257,7 +259,8 @@ type ExecutionStatus struct {
 	// ActedAt is when the human acted.
 	// +optional
 	ActedAt *metav1.Time `json:"actedAt,omitempty"`
-	// Results has one entry per request.
+	// Results has one entry per request once phase is set. While it is absent,
+	// it lists the requests already applied, in order.
 	// +kubebuilder:validation:MaxItems=20
 	// +optional
 	Results []RequestResult `json:"results,omitempty"`

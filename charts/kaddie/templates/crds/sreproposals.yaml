@@ -315,7 +315,9 @@ spec:
                       the real author.
                     type: string
                   phase:
-                    description: Phase is the outcome.
+                    description: |-
+                      Phase is the outcome; absent while the proposal is open, even when some
+                      requests are already applied.
                     enum:
                     - Executed
                     - PartiallyExecuted
@@ -323,7 +325,9 @@ spec:
                     - Dismissed
                     type: string
                   results:
-                    description: Results has one entry per request.
+                    description: |-
+                      Results has one entry per request once phase is set. While it is absent,
+                      it lists the requests already applied, in order.
                     items:
                       description: RequestResult is the result of one request.
                       properties:

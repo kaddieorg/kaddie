@@ -35,7 +35,8 @@ type Refusal struct {
 
 // CanAct reports every acting precondition the proposal fails (base §7.2):
 // mode Enabled (a nil cfg is a missing SREConfig, so Halted), open, and
-// unexpired, where expiry is proposals.expirySeconds and zero never expires.
+// unexpired, where expiry is proposals.expirySeconds and zero never expires
+// (a started proposal never does).
 // An empty result means a human may act. Risk findings are deliberately not
 // an input: they change how a proposal is shown, never whether it can be
 // acted on.
@@ -55,7 +56,7 @@ func CanAct(cfg *v1alpha1.SREConfig, p *v1alpha1.SREProposal, expiry time.Durati
 	if !isOpen(p) {
 		out = append(out, Refusal{Reason: NotOpen, Explanation: notOpenExplanation})
 	}
-	if expiry > 0 && !now.Before(p.CreationTimestamp.Add(expiry)) {
+	if p.Expired(expiry, now) {
 		out = append(out, Refusal{Reason: Expired, Explanation: expiredExplanation})
 	}
 	return out

@@ -59,7 +59,8 @@ func NewDeletedCounter() *prometheus.CounterVec {
 // with several closure facts closed at the earliest one.
 //
 // expiry is proposals.expirySeconds as a duration; zero or less means
-// proposals never expire. A proposal expires at creationTimestamp+expiry.
+// proposals never expire. A proposal expires at creationTimestamp+expiry,
+// unless one of its requests was applied.
 //
 // The status records no time for a Merged or Closed PR. Those, and any
 // outcome recorded without a time, are timed by the latest status-subresource
@@ -96,10 +97,8 @@ func ClosedAt(p *v1alpha1.SREProposal, expiry time.Duration, now time.Time) (tim
 	if f := st.PushFailure; f != nil {
 		consider(recordedAt(p, f.At), ReasonPushFailure)
 	}
-	if expiry > 0 {
-		if exp := p.CreationTimestamp.Add(expiry); !exp.After(now) {
-			consider(exp, ReasonExpired)
-		}
+	if p.Expired(expiry, now) {
+		consider(p.CreationTimestamp.Add(expiry), ReasonExpired)
 	}
 	return at, reason, closed
 }

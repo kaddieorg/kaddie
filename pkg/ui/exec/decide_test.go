@@ -2,6 +2,8 @@ package exec
 
 import (
 	"encoding/json"
+	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	"github.com/kaddieorg/kaddie/pkg/proposal"
+	"github.com/kaddieorg/kaddie/pkg/ui/server"
 )
 
 func samplePreview() *Preview {
@@ -185,6 +188,40 @@ func TestUT10_FindingsAreIdentifiedByProtectionRequestFieldAndSource(t *testing.
 	}
 }
 
+func TestT17_UT11_ARecheckStopsOnlyForWhatTheOperatorDidNotApprove(t *testing.T) {
+	change := func(path, before, after string, admission bool) FieldChange {
+		return FieldChange{Path: path, Before: json.RawMessage(before), After: json.RawMessage(after), Admission: admission, namedPath: path}
+	}
+	confirmed := []Finding{{Reason: proposal.Secret, Request: 1, Explanation: "secret"}}
+	approved := RequestPreview{Index: 1, DryRun: DryRun{OK: true}, Diff: []FieldChange{
+		change("spec.replicas", `1`, `3`, false),
+		change("metadata.labels.team", `null`, `"a"`, true),
+	}}
+	fresh := func(findings []Finding, diff ...FieldChange) RequestPreview {
+		return RequestPreview{Index: 1, DryRun: DryRun{OK: true}, Findings: findings, Diff: diff}
+	}
+	tests := []struct {
+		name  string
+		fresh RequestPreview
+		want  string
+	}{
+		{"the same answer", fresh(confirmed, approved.Diff...), ""},
+		{"an earlier request moved the value before and the request's own change",
+			fresh(nil, change("spec.replicas", `2`, `4`, false), change("metadata.labels.team", `"z"`, `"a"`, true)), ""},
+		{"an admission change went away", fresh(nil), ""},
+		{"admission writes another value", fresh(nil, change("metadata.labels.team", `null`, `"b"`, true)), "metadata.labels.team"},
+		{"admission changes another field", fresh(nil, change("spec.paused", `false`, `true`, true)), "spec.paused"},
+		{"a new finding", fresh([]Finding{{Reason: proposal.RBAC, Request: 1, Explanation: "grants access"}}), "grants access"},
+		{"the dry run fails", RequestPreview{DryRun: DryRun{Status: 403, Message: "no"}}, "no"},
+	}
+	for _, tt := range tests {
+		got := unapprovedReason(confirmed, approved, tt.fresh)
+		if (got == "") != (tt.want == "") || !strings.Contains(got, tt.want) {
+			t.Errorf("%s: reason %q, want containing %q", tt.name, got, tt.want)
+		}
+	}
+}
+
 func TestT17_T18_PhaseFollowsTheFirstFailure(t *testing.T) {
 	ok, bad, skip := outcomeSucceeded, outcomeFailed, outcomeSkipped
 	tests := []struct {
@@ -279,5 +316,26 @@ func TestTruncateCutsOnACharacterBoundary(t *testing.T) {
 	}
 	if got := truncate("short", 10); got != "short" {
 		t.Errorf("truncate = %q", got)
+	}
+}
+
+type unreachableKube struct{}
+
+func (unreachableKube) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("connection refused")
+}
+
+func TestT17_ARecheckThatCannotBeMadeHoldsTheRequestBack(t *testing.T) {
+	s, err := New(Deps{KubeAPIServer: "https://kube.invalid", Transport: unreachableKube{}, Metrics: server.NewMetrics("test")}).newSession("t", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := v1alpha1.APIRequest{RequestFields: v1alpha1.RequestFields{Verb: "patch", APIVersion: "v1", Resource: "configmaps", Namespace: "a", Name: "b",
+		PatchType: v1alpha1.PatchTypeMergePatch, Body: `{}`}}
+	p := &v1alpha1.SREProposal{Spec: v1alpha1.SREProposalSpec{Type: v1alpha1.ProposalTypeAPI,
+		API: &v1alpha1.APIProposal{Requests: []v1alpha1.APIRequest{req, req}}}}
+	pv := &Preview{Requests: []RequestPreview{{DryRun: DryRun{OK: true}}, {Index: 1, DryRun: DryRun{OK: true}}}}
+	if got := s.holdBack(t.Context(), p, pv, 1, true); !strings.Contains(got, "could not be repeated") {
+		t.Errorf("reason = %q", got)
 	}
 }

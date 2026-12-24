@@ -92,7 +92,7 @@ func admissionPaths(body, dryRun []byte) (map[string]bool, error) {
 }
 
 func createChange(path []fieldpath.Segment, admitted bool, bodyDoc, dryDoc any) FieldChange {
-	fc := FieldChange{Path: fieldpath.Format(path), Admission: admitted}
+	fc := FieldChange{Path: fieldpath.Format(path), Admission: admitted, namedPath: namedPathOf(path, dryDoc, bodyDoc)}
 	if after, ok := valueAt(dryDoc, path); ok {
 		fc.After = encodeValue(after)
 	}
@@ -128,7 +128,7 @@ func diffBetween(before, after []byte, admission map[string]bool, subresource st
 		if hiddenFromDiff(c.Path, subresource) {
 			continue
 		}
-		fc := FieldChange{Path: fieldpath.Format(c.Path), Admission: admission[pathKey(c.Path)]}
+		fc := FieldChange{Path: fieldpath.Format(c.Path), Admission: admission[pathKey(c.Path)], namedPath: namedPathOf(c.Path, afterDoc, beforeDoc)}
 		if v, ok := valueAt(beforeDoc, c.Path); ok {
 			fc.Before = encodeValue(v)
 		}
@@ -138,6 +138,29 @@ func diffBetween(before, after []byte, admission map[string]bool, subresource st
 		out = append(out, fc)
 	}
 	return out, nil
+}
+
+func namedPathOf(path []fieldpath.Segment, docs ...any) string {
+	named := slices.Clone(path)
+	for i, seg := range path {
+		if !seg.Elem {
+			continue
+		}
+		named[i].Key = ""
+		for _, doc := range docs {
+			elem, ok := valueAt(doc, path[:i+1])
+			if !ok {
+				continue
+			}
+			if obj, ok := elem.(map[string]any); ok {
+				if name, ok := obj["name"].(string); ok {
+					named[i].Key = strconv.Quote(name)
+				}
+			}
+			break
+		}
+	}
+	return fieldpath.Format(named)
 }
 
 func pathSet(chs []fieldpath.Change) map[string]bool {

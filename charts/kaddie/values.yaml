@@ -51,8 +51,9 @@ networkPolicy:
 proposals:
   # Hard limit on stored SREProposal objects in kaddie-system (base §6.1).
   quota: 1000
-  # Seconds after which an open proposal expires; 0 means never. Rendered
-  # into every component that reads proposals (Session Store §4).
+  # Seconds after which an open proposal expires; 0 means never. A proposal
+  # with some requests already applied never expires. Rendered into every
+  # component that reads proposals (Session Store §4).
   expirySeconds: 0
 
 sessions:

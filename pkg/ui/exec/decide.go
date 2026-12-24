@@ -60,6 +60,29 @@ func newFindings(confirmed, got []Finding) []Finding {
 	return out
 }
 
+// unapprovedReason ignores the request's own changes on purpose: an earlier
+// request of the same proposal may move them, and that must not stop the run.
+func unapprovedReason(confirmed []Finding, approved, fresh RequestPreview) string {
+	if !fresh.DryRun.OK {
+		return "Its dry run now fails: " + fresh.DryRun.Message
+	}
+	if nf := newFindings(confirmed, fresh.Findings); len(nf) > 0 {
+		return "It now has a risk you have not approved: " + nf[0].Explanation
+	}
+	admitted := map[[2]string]bool{}
+	for _, c := range approved.Diff {
+		if c.Admission {
+			admitted[[2]string{c.namedPath, string(c.After)}] = true
+		}
+	}
+	for _, c := range fresh.Diff {
+		if c.Admission && !admitted[[2]string{c.namedPath, string(c.After)}] {
+			return "Admission now changes " + c.Path + " in a way you have not approved."
+		}
+	}
+	return ""
+}
+
 type hashInput struct {
 	UID             string        `json:"uid"`
 	ResourceVersion string        `json:"resourceVersion"`

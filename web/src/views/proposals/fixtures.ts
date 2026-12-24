@@ -54,6 +54,21 @@ export function preview(over: Partial<Preview> = {}): Preview {
   };
 }
 
+export const startedProposal = (over: Parameters<typeof proposal>[0] = {}) =>
+  proposal({ status: { execution: { actedBy: 'bob', results: [{ index: 0, outcome: 'Succeeded' }] } }, ...over });
+
+export function secondRequestPreview(second: Partial<Preview['requests'][number]> = {}, over: Partial<Preview> = {}): Preview {
+  const [first, next] = preview().requests;
+  return preview({ requests: [first!, { ...next!, ...second }], ...over });
+}
+
+export const NOT_CHECKED = { dryRun: { ok: false, status: 404, reason: 'NotFound', message: 'namespaces "new" not found' }, diff: [] };
+
+export function startedPreview(second: Partial<Preview['requests'][number]> = {}, over: Partial<Preview> = {}): Preview {
+  const pv = secondRequestPreview(second, { resourceVersion: '101', previewHash: 'hash-2', ...over });
+  return { ...pv, requests: [{ ...pv.requests[0]!, dryRun: { ok: false, reason: 'Applied' }, diff: [] }, pv.requests[1]!] };
+}
+
 export const HIGH_RISK_REASONS = [
   { reason: 'WorkloadField', request: 0, field: 'spec.template.spec.containers[*].image', changed: 'spec.template.spec.containers[name=web].image', explanation: 'changes the container image of deployment prod/web: new code would run with that workload’s identity and secrets' },
   { reason: 'Secret', request: 1, explanation: 'touches a Secret: its data could be read or replaced' },

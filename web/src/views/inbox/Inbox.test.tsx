@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { SessionSummary } from '../../api/types';
 import { apiError, defaultBackend, kubeForbidden, renderApp, sreConfig, SRECONFIG_PATH, summary, type FakeBackend } from '../../test/harness';
-import { proposal, riskyView, view, HIGH_RISK_REASONS } from '../proposals/fixtures';
+import { proposal, riskyView, startedProposal, view, HIGH_RISK_REASONS } from '../proposals/fixtures';
 
 const agoIso = (ms: number) => new Date(Date.now() - ms).toISOString();
 const HOUR = 3600_000;
@@ -59,6 +59,11 @@ const section = (name: string) => screen.getByRole('region', { name });
 afterEach(() => vi.useRealTimers());
 
 describe('attention inbox (T10.3, UT20 SPA side)', () => {
+  it('a started proposal’s row says how far it got', async () => {
+    renderApp({ backend: backend({ items: [view(startedProposal())] }) });
+    await waitFor(() => expect(section('Proposals waiting for you').textContent).toContain('Waiting for you: 1 of 2 applied'));
+  });
+
   it('shows each item type in its section', async () => {
     renderApp({ backend: backend() });
     const waiting = await waitFor(() => {

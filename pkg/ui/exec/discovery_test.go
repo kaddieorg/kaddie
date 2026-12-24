@@ -81,6 +81,19 @@ func TestT11_ResolveRefusesWhatTheClusterDoesNotServeOrScopesDifferently(t *test
 	}
 }
 
+func TestT11_AKindMissingFromACachedListIsLookedUpAgain(t *testing.T) {
+	s := stub()
+	d := newDiscoveryCache(time.Now).through(s)
+	widget := v1alpha1.RequestFields{APIVersion: "apps/v1", Resource: "widgets", Namespace: "a"}
+	if _, why, err := resolve(d, widget); err != nil || why == "" {
+		t.Fatalf("before the CRD: reason %q, err %v", why, err)
+	}
+	s.lists["apps/v1"] = append(s.lists["apps/v1"], metav1.APIResource{Name: "widgets", Namespaced: true})
+	if _, why, err := resolve(d, widget); err != nil || why != "" {
+		t.Errorf("after the CRD: reason %q, err %v", why, err)
+	}
+}
+
 func TestT11_UnsendableRequestsNeverBecomeACall(t *testing.T) {
 	base := v1alpha1.RequestFields{Verb: v1alpha1.RequestVerbDelete, APIVersion: "v1", Resource: "pods", Namespace: "a", Name: "p"}
 	with := func(f func(*v1alpha1.RequestFields)) v1alpha1.RequestFields { r := base; f(&r); return r }

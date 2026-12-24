@@ -74,7 +74,7 @@ func StateOf(p *v1alpha1.SREProposal, expiry time.Duration, now time.Time) State
 			return StateFailed
 		}
 	}
-	if expiry > 0 && !now.Before(p.CreationTimestamp.Add(expiry)) {
+	if p.Expired(expiry, now) {
 		return StateExpired
 	}
 	return StateOpen

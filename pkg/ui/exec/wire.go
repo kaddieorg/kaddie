@@ -23,7 +23,11 @@ const (
 	ReasonUnresolvable      = "Unresolvable"
 )
 
-const reasonNotPreviewed = "NotPreviewed"
+const (
+	reasonNotPreviewed = "NotPreviewed"
+	reasonApplied      = "Applied"
+	reasonNotServedYet = "NotServedYet"
+)
 
 // FieldChange is one leaf field a request changes. Before is absent for an
 // added field, After for a removed one. Admission marks a change a mutating
@@ -33,6 +37,8 @@ type FieldChange struct {
 	Before    json.RawMessage `json:"before,omitempty"`
 	After     json.RawMessage `json:"after,omitempty"`
 	Admission bool            `json:"admission"`
+
+	namedPath string
 }
 
 // DryRun is the outcome of one server-side dry run.
@@ -122,11 +128,15 @@ const (
 	ResultChanged   = "Changed"
 	ResultRefused   = "Refused"
 	ResultDismissed = "Dismissed"
+	ResultPaused    = "Paused"
+	ResultStopped   = "Stopped"
 )
 
-// ExecuteResponse is a union on Result. StatusRecorded is false only when
-// the writes ran but status.execution could not be recorded; StatusError
-// then says why, and an operator must record the outcome by hand.
+// ExecuteResponse is a union on Result. Paused means the run stopped before
+// request StoppedBefore, for StopReason, and the proposal is still open.
+// StatusRecorded is false only when the writes ran but status.execution could
+// not be recorded; StatusError then says why, and an operator must record the
+// outcome by hand.
 type ExecuteResponse struct {
 	Result         string          `json:"result"`
 	Phase          string          `json:"phase,omitempty"`
@@ -135,6 +145,8 @@ type ExecuteResponse struct {
 	StatusError    string          `json:"statusError,omitempty"`
 	Preview        *Preview        `json:"preview,omitempty"`
 	Refusals       []Refusal       `json:"refusals,omitempty"`
+	StoppedBefore  *int            `json:"stoppedBefore,omitempty"`
+	StopReason     string          `json:"stopReason,omitempty"`
 }
 
 // DismissRequest is the body of POST .../dismiss.
@@ -142,7 +154,8 @@ type DismissRequest struct {
 	UID string `json:"uid"`
 }
 
-// DismissResponse is Dismissed or Refused.
+// DismissResponse is Dismissed, Stopped (some requests had been applied, and
+// stay applied) or Refused.
 type DismissResponse struct {
 	Result   string    `json:"result"`
 	Refusals []Refusal `json:"refusals,omitempty"`

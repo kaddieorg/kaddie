@@ -112,10 +112,18 @@ export type ExecuteResponse =
       statusRecorded?: boolean;
       statusError?: string;
     }
+  | {
+      result: 'Paused';
+      results: RequestResult[];
+      stoppedBefore: number;
+      stopReason: string;
+      statusRecorded?: boolean;
+      statusError?: string;
+    }
   | { result: 'Changed'; preview: Preview }
   | { result: 'Refused'; refusals: Refusal[] };
 
-export type DismissResponse = { result: 'Dismissed' } | { result: 'Refused'; refusals: Refusal[] };
+export type DismissResponse = { result: 'Dismissed' | 'Stopped' } | { result: 'Refused'; refusals: Refusal[] };
 
 const seg = encodeURIComponent;
 

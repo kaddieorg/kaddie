@@ -91,7 +91,8 @@ const (
 
 	getProposalDescription = "Return one proposal by name, redacted, with its outcome: Open, Executed, PartiallyExecuted, " +
 		"Failed, Dismissed (a person declined it), Expired, or for a Git proposal Merged, ReviewerClosed or PushFailed. " +
-		"The status holds who acted and what each request did."
+		"The status holds who acted and what each request did. An Open proposal can have " +
+		"some requests already applied, listed in its status."
 
 	nameFragment = `"type":"string","minLength":1,"maxLength":253`
 )

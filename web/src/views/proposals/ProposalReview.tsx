@@ -21,7 +21,18 @@ import { formatTime } from '../../format';
 import { routes } from '../../routes';
 import { useServices } from '../../services';
 import { FindingList, where } from './Findings';
-import { decodeEdit, decodeRequest, NO_CONTROL_REASONS, plainRefusal, proposalType, REQUESTS_OF, renderFailureReason, standing } from './model';
+import {
+  appliedWhileOpen,
+  decodeEdit,
+  decodeRequest,
+  NO_CONTROL_REASONS,
+  plainRefusal,
+  proposalType,
+  REQUESTS_OF,
+  renderFailureReason,
+  standing,
+  unchecked,
+} from './model';
 import { DependentsPanel, proposalTargets, useDependents } from '../resources';
 import { ReadProposalSection, ResultingRole } from './ReadProposal';
 import { RequestView } from './RequestView';
@@ -34,6 +45,11 @@ type PreviewState =
   | { status: 'ready'; preview: Preview };
 
 const asApiError = (e: unknown): ApiError => (e instanceof ApiError ? e : new ApiError(0, 'Unknown', 'the request failed'));
+
+type Outcome = Extract<ExecuteResponse, { result: 'Executed' | 'Paused' }>;
+
+const appliedText = (n: number, total: number) =>
+  n === 1 ? `Request 1 of ${total} was applied.` : `Requests 1 to ${n} of ${total} were applied.`;
 
 const STATUS_CHECK = { verb: 'update', group: 'kaddie.org', resource: 'sreproposals', subresource: 'status', namespace: 'kaddie-system' } as const;
 
@@ -74,10 +90,15 @@ function ModeExplanation({ mode }: { mode: SreModeState }) {
   );
 }
 
-function ExecutionResult({ response }: { response: Extract<ExecuteResponse, { result: 'Executed' }> }) {
+function ExecutionResult({ response }: { response: Outcome }) {
   return (
     <section className="exec-result" aria-label="Execution result">
-      <h2>Execution result: {response.phase}</h2>
+      <h2>Execution result: {response.result === 'Executed' ? response.phase : `stopped before request ${response.stoppedBefore + 1}`}</h2>
+      {response.result === 'Paused' ? (
+        <p>
+          Why it stopped: <Text value={response.stopReason} />
+        </p>
+      ) : null}
       {response.statusRecorded === false ? (
         <div className="notice notice-error" role="alert">
           <p>
@@ -131,10 +152,13 @@ export function ProposalReview() {
   const [actionError, setActionError] = useState<ApiError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [refused, setRefused] = useState<Refusal[]>([]);
-  const [executed, setExecuted] = useState<Extract<ExecuteResponse, { result: 'Executed' }> | null>(null);
-  const [dismissed, setDismissed] = useState(false);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [dismissed, setDismissed] = useState<'Dismissed' | 'Stopped' | null>(null);
   const [lookAgain, setLookAgain] = useState(false);
   const changedRef = useRef<HTMLDivElement>(null);
+  const stoppedRef = useRef<HTMLDivElement>(null);
+  const [checkingAgain, setCheckingAgain] = useState(false);
+  const actionsRef = useRef<HTMLElement>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -147,9 +171,10 @@ export function ProposalReview() {
   useEffect(() => {
     setLoaded({ status: 'loading' });
     setPv({ status: 'idle' });
-    setExecuted(null);
-    setDismissed(false);
+    setOutcome(null);
+    setDismissed(null);
     setLookAgain(false);
+    setCheckingAgain(false);
     setRefused([]);
     setNotice(null);
     setActionError(null);
@@ -170,7 +195,9 @@ export function ProposalReview() {
   const view = loaded.status === 'ready' ? loaded.view : null;
   const proposal = view?.proposal ?? null;
   const stand = proposal ? standing(proposal, mode, expiry, Date.now()) : { kind: 'checking' as const };
-  const canPreview = stand.kind === 'open' && executed === null && !dismissed;
+  const cannotContinue = outcome !== null && (outcome.result === 'Executed' || outcome.statusRecorded === false);
+  const stopped = !cannotContinue && outcome?.result === 'Paused' ? outcome : null;
+  const canPreview = stand.kind === 'open' && !cannotContinue && !dismissed;
   const uid = proposal?.metadata.uid ?? '';
 
   useEffect(() => {
@@ -202,6 +229,16 @@ export function ProposalReview() {
     if (lookAgain) changedRef.current?.focus();
   }, [lookAgain]);
 
+  useEffect(() => {
+    if (outcome?.result === 'Paused') stoppedRef.current?.focus();
+  }, [outcome]);
+
+  useEffect(() => {
+    if (!checkingAgain || pv.status === 'running') return;
+    setCheckingAgain(false);
+    if (document.activeElement === document.body) actionsRef.current?.focus();
+  }, [checkingAgain, pv.status]);
+
   const type = proposal ? proposalType(proposal) : 'Unknown';
   const renderedRequests = useMemo(() => arr(proposal?.status?.render?.requests).map(decodeRequest), [proposal]);
   const targets = useMemo(
@@ -212,8 +249,14 @@ export function ProposalReview() {
   const canActRefusals = previewReady?.canAct ?? [];
   const noControl = canActRefusals.some((r) => NO_CONTROL_REASONS.has(r.reason));
   const paused = stand.kind === 'open' && stand.paused;
-  const pausedText = `Execution is paused${mode.status === 'ready' && mode.reason ? `: ${mode.reason}` : ''}. Execute is off; you can still dismiss.`;
-  const showExecute = type === 'Api' && stand.kind === 'open' && !noControl && executed === null && !dismissed;
+  const done = proposal ? appliedWhileOpen(proposal) : 0;
+  const [executeLabel, dismissLabel] = done > 0 ? ['Continue', 'Stop here'] : ['Execute', 'Dismiss'];
+  const pausedText = `Execution is paused${mode.status === 'ready' && mode.reason ? `: ${mode.reason}` : ''}. ${executeLabel} is off; you can still ${dismissLabel.toLowerCase()}.`;
+  const nextUnchecked = done > 0 && (previewReady?.requests.some((r) => r.index === done && unchecked(r.dryRun)) ?? false);
+  // The button stays while its own check runs, so keyboard focus is not lost.
+  const showCheckAgain = nextUnchecked || (checkingAgain && pv.status === 'running');
+  const stopAt = previewReady?.requests.find((r) => r.index > done && unchecked(r.dryRun))?.index;
+  const showExecute = type === 'Api' && stand.kind === 'open' && !noControl && !cannotContinue && !dismissed;
   const showDismiss = showExecute;
   const executeReady =
     previewReady !== null &&
@@ -222,6 +265,7 @@ export function ProposalReview() {
     effectiveMode(fresh) === 'Enabled' &&
     modeCtx.effective === 'Enabled' &&
     !lookAgain &&
+    !nextUnchecked &&
     !busy;
 
   const execute = async (confirmHighRisk: boolean) => {
@@ -230,6 +274,7 @@ export function ProposalReview() {
     setActionError(null);
     setNotice(null);
     setRefused([]);
+    setOutcome(null);
     try {
       const res = await exec.execute(name, {
         uid: previewReady.uid,
@@ -238,8 +283,17 @@ export function ProposalReview() {
         confirmHighRisk,
       });
       if (res.result === 'Executed') {
-        setExecuted(res);
+        setOutcome(res);
         void reload();
+      } else if (res.result === 'Paused') {
+        if (res.statusRecorded === false) {
+          setOutcome(res);
+          void reload();
+        } else {
+          await reload();
+          setOutcome(res);
+          setAttempt((n) => n + 1);
+        }
       } else if (res.result === 'Changed') {
         setPv({ status: 'ready', preview: res.preview });
         setLookAgain(true);
@@ -272,10 +326,11 @@ export function ProposalReview() {
     setBusy(true);
     setActionError(null);
     setRefused([]);
+    setOutcome(null);
     try {
       const res = await exec.dismiss(name, uid);
-      if (res.result === 'Dismissed') {
-        setDismissed(true);
+      if (res.result !== 'Refused') {
+        setDismissed(res.result);
         void reload();
       } else {
         setRefused(res.refusals);
@@ -348,8 +403,13 @@ export function ProposalReview() {
         <p>
           Type: <Text value={type} />. State: <Text value={liveOutcome(proposal)} />.{' '}
           {proposal.metadata.creationTimestamp ? <>Created {formatTime(proposal.metadata.creationTimestamp)}. </> : null}
-          {expiry !== null && expiry > 0 ? `Proposals expire after ${expiry} seconds.` : 'Proposals never expire here.'}
+          {done > 0 ? null : expiry !== null && expiry > 0 ? `Proposals expire after ${expiry} seconds.` : 'Proposals never expire here.'}
         </p>
+        {done > 0 ? (
+          <p role="note">
+            <strong>{appliedText(done, requests.length)}</strong> Nothing else runs until you continue.
+          </p>
+        ) : null}
         {stand.kind === 'checking' ? <p aria-busy="true">Checking whether this proposal can be acted on…</p> : null}
         {stand.kind === 'closed' && stand.why === 'outcome' ? (
           <p role="note">
@@ -526,6 +586,7 @@ export function ProposalReview() {
               total={requests.length}
               request={r}
               findings={findings.filter((f) => f.request === i)}
+              applied={i < done}
               preview={previewReady?.requests.find((p) => p.index === i)}
               previewState={pv.status === 'running' ? 'running' : 'none'}
             />
@@ -560,10 +621,14 @@ export function ProposalReview() {
         ) : null}
         {previewReady ? (
           <p role="status">
-            Preview returned for resource version <Text value={previewReady.resourceVersion} />. Execute checks it again against the live cluster.
+            Preview returned for resource version <Text value={previewReady.resourceVersion} />. {executeLabel} checks it again against the live
+            cluster.
           </p>
         ) : null}
         {pv.status === 'idle' ? <p className="muted">No preview runs: see Status.</p> : null}
+        {showExecute && canActRefusals.length === 0 && stopAt !== undefined ? (
+          <p role="note">Execution will stop before request {stopAt + 1} so you can check it.</p>
+        ) : null}
         {likely.length > 0 ? (
           <p role="note">
             Request {likely.join(', ')} will probably fail for lack of permission. You may still proceed.
@@ -583,6 +648,15 @@ export function ProposalReview() {
         </div>
       ) : null}
 
+      {stopped ? (
+        <div ref={stoppedRef} tabIndex={-1} className="notice notice-error" role="alert">
+          <p>
+            <strong>Stopped before request {stopped.stoppedBefore + 1}.</strong> <Text value={stopped.stopReason} /> It needs your approval
+            before it runs.
+          </p>
+        </div>
+      ) : null}
+
       {notice ? (
         <p role="alert" className="notice notice-error">
           <Text value={notice} />
@@ -597,11 +671,12 @@ export function ProposalReview() {
         </div>
       ) : null}
       {actionError ? <ErrorNotice error={actionError} doing="complete the action" /> : null}
-      {dismissed ? <p role="status">Dismissed. Nothing was executed.</p> : null}
-      {executed ? <ExecutionResult response={executed} /> : null}
+      {dismissed === 'Dismissed' ? <p role="status">Dismissed. Nothing was executed.</p> : null}
+      {dismissed === 'Stopped' ? <p role="status">Stopped. Requests already applied stay applied.</p> : null}
+      {cannotContinue && outcome ? <ExecutionResult response={outcome} /> : null}
 
       {showExecute || showDismiss ? (
-        <section aria-label="Actions" className="actions">
+        <section ref={actionsRef} tabIndex={-1} aria-label="Actions" className="actions">
           <h2>Actions</h2>
           {showExecute ? (
             <div className="action">
@@ -614,12 +689,36 @@ export function ProposalReview() {
                     aria-describedby={g.describedBy}
                     onClick={() => void onExecute()}
                   >
-                    Execute
+                    {executeLabel}
                   </button>
                 )}
               </PermissionGate>
-              {!paused && !executeReady && !busy ? (
-                <span className="muted"> Execute turns on when the preview has returned and the system mode has been read again.</span>
+              {showCheckAgain ? (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-disabled={checkingAgain || undefined}
+                    onClick={() => {
+                      if (checkingAgain) return;
+                      setCheckingAgain(true);
+                      setPv({ status: 'running' });
+                      void reload();
+                      setAttempt((n) => n + 1);
+                    }}
+                  >
+                    Check again
+                  </button>
+                  <span className="muted">
+                    {' '}
+                    {checkingAgain
+                      ? `Checking request ${done + 1} again…`
+                      : `Request ${done + 1} couldn’t be checked yet. Continue turns on when it can be.`}
+                  </span>
+                </>
+              ) : !paused && !executeReady && !busy ? (
+                <span className="muted"> {executeLabel} turns on when the preview has returned and the system mode has been read again.</span>
               ) : null}
             </div>
           ) : null}
@@ -628,7 +727,7 @@ export function ProposalReview() {
               <PermissionGate check={STATUS_CHECK}>
                 {(g) => (
                   <button type="button" disabled={g.disabled || busy} aria-describedby={g.describedBy} onClick={() => setDialog('dismiss')}>
-                    Dismiss
+                    {dismissLabel}
                   </button>
                 )}
               </PermissionGate>
@@ -660,8 +759,10 @@ export function ProposalReview() {
           }
         >
           <p>
-            This proposal is flagged high risk for the reasons below. Flagging changes nothing about what you may do; you decide. Confirming once
-            executes every request, in order.
+            This proposal is flagged high risk for the reasons below. Flagging changes nothing about what you may do; you decide.{' '}
+            {stopAt === undefined
+              ? `Confirming once executes every ${done > 0 ? 'remaining ' : ''}request, in order.`
+              : `Confirming once executes the requests in order and stops before request ${stopAt + 1} so you can check it.`}
           </p>
           <ul className="findings">
             {previewReady.reasons.map((f, i) => (
@@ -678,7 +779,7 @@ export function ProposalReview() {
       ) : null}
       {dialog === 'dismiss' ? (
         <Dialog
-          title="Dismiss this proposal"
+          title={done > 0 ? 'Stop here' : 'Dismiss this proposal'}
           onCancel={() => setDialog(null)}
           actions={
             <>
@@ -686,13 +787,15 @@ export function ProposalReview() {
                 Cancel
               </button>
               <button type="button" className="primary" onClick={() => void dismiss()}>
-                Dismiss proposal
+                {done > 0 ? 'Stop here' : 'Dismiss proposal'}
               </button>
             </>
           }
         >
           <p>
-            Dismissing records the proposal as Dismissed, as you. Nothing is executed and it can’t be undone: the proposal has its outcome.
+            {done > 0
+              ? `${done === 1 ? `Request 1 of ${requests.length} stays` : `Requests 1 to ${done} of ${requests.length} stay`} applied. Nothing is rolled back, and the rest will never run. The proposal is recorded as PartiallyExecuted, as you, and this can’t be undone.`
+              : 'Dismissing records the proposal as Dismissed, as you. Nothing is executed and it can’t be undone: the proposal has its outcome.'}
           </p>
         </Dialog>
       ) : null}

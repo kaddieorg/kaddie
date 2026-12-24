@@ -242,6 +242,9 @@ func (k *kube) recordExecution(ctx context.Context, p *v1alpha1.SREProposal, exe
 		if latest.Status.Execution != nil && latest.Status.Execution.Phase != "" {
 			return errors.New("the proposal already has an outcome, which is never rewritten")
 		}
+		if latest.Applied() != p.Applied() {
+			return errors.New("another operator applied requests of the proposal")
+		}
 		cur = latest
 	}
 	return errors.New("the proposal kept changing")

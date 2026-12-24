@@ -86,7 +86,7 @@ func TestUT6_UT7_UT10_UT19_T17_T18_ReviewAndSystemViewsInTheBrowser(t *testing.T
 		}
 	})
 
-	t.Run("R2 UT7 the limited user is told the second request will probably fail, and it does", func(t *testing.T) {
+	t.Run("R2 UT7 the limited user is told the run stops before request 2, and it does", func(t *testing.T) {
 		ns := uiNamespace(t, "e2e-r2")
 		apply(t, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "svc", Namespace: ns}, Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 80, TargetPort: intstr.FromInt32(80)}}}})
 		denied := v1.APIRequest{RequestFields: v1.RequestFields{Verb: "patch", APIVersion: "v1", Resource: "services", Namespace: ns, Name: "svc",
@@ -94,7 +94,7 @@ func TestUT6_UT7_UT10_UT19_T17_T18_ReviewAndSystemViewsInTheBrowser(t *testing.T
 		p := createAPIProposal(t, e2eCMCreate(ns, "one", "1"), denied, e2eCMCreate(ns, "three", "3"))
 		st.playwrightCase(t, "e2e/review.spec.ts", "R2", nil, caseEnv(t, map[string]string{"name": p.Name}))
 		if _, ok := getConfigMap(t, ns, "three"); ok {
-			t.Error("the third request ran after the second failed")
+			t.Error("the third request ran after the stop")
 		}
 		ex := storedProposal(t, p.Name).Status.Execution
 		if ex == nil || ex.Phase != "PartiallyExecuted" || ex.ActedBy != oidcInfo.UsernamePrefix+limitedEmail {

@@ -36,19 +36,23 @@ test('R1 UT10 UT6 listing starts no preview, opening one does, Execute runs it a
   await expect(page.getByRole('button', { name: 'Execute' })).toHaveCount(0);
 });
 
-test('R2 UT7 the limited user is told the second request will probably fail, and it does', async ({ page }) => {
+test('R2 UT7 the limited user is told the run stops before request 2, and it does', async ({ page }) => {
   const { name } = testCase();
   await signInAs(page, limited(), `/proposals/${name}`);
   await expect(page.getByText(/Preview returned for resource version/)).toBeVisible();
-  await expect(page.getByText(/Request 2 will probably fail for lack of permission/)).toBeVisible();
+  await expect(page.getByText('Execution will stop before request 2 so you can check it.')).toBeVisible();
+  const second = page.getByRole('region', { name: 'Request 2 of 3' });
+  await expect(second).toContainText(/Couldn’t be checked yet.*forbidden/i);
   await page.getByRole('button', { name: 'Execute' }).click();
-  await expect(page.getByRole('heading', { name: 'Execution result: PartiallyExecuted' })).toBeVisible();
-  const result = page.getByRole('region', { name: 'Execution result' });
-  await expect(result.getByRole('row').nth(1)).toContainText('Succeeded');
-  await expect(result.getByRole('row').nth(2)).toContainText('Failed');
-  await expect(result.getByRole('row').nth(2)).toContainText(/forbidden/i);
-  await expect(result.getByRole('row').nth(3)).toContainText('Skipped');
-  await expectAccessible(page, 'a partly executed proposal');
+  await expect(page.getByRole('alert').filter({ hasText: 'Stopped before request 2.' })).toBeFocused();
+  await expect(page.getByText('Request 1 of 3 was applied.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue' })).toBeDisabled();
+  await expectAccessible(page, 'a proposal stopped part way');
+
+  await page.getByRole('button', { name: 'Stop here' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Stop here' }).click();
+  await expect(page.getByText('Stopped. Requests already applied stay applied.')).toBeVisible();
+  await expect(page.getByText(/already has an outcome \(PartiallyExecuted/)).toBeVisible();
 });
 
 test('R3 high risk: the list flags it with its reason, a dialog asks first, focus stays inside it', async ({ page }) => {

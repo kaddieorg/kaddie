@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import type { SessionSummary } from '../../api/types';
 import { AppLink } from '../../components/AppLink';
 import { LoadSection } from '../../components/LoadSection';
+import { liveOutcome } from '../../components/records/ProposalCard';
 import { HighRiskFlag } from '../../components/HighRiskFlag';
 import { ModelText } from '../../components/ModelBadge';
 import { ObjectRef } from '../../components/ObjectRef';
@@ -11,7 +12,7 @@ import { arr } from '../../components/records/decode';
 import { Text } from '../../components/Text';
 import { formatTime } from '../../format';
 import { routes } from '../../routes';
-import { REQUESTS_OF, decodeEdit, requestTarget } from '../proposals/model';
+import { appliedWhileOpen, REQUESTS_OF, decodeEdit, requestTarget } from '../proposals/model';
 import { ageText, runState, type FindingGroup, type ProposalRow } from './model';
 import type { Load } from '../../hooks/useLoad';
 import type { Paged } from './useInbox';
@@ -104,7 +105,7 @@ function gitState(row: ProposalRow): string | null {
 
 export function ProposalItem({ row, now, full = false }: { row: ProposalRow; now: number; full?: boolean }) {
   const sid = row.view.proposal.spec.sessionId;
-  const git = gitState(row);
+  const state = gitState(row) ?? (appliedWhileOpen(row.view.proposal) > 0 ? liveOutcome(row.view.proposal) : null);
   return (
     <li className="inbox-item">
       <p>
@@ -118,10 +119,10 @@ export function ProposalItem({ row, now, full = false }: { row: ProposalRow; now
             · from session <SessionLink id={sid} />
           </>
         ) : null}
-        {git ? (
+        {state ? (
           <>
             {' '}
-            · <Text value={git} />
+            · <Text value={state} />
           </>
         ) : null}
       </p>

@@ -10,7 +10,11 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/ui/server"
 )
 
-const dismissedPhase = "Dismissed"
+const (
+	dismissedPhase = "Dismissed"
+	stoppedPhase   = "PartiallyExecuted"
+	stoppedMessage = "Skipped: an operator stopped the proposal here"
+)
 
 func (e *Engine) dismiss(w http.ResponseWriter, r *http.Request) {
 	var req DismissRequest
@@ -54,15 +58,26 @@ func (e *Engine) dismiss(w http.ResponseWriter, r *http.Request) {
 	}
 
 	wctx := context.WithoutCancel(ctx)
-	exec := executionStatus(dismissedPhase, user, e.now(), nil)
-	if err := s.kube.recordExecution(wctx, p, exec); err != nil {
+	phase, result, results := dismissal(p)
+	if err := s.kube.recordExecution(wctx, p, executionStatus(phase, user, e.now(), results)); err != nil {
 		e.fail(w, r, err, server.CodeUpstreamError)
 		return
 	}
 	if e.d.Metrics != nil {
-		e.d.Metrics.Executions.WithLabelValues(apiTypeLabel, dismissedPhase).Inc()
+		e.d.Metrics.Executions.WithLabelValues(apiTypeLabel, phase).Inc()
 	}
-	server.WriteJSON(w, DismissResponse{Result: ResultDismissed})
+	server.WriteJSON(w, DismissResponse{Result: result})
+}
+
+func dismissal(p *v1alpha1.SREProposal) (phase, result string, results []RequestResult) {
+	if p.Applied() == 0 {
+		return dismissedPhase, ResultDismissed, nil
+	}
+	results = appliedResults(p)
+	for i := len(results); i < len(p.Spec.API.Requests); i++ {
+		results = append(results, RequestResult{Index: i, Outcome: outcomeSkipped, Message: stoppedMessage})
+	}
+	return stoppedPhase, ResultStopped, results
 }
 
 func dismissRefusals(cfg *v1alpha1.SREConfig, p *v1alpha1.SREProposal, expiry time.Duration, now time.Time) []Refusal {

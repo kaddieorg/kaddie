@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -188,7 +187,7 @@ func TestT17_T18_T19_T20_T22_UT6_UT7_UT8_UT9_UT10_UT11_ExecutionAsTheOperator(t 
 		}
 	})
 
-	t.Run("UT7 T18 a request the operator may not make fails, the next is skipped, the preview said so", func(t *testing.T) {
+	t.Run("UT7 T18 a request the operator may not make is not sent, and dismissing skips the rest", func(t *testing.T) {
 		limited := st.signIn(t, limitedEmail).IDToken
 		ns := uiNamespace(t, "e2e-ut7")
 		apply(t, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "svc", Namespace: ns}, Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 80, TargetPort: intstr.FromInt32(80)}}}})
@@ -200,24 +199,30 @@ func TestT17_T18_T19_T20_T22_UT6_UT7_UT8_UT9_UT10_UT11_ExecutionAsTheOperator(t 
 		if len(pv.CanAct) != 0 {
 			t.Fatalf("canAct = %+v", pv.CanAct)
 		}
-		if rp := pv.Requests[1]; rp.DryRun.OK || !rp.DryRun.Forbidden || !rp.LikelyToFail || rp.DryRun.Status != http.StatusForbidden {
-			t.Errorf("the denied request's preview = %+v, want a forbidden dry run marked likelyToFail", rp)
+		if rp := pv.Requests[1]; rp.DryRun.OK || !rp.DryRun.Forbidden || rp.LikelyToFail || rp.DryRun.Status != http.StatusForbidden {
+			t.Errorf("the denied request's preview = %+v, want a forbidden dry run, not marked likelyToFail", rp)
 		}
 		if !pv.Requests[0].DryRun.OK || !pv.Requests[2].DryRun.OK {
 			t.Errorf("the others should dry-run fine: %+v", pv.Requests)
 		}
 		resp := st.execute(t, limited, p.Name, confirmed(pv, false))
-		if resp.Result != uiexec.ResultExecuted || resp.Phase != "PartiallyExecuted" || !slices.Equal(outcomesOf(resp.Results), []string{"Succeeded", "Failed", "Skipped"}) {
-			t.Fatalf("response = %+v", resp)
+		if resp.Result != uiexec.ResultPaused || resp.StoppedBefore == nil || *resp.StoppedBefore != 1 || len(resp.Results) != 1 {
+			t.Fatalf("response = %+v, want a stop before request 1", resp)
 		}
-		if !strings.Contains(strings.ToLower(resp.Results[1].Message), "forbidden") {
-			t.Errorf("the failed request's message = %q, want the API server's forbidden", resp.Results[1].Message)
+		if !strings.Contains(strings.ToLower(resp.StopReason), "forbidden") {
+			t.Errorf("stopReason = %q, want the API server's forbidden", resp.StopReason)
+		}
+		code, body, _ := st.call(t, limited, http.MethodPost, "/api/proposals/"+p.Name+"/dismiss", uiexec.DismissRequest{UID: string(p.UID)})
+		var dismissed uiexec.DismissResponse
+		_ = json.Unmarshal(body, &dismissed)
+		if code != http.StatusOK || dismissed.Result != uiexec.ResultStopped {
+			t.Fatalf("dismiss = %d %s, want Stopped", code, body)
 		}
 		if _, ok := getConfigMap(t, ns, "one"); !ok {
 			t.Error("the first request did not run")
 		}
 		if _, ok := getConfigMap(t, ns, "three"); ok {
-			t.Error("the third request ran after the second failed")
+			t.Error("the third request ran after the stop")
 		}
 		ex := storedProposal(t, p.Name).Status.Execution
 		if ex == nil || ex.Phase != "PartiallyExecuted" || ex.ActedBy != oidcInfo.UsernamePrefix+limitedEmail || len(ex.Results) != 3 || ex.Results[2].Outcome != "Skipped" {
@@ -225,9 +230,9 @@ func TestT17_T18_T19_T20_T22_UT6_UT7_UT8_UT9_UT10_UT11_ExecutionAsTheOperator(t 
 		}
 		denials := auditEvents(t, func(e auditEvent) bool {
 			return strings.HasSuffix(e.UserAgent, " kaddie-proposal/"+string(p.UID)) && e.ResponseStatus != nil && e.ResponseStatus.Code == http.StatusForbidden
-		}, 2)
-		if len(denials) != 2 || denials[0].ObjectRef.Resource != "services" || denials[1].ObjectRef.Resource != "services" || denials[0].User.Username != oidcInfo.UsernamePrefix+limitedEmail {
-			t.Errorf("audit denials = %+v, want two 403s on services by the limited user", denials)
+		}, 1)
+		if len(denials) != 1 || denials[0].ObjectRef.Resource != "services" || denials[0].User.Username != oidcInfo.UsernamePrefix+limitedEmail {
+			t.Errorf("audit denials = %+v, want one 403 on services, from the dry run, by the limited user", denials)
 		}
 	})
 
@@ -513,7 +518,7 @@ func TestT17_T18_T19_T20_T22_UT6_UT7_UT8_UT9_UT10_UT11_ExecutionAsTheOperator(t 
 		}
 	})
 
-	t.Run("T17 decision 1 a dependent request that finds a new risk stops execution", func(t *testing.T) {
+	t.Run("T17 a request that could not be checked stops execution until it is approved", func(t *testing.T) {
 		ns := uiNamespace(t, "e2e-dep")
 		create := labelledDeployment("late", ns, 1, "example.com/late:1")
 		b, _ := json.Marshal(create)
@@ -531,11 +536,11 @@ func TestT17_T18_T19_T20_T22_UT6_UT7_UT8_UT9_UT10_UT11_ExecutionAsTheOperator(t 
 			t.Fatalf("the scale dry-ran before its Deployment exists: %+v", pv.Requests[1].DryRun)
 		}
 		resp := st.execute(t, op, p.Name, confirmed(pv, true))
-		if resp.Result != uiexec.ResultExecuted || resp.Phase != "PartiallyExecuted" || !slices.Equal(outcomesOf(resp.Results), []string{"Succeeded", "Failed"}) {
-			t.Fatalf("response = %+v, want PartiallyExecuted", resp)
+		if resp.Result != uiexec.ResultPaused || resp.StoppedBefore == nil || *resp.StoppedBefore != 1 || resp.StopReason == "" {
+			t.Fatalf("response = %+v, want a stop before request 1", resp)
 		}
-		if msg := resp.Results[1].Message; !strings.HasPrefix(msg, "NewRiskFinding: ") || len(msg) < 30 {
-			t.Errorf("message = %q, want NewRiskFinding: and an explanation", msg)
+		if next := st.preview(t, op, p.Name); !next.Requests[1].DryRun.OK || len(next.Reasons) == 0 || next.Reasons[0].Source != proposal.SourceAdmission {
+			t.Errorf("the next preview = %+v, want the webhook's change flagged", next)
 		}
 		d := &appsv1.Deployment{}
 		if err := admin.Get(ctx, client.ObjectKey{Namespace: ns, Name: "late"}, d); err != nil || *d.Spec.Replicas != 1 {

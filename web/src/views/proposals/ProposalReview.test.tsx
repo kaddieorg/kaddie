@@ -3,7 +3,24 @@ import axe from 'axe-core';
 import { describe, expect, it } from 'vitest';
 
 import { apiError, kubeForbidden, kubeNotFound, proposalPath, renderApp, SRECONFIG_PATH, sreConfig, SSAR_PATH, type FakeBackend } from '../../test/harness';
-import { BODY_A, BODY_B, configBody, highRiskPreview, HIGH_RISK_REASONS, NAME, preview, proposal, reviewBackend, riskyView, UID, view } from './fixtures';
+import {
+  BODY_A,
+  BODY_B,
+  configBody,
+  highRiskPreview,
+  HIGH_RISK_REASONS,
+  NAME,
+  NOT_CHECKED,
+  preview,
+  proposal,
+  reviewBackend,
+  riskyView,
+  secondRequestPreview,
+  startedPreview,
+  startedProposal,
+  UID,
+  view,
+} from './fixtures';
 
 const PREVIEW_PATH = `/api/proposals/${NAME}/preview`;
 const EXECUTE_PATH = `/api/proposals/${NAME}/execute`;
@@ -518,6 +535,165 @@ describe('refusals and states (T19, UT8, UT19, T6.7)', () => {
   });
 });
 
+describe('a proposal that stops where a request can’t be checked', () => {
+  const STOPPED = {
+    result: 'Paused',
+    results: [{ index: 0, outcome: 'Succeeded' }],
+    stoppedBefore: 1,
+    stopReason: 'The dry run of request 2 failed.',
+    statusRecorded: true,
+  };
+  const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
+  const request = (n: number) => screen.getByRole('region', { name: `Request ${n} of 2` });
+  const stopLine = () => screen.queryByText(/Execution will stop before request/);
+
+  async function continueReady() {
+    await screen.findByText(/Preview returned for resource version/);
+    await waitFor(() => expect(button('Continue').disabled).toBe(false));
+  }
+
+  function stopping(second = {}) {
+    let started = false;
+    const b = reviewBackend();
+    b.on('GET', proposalPath(NAME), () => view(started ? startedProposal() : proposal()));
+    b.on('POST', PREVIEW_PATH, () => (started ? startedPreview(second) : secondRequestPreview(second)));
+    b.on('POST', EXECUTE_PATH, () => {
+      started = true;
+      return STOPPED;
+    });
+    return b;
+  }
+
+  it('a stop reloads, previews again, moves focus to an alert with the request and reason, and offers Continue and Stop here', async () => {
+    const b = stopping();
+    open(b);
+    await ready();
+    fireEvent.click(executeBtn());
+    const alert = (await screen.findByText('Stopped before request 2.')).closest('[role="alert"]') as HTMLElement;
+    expect(alert.textContent).toContain('The dry run of request 2 failed. It needs your approval before it runs.');
+    await waitFor(() => expect(document.activeElement).toBe(alert));
+    await continueReady();
+    expect(b.callsTo('GET', proposalPath(NAME))).toHaveLength(2);
+    expect(b.callsTo('POST', PREVIEW_PATH)).toHaveLength(2);
+    expect(button('Stop here').disabled).toBe(false);
+    expect(maybeExecute()).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Execution result' })).toBeNull();
+  });
+
+  it('opening a started proposal marks the applied request with no preview of it, and Continue sends the new hash', async () => {
+    const b = reviewBackend(startedProposal(), startedPreview());
+    b.on('POST', EXECUTE_PATH, EXECUTED);
+    open(b);
+    await continueReady();
+    const status = screen.getByRole('region', { name: 'Status' });
+    expect(status.textContent).toContain('Waiting for you: 1 of 2 applied');
+    expect(status.textContent).toContain('Request 1 of 2 was applied. Nothing else runs until you continue.');
+    expect(within(request(1)).getByText('Applied.')).toBeTruthy();
+    expect(request(1).textContent).not.toMatch(/Dry run|checked|changes no field/);
+    expect(within(request(1)).queryByRole('table')).toBeNull();
+    expect(within(request(2)).getByText('Dry run succeeded.')).toBeTruthy();
+    expect(stopLine()).toBeNull();
+    fireEvent.click(button('Continue'));
+    await screen.findByRole('region', { name: 'Execution result' });
+    expect(b.callsTo('POST', EXECUTE_PATH)[0]?.body).toEqual({ uid: UID, resourceVersion: '101', previewHash: 'hash-2', confirmHighRisk: false });
+  });
+
+  it('keeps Continue off while the next request can’t be checked, and Check again turns it on once it can', async () => {
+    let fixed = false;
+    const b = reviewBackend(startedProposal());
+    b.on('POST', PREVIEW_PATH, () => startedPreview(fixed ? {} : NOT_CHECKED));
+    open(b);
+    await screen.findByText(/Preview returned/);
+    expect(request(2).textContent).toContain('Couldn’t be checked yet. Server says (404 NotFound): namespaces "new" not found');
+    expect(within(request(2)).getByText('Execution stops before this request so you can check it.')).toBeTruthy();
+    expect(request(2).textContent).not.toContain('changes no field');
+    expect(screen.getByText(/Request 2 couldn’t be checked yet\. Continue turns on when it can be\./)).toBeTruthy();
+    await waitFor(() => expect(button('Stop here').disabled).toBe(false));
+    await sleep();
+    expect(button('Continue').disabled).toBe(true);
+    button('Check again').focus();
+    fireEvent.click(button('Check again'));
+    expect(document.activeElement).toBe(button('Check again'));
+    await waitFor(() => expect(b.callsTo('POST', PREVIEW_PATH)).toHaveLength(2));
+    await screen.findByText(/Request 2 couldn’t be checked yet\. Continue/);
+    expect(document.activeElement).toBe(button('Check again'));
+    fixed = true;
+    fireEvent.click(button('Check again'));
+    await continueReady();
+    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Actions' }));
+    expect(b.callsTo('POST', PREVIEW_PATH)).toHaveLength(3);
+  });
+
+  it('says before executing that it will stop before a request that can’t be checked', async () => {
+    const b = reviewBackend(proposal(), secondRequestPreview(NOT_CHECKED, { highRisk: true, reasons: HIGH_RISK_REASONS }));
+    open(b);
+    await ready();
+    expect(stopLine()?.textContent).toBe('Execution will stop before request 2 so you can check it.');
+    fireEvent.click(executeBtn());
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('stops before request 2');
+    expect(dialog.textContent).not.toContain('executes every request');
+  });
+
+  it('says nothing about stopping when every later request is checked, even if the first is not', async () => {
+    const [first, second] = preview().requests;
+    open(reviewBackend(proposal(), preview({ requests: [{ ...first!, ...NOT_CHECKED }, second!] })));
+    await ready();
+    expect(stopLine()).toBeNull();
+    expect(request(1).textContent).toContain('Dry run failed (404 NotFound)');
+  });
+
+  it('Stop here says what stays applied, and a Stopped answer says so', async () => {
+    let stopped = false;
+    const b = reviewBackend(startedProposal(), startedPreview());
+    b.on('GET', proposalPath(NAME), () =>
+      view(startedProposal(stopped ? { status: { execution: { phase: 'PartiallyExecuted', results: [{ index: 0, outcome: 'Succeeded' }] } } } : {})),
+    );
+    b.on('POST', DISMISS_PATH, () => {
+      stopped = true;
+      return { result: 'Stopped' };
+    });
+    open(b);
+    await continueReady();
+    fireEvent.click(button('Stop here'));
+    const dialog = await screen.findByRole('dialog', { name: 'Stop here' });
+    expect(dialog.textContent).toContain('Request 1 of 2 stays applied. Nothing is rolled back, and the rest will never run.');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop here' }));
+    await screen.findByText('Stopped. Requests already applied stay applied.');
+    expect(b.callsTo('POST', DISMISS_PATH)[0]?.body).toEqual({ uid: UID });
+    await screen.findByText(/already has an outcome/);
+    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
+  });
+
+  it('a stop whose progress was not saved shows that error and offers no action', async () => {
+    const b = reviewBackend();
+    b.on('POST', EXECUTE_PATH, { ...STOPPED, statusRecorded: false, statusError: 'status 409 Conflict' });
+    open(b);
+    await ready();
+    fireEvent.click(executeBtn());
+    const alert = (await screen.findByText(/The requests were sent, but the outcome was not saved/)).closest('[role="alert"]') as HTMLElement;
+    expect(alert.textContent).toContain('status 409 Conflict');
+    const result = screen.getByRole('region', { name: 'Execution result' }).textContent;
+    expect(result).toContain('stopped before request 2');
+    expect(result).toContain('Why it stopped: The dry run of request 2 failed.');
+    expect(screen.queryByRole('region', { name: 'Actions' })).toBeNull();
+    await sleep();
+    expect(b.callsTo('POST', PREVIEW_PATH)).toHaveLength(1);
+  });
+
+  it('a started proposal past its expiry can still be continued or stopped', async () => {
+    const b = reviewBackend(startedProposal({ created: new Date(Date.now() - 3_600_000).toISOString() }), startedPreview());
+    b.on('GET', '/api/config', configBody(60));
+    open(b);
+    await continueReady();
+    expect(button('Stop here').disabled).toBe(false);
+    expect(screen.queryByText(/it expired/)).toBeNull();
+    expect(screen.getByRole('region', { name: 'Status' }).textContent).not.toContain('expire after');
+  });
+});
+
 describe('accessibility (WCAG 2.1 AA, ui §11)', () => {
   async function violations(container: HTMLElement) {
     const results = await axe.run(container, {
@@ -532,6 +708,13 @@ describe('accessibility (WCAG 2.1 AA, ui §11)', () => {
     const p = proposal({ spec: { riskExplanation: 'needed' } });
     const { container } = open(reviewBackend(p, highRiskPreview()));
     await ready();
+    expect(await violations(container)).toEqual([]);
+  });
+
+  it('WCAG 2.1 AA: the review view of a started proposal waiting on a request has no automated violations', async () => {
+    const { container } = open(reviewBackend(startedProposal(), startedPreview(NOT_CHECKED)));
+    await screen.findByRole('button', { name: 'Check again' });
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Stop here' }) as HTMLButtonElement).disabled).toBe(false));
     expect(await violations(container)).toEqual([]);
   });
 

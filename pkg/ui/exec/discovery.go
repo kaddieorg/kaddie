@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -109,6 +110,19 @@ func (g cachedGroupVersion) Schema(contentType string) ([]byte, error) {
 	})
 }
 
+func (c *discoveryCache) holds(gv string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.lists[gv]
+	return ok && c.now().Sub(e.at) < discoveryTTL
+}
+
+func (c *discoveryCache) forget(gv string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.lists, gv)
+}
+
 // target is what discovery says about a request's resource. served is true
 // when the cluster serves it, even if the request's scope does not fit.
 type target struct {
@@ -146,7 +160,20 @@ func unsendable(req v1alpha1.RequestFields) string {
 	return ""
 }
 
+// A cached list that lacks the resource is read again: a CRD may have added
+// the kind to a group version that was already served.
 func resolve(d discovery.DiscoveryInterface, req v1alpha1.RequestFields) (t target, reason string, err error) {
+	c, cacheable := d.(cachedDiscovery)
+	held := cacheable && c.cache.holds(req.APIVersion)
+	t, reason, err = lookUp(d, req)
+	if err == nil && !t.served && held {
+		c.cache.forget(req.APIVersion)
+		return lookUp(d, req)
+	}
+	return t, reason, err
+}
+
+func lookUp(d discovery.DiscoveryInterface, req v1alpha1.RequestFields) (t target, reason string, err error) {
 	list, err := d.ServerResourcesForGroupVersion(req.APIVersion)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
@@ -154,24 +181,63 @@ func resolve(d discovery.DiscoveryInterface, req v1alpha1.RequestFields) (t targ
 		}
 		return target{}, "", err
 	}
-	name := req.Resource
-	if req.Subresource != "" {
-		name += "/" + req.Subresource
-	}
+	name := resourceName(req)
 	for _, e := range list.APIResources {
 		if e.Name != name {
 			continue
 		}
 		t = target{kind: e.Kind, namespaced: e.Namespaced, served: true}
-		if e.Namespaced != (req.Namespace != "") {
-			if e.Namespaced {
-				return t, fmt.Sprintf("%s is namespaced and the request names no namespace", clip(name)), nil
-			}
-			return t, fmt.Sprintf("%s is cluster-scoped and the request names a namespace", clip(name)), nil
-		}
-		return t, "", nil
+		return t, scopeMismatch(req, e.Namespaced), nil
 	}
 	return target{}, fmt.Sprintf("the cluster does not serve %s in %s", clip(name), clip(req.APIVersion)), nil
+}
+
+func resourceName(req v1alpha1.RequestFields) string {
+	if req.Subresource != "" {
+		return req.Resource + "/" + req.Subresource
+	}
+	return req.Resource
+}
+
+func scopeMismatch(req v1alpha1.RequestFields, namespaced bool) string {
+	switch {
+	case namespaced && req.Namespace == "":
+		return fmt.Sprintf("%s is namespaced and the request names no namespace", clip(resourceName(req)))
+	case !namespaced && req.Namespace != "":
+		return fmt.Sprintf("%s is cluster-scoped and the request names a namespace", clip(resourceName(req)))
+	}
+	return ""
+}
+
+func definedBy(earlier []v1alpha1.APIRequest, req v1alpha1.RequestFields) (index int, namespaced, ok bool) {
+	for i, e := range earlier {
+		if e.Verb != v1alpha1.RequestVerbCreate || e.APIVersion != "apiextensions.k8s.io/v1" ||
+			e.Resource != "customresourcedefinitions" || e.Subresource != "" {
+			continue
+		}
+		var crd struct {
+			Spec struct {
+				Group string `json:"group"`
+				Scope string `json:"scope"`
+				Names struct {
+					Plural string `json:"plural"`
+				} `json:"names"`
+				Versions []struct {
+					Name   string `json:"name"`
+					Served bool   `json:"served"`
+				} `json:"versions"`
+			} `json:"spec"`
+		}
+		if json.Unmarshal([]byte(e.Body), &crd) != nil || crd.Spec.Names.Plural != req.Resource {
+			continue
+		}
+		for _, v := range crd.Spec.Versions {
+			if v.Served && req.APIVersion == apiVersionOf(crd.Spec.Group, v.Name) {
+				return i, crd.Spec.Scope == "Namespaced", true
+			}
+		}
+	}
+	return 0, false, false
 }
 
 func clip(s string) string { return truncate(s, 80) }

@@ -47,6 +47,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make test PKG="$(go list ./... | grep -v /test/chart | tr '\n' ' ')"
+      - run: make test-timing
       - run: make traceability
       - run: go build ./cmd/...
 

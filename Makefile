@@ -137,6 +137,12 @@ test: ## Run unit tests (go test). PKG=... narrows the packages.
 	go test -count=1 $(PKG)
 	go test -count=1 -tags adversarialprompts ./prompts/...
 
+.PHONY: test-timing
+# Wall-clock bounds from the spec, run as the only test binary so the time is
+# the code's and not the load of other packages' tests.
+test-timing: ## Run the spec's wall-clock tests (HS4 rebuild) alone.
+	KADDIE_TIMING_TESTS=1 go test -count=1 -run '^TestHS4_RebuildOfAThousandSessions' -v ./pkg/sessions/rebuild/
+
 .PHONY: test-envtest
 test-envtest: $(SETUP_ENVTEST) envtest-clean ## Run CRD/CEL tests against a real 1.28 kube-apiserver. FOCUS=crd narrows them.
 	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN)/k8s -p path)" \

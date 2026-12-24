@@ -94,6 +94,11 @@ function ExecutionResult({ response }: { response: Outcome }) {
   return (
     <section className="exec-result" aria-label="Execution result">
       <h2>Execution result: {response.result === 'Executed' ? response.phase : `stopped before request ${response.stoppedBefore + 1}`}</h2>
+      {response.result === 'Paused' ? (
+        <p>
+          Why it stopped: <Text value={response.stopReason} />
+        </p>
+      ) : null}
       {response.statusRecorded === false ? (
         <div className="notice notice-error" role="alert">
           <p>
@@ -152,6 +157,8 @@ export function ProposalReview() {
   const [lookAgain, setLookAgain] = useState(false);
   const changedRef = useRef<HTMLDivElement>(null);
   const stoppedRef = useRef<HTMLDivElement>(null);
+  const [checkingAgain, setCheckingAgain] = useState(false);
+  const actionsRef = useRef<HTMLElement>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -167,6 +174,7 @@ export function ProposalReview() {
     setOutcome(null);
     setDismissed(null);
     setLookAgain(false);
+    setCheckingAgain(false);
     setRefused([]);
     setNotice(null);
     setActionError(null);
@@ -226,6 +234,12 @@ export function ProposalReview() {
     if (outcome?.result === 'Paused') stoppedRef.current?.focus();
   }, [outcome]);
 
+  useEffect(() => {
+    if (!checkingAgain || pv.status === 'running') return;
+    setCheckingAgain(false);
+    if (document.activeElement === document.body) actionsRef.current?.focus();
+  }, [checkingAgain, pv.status]);
+
   const type = proposal ? proposalType(proposal) : 'Unknown';
   const renderedRequests = useMemo(() => arr(proposal?.status?.render?.requests).map(decodeRequest), [proposal]);
   const targets = useMemo(
@@ -240,6 +254,8 @@ export function ProposalReview() {
   const [executeLabel, dismissLabel] = done > 0 ? ['Continue', 'Stop here'] : ['Execute', 'Dismiss'];
   const pausedText = `Execution is paused${mode.status === 'ready' && mode.reason ? `: ${mode.reason}` : ''}. ${executeLabel} is off; you can still ${dismissLabel.toLowerCase()}.`;
   const nextUnchecked = done > 0 && (previewReady?.requests.some((r) => r.index === done && unchecked(r.dryRun)) ?? false);
+  // The button stays while its own check runs, so keyboard focus is not lost.
+  const showCheckAgain = nextUnchecked || (checkingAgain && pv.status === 'running');
   const stopAt = previewReady?.requests.find((r) => r.index > done && unchecked(r.dryRun))?.index;
   const showExecute = type === 'Api' && stand.kind === 'open' && !noControl && !finished && !dismissed;
   const showDismiss = showExecute;
@@ -661,7 +677,7 @@ export function ProposalReview() {
       {finished && outcome ? <ExecutionResult response={outcome} /> : null}
 
       {showExecute || showDismiss ? (
-        <section aria-label="Actions" className="actions">
+        <section ref={actionsRef} tabIndex={-1} aria-label="Actions" className="actions">
           <h2>Actions</h2>
           {showExecute ? (
             <div className="action">
@@ -678,13 +694,17 @@ export function ProposalReview() {
                   </button>
                 )}
               </PermissionGate>
-              {nextUnchecked ? (
+              {showCheckAgain ? (
                 <>
                   {' '}
                   <button
                     type="button"
                     disabled={busy}
+                    aria-disabled={checkingAgain || undefined}
                     onClick={() => {
+                      if (checkingAgain) return;
+                      setCheckingAgain(true);
+                      setPv({ status: 'running' });
                       void reload();
                       setAttempt((n) => n + 1);
                     }}
@@ -693,7 +713,9 @@ export function ProposalReview() {
                   </button>
                   <span className="muted">
                     {' '}
-                    Request {done + 1} couldn’t be checked yet. Continue turns on when it can be.
+                    {checkingAgain
+                      ? `Checking request ${done + 1} again…`
+                      : `Request ${done + 1} couldn’t be checked yet. Continue turns on when it can be.`}
                   </span>
                 </>
               ) : !paused && !executeReady && !busy ? (

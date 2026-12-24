@@ -613,11 +613,18 @@ describe('a proposal that stops where a request can’t be checked', () => {
     await waitFor(() => expect(button('Stop here').disabled).toBe(false));
     await sleep();
     expect(button('Continue').disabled).toBe(true);
+    button('Check again').focus();
+    fireEvent.click(button('Check again'));
+    expect(document.activeElement).toBe(button('Check again'));
+    await waitFor(() => expect(b.callsTo('POST', PREVIEW_PATH)).toHaveLength(2));
+    await screen.findByText(/Request 2 couldn’t be checked yet\. Continue/);
+    expect(document.activeElement).toBe(button('Check again'));
     fixed = true;
     fireEvent.click(button('Check again'));
     await continueReady();
     expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
-    expect(b.callsTo('POST', PREVIEW_PATH)).toHaveLength(2);
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Actions' }));
+    expect(b.callsTo('POST', PREVIEW_PATH)).toHaveLength(3);
   });
 
   it('says before executing that it will stop before a request that can’t be checked', async () => {
@@ -669,7 +676,9 @@ describe('a proposal that stops where a request can’t be checked', () => {
     fireEvent.click(executeBtn());
     const alert = (await screen.findByText(/The requests were sent, but the outcome was not saved/)).closest('[role="alert"]') as HTMLElement;
     expect(alert.textContent).toContain('status 409 Conflict');
-    expect(screen.getByRole('region', { name: 'Execution result' }).textContent).toContain('stopped before request 2');
+    const result = screen.getByRole('region', { name: 'Execution result' }).textContent;
+    expect(result).toContain('stopped before request 2');
+    expect(result).toContain('Why it stopped: The dry run of request 2 failed.');
     expect(screen.queryByRole('region', { name: 'Actions' })).toBeNull();
     await sleep();
     expect(b.callsTo('POST', PREVIEW_PATH)).toHaveLength(1);

@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.2.0](https://github.com/kaddieorg/kaddie/compare/v0.1.0...v0.2.0) (2026-12-24)
+
+
+### Features
+
+* read proposals and the read-scope manager ([#28](https://github.com/kaddieorg/kaddie/issues/28)) ([d5ee240](https://github.com/kaddieorg/kaddie/commit/d5ee24066d01f4fb89c79e2b0fdcc249deacf8cd))
+* **tools:** external tool sources over http and mcp (Phase 9, v1.1) ([#33](https://github.com/kaddieorg/kaddie/issues/33)) ([c11c95e](https://github.com/kaddieorg/kaddie/commit/c11c95e7107951a6bb9e07d12b177422460f2842))
+* **tools:** OAuth sources, trigger metrics and hardening ([#37](https://github.com/kaddieorg/kaddie/issues/37)) ([67c8c9d](https://github.com/kaddieorg/kaddie/commit/67c8c9d735a60b7711afe84f43de9f90a508e04b))
+* **triggers:** watch, schedule and webhook triggers with the workbench ([#30](https://github.com/kaddieorg/kaddie/issues/30)) ([bfbef00](https://github.com/kaddieorg/kaddie/commit/bfbef00a38b1ff5f40c1aac10b34d365243aa897))
+* **ui:** inbox, resource views, policy simulator and change timeline ([#34](https://github.com/kaddieorg/kaddie/issues/34)) ([7db8dec](https://github.com/kaddieorg/kaddie/commit/7db8deca38e96b073633c214ddcc4c57c8609cb6))
+* **ui:** stop a multistep proposal before a request it can't check ([#38](https://github.com/kaddieorg/kaddie/issues/38)) ([4beb4f0](https://github.com/kaddieorg/kaddie/commit/4beb4f0d559942e19b4cfe4d34dbfe041a26798a))
+
+
+### Bug Fixes
+
+* **ci:** drop the release-as pin so release-please bumps past 0.1.0 ([#31](https://github.com/kaddieorg/kaddie/issues/31)) ([4e6dde1](https://github.com/kaddieorg/kaddie/commit/4e6dde187b89fd8e54f64daa84b6f29a35c5b65b))
+* **kubetest:** copy the type list so one test can't change another's ([#32](https://github.com/kaddieorg/kaddie/issues/32)) ([e0148cf](https://github.com/kaddieorg/kaddie/commit/e0148cf00c1ddea925fad4b6dd78fb0ef8cca1bd))
+* **tools:** refuse proposals with exec, attach, portforward or proxy requests ([#36](https://github.com/kaddieorg/kaddie/issues/36)) ([0f2809e](https://github.com/kaddieorg/kaddie/commit/0f2809ebce3e92502ab57122862ab0b35f026906))
+* **ui:** keep Secret values and connect subresources out of the proposal preview ([#35](https://github.com/kaddieorg/kaddie/issues/35)) ([13eb081](https://github.com/kaddieorg/kaddie/commit/13eb081e5d23df16019ad2d0cdd48f702eb64a60))
+
 ## 0.1.0 (2026-12-19)
 
 

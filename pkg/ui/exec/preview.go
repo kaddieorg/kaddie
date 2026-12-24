@@ -2,6 +2,7 @@ package exec
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -145,9 +146,7 @@ func (s *session) resolveAll(pv *Preview, reqs []v1alpha1.APIRequest, applied in
 				if why = scopeMismatch(req.RequestFields, namespaced); why == "" {
 					pv.Requests[i].Namespaced = &namespaced
 					if i >= applied {
-						pv.Requests[i].DryRun = DryRun{Reason: reasonNotServedYet, Message: fmt.Sprintf(
-							"The cluster serves %s in %s only after request %d creates it.",
-							clip(resourceName(req.RequestFields)), clip(req.APIVersion), crd+1)}
+						pv.Requests[i].DryRun = DryRun{Reason: reasonNotServedYet, Message: notServedYet(req.RequestFields, crd, crd < applied)}
 					}
 					continue
 				}
@@ -160,6 +159,15 @@ func (s *session) resolveAll(pv *Preview, reqs []v1alpha1.APIRequest, applied in
 		out = append(out, Refusal{Reason: ReasonUnresolvable, Explanation: fmt.Sprintf("Request %d can't be executed: %s.", i, reason)})
 	}
 	return out, nil
+}
+
+func notServedYet(req v1alpha1.RequestFields, crd int, created bool) string {
+	what := clip(resourceName(req)) + " in " + clip(req.APIVersion)
+	if created {
+		return fmt.Sprintf("The cluster does not serve %s yet. Request %d created its CustomResourceDefinition; "+
+			"if this lasts, check the conditions in its status.", what, crd+1)
+	}
+	return fmt.Sprintf("The cluster serves %s only after request %d creates it.", what, crd+1)
 }
 
 func (s *session) dryRunAll(ctx context.Context, p *v1alpha1.SREProposal, pv *Preview) ([][]Finding, error) {
@@ -190,28 +198,12 @@ func (s *session) dryRunAll(ctx context.Context, p *v1alpha1.SREProposal, pv *Pr
 
 func (s *session) previewRequest(ctx context.Context, i int, req v1alpha1.RequestFields) (RequestPreview, *proposal.Observed, error) {
 	rp := RequestPreview{Index: i, Diff: []FieldChange{}, Findings: []Finding{}}
-	path := callPath(req)
 	secret := isSecret(req)
 	if secret {
 		rp.ValuesWithheld = secretValuesWithheld
 	}
 
-	var live []byte
-	if req.Verb != v1alpha1.RequestVerbCreate && !secret {
-		r, err := s.kube.do(ctx, http.MethodGet, path, nil, "", nil)
-		if err != nil {
-			return rp, nil, err
-		}
-		if r.ok() {
-			live = r.body
-		}
-	}
-
-	var body []byte
-	if req.Verb != v1alpha1.RequestVerbDelete {
-		body = []byte(req.Body)
-	}
-	r, err := s.kube.do(ctx, httpMethod(req.Verb), path, url.Values{"dryRun": {"All"}}, contentTypeOf(req), body)
+	live, r, err := s.observe(ctx, req)
 	if err != nil {
 		return rp, nil, err
 	}
@@ -245,6 +237,54 @@ func (s *session) previewRequest(ctx context.Context, i int, req v1alpha1.Reques
 		rp.Role = withoutManagedFields(r.body)
 	}
 	return rp, &proposal.Observed{Request: i, Live: live, DryRun: r.body}, nil
+}
+
+const observeAttempts = 3
+
+// observe reads the object a request changes and dry-runs the request. It
+// starts over when something wrote the object between the two calls: that
+// change would look like one made by admission. A controller often writes
+// just after an earlier request of the same proposal.
+func (s *session) observe(ctx context.Context, req v1alpha1.RequestFields) (live []byte, dryRun response, err error) {
+	path := callPath(req)
+	var body []byte
+	if req.Verb != v1alpha1.RequestVerbDelete {
+		body = []byte(req.Body)
+	}
+	for range observeAttempts {
+		live = nil
+		if req.Verb != v1alpha1.RequestVerbCreate && !isSecret(req) {
+			r, err := s.kube.do(ctx, http.MethodGet, path, nil, "", nil)
+			if err != nil {
+				return nil, response{}, err
+			}
+			if r.ok() {
+				live = r.body
+			}
+		}
+		dryRun, err = s.kube.do(ctx, httpMethod(req.Verb), path, url.Values{"dryRun": {"All"}}, contentTypeOf(req), body)
+		if err != nil || !dryRun.ok() || !movedBetween(live, dryRun.body) {
+			break
+		}
+	}
+	return live, dryRun, err
+}
+
+// movedBetween reports whether two answers about one object name different
+// resource versions. A dry run answers with the version it started from.
+func movedBetween(live, dryRun []byte) bool {
+	a, b := resourceVersionOf(live), resourceVersionOf(dryRun)
+	return a != "" && b != "" && a != b
+}
+
+func resourceVersionOf(b []byte) string {
+	var o struct {
+		Metadata struct {
+			ResourceVersion string `json:"resourceVersion"`
+		} `json:"metadata"`
+	}
+	_ = json.Unmarshal(b, &o)
+	return o.Metadata.ResourceVersion
 }
 
 const secretValuesWithheld = "kaddie-ui never reads Secrets: it does not read the live object or keep the dry-run answer, so no value is shown."

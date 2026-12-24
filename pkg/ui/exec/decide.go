@@ -74,11 +74,11 @@ func notApproved(confirmed []Finding, approved, fresh RequestPreview) string {
 	admitted := map[[2]string]bool{}
 	for _, c := range approved.Diff {
 		if c.Admission {
-			admitted[[2]string{c.Path, string(c.After)}] = true
+			admitted[[2]string{c.place, string(c.After)}] = true
 		}
 	}
 	for _, c := range fresh.Diff {
-		if c.Admission && !admitted[[2]string{c.Path, string(c.After)}] {
+		if c.Admission && !admitted[[2]string{c.place, string(c.After)}] {
 			return "Admission now changes " + c.Path + " in a way you have not approved."
 		}
 	}

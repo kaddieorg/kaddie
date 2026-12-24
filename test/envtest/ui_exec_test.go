@@ -23,6 +23,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -1054,6 +1055,73 @@ func TestT17_RequestsThatAllDryRunRunWithOneExecute(t *testing.T) {
 	}
 }
 
+func deploymentPatch(ns, name string, pt v1.PatchType, body string) v1.APIRequest {
+	return v1.APIRequest{RequestFields: v1.RequestFields{Verb: "patch", APIVersion: "apps/v1", Resource: "deployments", Namespace: ns, Name: name,
+		PatchType: pt, Body: body}}
+}
+
+func createDeployment(t *testing.T, ns, name string) {
+	t.Helper()
+	d := labelledDeployment(name, ns, "none", "example.com/api:1", 1)
+	d.Spec.Template.Spec.Volumes = []corev1.Volume{{Name: "base", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
+	if err := k8s.Create(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The server's defaults of the second volume land one position further on
+// once the first has been added.
+func TestT17_RequestsThatAppendToOneListRunWithOneExecute(t *testing.T) {
+	rig := newUIRig(t, "append", nil)
+	token, _ := uiOperator(t, "append", operatorRules()...)
+	createDeployment(t, rig.ns, "api")
+	volume := func(name string) v1.APIRequest {
+		return deploymentPatch(rig.ns, "api", v1.PatchTypeJSONPatch,
+			`[{"op":"add","path":"/spec/template/spec/volumes/-","value":{"name":"`+name+`","configMap":{"name":"`+name+`"}}}]`)
+	}
+	p := createProposal(t, volume("a"), volume("b"))
+
+	pv := rig.preview(t, token, p.Name)
+	if !slices.ContainsFunc(pv.Requests[1].Diff, func(c uiexec.FieldChange) bool { return c.Admission }) {
+		t.Fatalf("diff = %+v, want a default the server adds", pv.Requests[1].Diff)
+	}
+	if resp := rig.execute(t, token, p.Name, confirmed(pv, true)); resp.Result != uiexec.ResultExecuted || resp.Phase != "Executed" {
+		t.Fatalf("response = %+v, want Executed without a stop", resp)
+	}
+}
+
+func TestT17_AControllerWritingDuringTheRecheckDoesNotStopTheRun(t *testing.T) {
+	rig := newUIRig(t, "ctrlrace", nil)
+	token, _ := uiOperator(t, "ctrlrace", operatorRules()...)
+	createDeployment(t, rig.ns, "api")
+	p := createProposal(t,
+		deploymentPatch(rig.ns, "api", v1.PatchTypeStrategicMergePatch, `{"spec":{"template":{"spec":{"containers":[{"name":"c","image":"example.com/api:2"}]}}}}`),
+		deploymentPatch(rig.ns, "api", v1.PatchTypeMergePatch, `{"spec":{"replicas":3}}`))
+	pv := rig.preview(t, token, p.Name)
+
+	var wrote atomic.Bool
+	var once sync.Once
+	rig.rec.setBefore(func(req *http.Request) {
+		switch {
+		case req.Method != http.MethodPatch:
+		case !strings.Contains(req.URL.RawQuery, "dryRun"):
+			wrote.Store(true)
+		case wrote.Load():
+			once.Do(func() {
+				d := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: rig.ns, Name: "api"}}
+				body := []byte(`{"metadata":{"annotations":{"deployment.kubernetes.io/revision":"2"}}}`)
+				if err := k8s.Patch(ctx, d, client.RawPatch(types.MergePatchType, body)); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	})
+	resp := rig.execute(t, token, p.Name, confirmed(pv, true))
+	if resp.Result != uiexec.ResultExecuted || resp.Phase != "Executed" {
+		t.Fatalf("response = %+v, want Executed without a stop", resp)
+	}
+}
+
 func TestT17_AStopBeforeAGroupOfDependentRequestsHappensOnce(t *testing.T) {
 	rig := newUIRig(t, "nsdep", nil)
 	token, user := uiOperator(t, "nsdep", operatorRules()...)
@@ -1084,10 +1152,7 @@ func TestT17_UT11_ARecheckThatFindsANewRiskStopsBeforeTheWrite(t *testing.T) {
 	if err := k8s.Create(ctx, live); err != nil {
 		t.Fatal(err)
 	}
-	patch := func(body string) v1.APIRequest {
-		return v1.APIRequest{RequestFields: v1.RequestFields{Verb: "patch", APIVersion: "apps/v1", Resource: "deployments", Namespace: rig.ns, Name: "api",
-			PatchType: v1.PatchTypeMergePatch, Body: body}}
-	}
+	patch := func(body string) v1.APIRequest { return deploymentPatch(rig.ns, "api", v1.PatchTypeMergePatch, body) }
 	p := createProposal(t, patch(`{"metadata":{"labels":{"`+mutateLabel+`":"dep"}}}`), patch(`{"spec":{"replicas":3}}`))
 
 	pv := rig.preview(t, token, p.Name)

@@ -40,6 +40,10 @@ type FieldChange struct {
 	Before    json.RawMessage `json:"before,omitempty"`
 	After     json.RawMessage `json:"after,omitempty"`
 	Admission bool            `json:"admission"`
+
+	// place is Path with each list element called by its name, not its
+	// position, which an earlier request of the proposal can shift.
+	place string
 }
 
 // DryRun is the outcome of one server-side dry run.

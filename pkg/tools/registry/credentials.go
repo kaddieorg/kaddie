@@ -56,7 +56,7 @@ func (c *Credentials) keys() []string {
 // refresh re-reads the files. It reports whether the availability reason
 // changed, which changes the catalog, and whether the client certificate
 // changed, which needs new connections. A new header value alone needs
-// neither: Apply reads the current one.
+// neither: apply reads the current one.
 func (c *Credentials) refresh() (reasonChanged, certChanged bool) {
 	values, reason := readKeys(c.src.SecretDir, c.keys())
 	var cert *tls.Certificate
@@ -133,9 +133,21 @@ func (c *Credentials) Reason() string {
 	return c.reason
 }
 
-// Apply sets the source's auth header and its headers on h. It fails with
-// SourceUnavailable when the credential can't be read.
-func (c *Credentials) Apply(h http.Header) error {
+// client is the oauth2 client id and secret as last read; ok is false while
+// the credential can't be read.
+func (c *Credentials) client() (id, secret string, ok bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.reason != "" {
+		return "", "", false
+	}
+	return c.values[c.src.Auth.Keys["clientId"]], c.values[c.src.Auth.Keys["clientSecret"]], true
+}
+
+// apply sets the source's static auth header and its headers on h; an oauth2
+// token is the Sender's to set. It fails with SourceUnavailable when the
+// credential can't be read.
+func (c *Credentials) apply(h http.Header) error {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if c.reason != "" {

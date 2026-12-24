@@ -301,8 +301,7 @@ func createBrokenWorkload(t *testing.T) {
 	if err := admin.Delete(ctx, ns); err != nil && !apierrors.IsNotFound(err) {
 		t.Fatal(err)
 	}
-	apply(t, ns)
-	t.Cleanup(func() { deleteIfPresent(t, ns) })
+	ensureNamespace(t, ck5Namespace)
 	labels := map[string]string{"app": ck5Workload}
 	apply(t, &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: ck5Workload, Namespace: ck5Namespace, Labels: labels},

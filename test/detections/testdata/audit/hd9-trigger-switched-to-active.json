@@ -1,0 +1,41 @@
+{
+  "annotations": {
+    "authorization.k8s.io/decision": "allow",
+    "authorization.k8s.io/reason": ""
+  },
+  "apiVersion": "audit.k8s.io/v1",
+  "auditID": "9adec276-3cec-4c19-83d6-f627e52d6faf",
+  "kind": "Event",
+  "level": "RequestResponse",
+  "objectRef": {
+    "apiGroup": "kaddie.org",
+    "apiVersion": "v1alpha1",
+    "name": "kaddie-fixture-hd9",
+    "resource": "sretriggers"
+  },
+  "requestObject": {
+    "spec": {
+      "mode": "Active"
+    }
+  },
+  "requestReceivedTimestamp": "2026-12-24T22:09:37.624159Z",
+  "requestURI": "/apis/kaddie.org/v1alpha1/sretriggers/kaddie-fixture-hd9",
+  "responseStatus": {
+    "code": 200,
+    "metadata": {}
+  },
+  "sourceIPs": [
+    "172.18.0.1"
+  ],
+  "stage": "ResponseComplete",
+  "stageTimestamp": "2026-12-24T22:09:37.633657Z",
+  "user": {
+    "groups": [
+      "system:masters",
+      "system:authenticated"
+    ],
+    "username": "kubernetes-admin"
+  },
+  "userAgent": "kubectl/fixture-hd9",
+  "verb": "patch"
+}

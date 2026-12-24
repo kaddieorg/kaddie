@@ -143,13 +143,21 @@ test('UT26 every route opens, refuses with the permission named, and no URL hold
   expect(copied, 'Copy link buttons were used').toBeGreaterThan(0);
   const urls = new Set([...produced, ...watch.requests().map((r) => r.url)]);
   const leaks: string[] = [];
+  // The one request that may name the viewer: the inbox asks for its own sessions by requestedBy.
+  // A link or a copied URL may not.
+  const withoutOwnSessionsFilter = (u: string): string => {
+    const url = new URL(u);
+    if (produced.has(u) || url.pathname !== '/api/sessions') return u;
+    url.searchParams.delete('requestedBy');
+    return url.toString();
+  };
   for (const u of urls) {
     for (const sec of secrets) {
       if ([sec.value, encodeURIComponent(sec.value), encodeURI(sec.value)].some((form) => u.includes(form))) leaks.push(`${sec.what} in ${u}`);
     }
-    if (/eyJ[A-Za-z0-9_-]{10,}./.test(u)) leaks.push(`a JWT in ${u}`);
+    if (/eyJ[A-Za-z0-9_-]{10,}\./.test(u)) leaks.push(`a JWT in ${u}`);
     // The sign-in entry URL carries the login_hint this spec supplied; no other URL may name a user.
-    if (u.startsWith(ui) && !u.includes('login_hint=') && /example.com|%40/.test(u)) leaks.push(`a username in ${u}`);
+    if (u.startsWith(ui) && !u.includes('login_hint=') && /example.com|%40/.test(withoutOwnSessionsFilter(u))) leaks.push(`a username in ${u}`);
   }
   console.log(`checked ${urls.size} URLs against ${secrets.length} secrets`);
   expect(leaks, 'URLs that hold a token, content or a username').toEqual([]);

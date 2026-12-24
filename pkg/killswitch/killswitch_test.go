@@ -347,3 +347,34 @@ func TestTriggersRunning_FollowsModeAndTriggersPausedAndWakesOnTheFlag(t *testin
 	r.setMode(t, v1alpha1.ModeHalted)
 	waitFor(t, func() bool { return !r.sw.TriggersRunning(ctx) })
 }
+
+func TestPausedGauge_FollowsTriggersPausedAndNotTheMode(t *testing.T) {
+	r := newRig(t, v1alpha1.ModeEnabled)
+	paused := prometheus.NewGauge(prometheus.GaugeOpts{Name: "paused"})
+	sw := killswitch.New(killswitch.Config{Client: r.kube, Paused: paused, Logger: slog.New(slog.DiscardHandler)})
+	ctx := context.Background()
+	read := func(edit func(*v1alpha1.SREConfigSpec)) float64 {
+		t.Helper()
+		var cfg v1alpha1.SREConfig
+		if err := r.kube.Get(ctx, client.ObjectKey{Name: "default"}, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		edit(&cfg.Spec)
+		if err := r.kube.Update(ctx, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if err := sw.Refresh(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return testutil.ToFloat64(paused)
+	}
+	if got := read(func(s *v1alpha1.SREConfigSpec) { s.Mode = v1alpha1.ModeHalted }); got != 0 {
+		t.Errorf("Halted without triggersPaused reads %v, want 0", got)
+	}
+	if got := read(func(s *v1alpha1.SREConfigSpec) { s.Mode, s.TriggersPaused = v1alpha1.ModeEnabled, true }); got != 1 {
+		t.Errorf("triggersPaused reads %v, want 1", got)
+	}
+	if got := read(func(s *v1alpha1.SREConfigSpec) { s.TriggersPaused = false }); got != 0 {
+		t.Errorf("cleared triggersPaused reads %v, want 0", got)
+	}
+}

@@ -148,8 +148,13 @@ carry its `kaddie-proposal/<uid>`.
 file. Add it to `rule_files`. With the Prometheus Operator, put its `groups` in
 the `spec` of a `PrometheusRule`.
 
+The trigger and tool-source rules (HD3, HD4, HD7 and TD1 to TD5) need
+kaddie-sessions and kaddie-tools to be scraped.
+
 The "above baseline" rules fire when the last hour holds at least `floor`
-events and more than three times the hourly average of the last 7 days. Tune
+events and more than three times the hourly average of the last 7 days. Hours
+before the first event count as zero, so for about two days after an install a
+rule fires as soon as an hour reaches its floor. Tune
 the floor and the factor to your traffic.
 
 D6 has two halves. `KaddieProposalRetentionStale` covers retention. The
@@ -181,10 +186,63 @@ When all three pass, every detection has the events it needs.
 | D11, D12  | `sreconfigs` events. D11 reads `requestObject`                                                         | Rule 1                                  |
 | UD5       | Binding subjects in the request body, and token requests                                               | Rule 2 and the baseline write rule      |
 | HD1       | [kaddie-sessions events](#kaddie-sessions)                                                             | Shipping the kaddie-sessions logs       |
+| HD9       | `sretriggers` events, without kaddie-sessions' status writes                                           | Rule 1                                  |
+| HD3       | `kaddie_tools_definition_changed_total`                                                                | Prometheus rules                        |
+| HD4       | `kaddie_tools_rejected_total{reason="Destination"}`                                                    | Prometheus rules                        |
+| HD7       | `kaddie_sessions_trigger_fired_total`, `kaddie_sessions_trigger_suppressed_total`                      | Prometheus rules                        |
+| TD1       | `kaddie_tools_mcp_server_requests_refused_total`                                                       | Prometheus rules                        |
+| TD2       | `kaddie_tools_rejected_total{reason="SourceAuthFailed"}`                                               | Prometheus rules                        |
+| TD3       | `kaddie_tools_source_up`, `kaddie_tools_tool_available`                                                | Prometheus rules                        |
+| TD4       | `kaddie_tools_results_truncated_total`                                                                 | Prometheus rules                        |
+| TD5       | `kaddie_tools_config_reload_failed`                                                                    | Prometheus rules                        |
 
 To test a change to the Sigma rules, run `go test ./test/detections/...`. It
 runs every rule against events captured from kind under the deploy policy and
 the baseline write rule.
+
+## Trigger and Tool-Source Detections
+
+| Detection | Fires when                                                       | Severity      | What to do                                                                                      |
+| --------- | ---------------------------------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------- |
+| HD3       | An MCP server changed one of its tools                           | Info          | Review the diff in the `tool definition changed` log line                                        |
+| HD4       | kaddie-tools refused a destination                               | High          | Read the `destination refused` log line. The alert stays until the pod restarts                  |
+| HD7       | One trigger fires or is suppressed above its baseline            | Medium        | Find the namespaces in the trigger's instances. A tenant may be causing a storm                  |
+| HD9       | Someone created, changed or deleted an `SRETrigger`              | Informational | Check that the change was intended, a switch to `Active` above all                               |
+| TD1       | An MCP server tried to sample the model or ask a question        | Medium        | Check that you still trust the server                                                            |
+| TD2       | A source refuses its credential above baseline                   | Low           | Check whether the credential expired or was revoked                                              |
+| TD3       | A source or tool is unavailable for 15 minutes                   | Low           | Read the `source unavailable` or `tool unavailable` log line. A disabled source also fires this  |
+| TD4       | A tool's results are cut above baseline                          | Low           | Narrow its queries, or raise `maxResultBytes`                                                    |
+| TD5       | A rejected config edit leaves the previous config for 10 minutes | Low           | Fix the edit that the reload log line names                                                      |
+
+## Trigger and Tool-Source Metrics
+
+kaddie-sessions exports these for triggers:
+
+| Metric                                      | Labels                       | What it counts or shows                                                             |
+| ------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------- |
+| `kaddie_sessions_trigger_evaluations_total` | `trigger`, `outcome`         | Evaluations: `matched`, `not_matched` or `error`                                    |
+| `kaddie_sessions_trigger_fired_total`       | `trigger`, `mode`            | Fires                                                                               |
+| `kaddie_sessions_trigger_suppressed_total`  | `trigger`, `reason`          | Matches that started nothing                                                        |
+| `kaddie_sessions_trigger_instances`         | `trigger`, `mode`, `firing`  | Stored instances                                                                    |
+| `kaddie_sessions_trigger_invalid`           | `trigger`                    | `1` while the trigger is invalid                                                    |
+| `kaddie_sessions_triggers_paused`           | None                         | `1` while `triggersPaused` is `true`                                                |
+| `kaddie_sessions_webhook_requests_total`    | `path`, `outcome`            | Webhook requests. `path` is empty unless a valid trigger serves it                  |
+
+kaddie-tools exports these for tool sources:
+
+| Metric                                            | Labels                      |
+| ------------------------------------------------- | --------------------------- |
+| `kaddie_tools_calls_total`                        | `source`, `tool`, `outcome` |
+| `kaddie_tools_rejected_total`                     | `source`, `reason`          |
+| `kaddie_tools_call_duration_seconds`              | `source`                    |
+| `kaddie_tools_results_truncated_total`            | `source`, `tool`            |
+| `kaddie_tools_definition_changed_total`           | `source`, `tool`            |
+| `kaddie_tools_mcp_server_requests_refused_total`  | `source`, `method`          |
+| `kaddie_tools_token_refresh_total`                | `source`, `outcome`         |
+| `kaddie_tools_source_up`                          | `source`                    |
+| `kaddie_tools_tool_available`                     | `source`, `tool`            |
+| `kaddie_tools_config_reloads_total`               | `outcome`                   |
+| `kaddie_tools_config_reload_failed`               | None                        |
 
 ## Log Events
 

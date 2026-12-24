@@ -1,0 +1,47 @@
+{
+  "annotations": {
+    "authorization.k8s.io/decision": "allow",
+    "authorization.k8s.io/reason": ""
+  },
+  "apiVersion": "audit.k8s.io/v1",
+  "auditID": "fe719553-64f8-4780-8e7f-fdd5d9930133",
+  "kind": "Event",
+  "level": "RequestResponse",
+  "objectRef": {
+    "apiGroup": "kaddie.org",
+    "apiVersion": "v1alpha1",
+    "name": "kaddie-fixture-hd9",
+    "resource": "sretriggers"
+  },
+  "requestObject": {
+    "apiVersion": "meta.k8s.io/__internal",
+    "kind": "DeleteOptions"
+  },
+  "requestReceivedTimestamp": "2026-12-24T22:09:37.634907Z",
+  "requestURI": "/apis/kaddie.org/v1alpha1/sretriggers/kaddie-fixture-hd9",
+  "responseStatus": {
+    "code": 200,
+    "details": {
+      "group": "kaddie.org",
+      "kind": "sretriggers",
+      "name": "kaddie-fixture-hd9",
+      "uid": "de7f739e-4fcd-4ce4-906f-72f6443304aa"
+    },
+    "metadata": {},
+    "status": "Success"
+  },
+  "sourceIPs": [
+    "172.18.0.1"
+  ],
+  "stage": "ResponseComplete",
+  "stageTimestamp": "2026-12-24T22:09:37.638669Z",
+  "user": {
+    "groups": [
+      "system:masters",
+      "system:authenticated"
+    ],
+    "username": "kubernetes-admin"
+  },
+  "userAgent": "kubectl/fixture-hd9",
+  "verb": "delete"
+}

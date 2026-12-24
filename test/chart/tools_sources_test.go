@@ -48,8 +48,8 @@ func docsExamples(t *testing.T) map[string]string {
 		}
 		out[v.Tools.Sources[0].Name] = m[1]
 	}
-	if len(out) != 3 {
-		t.Fatalf("docs/tools.md has %d values examples, want the grafana, catalog and prometheus ones", len(out))
+	if len(out) != 4 {
+		t.Fatalf("docs/tools.md has %d values examples, want the grafana, catalog, prometheus and OAuth ones", len(out))
 	}
 	return out
 }
@@ -310,6 +310,32 @@ tools:
 	}
 }
 
+// TestTT20_TheChartMountsAndListsAnOAuth2SourcesKeys: an oauth2 source needs
+// no template of its own. Its Secret is mounted and the install notes name
+// both keys.
+func TestTT20_TheChartMountsAndListsAnOAuth2SourcesKeys(t *testing.T) {
+	probe := t.TempDir()
+	copyDir(t, chartDir, probe)
+	if err := os.WriteFile(filepath.Join(probe, "templates", "zz-notes-probe.yaml"), []byte(notesProbe), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	objs := render(t, probe, sources(`[{"name":"datadog","type":"http","url":"https://api.example-saas.com","secret":"tools-datadog",
+		"auth":{"type":"oauth2","keys":{"clientId":"clientId","clientSecret":"clientSecret"},
+		"oauth2":{"tokenUrl":"https://api.example-saas.com/oauth2/token","scopes":["metrics_read","logs_read"],"audience":"","clientAuth":"basic"}}}]`)...)
+	if c := parsedConfig(t, objs); len(c.Invalid) != 0 || c.Sources[0].Auth.OAuth2 == nil {
+		t.Fatalf("kaddie-tools parsed %+v", c)
+	}
+	if got := refsTo(objs)["Secret/tools-datadog"]; len(got) != 1 || got[0].workload != "kaddie-tools" {
+		t.Errorf("tools-datadog is read by %v", got)
+	}
+	notes, _, _ := unstructured.NestedString(find(objs, "ConfigMap", "notes-probe").Object, "data", "secrets")
+	for _, want := range []string{"Secret tools-datadog, keys clientId, clientSecret.", "--from-literal=clientId=<clientId> --from-literal=clientSecret=<clientSecret>"} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("the notes don't say %q:\n%s", want, notes)
+		}
+	}
+}
+
 // parsedConfig is the rendered config.yaml as kaddie-tools parses it.
 func parsedConfig(t *testing.T, objs []*unstructured.Unstructured) *config.Config {
 	t.Helper()
@@ -441,8 +467,8 @@ func TestToolsSourceRefusals(t *testing.T) {
 			[]string{"g sources[0].type:"}},
 		{"unknown type", `[{"name":"g","type":"prometheus","url":"https://p.example.com"}]`,
 			[]string{"g sources[0].type:"}},
-		{"oauth2 arrives with v1.2", `[{"name":"g",` + mcp + `,"secret":"s","auth":{"type":"oauth2"}}]`,
-			[]string{"g sources[0].auth.type:"}},
+		{"oauth2 without its block", `[{"name":"g",` + mcp + `,"secret":"s","auth":{"type":"oauth2","keys":{"clientId":"id","clientSecret":"s"}}}]`,
+			[]string{"g sources[0].auth.oauth2:"}},
 		{"no credentialsSecret alias (D28)", `[{"name":"g",` + mcp + `,"credentialsSecret":"s"}]`,
 			[]string{"g sources[0].credentialsSecret:"}},
 		{"a typo in a field", `[{"name":"g",` + mcp + `,"limit":{"timeout":"5s"}}]`,

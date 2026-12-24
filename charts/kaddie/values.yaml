@@ -61,8 +61,8 @@ sessions:
   # NetworkPolicy and store volume claim. Every install needs it; false only
   # leaves it out, for tests of the rest of the chart.
   enabled: true
-  # Must be 1: several replicas need standby forwarding, which arrives with
-  # T11.8 (v1.2).
+  # Must be 1. Several replicas are not supported: they need standby
+  # forwarding, which doesn't exist.
   replicas: 1
   # Images are pinned by digest. The all-zero digest below is a placeholder
   # that renders but pulls nothing: set the real digest at install time.
@@ -108,7 +108,7 @@ sessions:
     renewDeadline: 10s
     retryPeriod: 2s
   store:
-    # filesystem | custom. S3 and PostgreSQL arrive with v1.2.
+    # filesystem | custom. S3 and PostgreSQL drivers are not supported.
     driver: filesystem
     socket: /var/run/kaddie/store/store.sock
     filesystem:

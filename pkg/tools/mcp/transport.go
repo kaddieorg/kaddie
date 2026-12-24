@@ -203,9 +203,6 @@ func (c *conn) newRequest(ctx context.Context, method string, s *session, body [
 		}
 		req.Header.Set("MCP-Protocol-Version", s.protocol)
 	}
-	if err := c.env.Creds.Apply(req.Header); err != nil {
-		return nil, err
-	}
 	return req, nil
 }
 

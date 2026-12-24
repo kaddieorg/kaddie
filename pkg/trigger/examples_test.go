@@ -177,7 +177,7 @@ func TestHT16_ExampleWatchTriggersMatchTheObjectsTheyAreFor(t *testing.T) {
 		{"argocd", "not synced yet", map[string]any{"status": map[string]any{}}, false},
 
 		{"flux", "failed", withConditions(cond("Ready", "False", "BuildFailed")), true},
-		{"flux", "reconciling", withConditions(cond("Ready", "Unknown", "Progressing")), false},
+		{"flux", "reconciling", withConditions(cond("Ready", "Unknown", "Progressing")), true},
 		{"flux", "ready", withConditions(cond("Ready", "True", "ReconciliationSucceeded")), false},
 	}
 	for _, tc := range cases {

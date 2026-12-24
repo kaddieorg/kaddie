@@ -73,13 +73,15 @@ type uiStack struct {
 	webhook bool
 }
 
-func installUIStack(t *testing.T) *uiStack {
+// installUIStack installs the agent stack with kaddie-ui, plus whatever extra
+// adds (the external tool sources of HT26).
+func installUIStack(t *testing.T, extra ...stackOption) *uiStack {
 	t.Helper()
 	uiRepo, uiDigest := splitImage(t, uiImageEnv)
 	followIssuerPort(t)
 	st := &uiStack{}
 	var ca *testCA
-	st.agentStack = installAgentStack(t, stackOption{
+	st.agentStack = installAgentStack(t, append([]stackOption{{
 		helm: append([]string{
 			"--set", "ui.enabled=true",
 			// The UI tests reach kaddie-ui over HTTPS with kaddie-ui-tls.
@@ -102,7 +104,7 @@ func installUIStack(t *testing.T) *uiStack {
 			})
 		}},
 		rollouts: []string{uiService},
-	})
+	}}, extra...)...)
 	st.ca = ca
 	grantUIRoles(t)
 	st.url = "https://" + portForward(t, "svc/"+uiService, uiPort)

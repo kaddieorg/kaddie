@@ -173,10 +173,12 @@ func (e *Evaluator) onObject(ts *tstate, obj *unstructured.Unstructured, deleted
 		ok, err := ts.comp.WatchWhen(e.ctx, obj.Object, now)
 		if err != nil {
 			if e.ctx.Err() == nil {
+				e.cfg.Metrics.evaluated(ts.name, EvaluationError)
 				e.invalidate(ts, err)
 			}
 			return
 		}
+		e.cfg.Metrics.evaluated(ts.name, evaluationOf(ok))
 		held = ok
 	}
 	if !held {

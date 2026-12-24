@@ -50,6 +50,13 @@ var V1 = map[Component][]Metric{
 		m("kaddie_sessions_store_ops_total", "counter", "op", "outcome"),
 		m("kaddie_sessions_store_latency_seconds", "histogram", "op"),
 		m("kaddie_sessions_integrity_failures_total", "counter"),
+		m("kaddie_sessions_trigger_evaluations_total", "counter", "trigger", "outcome"),
+		m("kaddie_sessions_trigger_fired_total", "counter", "trigger", "mode"),
+		m("kaddie_sessions_trigger_suppressed_total", "counter", "trigger", "reason"),
+		m("kaddie_sessions_webhook_requests_total", "counter", "path", "outcome"),
+		m("kaddie_sessions_trigger_invalid", "gauge", "trigger"),
+		m("kaddie_sessions_triggers_paused", "gauge"),
+		m("kaddie_sessions_trigger_instances", "gauge", "trigger", "mode", "firing"),
 		m("kaddie_sessions_retention_deleted_total", "counter", "reason"),
 		m("kaddie_sessions_retention_last_run_timestamp_seconds", "gauge"),
 		m("kaddie_sessions_leader", "gauge"),
@@ -73,6 +80,7 @@ var V1 = map[Component][]Metric{
 		m("kaddie_tools_tool_available", "gauge", "source", "tool"),
 		m("kaddie_tools_definition_changed_total", "counter", "source", "tool"),
 		m("kaddie_tools_mcp_server_requests_refused_total", "counter", "source", "method"),
+		m("kaddie_tools_token_refresh_total", "counter", "source", "outcome"),
 		m("kaddie_tools_config_reloads_total", "counter", "outcome"),
 		m("kaddie_tools_config_reload_failed", "gauge"),
 		m("kaddie_control_mode", "gauge", "mode"),
@@ -100,16 +108,7 @@ var V1 = map[Component][]Metric{
 // adds it. A later metric a registry already carries is a test failure: move
 // it to V1.
 var Later = map[string]string{
-	"kaddie_sessions_trigger_evaluations_total": "T8.2 (triggers)",
-	"kaddie_sessions_trigger_fired_total":       "T8.2 (triggers)",
-	"kaddie_sessions_trigger_suppressed_total":  "T8.2 (triggers)",
-	"kaddie_sessions_webhook_requests_total":    "T8.4 (webhooks)",
-	"kaddie_sessions_trigger_invalid":           "T8.2 (triggers)",
-	"kaddie_sessions_triggers_paused":           "T8.2 (triggers)",
-	"kaddie_sessions_trigger_instances":         "T8.2 (triggers)",
-	"kaddie_sessions_forwarded_total":           "T11.8 (standby forwarding)",
-
-	"kaddie_tools_token_refresh_total": "v1.2 (source token refresh)",
+	"kaddie_sessions_forwarded_total": "Wish list (standby forwarding, not scheduled)",
 }
 
 // Forbidden are label names no metric may carry: they hold a person, a

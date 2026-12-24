@@ -1,13 +1,23 @@
 // Command traceability checks test/TRACEABILITY.md against the spec's test
 // IDs and the repository's tests. The rules are listed at the top of that
 // file. Run with `make traceability`.
+//
+// An "Implemented by" cell is `unclaimed`, `dropped (...)`, or a comma-separated
+// list of references, optionally starting with `partial:` and ending with a
+// parenthesised note. A reference takes one of two forms:
+//
+//   - `path/to/x_test.go:TestName`, a Go test. The file must declare it.
+//   - `web/src/**/*.test.ts(x)` or `web/e2e/*.spec.ts`, a web test file, by its
+//     path alone. The file must exist and call `it` or `test`.
 package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -39,6 +49,8 @@ var (
 	idRe       = regexp.MustCompile(`^(?:HT|GT|UT|HS|TT|T)\d+$`)
 	testFuncRe = regexp.MustCompile(`(?m)^func (Test\w+)\(t \*testing\.T\)`)
 	refRe      = regexp.MustCompile(`^([\w./-]+\.go):(Test\w+)$`)
+	webRefRe   = regexp.MustCompile(`^web/(?:src/(?:[\w.-]+/)*[\w.-]+\.test\.tsx?|e2e/[\w.-]+\.spec\.ts)$`)
+	webTestRe  = regexp.MustCompile("(?m)^\\s*(?:it|test)(?:\\.\\w+)*[(<`]")
 )
 
 type row struct {
@@ -47,7 +59,7 @@ type row struct {
 }
 
 func main() {
-	problems, err := check()
+	problems, err := check(".")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "traceability:", err)
 		os.Exit(2)
@@ -61,12 +73,14 @@ func main() {
 	fmt.Println("traceability: ok")
 }
 
-func check() ([]string, error) {
-	rows, done, err := parse(file)
+// check reports what is wrong with the traceability file of the repository at
+// root.
+func check(root string) ([]string, error) {
+	rows, done, err := parse(filepath.Join(root, file))
 	if err != nil {
 		return nil, err
 	}
-	tests, err := testFuncs(".")
+	tests, err := testFuncs(root)
 	if err != nil {
 		return nil, err
 	}
@@ -94,6 +108,12 @@ func check() ([]string, error) {
 			problems = append(problems, fmt.Sprintf("%s:%d: %s: %s", file, r.line, r.id, perr))
 		}
 		for _, ref := range refs {
+			if ref.test == "" {
+				if p := webProblem(root, ref.file); p != "" {
+					problems = append(problems, fmt.Sprintf("%s:%d: %s names %s, which %s", file, r.line, r.id, ref.file, p))
+				}
+				continue
+			}
 			if !slices.Contains(tests[ref.file], ref.test) {
 				problems = append(problems, fmt.Sprintf("%s:%d: %s names %s:%s, which doesn't exist", file, r.line, r.id, ref.file, ref.test))
 			}
@@ -124,7 +144,22 @@ func check() ([]string, error) {
 	return problems, nil
 }
 
+// ref is one reference of a cell. test is empty for a web test file.
 type ref struct{ file, test string }
+
+// webProblem says why a web reference does not name a test file.
+func webProblem(root, name string) string {
+	src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "doesn't exist"
+	case err != nil:
+		return "can't be read: " + err.Error()
+	case !webTestRe.Match(src):
+		return "has no `it` or `test` call"
+	}
+	return ""
+}
 
 // refs parses an "Implemented by" cell.
 func refs(status string) ([]ref, string) {
@@ -141,17 +176,22 @@ func refs(status string) ([]ref, string) {
 	}
 	var out []ref
 	for _, part := range strings.Split(s, ",") {
-		m := refRe.FindStringSubmatch(strings.TrimSpace(part))
+		part = strings.TrimSpace(part)
+		if webRefRe.MatchString(part) && path.Clean(part) == part {
+			out = append(out, ref{file: part})
+			continue
+		}
+		m := refRe.FindStringSubmatch(part)
 		if m == nil {
-			return out, fmt.Sprintf("can't parse %q as path:TestName", strings.TrimSpace(part))
+			return out, fmt.Sprintf("can't parse %q as path:TestName or a web test file", part)
 		}
 		out = append(out, ref{m[1], m[2]})
 	}
 	return out, ""
 }
 
-func parse(path string) ([]row, []string, error) {
-	f, err := os.Open(path)
+func parse(name string) ([]row, []string, error) {
+	f, err := os.Open(name)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -173,7 +213,7 @@ func parse(path string) ([]row, []string, error) {
 		}
 		cells := strings.Split(strings.Trim(line, "|"), " | ")
 		if len(cells) != 6 {
-			return nil, nil, fmt.Errorf("%s:%d: want 6 cells, got %d", path, n, len(cells))
+			return nil, nil, fmt.Errorf("%s:%d: want 6 cells, got %d", name, n, len(cells))
 		}
 		id := strings.TrimSpace(cells[0])
 		if !idRe.MatchString(id) {
@@ -184,25 +224,29 @@ func parse(path string) ([]row, []string, error) {
 	return rows, done, sc.Err()
 }
 
-// testFuncs maps each _test.go file (slash path) to its test functions.
+// testFuncs maps each _test.go file (slash path from root) to its test functions.
 func testFuncs(root string) (map[string][]string, error) {
 	out := map[string][]string{}
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() && path != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules" || d.Name() == "bin") {
+		if d.IsDir() && p != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules" || d.Name() == "bin") {
 			return filepath.SkipDir
 		}
-		if d.IsDir() || !strings.HasSuffix(path, "_test.go") {
+		if d.IsDir() || !strings.HasSuffix(p, "_test.go") {
 			return nil
 		}
-		src, err := os.ReadFile(path)
+		src, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, p)
 		if err != nil {
 			return err
 		}
 		for _, m := range testFuncRe.FindAllStringSubmatch(string(src), -1) {
-			out[filepath.ToSlash(path)] = append(out[filepath.ToSlash(path)], m[1])
+			out[filepath.ToSlash(rel)] = append(out[filepath.ToSlash(rel)], m[1])
 		}
 		return nil
 	})

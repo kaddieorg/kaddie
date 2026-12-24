@@ -2,6 +2,7 @@ package chart
 
 import (
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -75,10 +76,12 @@ func TestHT19_WebhooksEnabledRendersPortSecretsServiceAndPolicy(t *testing.T) {
 
 	np := find(objs, "NetworkPolicy", "kaddie-sessions")
 	var fromIngress, fromSessions bool
+	var peers int
 	for _, r := range policyRules(t, np, "ingress") {
-		if !reflect.DeepEqual(r.ports, []int64{9443}) {
+		if !slices.Contains(r.ports, 9443) {
 			continue
 		}
+		peers += len(r.peers)
 		for _, p := range r.peers {
 			ns, _ := p["namespaceSelector"].(map[string]any)
 			fromIngress = fromIngress || reflect.DeepEqual(ns, nsSelector("ingress-nginx"))
@@ -87,6 +90,9 @@ func TestHT19_WebhooksEnabledRendersPortSecretsServiceAndPolicy(t *testing.T) {
 	}
 	if !fromIngress || !fromSessions {
 		t.Errorf("ingress on 9443 from the ingress namespace (%v) and kaddie-sessions pods (%v)", fromIngress, fromSessions)
+	}
+	if peers != 2 {
+		t.Errorf("%d peers are admitted on 9443, want only those two", peers)
 	}
 	if got := sessionsPorts(t, np, "egress"); !reflect.DeepEqual(got, []int64{8443, 9443}) {
 		t.Errorf("egress to kaddie-sessions on %v, want 8443 and 9443", got)
@@ -119,6 +125,15 @@ func TestHT20_WebhooksPortFollowsTheValue(t *testing.T) {
 	sp, _, _ := unstructured.NestedSlice(svc.Object, "spec", "ports")
 	if toInt64(sp[0].(map[string]any)["port"]) != 9555 {
 		t.Errorf("Service ports = %v", sp)
+	}
+	var opened []int64
+	for _, r := range policyRules(t, find(objs, "NetworkPolicy", "kaddie-sessions"), "ingress") {
+		if slices.Contains(r.ports, 9443) || slices.Contains(r.ports, 9555) {
+			opened = append(opened, r.ports...)
+		}
+	}
+	if !slices.Equal(opened, []int64{9555}) {
+		t.Errorf("the webhook ingress rule opens %v, want 9555 only", opened)
 	}
 	c := containerNamed(t, podSpec(t, find(objs, "Deployment", "kaddie-sessions")), "kaddie-sessions")
 	for _, p := range c["ports"].([]any) {

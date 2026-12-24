@@ -176,6 +176,21 @@ func NewApp(cfg AppConfig, d Deps) (*App, error) {
 	authnMetrics := authn.NewMetrics()
 	a.seconds = rebuild.NewSeconds()
 	gauge := killswitch.NewModeGauge()
+	// Without a dynamic client there is no evaluator, and no trigger metrics.
+	var tm *triggers.Metrics
+	var wm *webhooks.Metrics
+	if d.Dynamic != nil {
+		tm = triggers.NewMetrics()
+		if err := tm.Register(d.Registry); err != nil {
+			return nil, fmt.Errorf("register metrics: %w", err)
+		}
+	}
+	if d.Webhooks != nil {
+		wm = webhooks.NewMetrics()
+		if err := wm.Register(d.Registry); err != nil {
+			return nil, fmt.Errorf("register metrics: %w", err)
+		}
+	}
 	for _, c := range []interface {
 		Register(prometheus.Registerer) error
 	}{am, jm, qm, hm, authnMetrics} {
@@ -195,7 +210,7 @@ func NewApp(cfg AppConfig, d Deps) (*App, error) {
 	}
 
 	a.mode = killswitch.New(killswitch.Config{
-		Client: d.Control, Now: d.Now, Mode: gauge, Logger: d.Log,
+		Client: d.Control, Now: d.Now, Mode: gauge, Paused: tm.Paused(), Logger: d.Log,
 		OnChange: func() {
 			a.sched.Wake()
 			if a.trig != nil {
@@ -223,10 +238,6 @@ func NewApp(cfg AppConfig, d Deps) (*App, error) {
 	}
 
 	if d.Dynamic != nil {
-		tm := triggers.NewMetrics()
-		if err := tm.Register(d.Registry); err != nil {
-			return nil, fmt.Errorf("register metrics: %w", err)
-		}
 		disc := &triggers.KubeDiscovery{Client: d.Kube.Discovery(), Now: d.Now}
 		a.trigInf = &triggers.KubeInformers{Client: d.Dynamic}
 		a.trig = triggers.New(triggers.Config{
@@ -237,7 +248,8 @@ func NewApp(cfg AppConfig, d Deps) (*App, error) {
 			Resync: cfg.Triggers.Resync, StatusMinInterval: cfg.Triggers.StatusMinInterval,
 			MaxInstancesPerTrigger: cfg.Triggers.MaxInstancesPerTrigger,
 			WebhooksEnabled:        cfg.Triggers.WebhooksEnabled, WebhookSecrets: cfg.Triggers.WebhookSecrets,
-			Now: d.Now, Metrics: tm, Log: d.Log,
+			WebhookPathGone: wm.Forget,
+			Now:             d.Now, Metrics: tm, Log: d.Log,
 		})
 		a.cleanup.Instances = a.trig
 	}
@@ -265,10 +277,6 @@ func NewApp(cfg AppConfig, d Deps) (*App, error) {
 	if d.Webhooks != nil {
 		if a.trig == nil {
 			return nil, errors.New("a webhook listener needs the trigger evaluator, which needs a dynamic client")
-		}
-		wm := webhooks.NewMetrics()
-		if err := wm.Register(d.Registry); err != nil {
-			return nil, fmt.Errorf("register metrics: %w", err)
 		}
 		a.hooks = webhooks.New(webhooks.Config{
 			Evaluator: a.trig, RateLimitPerMinute: cfg.Triggers.WebhookRateLimitPerMinute, SecretsDir: cfg.Triggers.WebhookSecretsDir,

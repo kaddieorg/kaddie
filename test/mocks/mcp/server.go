@@ -14,6 +14,8 @@
 //   - A plain GET API on every other path, from Config.Routes: a fixed
 //     status, content type, body or redirect, or an echo of the request as
 //     the server received it (for path-encoding tests).
+//   - With Config.OAuth, an OAuth 2 client-credentials token endpoint, whose
+//     tokens every other request must carry.
 //
 // Both require Config.Auth's credential, if any: a bearer token, basic
 // credentials, header values, and the common name of an mTLS client
@@ -34,6 +36,8 @@
 //	POST /notify             send notifications/tools/list_changed
 //	POST /inject             send a server-to-client request: {"method": "sampling/createMessage", "params": {...}}
 //	POST /expire-sessions    forget every session (the next request with an old id gets 404)
+//	PUT  /oauth              replace Config.OAuth: lifetime, failure switch, client
+//	POST /revoke-tokens      every token issued so far gets 401
 //	GET  /requests           every request recorded since the last reset ([]Request)
 //	DELETE /requests         reset the recording and the responses
 //	GET  /responses          the client's answers to injected requests ([]json.RawMessage)
@@ -89,6 +93,7 @@ type Config struct {
 	NoStream bool    `json:"noStream,omitempty"`
 	Auth     Auth    `json:"auth"`
 	Routes   []Route `json:"routes,omitempty"`
+	OAuth    *OAuth  `json:"oauth,omitempty"`
 }
 
 type ServerInfo struct {
@@ -230,10 +235,14 @@ type Server struct {
 	requests  []*Request
 	responses []json.RawMessage
 	injected  int
+	// tokens are the OAuth tokens issued and when each expires; issued counts
+	// them.
+	tokens map[string]time.Time
+	issued int
 }
 
 func New(cfg Config) *Server {
-	return &Server{cfg: cfg, sessions: map[string]string{}, streams: map[chan []byte]struct{}{}}
+	return &Server{cfg: cfg, sessions: map[string]string{}, streams: map[chan []byte]struct{}{}, tokens: map[string]time.Time{}}
 }
 
 func (s *Server) path() string {
@@ -384,7 +393,17 @@ func (s *Server) Handler() http.Handler {
 			s.mu.Unlock()
 		}()
 
-		if !authorized(cfg.Auth, r, rec.ClientCN) {
+		if o := cfg.OAuth; o != nil && r.URL.Path == o.path() {
+			// The token endpoint takes its own credential, but the same
+			// client certificate.
+			if !authorized(Auth{ClientCN: cfg.Auth.ClientCN}, r, rec.ClientCN) {
+				http.Error(sw, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			s.issueToken(sw, r, *o, body)
+			return
+		}
+		if !authorized(cfg.Auth, r, rec.ClientCN) || cfg.OAuth != nil && !s.validToken(r) {
 			sw.Header().Set("WWW-Authenticate", `Bearer realm="mock"`)
 			http.Error(sw, "unauthorized", http.StatusUnauthorized)
 			return

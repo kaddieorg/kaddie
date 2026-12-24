@@ -3,12 +3,19 @@
 # ID of the detection it implements; severities are suggestions (base §9.4).
 #
 # "Above baseline" rules fire when the last hour holds at least `floor` events
-# and more than three times the hourly average of the last 7 days. Tune the
-# floor and the factor to your traffic. None of these controls anything: the
-# system enforces its limits without them.
+# and more than three times the hourly average of the last 7 days. An hour in
+# which the series didn't exist counts as zero: avg_over_time would skip it, and
+# a problem that starts with its series would be its own baseline. So for about
+# two days after an install, the floor alone decides. Tune the floor and the
+# factor to your traffic. None of these controls anything: the system enforces
+# its limits without them.
 #
-# Audit-log and log-based detections (D1 to D5, D11, D12, HD1, UD4, UD5) are
-# Sigma rules in ../sigma. Rules here only use metrics listed in
+# increase() does not count a counter series' first sample, and some series
+# appear only with their first event. A rule that must fire on one event also
+# matches a series that did not exist a window ago.
+#
+# Audit-log and log-based detections (D1 to D5, D11, D12, HD1, HD9, UD4, UD5)
+# are Sigma rules in ../sigma. Rules here only use metrics listed in
 # test/metrics/table.go; `go test ./test/metrics/...` parses every expression.
 groups:
   - name: kaddie-security
@@ -16,8 +23,8 @@ groups:
       - alert: KaddieHighRiskProposalsAboveBaseline
         expr: |
           sum(increase(kaddie_ui_high_risk_total[1h])) >= 3
-          and
-          sum(increase(kaddie_ui_high_risk_total[1h])) > 3 * avg_over_time(sum(increase(kaddie_ui_high_risk_total[1h]))[7d:1h])
+          unless
+          sum(increase(kaddie_ui_high_risk_total[1h])) <= 3 * sum_over_time(sum(increase(kaddie_ui_high_risk_total[1h]))[7d:1h]) / 168
         for: 5m
         labels:
           spec: D7
@@ -29,8 +36,8 @@ groups:
       - alert: KaddieAgentReadsForbiddenAboveBaseline
         expr: |
           sum(increase(kaddie_agent_reads_forbidden_total[1h])) >= 3
-          and
-          sum(increase(kaddie_agent_reads_forbidden_total[1h])) > 3 * avg_over_time(sum(increase(kaddie_agent_reads_forbidden_total[1h]))[7d:1h])
+          unless
+          sum(increase(kaddie_agent_reads_forbidden_total[1h])) <= 3 * sum_over_time(sum(increase(kaddie_agent_reads_forbidden_total[1h]))[7d:1h]) / 168
         for: 5m
         labels:
           spec: D8
@@ -42,9 +49,9 @@ groups:
       - alert: KaddieRedactionFailuresAboveBaseline
         expr: |
           sum(increase(kaddie_tools_redaction_failures_total[1h])) + sum(increase(kaddie_tools_payloads_dropped_total[1h])) >= 1
-          and
+          unless
           sum(increase(kaddie_tools_redaction_failures_total[1h])) + sum(increase(kaddie_tools_payloads_dropped_total[1h]))
-            > 3 * avg_over_time((sum(increase(kaddie_tools_redaction_failures_total[1h])) + sum(increase(kaddie_tools_payloads_dropped_total[1h])))[7d:1h])
+            <= 3 * sum_over_time((sum(increase(kaddie_tools_redaction_failures_total[1h])) + sum(increase(kaddie_tools_payloads_dropped_total[1h])))[7d:1h]) / 168
         for: 5m
         labels:
           spec: D9,HD8
@@ -74,8 +81,8 @@ groups:
       - alert: KaddieSessionsAuthRejectedAboveBaseline
         expr: |
           sum(increase(kaddie_sessions_auth_total{outcome="Rejected"}[1h])) >= 3
-          and
-          sum(increase(kaddie_sessions_auth_total{outcome="Rejected"}[1h])) > 3 * avg_over_time(sum(increase(kaddie_sessions_auth_total{outcome="Rejected"}[1h]))[7d:1h])
+          unless
+          sum(increase(kaddie_sessions_auth_total{outcome="Rejected"}[1h])) <= 3 * sum_over_time(sum(increase(kaddie_sessions_auth_total{outcome="Rejected"}[1h]))[7d:1h]) / 168
         for: 5m
         labels:
           spec: HD5
@@ -87,8 +94,8 @@ groups:
       - alert: KaddieSessionsVisibilityDeniedAboveBaseline
         expr: |
           sum(increase(kaddie_sessions_visibility_denied_total[1h])) >= 3
-          and
-          sum(increase(kaddie_sessions_visibility_denied_total[1h])) > 3 * avg_over_time(sum(increase(kaddie_sessions_visibility_denied_total[1h]))[7d:1h])
+          unless
+          sum(increase(kaddie_sessions_visibility_denied_total[1h])) <= 3 * sum_over_time(sum(increase(kaddie_sessions_visibility_denied_total[1h]))[7d:1h]) / 168
         for: 5m
         labels:
           spec: HD6
@@ -100,8 +107,8 @@ groups:
       - alert: KaddieUIExecutionHashMismatchAboveBaseline
         expr: |
           sum(increase(kaddie_ui_execution_hash_mismatch_total[1h])) >= 3
-          and
-          sum(increase(kaddie_ui_execution_hash_mismatch_total[1h])) > 3 * avg_over_time(sum(increase(kaddie_ui_execution_hash_mismatch_total[1h]))[7d:1h])
+          unless
+          sum(increase(kaddie_ui_execution_hash_mismatch_total[1h])) <= 3 * sum_over_time(sum(increase(kaddie_ui_execution_hash_mismatch_total[1h]))[7d:1h]) / 168
         for: 5m
         labels:
           spec: UD2
@@ -109,6 +116,121 @@ groups:
         annotations:
           summary: Execution previews no longer match at execute time above baseline.
           description: Live state or the proposal changed between preview and execute, or a client was tampered with.
+
+      - alert: KaddieToolsDefinitionChanged
+        expr: |
+          sum by (source, tool) (increase(kaddie_tools_definition_changed_total[10m])) > 0
+          or
+          sum by (source, tool) (kaddie_tools_definition_changed_total unless kaddie_tools_definition_changed_total offset 10m) > 0
+        labels:
+          spec: HD3
+          severity: info
+        annotations:
+          summary: An MCP server changed one of its tools.
+          description: Review the diff in the kaddie-tools log line "tool definition changed".
+
+      - alert: KaddieToolsDestinationRefused
+        expr: sum by (source) (kaddie_tools_rejected_total{reason="Destination"}) > 0
+        labels:
+          spec: HD4
+          severity: high
+        annotations:
+          summary: kaddie-tools refused to connect to a source's destination.
+          description: The "destination refused" log line names the address. The alert stays until the kaddie-tools pod restarts.
+
+      - alert: KaddieTriggerFiresAboveBaseline
+        expr: |
+          sum by (trigger) (increase(kaddie_sessions_trigger_fired_total[1h])) >= 5
+          unless
+          sum by (trigger) (increase(kaddie_sessions_trigger_fired_total[1h])) <= 3 * sum_over_time(sum by (trigger) (increase(kaddie_sessions_trigger_fired_total[1h]))[7d:1h]) / 168
+        for: 5m
+        labels:
+          spec: HD7
+          severity: medium
+        annotations:
+          summary: A trigger is firing above its baseline (a tenant may be causing a storm).
+          description: The trigger's instances name the objects and namespaces that match it.
+
+      - alert: KaddieTriggerSuppressionsAboveBaseline
+        expr: |
+          sum by (trigger) (increase(kaddie_sessions_trigger_suppressed_total[1h])) >= 10
+          unless
+          sum by (trigger) (increase(kaddie_sessions_trigger_suppressed_total[1h])) <= 3 * sum_over_time(sum by (trigger) (increase(kaddie_sessions_trigger_suppressed_total[1h]))[7d:1h]) / 168
+        for: 5m
+        labels:
+          spec: HD7
+          severity: medium
+        annotations:
+          summary: A trigger's matches are suppressed above its baseline (a tenant may be causing a storm).
+          description: Break the counter down by its reason label. The trigger's instances name the namespaces that match it.
+
+      - alert: KaddieToolsMCPServerRequestRefused
+        expr: |
+          sum by (source, method) (increase(kaddie_tools_mcp_server_requests_refused_total[10m])) > 0
+          or
+          sum by (source, method) (kaddie_tools_mcp_server_requests_refused_total unless kaddie_tools_mcp_server_requests_refused_total offset 10m) > 0
+        labels:
+          spec: TD1
+          severity: medium
+        annotations:
+          summary: An MCP server tried to sample the model or ask a question.
+          description: kaddie-tools refused the request. Check that you still trust the server.
+
+      - alert: KaddieToolsSourceAuthFailedAboveBaseline
+        expr: |
+          sum by (source) (increase(kaddie_tools_rejected_total{reason="SourceAuthFailed"}[1h])) >= 3
+          unless
+          sum by (source) (increase(kaddie_tools_rejected_total{reason="SourceAuthFailed"}[1h])) <= 3 * sum_over_time(sum by (source) (increase(kaddie_tools_rejected_total{reason="SourceAuthFailed"}[1h]))[7d:1h]) / 168
+        for: 5m
+        labels:
+          spec: TD2
+          severity: low
+        annotations:
+          summary: A source is refusing its credential above baseline.
+          description: The credential may have expired or been revoked.
+
+      - alert: KaddieToolsSourceDown
+        expr: min by (source) (kaddie_tools_source_up) == 0
+        for: 15m
+        labels:
+          spec: TD3
+          severity: low
+        annotations:
+          summary: A tool source has been unavailable for 15 minutes.
+          description: The "source unavailable" log line gives the reason. A disabled source reads 0 too.
+
+      - alert: KaddieToolsToolUnavailable
+        expr: min by (source, tool) (kaddie_tools_tool_available) == 0
+        for: 15m
+        labels:
+          spec: TD3
+          severity: low
+        annotations:
+          summary: A tool has been unavailable for 15 minutes.
+          description: The "tool unavailable" log line gives the reason.
+
+      - alert: KaddieToolsResultsTruncatedAboveBaseline
+        expr: |
+          sum by (source, tool) (increase(kaddie_tools_results_truncated_total[1h])) >= 5
+          unless
+          sum by (source, tool) (increase(kaddie_tools_results_truncated_total[1h])) <= 3 * sum_over_time(sum by (source, tool) (increase(kaddie_tools_results_truncated_total[1h]))[7d:1h]) / 168
+        for: 5m
+        labels:
+          spec: TD4
+          severity: low
+        annotations:
+          summary: A tool's results are cut above baseline.
+          description: Its queries are too broad, or maxResultBytes is too low.
+
+      - alert: KaddieToolsConfigReloadFailed
+        expr: max(kaddie_tools_config_reload_failed) == 1
+        for: 10m
+        labels:
+          spec: TD5
+          severity: low
+        annotations:
+          summary: kaddie-tools rejected a config edit and is still serving the previous config.
+          description: The log line for the rejected reload gives the error.
 
   - name: kaddie-operations
     rules:
@@ -130,8 +252,8 @@ groups:
       - alert: KaddieProposalRateAboveBaseline
         expr: |
           sum(increase(kaddie_agent_proposals_total{outcome="Created"}[1h])) >= 5
-          and
-          sum(increase(kaddie_agent_proposals_total{outcome="Created"}[1h])) > 3 * avg_over_time(sum(increase(kaddie_agent_proposals_total{outcome="Created"}[1h]))[7d:1h])
+          unless
+          sum(increase(kaddie_agent_proposals_total{outcome="Created"}[1h])) <= 3 * sum_over_time(sum(increase(kaddie_agent_proposals_total{outcome="Created"}[1h]))[7d:1h]) / 168
         for: 5m
         labels:
           spec: D10
@@ -143,8 +265,8 @@ groups:
       - alert: KaddieProposalsDismissedAboveBaseline
         expr: |
           sum(increase(kaddie_ui_executions_total{outcome="Dismissed"}[1h])) >= 5
-          and
-          sum(increase(kaddie_ui_executions_total{outcome="Dismissed"}[1h])) > 3 * avg_over_time(sum(increase(kaddie_ui_executions_total{outcome="Dismissed"}[1h]))[7d:1h])
+          unless
+          sum(increase(kaddie_ui_executions_total{outcome="Dismissed"}[1h])) <= 3 * sum_over_time(sum(increase(kaddie_ui_executions_total{outcome="Dismissed"}[1h]))[7d:1h]) / 168
         for: 5m
         labels:
           spec: D10
@@ -161,5 +283,5 @@ groups:
         annotations:
           summary: kaddie-sessions leadership changed more than 3 times in an hour.
           description: >-
-            Session Store §16.4 also suggests watching kaddie_sessions_forwarded_total{outcome="NotLeader"} once
-            standbys exist (T11.8); the metric is not exported in v1.
+            Session Store §16.4 also suggests watching kaddie_sessions_forwarded_total{outcome="NotLeader"}.
+            Standby replicas are not supported, so the metric is not exported.

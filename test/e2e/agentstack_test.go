@@ -100,6 +100,7 @@ func installAgentStack(t *testing.T, opts ...stackOption) *agentStack {
 		opt.helm = append(opt.helm, o.helm...)
 		opt.onceSecretsExist = append(opt.onceSecretsExist, o.onceSecretsExist...)
 		opt.rollouts = append(opt.rollouts, o.rollouts...)
+		opt.caServers = append(opt.caServers, o.caServers...)
 		opt.certManager = opt.certManager || o.certManager
 	}
 	sessionsRepo, sessionsDigest := splitImage(t, sessionsImageEnv)
@@ -757,6 +758,21 @@ type mockStep struct {
 	Text     string        `json:"text,omitempty"`
 	ToolUses []mockToolUse `json:"toolUses,omitempty"`
 	DelayMs  int           `json:"delayMs,omitempty"`
+	Usage    *mockUsage    `json:"usage,omitempty"`
+	Echo     *mockEcho     `json:"echo,omitempty"`
+}
+
+type mockUsage struct {
+	InputTokens  int `json:"inputTokens"`
+	OutputTokens int `json:"outputTokens"`
+}
+
+// mockEcho is the excerpt of the request that the step repeats where its text
+// or a tool input says {{echo}}.
+type mockEcho struct {
+	From  string `json:"from"`
+	After string `json:"after"`
+	Runes int    `json:"runes"`
 }
 
 type mockState struct {
@@ -786,16 +802,24 @@ func use(id, name string, args any) mockToolUse {
 // push replaces the script and clears what the mock recorded.
 func (m mockLLM) push(t *testing.T, steps ...mockStep) {
 	t.Helper()
-	b, _ := json.Marshal(map[string]any{"steps": steps})
-	req, _ := http.NewRequest(http.MethodPut, m.base+"/admin/script", bytes.NewReader(b))
+	m.put(t, "/admin/script", map[string]any{"steps": steps})
+}
+
+func (m mockLLM) put(t *testing.T, path string, body any) {
+	t.Helper()
+	b, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest(http.MethodPut, m.base+path, bytes.NewReader(b))
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		t.Fatalf("pushing the mock script: %v", err)
+		t.Fatalf("PUT %s to the mock: %v", path, err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusNoContent {
 		msg, _ := io.ReadAll(res.Body)
-		t.Fatalf("pushing the mock script: %d %s", res.StatusCode, msg)
+		t.Fatalf("PUT %s to the mock: %d %s", path, res.StatusCode, msg)
 	}
 }
 

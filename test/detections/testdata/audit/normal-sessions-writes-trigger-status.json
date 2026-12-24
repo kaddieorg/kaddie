@@ -1,0 +1,83 @@
+{
+  "annotations": {
+    "authorization.k8s.io/decision": "allow",
+    "authorization.k8s.io/reason": "RBAC: allowed by ClusterRoleBinding \"kaddie-sessions\" of ClusterRole \"kaddie-sessions\" to ServiceAccount \"kaddie-sessions/kaddie-system\""
+  },
+  "apiVersion": "audit.k8s.io/v1",
+  "auditID": "aeb13f2a-cb45-40ca-9ae6-60cdb0573df8",
+  "kind": "Event",
+  "level": "RequestResponse",
+  "objectRef": {
+    "apiGroup": "kaddie.org",
+    "apiVersion": "v1alpha1",
+    "name": "kaddie-fixture-hd9",
+    "resource": "sretriggers",
+    "resourceVersion": "22152",
+    "subresource": "status",
+    "uid": "de7f739e-4fcd-4ce4-906f-72f6443304aa"
+  },
+  "requestObject": {
+    "apiVersion": "kaddie.org/v1alpha1",
+    "kind": "SRETrigger",
+    "metadata": {
+      "creationTimestamp": "2026-12-24T22:09:28Z",
+      "generation": 1,
+      "name": "kaddie-fixture-hd9",
+      "resourceVersion": "22152",
+      "uid": "de7f739e-4fcd-4ce4-906f-72f6443304aa"
+    },
+    "spec": {
+      "mode": "Shadow",
+      "schedule": {
+        "cron": "0 0 1 1 *",
+        "timezone": "UTC"
+      },
+      "session": {
+        "goal": "audit fixture",
+        "resume": "None"
+      }
+    },
+    "status": {
+      "conditions": [
+        {
+          "reason": "Valid",
+          "status": "True",
+          "type": "Valid"
+        }
+      ],
+      "firedToday": 0,
+      "firingInstances": 0,
+      "instances": 0
+    }
+  },
+  "requestReceivedTimestamp": "2026-12-24T22:09:37.307088Z",
+  "requestURI": "/apis/kaddie.org/v1alpha1/sretriggers/kaddie-fixture-hd9/status?fieldManager=kaddie-sessions",
+  "responseStatus": {
+    "code": 200,
+    "metadata": {}
+  },
+  "sourceIPs": [
+    "10.244.0.36"
+  ],
+  "stage": "ResponseComplete",
+  "stageTimestamp": "2026-12-24T22:09:37.317728Z",
+  "user": {
+    "extra": {
+      "authentication.kubernetes.io/pod-name": [
+        "kaddie-sessions-649cc4c8c7-ndhss"
+      ],
+      "authentication.kubernetes.io/pod-uid": [
+        "6ceaf03c-7f27-48bd-bd28-a55cf99a75f1"
+      ]
+    },
+    "groups": [
+      "system:serviceaccounts",
+      "system:serviceaccounts:kaddie-system",
+      "system:authenticated"
+    ],
+    "uid": "da83b0ce-3bc9-4fc9-82a5-fcd10524f3a0",
+    "username": "system:serviceaccount:kaddie-system:kaddie-sessions"
+  },
+  "userAgent": "component/v0.0.0 (linux/amd64) kubernetes/$Format",
+  "verb": "update"
+}

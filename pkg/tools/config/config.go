@@ -52,6 +52,16 @@ const (
 	AuthNone   AuthType = "none"
 	AuthBearer AuthType = "bearer"
 	AuthBasic  AuthType = "basic"
+	AuthOAuth2 AuthType = "oauth2"
+)
+
+// ClientAuth is how an oauth2 source sends its client id and secret to the
+// token endpoint (RFC 6749 §2.3.1).
+type ClientAuth string
+
+const (
+	ClientAuthBasic ClientAuth = "basic"
+	ClientAuthPost  ClientAuth = "post"
 )
 
 // Config is config.yaml after validation. Every source's limits are complete:
@@ -116,10 +126,22 @@ type Source struct {
 }
 
 // Auth maps each credential field to a key of the source's Secret: token for
-// bearer, username and password for basic.
+// bearer, username and password for basic, clientId and clientSecret for
+// oauth2.
 type Auth struct {
 	Type AuthType
 	Keys map[string]string
+	// OAuth2 is set exactly when Type is AuthOAuth2.
+	OAuth2 *OAuth2
+}
+
+// OAuth2 is the client-credentials grant of a source (§8.5).
+type OAuth2 struct {
+	// TokenURL is https, with no userinfo or fragment.
+	TokenURL   *url.URL
+	Scopes     []string
+	Audience   string
+	ClientAuth ClientAuth
 }
 
 // HeaderValue is exactly one of a fixed Value and a key of the source's Secret.
@@ -377,8 +399,16 @@ type rawSource struct {
 }
 
 type rawAuth struct {
-	Type string            `json:"type"`
-	Keys map[string]string `json:"keys"`
+	Type   string            `json:"type"`
+	Keys   map[string]string `json:"keys"`
+	OAuth2 *rawOAuth2        `json:"oauth2"`
+}
+
+type rawOAuth2 struct {
+	TokenURL   string   `json:"tokenUrl"`
+	Scopes     []string `json:"scopes"`
+	Audience   string   `json:"audience"`
+	ClientAuth string   `json:"clientAuth"`
 }
 
 type rawHeader struct {

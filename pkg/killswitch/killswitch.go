@@ -39,7 +39,10 @@ type Config struct {
 	// OnChange is called after the effective mode changes, outside any lock.
 	OnChange func()
 	Mode     *prometheus.GaugeVec
-	Logger   *slog.Logger
+	// Paused is 1 while the last read found triggersPaused true. It says
+	// nothing about the mode, which also stops triggers when Halted.
+	Paused prometheus.Gauge
+	Logger *slog.Logger
 }
 
 // NewModeGauge returns kaddie_control_mode{mode}: 1 for the current mode.
@@ -203,6 +206,13 @@ func (s *Switch) setLocked(m v1alpha1.Mode, paused bool) bool {
 		s.log.Info("control mode changed", "from", string(prev), "to", string(m))
 	}
 	if prevPaused != paused {
+		if s.cfg.Paused != nil {
+			v := 0.0
+			if paused {
+				v = 1
+			}
+			s.cfg.Paused.Set(v)
+		}
 		s.log.Info("triggersPaused changed", "from", prevPaused, "to", paused)
 	}
 	return true

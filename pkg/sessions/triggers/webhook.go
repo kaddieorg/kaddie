@@ -59,6 +59,19 @@ func (e *Evaluator) revalidateWebhooks(ts *tstate) {
 	}
 }
 
+// dropPath reports a path that no trigger names any more.
+func (e *Evaluator) dropPath(path string) {
+	if e.cfg.WebhookPathGone == nil {
+		return
+	}
+	for _, o := range e.triggers {
+		if webhookPath(o.spec) == path {
+			return
+		}
+	}
+	e.cfg.WebhookPathGone(path)
+}
+
 func (e *Evaluator) revalidatePath(path string, except *tstate) {
 	for _, o := range e.triggers {
 		if o != except && webhookPath(o.spec) == path && o.compErr == nil {
@@ -84,10 +97,12 @@ func (e *Evaluator) deliver(path string, payload map[string]any, raw []byte) {
 	when, err := ts.comp.WebhookWhen(e.ctx, payload)
 	if err != nil {
 		if e.ctx.Err() == nil {
+			e.cfg.Metrics.evaluated(ts.name, EvaluationError)
 			e.invalidate(ts, err)
 		}
 		return
 	}
+	e.cfg.Metrics.evaluated(ts.name, evaluationOf(when))
 	name, ok := ts.comp.WebhookSubject(e.ctx, payload)
 	if !ok {
 		e.count(ts, trigger.SuppressMissingName)

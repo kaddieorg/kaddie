@@ -7,7 +7,6 @@ import (
 
 	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
 	"github.com/kaddieorg/kaddie/pkg/tools/config"
-	"github.com/kaddieorg/kaddie/pkg/tools/egress"
 )
 
 // Source is one configured source, built by its type's Factory. The registry
@@ -22,12 +21,14 @@ type Source interface {
 	Run(ctx context.Context, changed func())
 	// Up reports whether the source answers now. A source that is down keeps
 	// its tools in the catalog, and their calls fail with SourceUnavailable
-	// (Unreachable) without reaching the handler.
+	// (Unreachable) without reaching the handler. The registry itself handles
+	// an oauth2 source whose token endpoint fails (TokenRequestFailed).
 	Up() bool
 }
 
 // Waker is a Source that retries at once, its backoff reset, when the
-// registry sees its credential or client certificate come back.
+// registry sees its credential or client certificate come back, or an oauth2
+// source gets a token after failing to.
 type Waker interface {
 	Wake()
 }
@@ -81,12 +82,11 @@ type Unavailable struct {
 // Env is what a Factory builds a Source from.
 type Env struct {
 	Config config.Source
-	// HTTP is the source's egress client. A handler returns the *api.Error
-	// that HTTP or egress.ReadLimited gives as it is: the server counts it.
-	HTTP *egress.Client
-	// Creds sets the source's credential headers on each request.
-	Creds *Credentials
-	Log   *slog.Logger
+	// HTTP sends the source's requests with its credential. A handler returns
+	// the *api.Error that HTTP or egress.ReadLimited gives as it is: the
+	// server counts it.
+	HTTP *Sender
+	Log  *slog.Logger
 	// Metrics holds the counters a source type increments itself, such as
 	// MCPServerRequestsRefused.
 	Metrics *Metrics

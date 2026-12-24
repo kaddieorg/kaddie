@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"net"
 	"regexp"
 	"slices"
 	"strings"
@@ -9,7 +10,10 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	v1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	kubefake "k8s.io/client-go/kubernetes/fake"
 
 	"github.com/kaddieorg/kaddie/pkg/agent"
 	"github.com/kaddieorg/kaddie/pkg/killswitch"
@@ -74,8 +78,18 @@ func registries(t *testing.T) map[Component]*prometheus.Registry {
 		t.Fatal(err)
 	}
 
+	// A dynamic client and a webhook listener make NewApp build the trigger
+	// evaluator and the webhook handler, which register their own metrics.
 	sessionsReg := prometheus.NewRegistry()
-	if _, err := sessionserver.NewApp(sessionserver.AppConfig{}, sessionserver.Deps{Registry: sessionsReg}); err != nil {
+	hooks, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = hooks.Close() })
+	if _, err := sessionserver.NewApp(sessionserver.AppConfig{}, sessionserver.Deps{
+		Registry: sessionsReg, Kube: kubefake.NewSimpleClientset(),
+		Dynamic: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), Webhooks: hooks,
+	}); err != nil {
 		t.Fatal(err)
 	}
 

@@ -190,7 +190,7 @@ func TestUT10_FindingsAreIdentifiedByProtectionRequestFieldAndSource(t *testing.
 
 func TestT17_UT11_ARecheckStopsOnlyForWhatTheOperatorDidNotApprove(t *testing.T) {
 	change := func(path, before, after string, admission bool) FieldChange {
-		return FieldChange{Path: path, Before: json.RawMessage(before), After: json.RawMessage(after), Admission: admission, place: path}
+		return FieldChange{Path: path, Before: json.RawMessage(before), After: json.RawMessage(after), Admission: admission, namedPath: path}
 	}
 	confirmed := []Finding{{Reason: proposal.Secret, Request: 1, Explanation: "secret"}}
 	approved := RequestPreview{Index: 1, DryRun: DryRun{OK: true}, Diff: []FieldChange{
@@ -215,7 +215,7 @@ func TestT17_UT11_ARecheckStopsOnlyForWhatTheOperatorDidNotApprove(t *testing.T)
 		{"the dry run fails", RequestPreview{DryRun: DryRun{Status: 403, Message: "no"}}, "no"},
 	}
 	for _, tt := range tests {
-		got := notApproved(confirmed, approved, tt.fresh)
+		got := unapprovedReason(confirmed, approved, tt.fresh)
 		if (got == "") != (tt.want == "") || !strings.Contains(got, tt.want) {
 			t.Errorf("%s: reason %q, want containing %q", tt.name, got, tt.want)
 		}

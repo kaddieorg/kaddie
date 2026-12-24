@@ -539,7 +539,6 @@ func TestT17_T18_T19_T20_T22_UT6_UT7_UT8_UT9_UT10_UT11_ExecutionAsTheOperator(t 
 		if resp.Result != uiexec.ResultPaused || resp.StoppedBefore == nil || *resp.StoppedBefore != 1 || resp.StopReason == "" {
 			t.Fatalf("response = %+v, want a stop before request 1", resp)
 		}
-		// The webhook only shows once the scale can be checked.
 		if next := st.preview(t, op, p.Name); !next.Requests[1].DryRun.OK || len(next.Reasons) == 0 || next.Reasons[0].Source != proposal.SourceAdmission {
 			t.Errorf("the next preview = %+v, want the webhook's change flagged", next)
 		}

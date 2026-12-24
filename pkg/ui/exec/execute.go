@@ -87,7 +87,6 @@ func (e *Engine) execute(w http.ResponseWriter, r *http.Request) {
 		e.d.Log.Info("execute: stopped before a request", "proposal", name, "proposalUID", pv.UID, "previewHash", pv.PreviewHash,
 			"index", sent.stop.before)
 	}
-	// A stop that wrote nothing leaves the recorded progress as it is.
 	if sent.stop == nil || sent.wrote {
 		exec := executionStatus(resp.Phase, user, e.now(), sent.results)
 		if err := s.kube.recordExecution(wctx, p, exec); err != nil {
@@ -118,16 +117,12 @@ func (e *Engine) refuse(r *http.Request, refusals []Refusal) {
 	}
 }
 
-// sent is what one run did. results includes the requests earlier runs
-// applied; wrote is true when this run sent a request.
 type sent struct {
 	results []RequestResult
 	stop    *stop
 	wrote   bool
 }
 
-// stop is where a run left the rest of the proposal for the operator to
-// check.
 type stop struct {
 	before int
 	reason string
@@ -164,16 +159,13 @@ func appliedResults(p *v1alpha1.SREProposal) []RequestResult {
 	return out
 }
 
-// holdBack says why request i must not be sent yet, or "". The first request
-// of a proposal is sent even when its dry run failed, as the operator chose
-// (base 7.2). again is true once this run has written something, which makes
-// the preview's dry run of i stale.
-func (s *session) holdBack(ctx context.Context, p *v1alpha1.SREProposal, pv *Preview, i int, again bool) string {
+func (s *session) holdBack(ctx context.Context, p *v1alpha1.SREProposal, pv *Preview, i int, wroteSincePreview bool) string {
 	approved := pv.Requests[i]
+	// The first request is sent even when its dry run failed (base 7.2).
 	if i > 0 && !approved.DryRun.OK {
 		return truncate("Its dry run did not pass when you approved: "+approved.DryRun.Message, maxMessage)
 	}
-	if !again {
+	if !wroteSincePreview {
 		return ""
 	}
 	fresh, obs, err := s.previewRequest(ctx, i, p.Spec.API.Requests[i].RequestFields)
@@ -183,7 +175,7 @@ func (s *session) holdBack(ctx context.Context, p *v1alpha1.SREProposal, pv *Pre
 	if obs != nil {
 		fresh.Findings = exactFindings(p, []proposal.Observed{*obs}, s.schemas)[i]
 	}
-	return truncate(notApproved(pv.Reasons, approved, fresh), maxMessage)
+	return truncate(unapprovedReason(pv.Reasons, approved, fresh), maxMessage)
 }
 
 func (s *session) sendOne(ctx context.Context, i int, req v1alpha1.RequestFields) (RequestResult, int) {

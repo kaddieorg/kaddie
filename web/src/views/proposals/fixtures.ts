@@ -54,11 +54,9 @@ export function preview(over: Partial<Preview> = {}): Preview {
   };
 }
 
-/** An open proposal whose first request is recorded as applied. */
 export const startedProposal = (over: Parameters<typeof proposal>[0] = {}) =>
   proposal({ status: { execution: { actedBy: 'bob', results: [{ index: 0, outcome: 'Succeeded' }] } }, ...over });
 
-/** The preview of a two-request proposal; second replaces what the dry run of request 2 said. */
 export function secondRequestPreview(second: Partial<Preview['requests'][number]> = {}, over: Partial<Preview> = {}): Preview {
   const [first, next] = preview().requests;
   return preview({ requests: [first!, { ...next!, ...second }], ...over });
@@ -66,7 +64,6 @@ export function secondRequestPreview(second: Partial<Preview['requests'][number]
 
 export const NOT_CHECKED = { dryRun: { ok: false, status: 404, reason: 'NotFound', message: 'namespaces "new" not found' }, diff: [] };
 
-/** The preview of startedProposal: request 1 is not dry-run again. */
 export function startedPreview(second: Partial<Preview['requests'][number]> = {}, over: Partial<Preview> = {}): Preview {
   const pv = secondRequestPreview(second, { resourceVersion: '101', previewHash: 'hash-2', ...over });
   return { ...pv, requests: [{ ...pv.requests[0]!, dryRun: { ok: false, reason: 'Applied' }, diff: [] }, pv.requests[1]!] };

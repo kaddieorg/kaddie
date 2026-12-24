@@ -23,12 +23,9 @@ const (
 	ReasonUnresolvable      = "Unresolvable"
 )
 
-// Reasons of a DryRun that was never made.
 const (
 	reasonNotPreviewed = "NotPreviewed"
 	reasonApplied      = "Applied"
-	// NotServedYet: an earlier request of the proposal creates the CRD that
-	// will serve the resource.
 	reasonNotServedYet = "NotServedYet"
 )
 
@@ -41,9 +38,7 @@ type FieldChange struct {
 	After     json.RawMessage `json:"after,omitempty"`
 	Admission bool            `json:"admission"`
 
-	// place is Path with each list element called by its name, not its
-	// position, which an earlier request of the proposal can shift.
-	place string
+	namedPath string
 }
 
 // DryRun is the outcome of one server-side dry run.

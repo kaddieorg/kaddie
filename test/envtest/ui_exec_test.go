@@ -303,7 +303,6 @@ func assertStoppedBefore(t *testing.T, resp uiexec.ExecuteResponse, index int) {
 	}
 }
 
-// assertStarted checks the record of an open proposal with n requests applied.
 func assertStarted(t *testing.T, name, user string, n int) {
 	t.Helper()
 	ex := getProposal(t, name).Status.Execution
@@ -1018,7 +1017,6 @@ func TestT17_UT10_StopsBeforeARequestThatCouldNotBeCheckedAndRunsItOnceApproved(
 		t.Errorf("the preview of a started proposal sent %v", got)
 	}
 
-	// A tab still showing the first preview.
 	mark = rig.rec.mark()
 	if old := rig.execute(t, token, p.Name, confirmed(pv, true)); old.Result != uiexec.ResultChanged {
 		t.Fatalf("executing the old preview = %+v, want Changed", old)
@@ -1139,9 +1137,6 @@ func TestT17_AStopBeforeAGroupOfDependentRequestsHappensOnce(t *testing.T) {
 	}
 }
 
-// The second request is checked and harmless when approved. The first gives
-// the Deployment the label a webhook selects on, so the check made just before
-// writing the second finds a change to its image.
 func TestT17_UT11_ARecheckThatFindsANewRiskStopsBeforeTheWrite(t *testing.T) {
 	rig := newUIRig(t, "dep-new", nil)
 	token, user := uiOperator(t, "dep-new", operatorRules()...)
@@ -1200,8 +1195,6 @@ func TestT17_AWriteThatFailsAfterAGoodCheckEndsTheProposal(t *testing.T) {
 	}
 }
 
-// createThenPatch is the smallest proposal that stops: the patch can't be
-// checked until the create has run.
 func createThenPatch(t *testing.T, ns string) *v1.SREProposal {
 	t.Helper()
 	return createProposal(t, cmCreate(ns, "a", "1"), cmPatch(ns, "a", "2"))
@@ -1304,8 +1297,6 @@ func crdOperator(t *testing.T, name, group string, plurals ...string) (token, us
 		rule(group, []string{"get", "create"}, plurals...))...)
 }
 
-// runCRDThenCR executes a CRD and a custom resource of it: the run stops
-// after the CRD, and the rest runs once the cluster serves the kind.
 func runCRDThenCR(t *testing.T, rig *uiRig, token, user string, p *v1.SREProposal) {
 	t.Helper()
 	pv := rig.preview(t, token, p.Name)

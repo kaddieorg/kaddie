@@ -72,7 +72,6 @@ export function terminalOutcome(p: LiveProposal): string {
   return '';
 }
 
-/** How many leading requests are recorded as applied. Mirrors Go's proposal.Applied. */
 export function applied(p: LiveProposal): number {
   if (proposalType(p) !== 'Api') return 0;
   const results = arr(p.status?.execution?.results);
@@ -82,10 +81,8 @@ export function applied(p: LiveProposal): number {
   return n;
 }
 
-/** The requests applied by a proposal that is still open; above 0 it waits for the operator and no longer expires. */
 export const appliedWhileOpen = (p: LiveProposal): number => (hasOutcome(p) ? 0 : applied(p));
 
-/** Whether execution has to stop before this request, because its dry run could not check it. */
 export const unchecked = (d: DryRun): boolean => !d.ok && d.reason !== 'NotPreviewed' && d.reason !== 'Applied';
 
 export function isExpired(p: LiveProposal, expirySeconds: number, now: number): boolean {

@@ -108,7 +108,6 @@ func (s *session) buildPreview(ctx context.Context, p *v1alpha1.SREProposal, cfg
 		}
 	}
 
-	// What already ran is not asked about again.
 	pv.Static = slices.DeleteFunc(staticFindings(p, s.schemas), func(f Finding) bool {
 		return f.Request != proposal.NoRequest && f.Request < applied
 	})
@@ -124,8 +123,6 @@ func (s *session) buildPreview(ctx context.Context, p *v1alpha1.SREProposal, cfg
 	return pv, nil
 }
 
-// resolveAll fills in what discovery says about each request. A request
-// already applied is never a refusal: it will not be sent again.
 func (s *session) resolveAll(pv *Preview, reqs []v1alpha1.APIRequest, applied int) ([]Refusal, error) {
 	var out []Refusal
 	for i, req := range reqs {
@@ -241,10 +238,9 @@ func (s *session) previewRequest(ctx context.Context, i int, req v1alpha1.Reques
 
 const observeAttempts = 3
 
-// observe reads the object a request changes and dry-runs the request. It
-// starts over when something wrote the object between the two calls: that
-// change would look like one made by admission. A controller often writes
-// just after an earlier request of the same proposal.
+// observe starts over when something wrote the object between the two calls:
+// that change would look like one made by admission. A controller often
+// writes just after an earlier request of the same proposal.
 func (s *session) observe(ctx context.Context, req v1alpha1.RequestFields) (live []byte, dryRun response, err error) {
 	path := callPath(req)
 	var body []byte
@@ -270,8 +266,7 @@ func (s *session) observe(ctx context.Context, req v1alpha1.RequestFields) (live
 	return live, dryRun, err
 }
 
-// movedBetween reports whether two answers about one object name different
-// resource versions. A dry run answers with the version it started from.
+// A dry run answers with the version it started from.
 func movedBetween(live, dryRun []byte) bool {
 	a, b := resourceVersionOf(live), resourceVersionOf(dryRun)
 	return a != "" && b != "" && a != b

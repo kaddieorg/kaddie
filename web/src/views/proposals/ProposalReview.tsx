@@ -195,10 +195,9 @@ export function ProposalReview() {
   const view = loaded.status === 'ready' ? loaded.view : null;
   const proposal = view?.proposal ?? null;
   const stand = proposal ? standing(proposal, mode, expiry, Date.now()) : { kind: 'checking' as const };
-  // A stop leaves the proposal open, unless the progress could not be saved and continuing would repeat it.
-  const finished = outcome !== null && (outcome.result === 'Executed' || outcome.statusRecorded === false);
-  const stopped = !finished && outcome?.result === 'Paused' ? outcome : null;
-  const canPreview = stand.kind === 'open' && !finished && !dismissed;
+  const cannotContinue = outcome !== null && (outcome.result === 'Executed' || outcome.statusRecorded === false);
+  const stopped = !cannotContinue && outcome?.result === 'Paused' ? outcome : null;
+  const canPreview = stand.kind === 'open' && !cannotContinue && !dismissed;
   const uid = proposal?.metadata.uid ?? '';
 
   useEffect(() => {
@@ -257,7 +256,7 @@ export function ProposalReview() {
   // The button stays while its own check runs, so keyboard focus is not lost.
   const showCheckAgain = nextUnchecked || (checkingAgain && pv.status === 'running');
   const stopAt = previewReady?.requests.find((r) => r.index > done && unchecked(r.dryRun))?.index;
-  const showExecute = type === 'Api' && stand.kind === 'open' && !noControl && !finished && !dismissed;
+  const showExecute = type === 'Api' && stand.kind === 'open' && !noControl && !cannotContinue && !dismissed;
   const showDismiss = showExecute;
   const executeReady =
     previewReady !== null &&
@@ -674,7 +673,7 @@ export function ProposalReview() {
       {actionError ? <ErrorNotice error={actionError} doing="complete the action" /> : null}
       {dismissed === 'Dismissed' ? <p role="status">Dismissed. Nothing was executed.</p> : null}
       {dismissed === 'Stopped' ? <p role="status">Stopped. Requests already applied stay applied.</p> : null}
-      {finished && outcome ? <ExecutionResult response={outcome} /> : null}
+      {cannotContinue && outcome ? <ExecutionResult response={outcome} /> : null}
 
       {showExecute || showDismiss ? (
         <section ref={actionsRef} tabIndex={-1} aria-label="Actions" className="actions">

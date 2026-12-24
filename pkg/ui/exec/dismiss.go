@@ -69,8 +69,6 @@ func (e *Engine) dismiss(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, DismissResponse{Result: result})
 }
 
-// dismissal is the outcome a dismissal records. A started proposal is never
-// Dismissed: what ran stays on the record and the rest is Skipped.
 func dismissal(p *v1alpha1.SREProposal) (phase, result string, results []RequestResult) {
 	if p.Applied() == 0 {
 		return dismissedPhase, ResultDismissed, nil

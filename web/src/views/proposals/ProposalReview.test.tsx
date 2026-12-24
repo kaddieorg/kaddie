@@ -552,7 +552,6 @@ describe('a proposal that stops where a request can’t be checked', () => {
     await waitFor(() => expect(button('Continue').disabled).toBe(false));
   }
 
-  /** A backend whose proposal gains its recorded progress when Execute answers Paused. */
   function stopping(second = {}) {
     let started = false;
     const b = reviewBackend();

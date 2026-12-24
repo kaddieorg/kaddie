@@ -50,7 +50,6 @@ export function RequestView({ index, total, request: r, findings, preview, previ
   const n = index + 1;
   const resource = r.subresource ? `${r.resource}/${r.subresource}` : r.resource;
   const target = [r.namespace, r.name].filter(Boolean).join('/');
-  // The first request is sent even when its dry run failed, so only a later one stops the execution.
   const stops = index > 0 && preview !== undefined && unchecked(preview.dryRun);
   return (
     <section className="request" aria-label={`Request ${n} of ${total}`}>

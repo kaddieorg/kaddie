@@ -110,8 +110,6 @@ func (g cachedGroupVersion) Schema(contentType string) ([]byte, error) {
 	})
 }
 
-// holds reports whether the resource list of gv would be served from the
-// cache.
 func (c *discoveryCache) holds(gv string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -162,9 +160,8 @@ func unsendable(req v1alpha1.RequestFields) string {
 	return ""
 }
 
-// resolve asks discovery about a request's resource. A cached list that lacks
-// it is read again: a CRD may have added the kind to a group version that was
-// already served.
+// A cached list that lacks the resource is read again: a CRD may have added
+// the kind to a group version that was already served.
 func resolve(d discovery.DiscoveryInterface, req v1alpha1.RequestFields) (t target, reason string, err error) {
 	c, cacheable := d.(cachedDiscovery)
 	held := cacheable && c.cache.holds(req.APIVersion)
@@ -212,8 +209,6 @@ func scopeMismatch(req v1alpha1.RequestFields, namespaced bool) string {
 	return ""
 }
 
-// definedBy finds the request among earlier that creates the CRD serving
-// req's resource and version, and says whether that resource is namespaced.
 func definedBy(earlier []v1alpha1.APIRequest, req v1alpha1.RequestFields) (index int, namespaced, ok bool) {
 	for i, e := range earlier {
 		if e.Verb != v1alpha1.RequestVerbCreate || e.APIVersion != "apiextensions.k8s.io/v1" ||

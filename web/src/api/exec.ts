@@ -114,7 +114,6 @@ export type ExecuteResponse =
     }
   | {
       result: 'Paused';
-      /** The requests applied so far, all Succeeded. */
       results: RequestResult[];
       stoppedBefore: number;
       stopReason: string;

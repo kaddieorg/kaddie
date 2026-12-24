@@ -2,7 +2,7 @@ import type { FieldChange, Finding, RequestPreview } from '../../api/exec';
 import { CopyButton } from '../../components/CopyLink';
 import { HighRiskFlag, reasonOf } from '../../components/HighRiskFlag';
 import { Text } from '../../components/Text';
-import type { RequestFields } from './model';
+import { unchecked, type RequestFields } from './model';
 
 const json = (v: unknown): string => JSON.stringify(v) ?? '';
 
@@ -43,12 +43,15 @@ export interface RequestViewProps {
   findings: Finding[];
   preview?: RequestPreview | undefined;
   previewState?: 'running' | 'ready' | 'none';
+  applied?: boolean;
 }
 
-export function RequestView({ index, total, request: r, findings, preview, previewState = 'none' }: RequestViewProps) {
+export function RequestView({ index, total, request: r, findings, preview, previewState = 'none', applied = false }: RequestViewProps) {
   const n = index + 1;
   const resource = r.subresource ? `${r.resource}/${r.subresource}` : r.resource;
   const target = [r.namespace, r.name].filter(Boolean).join('/');
+  // The first request is sent even when its dry run failed, so only a later one stops the execution.
+  const stops = index > 0 && preview !== undefined && unchecked(preview.dryRun);
   return (
     <section className="request" aria-label={`Request ${n} of ${total}`}>
       <h3>
@@ -88,7 +91,11 @@ export function RequestView({ index, total, request: r, findings, preview, previ
           <CopyButton text={r.body} label="Copy body" ariaLabel={`Copy body of request ${n}`} />
         </>
       )}
-      {preview ? (
+      {applied || preview?.dryRun.reason === 'Applied' ? (
+        <div className="request-preview">
+          <p>Applied.</p>
+        </div>
+      ) : preview ? (
         <div className="request-preview">
           <p className="field-label">Preview</p>
           <p>
@@ -96,6 +103,17 @@ export function RequestView({ index, total, request: r, findings, preview, previ
               'Not previewed: no dry run runs for a request that can’t be acted on.'
             ) : preview.dryRun.ok ? (
               'Dry run succeeded.'
+            ) : stops ? (
+              <>
+                Couldn’t be checked yet.
+                {preview.dryRun.message ? (
+                  <>
+                    {' '}
+                    Server says{preview.dryRun.status ? ` (${preview.dryRun.status} ${preview.dryRun.reason ?? ''})` : ''}:{' '}
+                    <Text value={preview.dryRun.message} />
+                  </>
+                ) : null}
+              </>
             ) : (
               <>
                 Dry run failed
@@ -110,13 +128,14 @@ export function RequestView({ index, total, request: r, findings, preview, previ
               </>
             )}
           </p>
+          {stops ? <p role="note">Execution stops before this request so you can check it.</p> : null}
           {preview.likelyToFail ? (
             <p role="note" className="likely-fail">
               This request will probably fail: the dry run was denied for lack of permission. You may still proceed.
             </p>
           ) : null}
           {preview.valuesWithheld ? <p role="note">{preview.valuesWithheld}</p> : null}
-          {preview.dryRun.reason !== 'NotPreviewed' ? <Diff diff={preview.diff} withheld={preview.valuesWithheld !== undefined} /> : null}
+          {preview.dryRun.reason !== 'NotPreviewed' && !(stops && preview.diff.length === 0) ? <Diff diff={preview.diff} withheld={preview.valuesWithheld !== undefined} /> : null}
         </div>
       ) : previewState === 'running' ? (
         <p className="muted" aria-busy="true">

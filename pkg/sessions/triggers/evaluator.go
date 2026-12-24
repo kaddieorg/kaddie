@@ -47,6 +47,10 @@ type Config struct {
 	WebhooksEnabled bool
 	WebhookSecrets  []string
 
+	// WebhookPathGone is called, on the loop, when no trigger names a webhook
+	// path any more.
+	WebhookPathGone func(path string)
+
 	Now     func() time.Time
 	Metrics *Metrics
 	Log     *slog.Logger
@@ -126,6 +130,10 @@ func (e *Evaluator) Run(ctx context.Context) {
 		select {
 		case f := <-e.in:
 			f()
+			// Skipped while events are queued; the tick publishes anyway.
+			if len(e.in) == 0 {
+				e.publishMetrics()
+			}
 		case <-ticker.C:
 			e.tick()
 		case <-ctx.Done():
@@ -161,7 +169,12 @@ func (e *Evaluator) post(ctx context.Context, f func()) error {
 func call[T any](ctx context.Context, e *Evaluator, f func() T) (T, error) {
 	res := make(chan T, 1)
 	var zero T
-	if err := e.post(ctx, func() { res <- f() }); err != nil {
+	// Metrics are published before the answer, so a caller sees them.
+	if err := e.post(ctx, func() {
+		v := f()
+		e.publishMetrics()
+		res <- v
+	}); err != nil {
 		return zero, err
 	}
 	select {
@@ -236,6 +249,7 @@ func (e *Evaluator) onTrigger(obj *v1alpha1.SRETrigger) {
 	if ts == nil {
 		ts = newState(obj)
 		e.triggers[obj.Name] = ts
+		e.cfg.Metrics.declare(ts.name)
 		e.restoreCounters(ts, obj, e.now())
 		e.install(ts)
 		e.revalidateWebhooks(ts)
@@ -259,6 +273,7 @@ func (e *Evaluator) onTrigger(obj *v1alpha1.SRETrigger) {
 		e.revalidateWebhooks(ts)
 		if path != "" && path != webhookPath(ts.spec) {
 			e.revalidatePath(path, ts)
+			e.dropPath(path)
 		}
 	}
 }
@@ -275,8 +290,10 @@ func (e *Evaluator) removeTrigger(ts *tstate) {
 	path := webhookPath(ts.spec)
 	e.deactivate(ts)
 	delete(e.triggers, ts.name)
+	e.cfg.Metrics.forget(ts.name)
 	if path != "" {
 		e.revalidatePath(path, nil)
+		e.dropPath(path)
 	}
 }
 
@@ -468,6 +485,7 @@ func (e *Evaluator) tick() {
 	for _, ts := range e.triggers {
 		e.flushStatus(ts, now)
 	}
+	e.publishMetrics()
 }
 
 func sameInvalid(a, b *trigger.InvalidError) bool {

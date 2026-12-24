@@ -261,6 +261,10 @@ func (s *Source) relist(ctx context.Context) error {
 		if errors.Is(err, errProtocol) {
 			reason = api.AvailProtocolUnsupported
 		}
+		var ae *api.Error
+		if errors.As(err, &ae) && ae.Details["reason"] == api.AvailTokenRequestFailed {
+			reason = api.AvailTokenRequestFailed
+		}
 		s.mu.Lock()
 		if !s.served {
 			s.listing = registry.Listing{Unavailable: []registry.Unavailable{{Reason: reason}}, LiveDefinitions: true}
@@ -455,6 +459,10 @@ func (s *Source) callError(ctx context.Context, err error) error {
 	var re *rpcError
 	var te *transportError
 	switch {
+	// Sender's own SourceUnavailable says more than the deadline that may
+	// have passed while it waited for a token.
+	case errors.As(err, &ae) && ae.Reason == api.ReasonSourceUnavailable:
+		return ae
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case errors.As(err, &ae):

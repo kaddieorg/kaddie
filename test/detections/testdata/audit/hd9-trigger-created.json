@@ -1,0 +1,55 @@
+{
+  "annotations": {
+    "authorization.k8s.io/decision": "allow",
+    "authorization.k8s.io/reason": ""
+  },
+  "apiVersion": "audit.k8s.io/v1",
+  "auditID": "2881717f-59d6-4ede-8404-f291e98fd9b2",
+  "kind": "Event",
+  "level": "RequestResponse",
+  "objectRef": {
+    "apiGroup": "kaddie.org",
+    "apiVersion": "v1alpha1",
+    "name": "kaddie-fixture-hd9",
+    "resource": "sretriggers"
+  },
+  "requestObject": {
+    "apiVersion": "kaddie.org/v1alpha1",
+    "kind": "SRETrigger",
+    "metadata": {
+      "creationTimestamp": null,
+      "name": "kaddie-fixture-hd9"
+    },
+    "spec": {
+      "mode": "Shadow",
+      "schedule": {
+        "cron": "0 0 1 1 *",
+        "timezone": "UTC"
+      },
+      "session": {
+        "goal": "audit fixture",
+        "resume": "None"
+      }
+    }
+  },
+  "requestReceivedTimestamp": "2026-12-24T22:09:28.617507Z",
+  "requestURI": "/apis/kaddie.org/v1alpha1/sretriggers",
+  "responseStatus": {
+    "code": 201,
+    "metadata": {}
+  },
+  "sourceIPs": [
+    "172.18.0.1"
+  ],
+  "stage": "ResponseComplete",
+  "stageTimestamp": "2026-12-24T22:09:28.619900Z",
+  "user": {
+    "groups": [
+      "system:masters",
+      "system:authenticated"
+    ],
+    "username": "kubernetes-admin"
+  },
+  "userAgent": "kubectl/fixture-hd9",
+  "verb": "create"
+}

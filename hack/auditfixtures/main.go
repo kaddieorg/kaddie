@@ -2,8 +2,8 @@
 // Sigma rules against, from the kind e2e cluster's audit log. Events the
 // stack produces on its own are taken as they are; events no healthy stack
 // produces (a write under the kaddie-proposal User-Agent to kube-system, a
-// binding for kaddie-ui's ServiceAccount) are planted with the real API and
-// cleaned up. Every fixture records the detections it must fire, so a rule
+// binding for kaddie-ui's ServiceAccount, an SRETrigger written by a person)
+// are planted with the real API and cleaned up. Every fixture records the detections it must fire, so a rule
 // that matches too much fails on the normal flow, and one that matches too
 // little fails on the plant.
 //
@@ -14,6 +14,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -26,9 +27,15 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/yaml"
+
+	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 )
 
 const (
@@ -120,7 +127,19 @@ var fixtures = []fixture{
 			e.ObjectRef.Namespace == "kaddie-system" && e.User.Username == admin
 	}},
 
+	{"hd9-trigger-created", []string{"HD9"}, plantedTrigger("create")},
+	{"hd9-trigger-switched-to-active", []string{"HD9"}, plantedTrigger("patch")},
+	{"hd9-trigger-deleted", []string{"HD9"}, plantedTrigger("delete")},
+
 	// The normal flow: none of these may fire.
+	{"normal-sessions-writes-trigger-status", nil, func(e event) bool {
+		return e.Verb == "update" && e.resource() == "sretriggers" && e.ObjectRef.Subresource == "status" &&
+			e.User.Username == "system:serviceaccount:kaddie-system:kaddie-sessions" && e.ok()
+	}},
+	{"normal-new-leader-finds-its-trigger", nil, func(e event) bool {
+		return e.Verb == "create" && e.resource() == "sretriggers" && e.ResponseStatus.Code == 409 &&
+			e.User.Username == "system:serviceaccount:kaddie-system:kaddie-sessions"
+	}},
 	{"normal-tools-creates-a-proposal", nil, func(e event) bool {
 		return e.Verb == "create" && e.resource() == "sreproposals" && e.User.Username == toolsSA && e.ok()
 	}},
@@ -165,6 +184,16 @@ var fixtures = []fixture{
 // planted matches the create of an object plantEvents made under userAgent.
 func planted(userAgent string) func(event) bool {
 	return func(e event) bool { return e.UserAgent == userAgent && e.Verb == "create" }
+}
+
+// triggerAgent is the User-Agent of the planted SRETrigger writes.
+const triggerAgent = "kubectl/fixture-hd9"
+
+// plantedTrigger matches one of plantTrigger's writes.
+func plantedTrigger(verb string) func(event) bool {
+	return func(e event) bool {
+		return e.UserAgent == triggerAgent && e.Verb == verb && e.resource() == "sretriggers" && e.ok() && !e.dry()
+	}
 }
 
 const uid = "00000000-0000-4000-8000-0000000000"
@@ -301,6 +330,9 @@ func plantEvents(kubeContext string) error {
 	if err := configMap("kaddie-ui/fixture", "default", "kaddie-fixture-ud4"); err != nil {
 		return err
 	}
+	if err := plantTrigger(ctx, kubeContext); err != nil {
+		return err
+	}
 	c, err := client("kubectl/fixture")
 	if err != nil {
 		return err
@@ -314,4 +346,46 @@ func plantEvents(kubeContext string) error {
 		return err
 	}
 	return rbs.Delete(ctx, "fixture-ud5", metav1.DeleteOptions{})
+}
+
+// plantTrigger creates an SRETrigger, switches it to Active and deletes it. Its
+// schedule is due once a year, so it starts nothing. It waits for
+// kaddie-sessions to write the trigger's status, which is the normal write the
+// HD9 rule must not fire on.
+func plantTrigger(ctx context.Context, kubeContext string) error {
+	cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
+		clientcmd.NewDefaultClientConfigLoadingRules(), &clientcmd.ConfigOverrides{CurrentContext: kubeContext}).ClientConfig()
+	if err != nil {
+		return err
+	}
+	cfg.UserAgent = triggerAgent
+	c, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	triggers := c.Resource(v1alpha1.GroupVersion.WithResource("sretriggers"))
+	const name = "kaddie-fixture-hd9"
+	_, err = triggers.Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": v1alpha1.GroupVersion.String(), "kind": "SRETrigger",
+		"metadata": map[string]any{"name": name},
+		"spec": map[string]any{
+			"mode": "Shadow", "schedule": map[string]any{"cron": "0 0 1 1 *"},
+			"session": map[string]any{"goal": "audit fixture"},
+		},
+	}}, metav1.CreateOptions{})
+	if err != nil {
+		return err
+	}
+	written := wait.PollUntilContextTimeout(ctx, time.Second, time.Minute, true, func(ctx context.Context) (bool, error) {
+		t, err := triggers.Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return false, err
+		}
+		_, ok, err := unstructured.NestedSlice(t.Object, "status", "conditions")
+		return ok, err
+	})
+	if written == nil {
+		_, written = triggers.Patch(ctx, name, types.MergePatchType, []byte(`{"spec":{"mode":"Active"}}`), metav1.PatchOptions{})
+	}
+	return errors.Join(written, triggers.Delete(ctx, name, metav1.DeleteOptions{}))
 }

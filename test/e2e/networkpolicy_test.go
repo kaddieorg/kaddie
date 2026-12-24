@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -44,7 +45,13 @@ const (
 //     kaddie-tools (plus cluster DNS), never the kube-apiserver; changing the
 //     endpoint in the ConfigMap changes nothing until a helm upgrade rolls the
 //     agent out;
-//   - credentials: the agent pod holds no tool or store credential.
+//   - credentials: the agent pod holds no tool or store credential;
+//   - webhooks: with sessions.webhooks.enabled, the webhook port admits only
+//     the ingress namespace (and kaddie-sessions pods, which the chart test
+//     covers).
+//
+// The same agent egress and credential checks with real tool sources are in
+// checkSourcesIsolation.
 //
 // Needs the images of test/infra/e2e-images.sh (skips without them).
 func TestT50_HT2_HT4_HT36_TT3_V1NetworkAndCredentialIsolation(t *testing.T) {
@@ -54,6 +61,8 @@ func TestT50_HT2_HT4_HT36_TT3_V1NetworkAndCredentialIsolation(t *testing.T) {
 	t.Run("ingress reaches only the documented sources", func(t *testing.T) { checkIngress(t) })
 	t.Run("egress capture and the LLM endpoint", func(t *testing.T) { checkEgress(t, st.agentStack) })
 	t.Run("the agent pod holds no tool or store credential", func(t *testing.T) { checkCredentials(t) })
+	// Last: it rolls kaddie-sessions with webhooks on.
+	t.Run("the webhook port admits only the ingress namespace", func(t *testing.T) { checkWebhookIngress(t) })
 }
 
 // --- ingress ---------------------------------------------------------------
@@ -88,7 +97,47 @@ func checkIngress(t *testing.T) {
 			open:   []string{"ui:8443"},
 			closed: []string{"agent:9090", "tools:8443", "tools:9090", "ui:9090"}},
 	}
-	ips := map[string]string{"agent": podIP(t, "kaddie-agent"), "tools": podIP(t, "kaddie-tools"), "ui": podIP(t, "kaddie-ui")}
+	probeIngress(t, sources, map[string]string{"agent": podIP(t, "kaddie-agent"), "tools": podIP(t, "kaddie-tools"), "ui": podIP(t, "kaddie-ui")})
+}
+
+// checkWebhookIngress turns webhooks on in the running stack and probes
+// kaddie-sessions. The ingress namespace reaching the webhook port shows it
+// listens, so the other sources' refusals are the policy; the same holds for
+// the agent's and kaddie-ui's labels and the API port.
+func checkWebhookIngress(t *testing.T) {
+	ensureNamespace(t, metricsNamespace)
+	ensureNamespace(t, ingressNamespace)
+	ensureNamespace(t, strangerNS)
+	helm(t, "upgrade", releaseName, chartPath(), "--namespace", releaseNamespace, "--reuse-values",
+		"--set", "sessions.webhooks.enabled=true", "--set", "sessions.webhooks.secrets={e2e-np-hook}")
+	waitRolledOut(t, sessionsService)
+
+	hook := fmt.Sprintf("sessions:%d", webhooksPort)
+	api := fmt.Sprintf("sessions:%d", sessionsAPIPort)
+	probeIngress(t, []probeSource{
+		{name: "hook-ingress", namespace: ingressNamespace,
+			open:   []string{hook},
+			closed: []string{api, "sessions:9090"}},
+		{name: "hook-stranger", namespace: strangerNS,
+			closed: []string{hook, api}},
+		{name: "hook-other-labels", namespace: systemNamespace, labels: map[string]string{"app.kubernetes.io/name": "e2e-probe"},
+			closed: []string{hook, api}},
+		{name: "hook-scrape", namespace: metricsNamespace,
+			open:   []string{"sessions:9090"},
+			closed: []string{hook, api}},
+		{name: "hook-agent-labels", namespace: systemNamespace, labels: map[string]string{"app.kubernetes.io/name": "kaddie-agent"},
+			open:   []string{api},
+			closed: []string{hook}},
+		{name: "hook-ui-labels", namespace: systemNamespace, labels: map[string]string{"app.kubernetes.io/name": "kaddie-ui"},
+			open:   []string{api},
+			closed: []string{hook}},
+	}, map[string]string{"sessions": podIP(t, sessionsService)})
+}
+
+// probeIngress runs one pod per source that dials each of its "component:port"
+// targets, with ips giving each component's address.
+func probeIngress(t *testing.T, sources []probeSource, ips map[string]string) {
+	t.Helper()
 	resolve := func(target string) string {
 		name, port, _ := strings.Cut(target, ":")
 		return ips[name] + ":" + port
@@ -266,7 +315,7 @@ func (f flow) String() string { return f.proto + "://" + f.dst + ":" + f.port }
 // tracker records the connection with the pod as the original source and the
 // address the pod dialed (a Service's ClusterIP, not the endpoint behind it)
 // as the original destination. An entry outlives its connection (TIME_WAIT
-// 120 s, UDP 30 s) and the table is read every 300 ms, so a connection
+// 120 s, UDP 30 s) and the table is read at least every 2 s, so a connection
 // cannot start and finish between two reads. The positive controls in
 // checkEgress show the watch sees the agent's allowed connections and a
 // connection to the kube-apiserver made from another pod.
@@ -279,6 +328,11 @@ type egressWatch struct {
 
 func watchEgress(t *testing.T, srcIP string) *egressWatch {
 	t.Helper()
+	return watchEgressEvery(t, srcIP, 300*time.Millisecond)
+}
+
+func watchEgressEvery(t *testing.T, srcIP string, interval time.Duration) *egressWatch {
+	t.Helper()
 	w := &egressWatch{stopped: make(chan struct{}), seen: map[flow]bool{}}
 	w.record(t, srcIP)
 	w.done.Add(1)
@@ -288,7 +342,7 @@ func watchEgress(t *testing.T, srcIP string) *egressWatch {
 			select {
 			case <-w.stopped:
 				return
-			case <-time.After(300 * time.Millisecond):
+			case <-time.After(interval):
 				w.record(nil, srcIP)
 			}
 		}
@@ -340,20 +394,8 @@ func (w *egressWatch) stop(t *testing.T, srcIP string) map[flow]bool {
 }
 
 func checkEgress(t *testing.T, st *agentStack) {
-	nodeIP := ""
-	var nodes corev1.NodeList
-	if err := admin.List(ctx, &nodes); err != nil {
-		t.Fatal(err)
-	}
-	for _, a := range nodes.Items[0].Status.Addresses {
-		if a.Type == corev1.NodeInternalIP {
-			nodeIP = a.Address
-		}
-	}
 	apiIP := clusterIP(t, "default", "kubernetes")
-	sessionsIP, toolsIP := clusterIP(t, systemNamespace, sessionsService), clusterIP(t, systemNamespace, toolsService)
 	llmIP, altIP := clusterIP(t, systemNamespace, mockService), clusterIP(t, systemNamespace, mockAltService)
-	dnsIP := clusterIP(t, "kube-system", "kube-dns")
 
 	// A run that reads through kaddie-tools, stores through kaddie-sessions and
 	// calls the LLM, with the connections of the agent pod captured.
@@ -374,28 +416,6 @@ func checkEgress(t *testing.T, st *agentStack) {
 			t.Fatal("the mock LLM received no request")
 		}
 		return w.stop(t, pod.Status.PodIP)
-	}
-
-	// onlyTalksTo fails on any destination outside the allowed Services and on a
-	// missing one: the missing ones show the capture sees the agent at all.
-	onlyTalksTo := func(t *testing.T, seen map[flow]bool, llm string) {
-		t.Helper()
-		want := map[string]string{sessionsIP: "kaddie-sessions", toolsIP: "kaddie-tools", llm: "the LLM endpoint"}
-		got := map[string]bool{}
-		for f := range seen {
-			switch {
-			case f.dst == dnsIP && f.port == "53":
-			case want[f.dst] != "" && f.proto == "tcp" && f.port == "8443":
-				got[f.dst] = true
-			default:
-				t.Errorf("the agent connected to %s (the kube-apiserver is %s:443 and the node %s)", f, apiIP, nodeIP)
-			}
-		}
-		for ip, name := range want {
-			if !got[ip] {
-				t.Errorf("the capture never saw the agent connect to %s (%s); saw %v", name, ip, keys(seen))
-			}
-		}
 	}
 
 	t.Run("capture control sees a kube-apiserver connection", func(t *testing.T) {
@@ -422,7 +442,7 @@ func checkEgress(t *testing.T, st *agentStack) {
 	})
 
 	t.Run("HT2 a run connects to the LLM, kaddie-sessions and kaddie-tools only", func(t *testing.T) {
-		onlyTalksTo(t, run(t, "baseline"), llmIP)
+		agentOnlyTalksTo(t, run(t, "baseline"), llmIP)
 	})
 
 	t.Run("HT36 a ConfigMap edit without a rollout changes nothing", func(t *testing.T) {
@@ -448,7 +468,7 @@ func checkEgress(t *testing.T, st *agentStack) {
 			t.Fatalf("the agent pod was replaced (%s -> %s): the edit must not roll it out", pod.Name, got)
 		}
 		seen := run(t, "edited")
-		onlyTalksTo(t, seen, llmIP)
+		agentOnlyTalksTo(t, seen, llmIP)
 		if hasDst(seen, altIP) {
 			t.Errorf("the agent connected to the edited endpoint %s without a rollout", mockAltDNS)
 		}
@@ -459,11 +479,40 @@ func checkEgress(t *testing.T, st *agentStack) {
 			"--set", fmt.Sprintf("agent.llm.endpoint=https://%s:%d", mockAltDNS, mockAPIPort))
 		waitRolledOut(t, agentDeployment)
 		seen := run(t, "upgraded")
-		onlyTalksTo(t, seen, altIP)
+		agentOnlyTalksTo(t, seen, altIP)
 		if hasDst(seen, llmIP) {
 			t.Errorf("the rolled-out agent still connected to the old endpoint %s", mockDNS)
 		}
 	})
+}
+
+// agentOnlyTalksTo fails on any destination of the agent pod other than
+// cluster DNS and port 8443 of the LLM endpoint (llm), kaddie-sessions and
+// kaddie-tools, and on one of those three missing: the missing ones show the
+// capture sees the agent at all.
+func agentOnlyTalksTo(t *testing.T, seen map[flow]bool, llm string) {
+	t.Helper()
+	dnsIP := clusterIP(t, "kube-system", "kube-dns")
+	want := map[string]string{
+		clusterIP(t, systemNamespace, sessionsService): "kaddie-sessions",
+		clusterIP(t, systemNamespace, toolsService):    "kaddie-tools",
+		llm: "the LLM endpoint",
+	}
+	got := map[string]bool{}
+	for f := range seen {
+		switch {
+		case f.dst == dnsIP && f.port == "53":
+		case want[f.dst] != "" && f.proto == "tcp" && f.port == "8443":
+			got[f.dst] = true
+		default:
+			t.Errorf("the agent connected to %s (the kube-apiserver is %s:443)", f, clusterIP(t, "default", "kubernetes"))
+		}
+	}
+	for ip, name := range want {
+		if !got[ip] {
+			t.Errorf("the capture never saw the agent connect to %s (%s); saw %v", name, ip, keys(seen))
+		}
+	}
 }
 
 func keys(seen map[flow]bool) []string {
@@ -525,8 +574,14 @@ func checkCredentials(t *testing.T) {
 	if err := admin.Get(ctx, client.ObjectKey{Namespace: systemNamespace, Name: "kaddie-redaction-key"}, redaction); err != nil {
 		t.Fatal(err)
 	}
-	markers := []string{plantedStoreCredential, plantedToolCredential, string(redaction.Data["hmacKey"])}
+	checkAgentHoldsNone(t, []string{plantedStoreCredential, plantedToolCredential, string(redaction.Data["hmacKey"])})
+}
 
+// checkAgentHoldsNone fails if the agent pod mounts or takes env from
+// anything but its config, its LLM key, the CA and projected tokens, or if
+// its spec, environment or readable files hold one of markers.
+func checkAgentHoldsNone(t *testing.T, markers []string) {
+	t.Helper()
 	pod := runningPod(t, agentDeployment)
 	allowedSecrets := []string{"kaddie-agent-llm", "kaddie-ca"}
 	for _, v := range pod.Spec.Volumes {
@@ -557,25 +612,46 @@ func checkCredentials(t *testing.T) {
 		}
 	}
 
+	spec, err := json.Marshal(pod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range markers {
+		if strings.Contains(string(spec), m) {
+			t.Errorf("the agent's pod object holds credential %d", i)
+		}
+	}
+
 	// The same from inside: the agent process's environment and everything it
 	// can read, including the mounted volumes. The LLM key is the positive
 	// control: the scan must find it.
 	pid := agentPID(t)
 	env := nodeExec(t, "cat", "/proc/"+pid+"/environ")
-	scan := nodeExec(t, "sh", "-c", fmt.Sprintf(
-		"grep -rlsF -e sk-ant-e2e-mock-key %s /proc/%s/root --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev; true",
-		"-e "+strings.Join(markers, " -e "), pid))
+	scan := scanContainer(t, pid, "-l", append([]string{"sk-ant-e2e-mock-key"}, markers...))
 	if !strings.Contains(scan, "apiKey") {
 		t.Fatalf("the filesystem scan did not find the LLM key it must find; got %q", scan)
 	}
-	for _, m := range markers {
+	for i, m := range markers {
 		if strings.Contains(env, m) {
-			t.Errorf("the agent's environment holds a planted credential")
+			t.Errorf("the agent's environment holds credential %d", i)
 		}
 	}
 	for _, line := range strings.Split(strings.TrimSpace(scan), "\n") {
 		if line != "" && !strings.HasSuffix(line, "/apiKey") {
-			t.Errorf("a planted credential is readable by the agent: %s", line)
+			t.Errorf("a credential is readable by the agent: %s", line)
 		}
 	}
+}
+
+// scanContainer greps every file a container's process can see for the fixed
+// strings, from the node. mode is grep's output flag: -l for the files that
+// hold one, -o for the strings found.
+func scanContainer(t *testing.T, pid, mode string, strs []string) string {
+	t.Helper()
+	// -h keeps file names out of -o's output; -l prints them regardless.
+	args := []string{"sh", "-c", `grep "$@"; true`, "grep", "-rhsF", mode}
+	for _, s := range strs {
+		args = append(args, "-e", s)
+	}
+	return nodeExec(t, append(args, "/proc/"+pid+"/root", "--exclude-dir=proc", "--exclude-dir=sys", "--exclude-dir=dev")...)
 }

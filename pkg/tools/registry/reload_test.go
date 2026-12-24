@@ -50,6 +50,7 @@ func TestTT24_AValidReloadAppliesAndKeepsUnchangedSources(t *testing.T) {
 
 	r.write(fmt.Sprintf(reloadDoc, httpTools("t1", "t2")))
 	r.waitFor("the new tool is served", func() bool { return strings.Contains(wires(r.catalog().Tools), "cat__t2") })
+	r.waitFor("the reload finishes", func() bool { return len(r.lines("config reloaded")) == 1 })
 	if got := wires(r.catalog().Tools); got != "list_resources,get_resource,cat__t1,cat__t2" {
 		t.Errorf("tools = %s", got)
 	}
@@ -112,9 +113,7 @@ func TestTT24_AnInvalidReloadKeepsThePreviousConfig(t *testing.T) {
 
 	r.write(fmt.Sprintf(reloadDoc, httpTools("t1", "t3")))
 	r.waitFor("a valid config loads", func() bool { return strings.Contains(wires(r.catalog().Tools), "cat__t3") })
-	if v, _ := r.metric("kaddie_tools_config_reload_failed"); v != 0 {
-		t.Errorf("reload_failed = %v after a valid config", v)
-	}
+	r.waitFor("reload_failed clears", func() bool { v, _ := r.metric("kaddie_tools_config_reload_failed"); return v == 0 })
 }
 
 func TestReload_ASourceThatBreaksStopsServingAndTheOthersStay(t *testing.T) {

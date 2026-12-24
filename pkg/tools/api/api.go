@@ -192,6 +192,7 @@ const (
 	AvailOverlayLoosens      = "OverlayLoosens"
 	AvailNameInvalid         = "NameInvalid"
 	AvailConfigInvalid       = "ConfigInvalid"
+	AvailTokenRequestFailed  = "TokenRequestFailed"
 )
 
 // Error is every error body: {"error": {...}}. Message never holds a

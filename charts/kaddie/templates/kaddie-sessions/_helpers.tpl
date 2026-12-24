@@ -32,7 +32,7 @@ app.kubernetes.io/name: kaddie-sessions
 {{- define "kaddie.sessions.validate" -}}
 {{- $s := .Values.sessions -}}
 {{- if ne (int $s.replicas) 1 -}}
-{{- fail (printf "sessions.replicas is %d: it must be 1, because v1 has no standby forwarding and a second replica would answer every request NotLeader; several replicas arrive with T11.8 (v1.2)" (int $s.replicas)) -}}
+{{- fail (printf "sessions.replicas is %d: it must be 1. Several replicas are not supported: there is no standby forwarding, so a second replica would answer every request NotLeader" (int $s.replicas)) -}}
 {{- end -}}
 {{- if $s.webhooks.enabled -}}
 {{- if or (eq (int $s.webhooks.port) (int $s.api.port)) (eq (int $s.webhooks.port) (int (include "kaddie.metricsPort" .))) -}}

@@ -14,9 +14,14 @@ func (e *Evaluator) tickSchedule(ts *tstate, now time.Time, running bool) {
 	}
 	due := ts.next
 	ts.next = ts.comp.Schedule.Next(now)
-	if !running || now.Sub(due) > maxScheduleLateness {
+	if !running {
 		return
 	}
+	if now.Sub(due) > maxScheduleLateness {
+		e.cfg.Metrics.evaluated(ts.name, EvaluationNotMatched)
+		return
+	}
+	e.cfg.Metrics.evaluated(ts.name, EvaluationMatched)
 	id := trigger.InstanceID(ts.name, ts.uid, ts.mode, trigger.Subject{})
 	if in := e.instance(id); in != nil && in.LastFired != nil && !due.After(*in.LastFired) {
 		return

@@ -96,7 +96,25 @@ YAML
 
 SREConfig is a cluster scoped singleton. Helm doesn't own the object. `helm upgrade`, `helm uninstall`, a reinstall and any reconciler sync leave it untouched.
 
-You can manage the settings declaratively, with server-side apply from git, Argo CD or Flux.
+You can manage the settings declaratively, with server-side apply from git,
+Argo CD or Flux. Those manifests must omit `spec.mode`, `spec.reason`,
+`spec.changedBy` and `spec.triggersPaused`, and your reconciler must ignore
+those fields. Otherwise a sync can turn `Halted` back into `Enabled`, or resume
+triggers that someone paused. If such a manifest creates the object, `mode` is
+`Halted`. The identity that applies it needs write access to `sreconfigs`.
+
+## Who owns the agent's read role
+
+This installation uses the `cluster` ownership mode
+(`agentRead.ownership: cluster`). The chart renders the `kaddie-agent-read`
+ClusterRole on first install only, and you own its rules from then on. The
+`git` mode, for a chart reconciled from git, comes with the GitOps release.
+kaddie-tools refuses it today.
+
+Don't mix the two. A tool that renders the chart without reading the cluster,
+such as Argo CD with `helm template`, renders the role again on every sync. The
+sync overwrites the rules you added in the cluster. With such a tool, add kinds
+in `agentRead.extraResources` instead.
 
 ## kaddie-ui and OIDC
 
@@ -222,18 +240,63 @@ chart refuses more. While its pod is down, no new session or run starts, human
 or automatic, until the pod restarts or is rescheduled.
 
 Proposals already created are unaffected. The kill switch doesn't depend on
-kaddie-sessions. Several replicas, with standby forwarding, are coming in a
-later release.
+kaddie-sessions. Several replicas are not supported.
 
 ### Sizing
 
-The session API shares one process with trigger evaluation, once triggers
-ship. Informer memory and CEL work grow with the size of the cluster.
+Trigger evaluation runs in the kaddie-sessions process, so it shares CPU and
+memory with the session API that people use. kaddie-sessions keeps the objects
+of every watched kind in memory and evaluates a `when` expression each time one
+changes. Both costs grow with the size of the cluster.
 
 The chart's defaults suit a small cluster. `sessions.resources` requests 100m
-CPU and 128Mi of memory, with a 512Mi memory limit. This release runs no
-trigger evaluator, so memory tracks the session API and the number of
-concurrent follow streams (`sessions.api.follow` defaulted to 1000).
+CPU and 128Mi of memory, with a 512Mi memory limit. Raise them for a large
+cluster, or when you watch a kind with many objects, such as pods.
+`kaddie_sessions_trigger_evaluations_total` shows which triggers do the work.
+Follow streams also use memory (`sessions.api.follow.maxStreams`, default
+1000).
+
+### What kaddie-sessions trusts
+
+kaddie-sessions trusts kaddie-ui to say who a person is. kaddie-ui sends each
+request with its own ServiceAccount token and an assertion of the person's
+identity. kaddie-sessions accepts the assertion only with that token.
+
+Whoever controls kaddie-ui, or holds a valid token for its ServiceAccount, can
+assert any user. They can read the sessions that user can read, and start
+sessions in that user's name. They can't act on the cluster as that user,
+because that takes the user's own ID token. Getting a ServiceAccount token
+takes `create` on `serviceaccounts/token` for `kaddie-ui`, or a pod that runs
+as it in `kaddie-system`. The `UD5` detection reports token requests and new
+bindings for that ServiceAccount.
+
+### Exposing the webhook port
+
+Webhooks are off by default. With `sessions.webhooks.enabled: true`,
+kaddie-sessions listens on a second port (`sessions.webhooks.port`, default
+9443) behind the `kaddie-sessions-webhooks` Service. The port serves only
+`POST /webhooks/<path>`, never the session API. The chart creates no Ingress
+for it. The NetworkPolicy admits the namespace of your ingress controller
+(`sessions.networkPolicy.ingressNamespaceSelector`) and kaddie-sessions pods.
+The port uses the API's TLS certificate, so an ingress that verifies it must
+expect the name `kaddie-sessions.kaddie-system.svc`.
+
+When your ingress exposes the port, anyone who can reach the ingress can send
+requests to the process that holds the session store and the agent's read
+role:
+
+- Each request must carry the trigger's bearer token or HMAC signature. A body
+  over 64 KiB is refused, and each path has a rate limit
+  (`sessions.webhooks.rateLimitPerMinute`, default 60).
+- The rate limit applies before authentication. Someone who knows a path can
+  use it up and block your real sender.
+- Whoever holds a token or key can start sessions, within your budgets, and put
+  their own text in front of the model.
+- A signature covers only the body and carries no timestamp, so a captured
+  request can be sent again. The instance and its cooldown limit what a repeat
+  starts.
+
+Leave webhooks disabled if you don't use a webhook trigger.
 
 ### Store drivers
 
@@ -268,17 +331,24 @@ PersistentVolumeClaim:
   lost, the pod can't start elsewhere until the volume is released.
 - kaddie-sessions applies `sessions.retentionDays` itself with the filesystem
   driver. A driver that declares `NativeRetention` leaves expiry to you, in the
-  backend. The S3 and PostgreSQL drivers, which do this, are coming in a later
-  release.
+  backend. S3 and PostgreSQL drivers are not supported.
 
 ### Driver egress
 
-You can optionally configure an egress policy for the store driver - which runs as a sidecar in the kaddie-sessions pod.
-An egress rule you declare for the driver
-with (`sessions.store.custom.egress`) applies to the primary kaddie-sessions container as well. The pod's
-NetworkPolicy is the union of both.
+A custom store driver runs as a sidecar in the kaddie-sessions pod, so it shares
+the pod's network identity. The egress you declare in
+`sessions.store.custom.egress` is added to the pod's NetworkPolicy, and
+kaddie-sessions can reach it too. Declare only what the driver needs.
 
-Declare only what the driver needs.
+## Network policies
+
+The kaddie-agent and kaddie-ui NetworkPolicies limit ingress only. Neither has
+an egress policy, so the network doesn't stop either pod from connecting out.
+The agent is built to call only the LLM endpoint, kaddie-sessions and
+kaddie-tools, but no policy enforces that. kaddie-tools has no egress policy
+either (see [Risks you accept](tools.md#risks-you-accept)). Only
+kaddie-sessions has one. To restrict the others, apply your own egress
+NetworkPolicies outside the chart.
 
 ## Where to look for audit
 

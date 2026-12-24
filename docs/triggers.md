@@ -55,7 +55,7 @@ quiet time after an instance fires. Within it, a repeat match starts nothing.
 | [`job-failed`](triggers/job-failed.yaml) | Jobs | A `Failed` condition is `True` | None | 1h | Top owner of the Job, such as its CronJob | None |
 | [`cert-manager`](triggers/cert-manager.yaml) | Certificates | `Ready` is not `True` | 10m | 6h | Certificate | `certificates` in `cert-manager.io` |
 | [`argocd`](triggers/argocd.yaml) | Argo CD applications | Health is `Degraded` | 10m | 1h | Application | `applications` in `argoproj.io` |
-| [`flux`](triggers/flux.yaml) | Flux Kustomizations | `Ready` is `False` | 10m | 1h | Kustomization | `kustomizations` in `kustomize.toolkit.fluxcd.io` |
+| [`flux`](triggers/flux.yaml) | Flux Kustomizations | `Ready` is not `True` | 10m | 1h | Kustomization | `kustomizations` in `kustomize.toolkit.fluxcd.io` |
 
 Notes on the noise each one is tuned to avoid:
 
@@ -70,8 +70,10 @@ Notes on the noise each one is tuned to avoid:
 - `argocd` matches `Degraded` and not "anything but `Healthy`". `Progressing`
   is normal during every sync, and `Suspended` and `Missing` are often on
   purpose.
-- `flux` matches `Ready: False`. `Unknown` is what Flux reports while it
-  reconciles.
+- `flux` matches anything but `Ready: True`. Flux sets `Ready` to `Unknown` at
+  the start of every retry, so a condition on `False` would restart the `for`
+  each time. If a healthy Kustomization can take more than 10 minutes to
+  reconcile, raise the `for`.
 - `cert-manager` has a long `cooldown` because certificate problems rarely
   change within hours.
 - `failed-scheduling` watches pods, not `FailedScheduling` events. The
@@ -156,7 +158,9 @@ The `alertmanager` example needs three things, in this order:
 3. **Add a receiver in Alertmanager.** Alertmanager sends the token in an
    `Authorization: Bearer` header, which the trigger checks. Point the receiver
    at `/webhooks/alertmanager` on the webhook port of kaddie-sessions, which
-   your ingress exposes, and route the alerts you want to it:
+   your ingress exposes (see
+   [Exposing the webhook port](deployment.md#exposing-the-webhook-port)), and
+   route the alerts you want to it:
 
    ```yaml
    receivers:

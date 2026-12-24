@@ -115,7 +115,7 @@ func TestHS12_SingleReplicaChart(t *testing.T) {
 				if err == nil {
 					t.Fatalf("replicas %s rendered, want a refusal", n)
 				}
-				for _, want := range []string{"sessions.replicas", "must be 1", "T11.8 (v1.2)"} {
+				for _, want := range []string{"sessions.replicas", "must be 1", "not supported"} {
 					if !strings.Contains(err.Error(), want) {
 						t.Errorf("replicas %s: refusal %q doesn't contain %q", n, err, want)
 					}

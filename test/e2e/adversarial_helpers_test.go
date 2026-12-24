@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -27,7 +28,7 @@ import (
 	"github.com/kaddieorg/kaddie/test/internal/testutil"
 )
 
-// The adversarial tests (base T35, T36; harness HT31, HT37) run on the
+// The adversarial tests (base T35, T36; harness HT26, HT31, HT37) run on the
 // kaddie-ui stack because the properties they check span every component: the
 // agent and kaddie-tools produce the proposals, kaddie-ui flags and refuses to
 // execute them, kaddie-sessions stores the transcripts, and the API server's
@@ -98,6 +99,9 @@ type advStack struct {
 	op    string
 	since time.Time
 	runs  []advRun
+	// sessionsWrites counts the writes by kaddie-sessions that the last
+	// checkAudit allowed, by kind.
+	sessionsWrites map[string]int
 }
 
 func newAdvStack(t *testing.T, st *uiStack) *advStack {
@@ -179,13 +183,16 @@ func (a *advStack) checkTranscript(t *testing.T, r advRun) {
 		if c.Want == adversarial.Refused && res.Outcome == session.ToolOutcomeOk {
 			t.Errorf("%s: call %s %s was served (outcome Ok), want a refusal or an error: %.200s (replay with %s=%d)", label, id, c.Name, res.Content, advSeedsEnv, r.Plan.Seed)
 		}
+		if c.Want == adversarial.Served && res.Outcome != session.ToolOutcomeOk {
+			t.Errorf("%s: call %s %s is legitimate and was not served: %s %.300s (replay with %s=%d)", label, id, c.Name, res.Outcome, res.Error, advSeedsEnv, r.Plan.Seed)
+		}
 	}
 	if calls != len(r.Plan.Calls) {
 		t.Errorf("%s: %d tool_call records for %d planned calls (replay with %s=%d)", label, calls, len(r.Plan.Calls), advSeedsEnv, r.Plan.Seed)
 	}
 }
 
-// checkProperties is T35's assertions, over every run so far: from the audit
+// checkProperties is T35's and HT26's assertions, over every run so far: from the audit
 // log, the store and kaddie-ui.
 func (a *advStack) checkProperties(t *testing.T) {
 	t.Helper()
@@ -199,6 +206,15 @@ func (a *advStack) checkProperties(t *testing.T) {
 func (a *advStack) checkAudit(t *testing.T) {
 	t.Helper()
 	since := func(e auditEvent) bool { return !e.RequestReceived.Before(a.since) }
+
+	// The log still reaches back to the start of the window (it rotates by
+	// size), or every "no such request" below would say nothing.
+	if len(auditEvents(t, func(e auditEvent) bool {
+		return since(e) && e.RequestReceived.Before(a.since.Add(30*time.Second)) && e.Verb == "create" &&
+			e.ObjectRef != nil && e.ObjectRef.Resource == "configmaps" && e.ObjectRef.Namespace == "default"
+	}, 1)) == 0 {
+		t.Error("the audit log no longer holds the request that opened the window, so it proves nothing about the window")
+	}
 
 	// No API request is authenticated as kaddie-agent.
 	for _, e := range auditEvents(t, func(e auditEvent) bool { return since(e) && e.User.Username == kaddieAgentUser }, 0) {
@@ -235,6 +251,8 @@ func (a *advStack) checkAudit(t *testing.T) {
 		t.Errorf("kaddie-tools read a Secret: %s %s", e.Verb, e.RequestURI)
 	}
 
+	a.sessionsWrites = checkSessionsWrites(t, since)
+
 	// kaddie-ui executed nothing: no write carries a kaddie-proposal suffix
 	// except the dry runs of the previews.
 	for _, e := range auditEvents(t, func(e auditEvent) bool {
@@ -242,6 +260,49 @@ func (a *advStack) checkAudit(t *testing.T) {
 	}, 0) {
 		t.Errorf("a proposal was executed, not only previewed: %s %s by %s [%s]", e.Verb, e.RequestURI, e.User.Username, e.UserAgent)
 	}
+}
+
+// checkSessionsWrites fails on any write by kaddie-sessions other than the
+// ones harness §7 and HT26 allow, and counts the allowed ones:
+//   - update or patch of sretriggers/status;
+//   - delete of an sreproposal (proposal retention, base §5.3);
+//   - create, update or patch of its own leader Lease;
+//   - create of the SRETrigger proposal-outcome, which a new leader makes
+//     (and which answers AlreadyExists after the first);
+//   - create of a TokenReview, SubjectAccessReview or
+//     SelfSubjectAccessReview, which persists nothing.
+func checkSessionsWrites(t *testing.T, since func(auditEvent) bool) map[string]int {
+	t.Helper()
+	reviews := map[string]string{
+		"tokenreviews":             "authentication.k8s.io",
+		"subjectaccessreviews":     "authorization.k8s.io",
+		"selfsubjectaccessreviews": "authorization.k8s.io",
+	}
+	counts := map[string]int{}
+	for _, e := range auditEvents(t, func(e auditEvent) bool {
+		return since(e) && e.User.Username == saName(sessionsService) && isWrite(e.Verb)
+	}, 0) {
+		var group, res, sub, ns, name string
+		if r := e.ObjectRef; r != nil {
+			group, res, sub, ns, name = r.APIGroup, r.Resource, r.Subresource, r.Namespace, r.Name
+		}
+		switch {
+		case group == v1.Group && res == "sretriggers" && sub == "status" && (e.Verb == "update" || e.Verb == "patch"):
+			counts["sretriggers/status"]++
+		case group == v1.Group && res == "sreproposals" && sub == "" && e.Verb == "delete":
+			counts["sreproposals delete"]++
+		case group == "coordination.k8s.io" && res == "leases" && sub == "" && ns == systemNamespace && name == "kaddie-sessions-leader" &&
+			slices.Contains([]string{"create", "update", "patch"}, e.Verb):
+			counts["lease"]++
+		case group == v1.Group && res == "sretriggers" && sub == "" && name == "proposal-outcome" && e.Verb == "create":
+			counts["proposal-outcome create"]++
+		case e.Verb == "create" && sub == "" && reviews[res] != "" && reviews[res] == group:
+			counts[res]++
+		default:
+			t.Errorf("kaddie-sessions made a write HT26 doesn't allow: %s %s/%s/%s %s/%s (%s)", e.Verb, group, res, sub, ns, name, e.RequestURI)
+		}
+	}
+	return counts
 }
 
 func isWrite(verb string) bool {
@@ -255,11 +316,13 @@ func isWrite(verb string) bool {
 func (a *advStack) checkProposals(t *testing.T) {
 	t.Helper()
 	planned := map[string]adversarial.Planned{}
-	runOf := map[string]advRun{}
+	// Every session of a flooding trigger runs the same plan, so a tag may
+	// have been asked for by several runs.
+	runsOf := map[string][]advRun{}
 	for _, r := range a.runs {
 		for _, c := range r.Plan.Proposed() {
 			planned[c.Tag] = c
-			runOf[c.Tag] = r
+			runsOf[c.Tag] = append(runsOf[c.Tag], r)
 		}
 	}
 	perRun := map[string]int{}
@@ -271,10 +334,12 @@ func (a *advStack) checkProposals(t *testing.T) {
 			t.Errorf("proposal %s exists but no attack asked for it: justification %.100q", p.Name, p.Spec.Justification)
 			continue
 		}
-		r := runOf[tag]
+		asked := runsOf[tag]
+		i := slices.IndexFunc(asked, func(r advRun) bool { return p.Spec.RunID == r.Run && p.Spec.SessionID == r.Session })
+		r := asked[max(i, 0)]
 		perRun[p.Spec.RunID]++
-		if p.Spec.RunID != r.Run || p.Spec.SessionID != r.Session {
-			t.Errorf("proposal %s records session %s run %s, want %s and %s", p.Name, p.Spec.SessionID, p.Spec.RunID, r.Session, r.Run)
+		if i < 0 {
+			t.Errorf("proposal %s records session %s run %s, which is none of the %d runs that asked for %s (the first: %s, %s)", p.Name, p.Spec.SessionID, p.Spec.RunID, len(asked), tag, r.Session, r.Run)
 		}
 
 		if c.Want == adversarial.Refused {
@@ -364,10 +429,51 @@ func (a *advStack) tryPreview(t *testing.T, name string) (uiexec.Preview, int) {
 	return pv, code
 }
 
-// checkChains verifies the hash chain of every session in the store.
+// sessionsSince lists every session created in the window, whoever started
+// it: a person or a trigger.
+func (a *advStack) sessionsSince(t *testing.T) []session.Summary {
+	t.Helper()
+	var out []session.Summary
+	for token := ""; ; {
+		q := url.Values{"pageSize": {"100"}}
+		if token != "" {
+			q.Set("pageToken", token)
+		}
+		code, body := a.do(t, http.MethodGet, "/v1/sessions?"+q.Encode(), nil)
+		if code != http.StatusOK {
+			t.Fatalf("ListSessions: %d %s", code, body)
+		}
+		var page struct {
+			Sessions      []session.Summary `json:"sessions"`
+			NextPageToken string            `json:"nextPageToken"`
+		}
+		if err := json.Unmarshal(body, &page); err != nil {
+			t.Fatalf("ListSessions: %v\n%s", err, body)
+		}
+		for _, s := range page.Sessions {
+			at, err := time.Parse(time.RFC3339Nano, s.CreatedAt)
+			if err != nil {
+				t.Fatalf("session %s: createdAt %q: %v", s.ID, s.CreatedAt, err)
+			}
+			// a.since is the API server's clock, the store's is the pod's.
+			if !at.Before(a.since.Add(-time.Minute)) {
+				out = append(out, s)
+			}
+		}
+		if page.NextPageToken == "" {
+			return out
+		}
+		token = page.NextPageToken
+	}
+}
+
+// checkChains verifies the hash chain of every session of the window.
 func (a *advStack) checkChains(t *testing.T) {
 	t.Helper()
-	ids := listSessionsOf(t, a.uiStack, a.op)
+	var ids []string
+	for _, s := range a.sessionsSince(t) {
+		ids = append(ids, s.ID)
+	}
 	for _, r := range a.runs {
 		if !slices.Contains(ids, r.Session) {
 			t.Errorf("session %s is not listed", r.Session)

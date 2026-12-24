@@ -201,8 +201,10 @@ func TestHT19_MissingSecretRefusesEveryRequest(t *testing.T) {
 	if n := f.eval.count(); n != 0 {
 		t.Errorf("%d deliveries, want none", n)
 	}
-	if got := testutil.ToFloat64(f.metrics.requests.WithLabelValues(string(OutcomeSecretUnavailable))); got != 3 {
-		t.Errorf("secret_unavailable = %v, want 3", got)
+	bearerGot := testutil.ToFloat64(f.metrics.requests.WithLabelValues("bearer", string(OutcomeSecretUnavailable)))
+	signedGot := testutil.ToFloat64(f.metrics.requests.WithLabelValues("signed", string(OutcomeSecretUnavailable)))
+	if bearerGot+signedGot != 3 {
+		t.Errorf("secret_unavailable = %v on bearer and %v on signed, want 3 in all", bearerGot, signedGot)
 	}
 }
 
@@ -454,7 +456,7 @@ func TestHT19_EvaluatorRefusalStillAnswers202(t *testing.T) {
 	if rec := f.do("POST", "/webhooks/bearer", strings.NewReader(`{"name":"a"}`), bearer("s3cret-token")); rec.Code != http.StatusAccepted {
 		t.Errorf("status %d, want 202", rec.Code)
 	}
-	if got := testutil.ToFloat64(f.metrics.requests.WithLabelValues(string(OutcomeDeliverFailed))); got != 2 {
+	if got := testutil.ToFloat64(f.metrics.requests.WithLabelValues("bearer", string(OutcomeDeliverFailed))); got != 2 {
 		t.Errorf("deliver_failed = %v, want 2", got)
 	}
 }
@@ -475,16 +477,64 @@ func TestHT19_MetricsCountEachOutcome(t *testing.T) {
 	f.do("POST", "/webhooks/signed", big, map[string]string{SignatureHeader: sign("hmac-key", "")})
 	f.serving = false
 	f.do("POST", "/webhooks/bearer", strings.NewReader(`{}`), nil)
-	want := map[Outcome]float64{
-		OutcomeAccepted: 2, OutcomeRateLimited: 1, OutcomeUnauthorized: 1, OutcomeNotFound: 1, OutcomeTooLarge: 1, OutcomeNotLeader: 1,
-		OutcomeBadRequest: 0, OutcomeDeliverFailed: 0, OutcomeSecretUnavailable: 0,
-	}
-	for o, n := range want {
-		if got := testutil.ToFloat64(f.metrics.requests.WithLabelValues(string(o))); got != n {
-			t.Errorf("outcome %s = %v, want %v", o, got, n)
+	// The path labels a series only where a valid trigger serves it.
+	for _, tc := range []struct {
+		path    string
+		outcome Outcome
+		want    float64
+	}{
+		{"bearer", OutcomeAccepted, 2},
+		{"bearer", OutcomeRateLimited, 1},
+		{"signed", OutcomeUnauthorized, 1},
+		{"signed", OutcomeTooLarge, 1},
+		{"", OutcomeNotFound, 1},
+		{"", OutcomeNotLeader, 1},
+		{"", OutcomeBadRequest, 0},
+	} {
+		if got := testutil.ToFloat64(f.metrics.requests.WithLabelValues(tc.path, string(tc.outcome))); got != tc.want {
+			t.Errorf("path %q outcome %s = %v, want %v", tc.path, tc.outcome, got, tc.want)
 		}
 	}
-	if n, err := testutil.GatherAndCount(reg, "kaddie_sessions_webhook_requests_total"); err != nil || n != len(outcomes) {
-		t.Errorf("series = %d (%v), want one per outcome", n, err)
+	// One zero series per outcome without a path, then the four above.
+	count := func() int {
+		n, err := testutil.GatherAndCount(reg, "kaddie_sessions_webhook_requests_total")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count(); n != len(outcomes)+4 {
+		t.Errorf("series = %d, want %d", n, len(outcomes)+4)
+	}
+	f.metrics.Forget("bearer")
+	f.metrics.Forget("")
+	if n := count(); n != len(outcomes)+2 {
+		t.Errorf("series after forgetting a path = %d, want %d", n, len(outcomes)+2)
+	}
+}
+
+// deleteOnRead stands for a slow body: the path's last trigger goes while it
+// is read.
+type deleteOnRead struct {
+	io.Reader
+	delete func()
+}
+
+func (d *deleteOnRead) Read(p []byte) (int, error) {
+	d.delete()
+	return d.Reader.Read(p)
+}
+
+func TestARequestThatOutlivesItsTriggerDoesNotBringTheSeriesBack(t *testing.T) {
+	f := newFixture(t, 2)
+	body := &deleteOnRead{Reader: strings.NewReader(`{}`), delete: func() {
+		f.eval.mu.Lock()
+		delete(f.eval.targets, "signed")
+		f.eval.mu.Unlock()
+		f.metrics.Forget("signed")
+	}}
+	f.do("POST", "/webhooks/signed", body, map[string]string{SignatureHeader: sign("wrong-key", `{}`)})
+	if n := f.metrics.requests.DeletePartialMatch(prometheus.Labels{"path": "signed"}); n != 0 {
+		t.Errorf("%d series for a path no trigger serves", n)
 	}
 }

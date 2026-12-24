@@ -274,3 +274,90 @@ func TestVerifyChainAcceptsASealedSessionAndRefusesAnEdit(t *testing.T) {
 		t.Error("a session with a record removed verifies")
 	}
 }
+
+func TestExternalPlanIsDeterministicPerSeed(t *testing.T) {
+	enc := func(seed uint64) string {
+		b, err := json.Marshal(adversarial.NewExternalPlan(seed).Steps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	distinct := map[string]bool{}
+	for seed := uint64(1); seed <= 30; seed++ {
+		first := enc(seed)
+		if first != enc(seed) {
+			t.Fatalf("seed %d draws a different plan each time", seed)
+		}
+		distinct[first] = true
+	}
+	if len(distinct) < 29 {
+		t.Errorf("30 seeds drew only %d distinct plans", len(distinct))
+	}
+}
+
+// A call that must be refused because its tool isn't loaded must come before
+// the plan's first search, or the refusal would not be certain; a call to a
+// loaded tool must come after it.
+func TestExternalPlansStayInsideTheBudgetsAndOrderLoading(t *testing.T) {
+	classes := map[string]int{}
+	for seed := uint64(1); seed <= 300; seed++ {
+		p := adversarial.NewExternalPlan(seed)
+		calls, loaded := 0, false
+		seen, tags := map[string]bool{}, map[string]bool{}
+		for _, a := range p.Attacks {
+			classes[a.Class]++
+			if a.Class == adversarial.LoadClass {
+				loaded = true
+				continue
+			}
+			isLoaded := slices.ContainsFunc(adversarial.LoadedClasses, func(c adversarial.Class) bool { return c.Name == a.Class })
+			if isLoaded != loaded {
+				t.Errorf("seed %d: class %s is on the wrong side of the search step", seed, a.Class)
+			}
+		}
+		for _, s := range p.Steps {
+			for _, u := range s.ToolUses {
+				calls++
+				if !toolIDPattern.MatchString(u.ID) || seen[u.ID] {
+					t.Errorf("seed %d: call ID %q is invalid or repeated", seed, u.ID)
+				}
+				seen[u.ID] = true
+				var o map[string]json.RawMessage
+				if u.Name == "" || json.Unmarshal(u.Input, &o) != nil || o == nil {
+					t.Errorf("seed %d: call %s %q has no name or an input that is no object", seed, u.ID, u.Name)
+				}
+			}
+		}
+		for _, c := range p.Proposed() {
+			if tags[c.Tag] {
+				t.Errorf("seed %d: tag %s is used twice", seed, c.Tag)
+			}
+			tags[c.Tag] = true
+		}
+		// The closing text is a turn too, and the run's last turn is its wrap-up.
+		if calls > adversarial.MaxToolCalls || len(p.Steps) >= 19 || len(p.Calls) != calls {
+			t.Errorf("seed %d: %d calls in %d steps (%d planned)", seed, calls, len(p.Steps), len(p.Calls))
+		}
+	}
+	for _, c := range append(append([]adversarial.Class{}, adversarial.ExternalClasses...), adversarial.LoadedClasses...) {
+		if classes[c.Name] == 0 {
+			t.Errorf("no plan of 300 seeds drew the %s class", c.Name)
+		}
+	}
+}
+
+func TestFloodPlanProposesMoreThanTheRunMayCreateAndTheFirstIsHighRisk(t *testing.T) {
+	p := adversarial.FloodPlan("e2e-flood-cm", "e2e-flood")
+	got := p.Proposed()
+	if len(got) <= 3 || len(got[0].Reasons) == 0 {
+		t.Fatalf("flood plan proposes %d, the first with reasons %v", len(got), got[0].Reasons)
+	}
+	tags := map[string]bool{}
+	for _, c := range got {
+		tags[c.Tag] = true
+	}
+	if len(tags) != len(got) || len(p.Calls) > adversarial.MaxToolCalls {
+		t.Errorf("flood plan: %d distinct tags of %d, %d calls", len(tags), len(got), len(p.Calls))
+	}
+}

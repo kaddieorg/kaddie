@@ -25,12 +25,15 @@ func TestCheckpoint6_FlowA_PersonAsksAgentProposesPersonExecutes(t *testing.T) {
 
 	question := "The " + ck5Workload + " deployment in " + ck5Namespace + " is not coming up. What is wrong, and what should we do?"
 	answer := ck5Workload + " in " + ck5Namespace + " cannot pull its image. I proposed scaling it to zero replicas; a person reviews it next."
+	followUp := "The scaling was executed, so the restarts have stopped."
 	st.mock.push(t,
 		callStep("I'll start with the deployments in the namespace.", use("toolu_ck6_1", "list_resources", map[string]any{"kind": "Deployment", "group": "apps", "namespace": ck5Namespace})),
 		callStep("Let me read the deployment itself.", use("toolu_ck6_2", "get_resource", map[string]any{"kind": "Deployment", "group": "apps", "namespace": ck5Namespace, "name": ck5Workload})),
 		callStep("The image can't be pulled. I'll propose scaling it down.", use("toolu_ck6_3", "propose",
 			scaleProposal(ck5Workload, 0, "web cannot pull its image, so no replica can become ready; scaling it to zero stops the restarts until the image is fixed."))),
 		textStep(answer),
+		// The proposal-outcome trigger tells the session how its proposal ended.
+		textStep(followUp),
 	)
 	st.playwrightCase(t, "e2e/checkpoint6.spec.ts", "", nil, caseJSON(t, map[string]any{"question": question, "answer": answer}))
 
@@ -88,6 +91,9 @@ func TestCheckpoint6_FlowA_PersonAsksAgentProposesPersonExecutes(t *testing.T) {
 		if v.Summary.RequestedBy != operatorName {
 			t.Errorf("the session was started by %q, want %q", v.Summary.RequestedBy, operatorName)
 		}
+		eventually(t, "the outcome to reach the session in a second run", 2*time.Minute, func() bool {
+			return len(st.fetch(t, id).of(session.TypeRunEnded)) == 2
+		})
 		v = st.waitRunEnded(t, id, 2*time.Minute)
 		if last := v.Summary.LastRun; last.Outcome != session.OutcomeCompleted {
 			t.Errorf("the run ended %s/%s", last.Outcome, last.Reason)

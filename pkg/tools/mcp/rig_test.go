@@ -43,6 +43,8 @@ type rig struct {
 	prom *prometheus.Registry
 	dir  string
 	mu   sync.Mutex
+	// stop ends the registry and waits for it.
+	stop func()
 	// isDown makes the server close every connection without an answer;
 	// refusedAt are the times it did.
 	isDown    bool
@@ -58,6 +60,9 @@ type options struct {
 	down                           bool
 	// handler, when set, answers in place of the mock.
 	handler http.Handler
+	// oauth gives the source auth type oauth2 against the mock's token
+	// endpoint.
+	oauth bool
 }
 
 func newRig(t *testing.T, cfg mock.Config, edit ...func(*options)) *rig {
@@ -101,6 +106,15 @@ sources:
     url: %s/mcp
     tls: { caConfigMap: grafana-ca }
 %s`, r.srv.URL, o.source)
+	if o.oauth {
+		doc += fmt.Sprintf(`
+    secret: grafana-creds
+    auth:
+      type: oauth2
+      keys: { clientId: clientId, clientSecret: clientSecret }
+      oauth2: { tokenUrl: "%s%s" }
+`, r.srv.URL, mock.DefaultTokenPath)
+	}
 	cfgFile, err := config.Parse([]byte(doc))
 	if err != nil {
 		t.Fatalf("config: %v\n%s", err, doc)
@@ -117,6 +131,8 @@ sources:
 		NewClient: func(c egress.Config) (*egress.Client, error) { c.AllowLoopback = true; return egress.New(c) },
 
 		CredentialInterval: 20 * time.Millisecond,
+		TokenBackoffMin:    20 * time.Millisecond,
+		TokenBackoffMax:    80 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +140,8 @@ sources:
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); r.reg.Run(ctx) }()
-	t.Cleanup(func() { cancel(); <-done })
+	r.stop = func() { cancel(); <-done }
+	t.Cleanup(r.stop)
 	return r
 }
 

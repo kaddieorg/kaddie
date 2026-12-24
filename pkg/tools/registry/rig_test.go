@@ -83,9 +83,6 @@ func (f *fake) handler(name string) catalog.Handler {
 		if err != nil {
 			return res, err
 		}
-		if err := f.env.Creds.Apply(req.Header); err != nil {
-			return res, err
-		}
 		resp, err := f.env.HTTP.Do(req)
 		if err != nil {
 			return res, err

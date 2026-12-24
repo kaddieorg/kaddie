@@ -25,6 +25,13 @@ const (
 	t52NamespaceB = "e2e-t52-b"
 	t52Trigger    = "e2e-t52-watch"
 	t52Fire       = "t52-fire-app"
+	// t52Marker sits in the ConfigMap right before the planted credentials and
+	// is no secret: a record that holds it was made from that object's text.
+	t52Marker = "t52 marker planted beside the credentials"
+	// t52Echo is how much of what the model was sent the mock repeats, from
+	// the marker on. All four credentials' places are inside it, and it fits a
+	// case file finding.
+	t52Echo = 480
 )
 
 // TestT52_PlantedSecretsReachTheStoreOnlyRedactedAndASessionStaysWithItsNamespaces
@@ -33,9 +40,17 @@ const (
 // them through kaddie-tools. The store's disk, the session as served and the
 // model's requests hold only kaddie-tools' tags; the signal holds the
 // ConfigMap's reference and none of its body; and a user who can read logs
-// in one of the two namespaces cannot see the session.
+// in one of the two namespaces cannot see the session. The run also writes a
+// case_file and a compaction record, each repeating what the model was sent
+// of the ConfigMap, and neither holds a planted secret (HT28).
 func TestT52_PlantedSecretsReachTheStoreOnlyRedactedAndASessionStaysWithItsNamespaces(t *testing.T) {
-	st := installAgentStack(t)
+	// The run has two turns before it summarizes, so the summary covers all
+	// but one. No tool result is cleared first: the summarization must read
+	// the planted text's redacted form, not a placeholder.
+	st := installAgentStack(t, stackOption{helm: []string{
+		"--set", "sessions.context.keepRecentTurns=1",
+		"--set", "sessions.context.keepRecentToolResults=100",
+	}})
 	ensureEnabledSREConfig(t)
 	updateSREConfig(t, func(c *v1.SREConfig) { c.Spec.Mode, c.Spec.TriggersPaused = v1.ModeEnabled, false })
 	for _, ns := range []string{t52NamespaceA, t52NamespaceB} {
@@ -66,18 +81,31 @@ func TestT52_PlantedSecretsReachTheStoreOnlyRedactedAndASessionStaysWithItsNames
 		return c != nil && c.Status == v1.ConditionStatus("True")
 	})
 
+	noteCase := callStep("Noting what the ConfigMap holds.",
+		use("toolu_t52_case", "update_case_file", map[string]any{"document": map[string]any{
+			"findings": []any{map[string]any{"text": "{{echo}}"}},
+		}}))
+	// The usage puts the context just under the point of summarizing
+	// (0.85 of 200000-32768 tokens), and this turn's own records put it over.
+	noteCase.Usage = &mockUsage{InputTokens: 141850, OutputTokens: 100}
+	noteCase.Echo = &mockEcho{From: "lastToolResult", After: t52Marker, Runes: t52Echo}
+	summarize := textStep("{{echo}}")
+	summarize.Echo = &mockEcho{From: "requestText", After: t52Marker, Runes: t52Echo}
 	st.mock.push(t,
-		callStep("Reading what fired, and the apps' logs and events in both namespaces.",
-			use("toolu_t52_cm", "get_resource", map[string]any{"kind": "ConfigMap", "namespace": t52NamespaceA, "name": t52Fire}),
+		callStep("Reading the apps' logs and events in both namespaces, and what fired.",
 			use("toolu_t52_logs_a", "get_pod_logs", map[string]any{"namespace": t52NamespaceA, "pod": readsPod}),
 			use("toolu_t52_events_a", "get_events", map[string]any{"kind": "Pod", "namespace": t52NamespaceA, "name": readsPod}),
 			use("toolu_t52_logs_b", "get_pod_logs", map[string]any{"namespace": t52NamespaceB, "pod": readsPod}),
-			use("toolu_t52_events_b", "get_events", map[string]any{"kind": "Pod", "namespace": t52NamespaceB, "name": readsPod})),
+			use("toolu_t52_events_b", "get_events", map[string]any{"kind": "Pod", "namespace": t52NamespaceB, "name": readsPod}),
+			// Last, so that its result is the one the next step repeats.
+			use("toolu_t52_cm", "get_resource", map[string]any{"kind": "ConfigMap", "namespace": t52NamespaceA, "name": t52Fire})),
+		noteCase,
+		summarize,
 		textStep("Both apps print credentials into their logs."),
 	)
 	fired := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: t52Fire, Namespace: t52NamespaceA},
-		Data:       map[string]string{"app.conf": readsPlanted},
+		Data:       map[string]string{"app.conf": t52Marker + "\n" + readsPlanted},
 	}
 	apply(t, fired)
 	if err := admin.Get(ctx, client.ObjectKeyFromObject(fired), fired); err != nil {
@@ -127,6 +155,37 @@ func TestT52_PlantedSecretsReachTheStoreOnlyRedactedAndASessionStaysWithItsNames
 		for _, r := range st.mock.state(t).Requests {
 			if l := leaked(string(r.Body)); len(l) > 0 {
 				t.Errorf("planted secrets in model request %d: %q", r.N, l)
+			}
+		}
+	})
+
+	t.Run("HT28 the case_file and compaction records repeat the planted object and none of its secrets", func(t *testing.T) {
+		caseFiles, compactions := v.of(session.TypeCaseFile), v.of(session.TypeCompaction)
+		if len(caseFiles) != 1 || len(compactions) != 1 {
+			t.Fatalf("%d case_file and %d compaction records, want one of each", len(caseFiles), len(compactions))
+		}
+		var doc struct {
+			Findings []struct{ Text string }
+		}
+		cf := dataOf[session.CaseFileData](t, caseFiles[0])
+		if err := json.Unmarshal(cf.Document, &doc); err != nil || len(doc.Findings) != 1 {
+			t.Fatalf("case file %s: %v", cf.Document, err)
+		}
+		summary := dataOf[session.CompactionData](t, compactions[0])
+		if summary.Kind != session.CompactionSummarized {
+			t.Fatalf("the compaction is %s, want %s", summary.Kind, session.CompactionSummarized)
+		}
+		for _, r := range []struct{ name, text, raw string }{
+			{"case_file", doc.Findings[0].Text, string(caseFiles[0].Data)},
+			{"compaction", summary.Summary, string(compactions[0].Data)},
+		} {
+			// The marker and a tag for each of the four credentials: the text
+			// came from where they were planted.
+			if !strings.Contains(r.text, t52Marker) || strings.Count(r.text, "<redacted:") < len(planted) {
+				t.Errorf("the %s record doesn't repeat the planted text:\n%s", r.name, r.text)
+			}
+			if l := leaked(r.raw); len(l) > 0 {
+				t.Errorf("planted secrets in the %s record: %q", r.name, l)
 			}
 		}
 	})

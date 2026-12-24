@@ -96,6 +96,16 @@ func agentAndTools() Dashboard {
 				t("sum(rate(kaddie_tools_redaction_failures_total[5m]))", "failures"),
 				t("sum(rate(kaddie_tools_payloads_dropped_total[5m]))", "dropped")),
 			p("Forbidden reads by resource type (D8)", "ops", t("sum by (resource) (rate(kaddie_agent_reads_forbidden_total[5m]))", "{{resource}}")),
+			p("Tool sources up (TD3)", "short", t("min by (source) (kaddie_tools_source_up)", "{{source}}")),
+			p("Tools available (TD3)", "short", t("min by (source, tool) (kaddie_tools_tool_available)", "{{tool}}")),
+			p("Refused destinations and source auth failures (HD4, TD2)", "ops",
+				t(`sum by (source, reason) (rate(kaddie_tools_rejected_total{reason=~"Destination|SourceAuthFailed"}[5m]))`, "{{source}} {{reason}}")),
+			p("MCP tool definitions changed (HD3)", "short", t("sum by (source, tool) (kaddie_tools_definition_changed_total)", "{{tool}}")),
+			p("MCP server requests refused (TD1)", "ops", t("sum by (source, method) (rate(kaddie_tools_mcp_server_requests_refused_total[5m]))", "{{source}} {{method}}")),
+			p("OAuth token requests", "ops", t("sum by (source, outcome) (rate(kaddie_tools_token_refresh_total[5m]))", "{{source}} {{outcome}}")),
+			p("Config reloads (TD5)", "short",
+				t("max(kaddie_tools_config_reload_failed)", "last reload rejected"),
+				t("sum by (outcome) (increase(kaddie_tools_config_reloads_total[1h]))", "{{outcome}} in the last hour")),
 		},
 	}
 }
@@ -118,6 +128,14 @@ func sessions() Dashboard {
 			p("Sessions not yet synced to the store", "short", t("sum(kaddie_sessions_unsynced_sessions)", "unsynced")),
 			p("Open follow streams", "short", t("sum(kaddie_sessions_follow_streams)", "streams")),
 			p("Claim wait, p95", "s", t(quantileAll("0.95", "kaddie_sessions_claim_wait_seconds"), "p95")),
+			p("Trigger evaluations", "ops", t("sum by (trigger, outcome) (rate(kaddie_sessions_trigger_evaluations_total[5m]))", "{{trigger}} {{outcome}}")),
+			p("Trigger fires (HD7)", "ops", t("sum by (trigger, mode) (rate(kaddie_sessions_trigger_fired_total[5m]))", "{{trigger}} {{mode}}")),
+			p("Trigger suppressions (HD7)", "ops", t("sum by (trigger, reason) (rate(kaddie_sessions_trigger_suppressed_total[5m]))", "{{trigger}} {{reason}}")),
+			p("Firing trigger instances", "short", t(`sum by (trigger, mode) (kaddie_sessions_trigger_instances{firing="true"})`, "{{trigger}} {{mode}}")),
+			p("Stored trigger instances", "short", t("sum by (trigger) (kaddie_sessions_trigger_instances)", "{{trigger}}")),
+			p("Invalid triggers", "short", t("max by (trigger) (kaddie_sessions_trigger_invalid)", "{{trigger}}")),
+			stat("Triggers paused (L5)", t("max(kaddie_sessions_triggers_paused)", "paused")),
+			p("Webhook requests", "ops", t("sum by (path, outcome) (rate(kaddie_sessions_webhook_requests_total[5m]))", "{{path}} {{outcome}}")),
 		},
 	}
 }

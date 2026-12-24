@@ -41,6 +41,13 @@ func (s *Server) Admin() http.Handler {
 		}
 	})
 	mux.HandleFunc("POST /expire-sessions", func(http.ResponseWriter, *http.Request) { s.ExpireSessions() })
+	mux.HandleFunc("PUT /oauth", func(w http.ResponseWriter, r *http.Request) {
+		var o OAuth
+		if decode(w, r, &o) {
+			s.SetOAuth(o)
+		}
+	})
+	mux.HandleFunc("POST /revoke-tokens", func(http.ResponseWriter, *http.Request) { s.RevokeTokens() })
 	mux.HandleFunc("GET /requests", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, s.Requests()) })
 	mux.HandleFunc("DELETE /requests", func(http.ResponseWriter, *http.Request) { s.Reset() })
 	mux.HandleFunc("GET /responses", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, s.Responses()) })
@@ -141,6 +148,14 @@ func (c *Client) Inject(ctx context.Context, method string, params json.RawMessa
 
 func (c *Client) ExpireSessions(ctx context.Context) error {
 	return c.do(ctx, http.MethodPost, "/expire-sessions", nil, nil)
+}
+
+func (c *Client) SetOAuth(ctx context.Context, o OAuth) error {
+	return c.do(ctx, http.MethodPut, "/oauth", o, nil)
+}
+
+func (c *Client) RevokeTokens(ctx context.Context) error {
+	return c.do(ctx, http.MethodPost, "/revoke-tokens", nil, nil)
 }
 
 func (c *Client) Requests(ctx context.Context) ([]Request, error) {

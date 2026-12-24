@@ -412,6 +412,9 @@ type sourcesOptions struct {
 	// withoutLateSecret starts kaddie-tools before tools-e2e-late exists.
 	withoutLateSecret bool
 	prometheus        bool
+	// install replaces installAgentStack, so another stack (kaddie-ui's) can
+	// be built around the sources.
+	install func(t *testing.T, o stackOption) *agentStack
 }
 
 type sourcesStack struct {
@@ -445,7 +448,11 @@ func installSourcesStack(t *testing.T, o sourcesOptions) *sourcesStack {
 			deleteIfPresent(t, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: systemNamespace}})
 		}
 	})
-	s.agentStack = installAgentStack(t, stackOption{
+	install := o.install
+	if install == nil {
+		install = func(t *testing.T, o stackOption) *agentStack { return installAgentStack(t, o) }
+	}
+	s.agentStack = install(t, stackOption{
 		helm:      []string{"-f", values},
 		caServers: []caServer{{deploy: mcpMockTLS, dns: mcpMockTLS + ".kaddie-system.svc", port: mcpTLSPort, clientSecret: "tools-e2e-client"}},
 		onceSecretsExist: []func(*testing.T, *testCA){func(t *testing.T, ca *testCA) {

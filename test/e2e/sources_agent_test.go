@@ -29,14 +29,15 @@ import (
 
 var wireNameRule = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
-// TestTT8_TT16_TT17_TT21_TT22_TT23_TT25_HT22_HT23_HT24_HT25_ExternalToolsThroughTheAgentOnKind
+// TestTT8_TT16_TT17_TT21_TT22_TT23_TT25_T50_HT2_HT4_HT22_HT23_HT24_HT25_ExternalToolsThroughTheAgentOnKind
 // drives the agent with the scripted mock LLM against the external sources:
 // search_tools and hydration (TT25, HT22), wire and display names (TT22), the
 // mcp overlay and a server-side definition change (TT16), result shaping and
 // server requests (TT17, HT23), truncation (TT21), credentials (TT8),
 // argument checks (TT23, HT22), namespace attribution and visibility (HT24),
-// and Halted (HT25).
-func TestTT8_TT16_TT17_TT21_TT22_TT23_TT25_HT22_HT23_HT24_HT25_ExternalToolsThroughTheAgentOnKind(t *testing.T) {
+// the agent's egress and credentials with these sources (T50, HT2, HT4), and
+// Halted (HT25).
+func TestTT8_TT16_TT17_TT21_TT22_TT23_TT25_T50_HT2_HT4_HT22_HT23_HT24_HT25_ExternalToolsThroughTheAgentOnKind(t *testing.T) {
 	st := installSourcesStack(t, sourcesOptions{prometheus: true})
 	tools := st.tools
 	dst := egressTargets(t)
@@ -459,6 +460,10 @@ func TestTT8_TT16_TT17_TT21_TT22_TT23_TT25_HT22_HT23_HT24_HT25_ExternalToolsThro
 				}
 			}
 		}
+	})
+
+	t.Run("T50 HT2 HT4 a run that calls http and mcp tools leaves the agent with no source connection or credential", func(t *testing.T) {
+		checkSourcesIsolation(t, st)
 	})
 
 	t.Run("TT23 HT22 arguments are checked before anything leaves kaddie-tools", func(t *testing.T) {

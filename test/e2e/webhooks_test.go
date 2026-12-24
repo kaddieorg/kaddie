@@ -375,12 +375,18 @@ func TestWebhooks_HT19_HT20_HS10(t *testing.T) {
 		}
 		defer res.Body.Close()
 		b, _ := io.ReadAll(res.Body)
-		for _, outcome := range []string{"accepted", "unauthorized", "too_large", "bad_request", "not_found", "secret_unavailable"} {
-			if !strings.Contains(string(b), `kaddie_sessions_webhook_requests_total{outcome="`+outcome+`"} `) {
-				t.Errorf("no kaddie_sessions_webhook_requests_total series for %s", outcome)
+		// A request with a valid trigger's path carries it; the others don't.
+		for _, series := range []string{
+			`{outcome="accepted",path="e2e-bearer"}`, `{outcome="unauthorized",path="e2e-bearer"}`,
+			`{outcome="too_large",path="e2e-bearer"}`, `{outcome="bad_request",path="e2e-bearer"}`,
+			`{outcome="not_found",path=""}`, `{outcome="secret_unavailable",path="e2e-absent"}`,
+		} {
+			want := "kaddie_sessions_webhook_requests_total" + series + " "
+			if !strings.Contains(string(b), want) {
+				t.Errorf("no series %s", want)
 			}
-			if strings.Contains(string(b), `kaddie_sessions_webhook_requests_total{outcome="`+outcome+`"} 0\n`) {
-				t.Errorf("outcome %s was never counted", outcome)
+			if strings.Contains(string(b), want+"0\n") {
+				t.Errorf("%s was never counted", series)
 			}
 		}
 	})

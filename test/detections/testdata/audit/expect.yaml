@@ -23,10 +23,18 @@ d11-mode-change:
 - D12
 d12-settings-patch:
 - D12
+hd9-trigger-created:
+- HD9
+hd9-trigger-deleted:
+- HD9
+hd9-trigger-switched-to-active:
+- HD9
 normal-kubelet-projects-the-ui-token: []
+normal-new-leader-finds-its-trigger: []
 normal-sessions-reads-the-config: []
 normal-sessions-renews-its-lease: []
 normal-sessions-reviews-a-token: []
+normal-sessions-writes-trigger-status: []
 normal-tools-creates-a-proposal: []
 normal-tools-reviews-its-access: []
 normal-ui-executes-a-request: []

@@ -51,6 +51,8 @@ PKG ?= ./...
 # kind cluster used by e2e tests.
 K8S          ?= 1.28
 KIND_CLUSTER ?= kaddie-e2e
+# The whole suite takes about an hour: run it with E2E_TIMEOUT=90m.
+E2E_TIMEOUT  ?= 30m
 
 # Component images: one Dockerfile builds any cmd/ binary.
 IMAGE_REPO ?= ghcr.io/kaddieorg
@@ -161,7 +163,7 @@ chart-test: ## helm lint plus render tests, with GitOps on and off.
 
 .PHONY: e2e
 e2e: ## Run kind e2e tests (cluster from kind-up). FOCUS=T6,T43 narrows them.
-	KIND_CLUSTER=$(KIND_CLUSTER) go test -count=1 -tags e2e -timeout 30m ./test/e2e/... $(RUN_FLAG) -v
+	KIND_CLUSTER=$(KIND_CLUSTER) go test -count=1 -tags e2e -timeout $(E2E_TIMEOUT) ./test/e2e/... $(RUN_FLAG) -v
 
 .PHONY: traceability
 traceability: ## Check test/TRACEABILITY.md against the tests that claim spec IDs.

@@ -142,7 +142,7 @@ triggers can't read the cluster either.
 
 - `kubectl auth can-i list pods --as=system:serviceaccount:kaddie-system:kaddie-tools`
   prints `no`.
-- `kaddie_tools_reads_forbidden_total` rises as the agent tries to read.
+- `kaddie_agent_reads_forbidden_total` rises as the agent tries to read.
 
 **Undo:** Run the same `helm upgrade` as for L2. The `kaddie-agent-read` role
 is untouched. You deleted only its binding.
@@ -184,8 +184,9 @@ Set `triggersPaused` to `true`:
 kubectl patch sreconfig default --type merge -p '{"spec":{"triggersPaused":true}}'
 ```
 
-**Effect:** The trigger evaluator evaluates nothing, fires nothing and writes no
-trigger instances, in any mode. People can still start and use sessions.
+**Effect:** No trigger fires, in any mode: no session starts automatically, and
+the evaluator writes no trigger instances. It keeps watching, and it still
+updates each trigger's `status`. People can still start and use sessions.
 
 **Depends on:** kaddie-sessions behaving correctly, since it runs the
 evaluator. If it doesn't, use L6.
@@ -194,9 +195,12 @@ evaluator. If it doesn't, use L6.
 
 - `kubectl get sreconfig default -o jsonpath='{.spec.triggersPaused}'` prints
   `true`.
+- `kaddie_sessions_triggers_paused` is `1` in the kaddie-sessions metrics. It
+  doesn't change when `mode` is `Halted`, which also stops triggers.
 
-Anyone who can change `mode` can change `triggersPaused`. Declarative
-`SREConfig` manifests must omit it.
+Anyone who can change `mode` can change `triggersPaused`. See
+[Enabling the system](deployment.md#enabling-the-system) for what declarative
+`SREConfig` manifests must omit.
 
 **Undo:**
 
@@ -205,7 +209,8 @@ kubectl patch sreconfig default --type merge -p '{"spec":{"triggersPaused":false
 ```
 
 Instances already firing stay firing. Conditions that became true while paused
-fire at their next evaluation.
+fire at their next evaluation. Webhook deliveries and schedule times that fell
+in the pause are dropped.
 
 ## L6: Stop All Sessions
 
@@ -255,5 +260,5 @@ attempt allows, or end with their reason.
 
 ## How This Is Tested
 
-`test/e2e/breakglass_test.go` runs every level except L5 on a kind cluster,
-using the commands above. Run it with `make e2e FOCUS=T31`.
+`test/e2e/breakglass_test.go` runs every level on a kind cluster, using the
+commands above. Run it with `make e2e FOCUS=T31`.

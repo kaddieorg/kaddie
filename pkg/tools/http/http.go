@@ -20,7 +20,6 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
 	"github.com/kaddieorg/kaddie/pkg/tools/config"
-	"github.com/kaddieorg/kaddie/pkg/tools/egress"
 	"github.com/kaddieorg/kaddie/pkg/tools/registry"
 )
 
@@ -62,8 +61,7 @@ type endpoint struct {
 	source      string
 	tool        string
 	target      target
-	client      *egress.Client
-	creds       *registry.Credentials
+	client      *registry.Sender
 	maxResponse int
 	log         *slog.Logger
 }
@@ -75,7 +73,7 @@ func newEndpoint(env registry.Env, t config.Tool) (*endpoint, error) {
 	}
 	return &endpoint{
 		source: env.Config.Name, tool: catalog.DisplayName(env.Config.Name, t.Name), target: tg,
-		client: env.HTTP, creds: env.Creds, maxResponse: env.Config.Limits.MaxResponseBytes, log: env.Log,
+		client: env.HTTP, maxResponse: env.Config.Limits.MaxResponseBytes, log: env.Log,
 	}, nil
 }
 
@@ -96,9 +94,6 @@ func (e *endpoint) handle(ctx context.Context, c catalog.Call) (catalog.Result, 
 		return catalog.Result{}, err
 	}
 	req.Header.Set("Accept", Accept)
-	if err := e.creds.Apply(req.Header); err != nil {
-		return catalog.Result{}, err
-	}
 	resp, err := e.client.Do(req)
 	if err != nil {
 		return catalog.Result{}, e.failed(ctx, err)

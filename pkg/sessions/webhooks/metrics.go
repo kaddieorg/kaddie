@@ -43,18 +43,28 @@ type Metrics struct {
 func NewMetrics() *Metrics {
 	m := &Metrics{requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "kaddie_sessions_webhook_requests_total",
-		Help: "Webhook requests, by how they ended.",
-	}, []string{"outcome"})}
+		Help: "Webhook requests, by path and how they ended. The path is empty unless a valid trigger serves it.",
+	}, []string{"path", "outcome"})}
 	for _, o := range outcomes {
-		m.requests.WithLabelValues(string(o))
+		m.requests.WithLabelValues("", string(o))
 	}
 	return m
 }
 
 func (m *Metrics) Register(r prometheus.Registerer) error { return r.Register(m.requests) }
 
-func (m *Metrics) request(o Outcome) {
+// Forget drops the series of a path no trigger names any more. The series
+// with an empty path stay.
+func (m *Metrics) Forget(path string) {
+	if m != nil && path != "" {
+		m.requests.DeletePartialMatch(prometheus.Labels{"path": path})
+	}
+}
+
+// request counts one request. path must be empty or a path a valid trigger
+// serves, since any caller controls the URL.
+func (m *Metrics) request(path string, o Outcome) {
 	if m != nil {
-		m.requests.WithLabelValues(string(o)).Inc()
+		m.requests.WithLabelValues(path, string(o)).Inc()
 	}
 }

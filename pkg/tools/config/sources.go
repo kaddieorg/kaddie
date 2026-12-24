@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
@@ -34,6 +36,7 @@ var authKeys = map[AuthType][]string{
 	AuthNone:   nil,
 	AuthBearer: {"token"},
 	AuthBasic:  {"password", "username"},
+	AuthOAuth2: {"clientId", "clientSecret"},
 }
 
 // MinHTTPDescription is the shortest description an http tool may have: the
@@ -335,11 +338,14 @@ func (r *rawAuth) resolve(p string, hasSecret bool) (Auth, error) {
 		a.Type = AuthNone
 	}
 	want, ok := authKeys[a.Type]
+	if !ok {
+		return a, bad(p+".type", "must be none, bearer, basic or oauth2, got %q", r.Type)
+	}
 	switch {
-	case a.Type == "oauth2":
-		return a, bad(p+".type", "oauth2 arrives with v1.2: until then use a static token if the provider issues one")
-	case !ok:
-		return a, bad(p+".type", "must be none, bearer or basic, got %q", r.Type)
+	case a.Type == AuthOAuth2 && r.OAuth2 == nil:
+		return a, bad(p+".oauth2", "is required for auth type oauth2: it says where to request the token")
+	case a.Type != AuthOAuth2 && r.OAuth2 != nil:
+		return a, bad(p+".oauth2", "is only for auth type oauth2")
 	}
 	got := sortedKeys(a.Keys)
 	if strings.Join(got, ",") != strings.Join(want, ",") {
@@ -353,7 +359,63 @@ func (r *rawAuth) resolve(p string, hasSecret bool) (Auth, error) {
 			return a, err
 		}
 	}
+	if r.OAuth2 != nil {
+		o, err := r.OAuth2.resolve(p + ".oauth2")
+		if err != nil {
+			return a, err
+		}
+		a.OAuth2 = o
+	}
 	return a, nil
+}
+
+// scopeToken is RFC 6749 §3.3's: printable ASCII but space, " and \.
+var scopeToken = regexp.MustCompile(`^[\x21\x23-\x5b\x5d-\x7e]+$`)
+
+func (r *rawOAuth2) resolve(p string) (*OAuth2, error) {
+	u, err := tokenURL(p+".tokenUrl", r.TokenURL)
+	if err != nil {
+		return nil, err
+	}
+	o := &OAuth2{TokenURL: u, Scopes: r.Scopes, Audience: r.Audience, ClientAuth: ClientAuth(r.ClientAuth)}
+	for i, s := range o.Scopes {
+		if !scopeToken.MatchString(s) {
+			return nil, bad(fmt.Sprintf("%s.scopes[%d]", p, i), "%q is not a scope: one scope per entry, with no spaces", s)
+		}
+	}
+	switch o.ClientAuth {
+	case "":
+		o.ClientAuth = ClientAuthBasic
+	case ClientAuthBasic, ClientAuthPost:
+	default:
+		return nil, bad(p+".clientAuth", "must be basic or post, got %q", r.ClientAuth)
+	}
+	return o, nil
+}
+
+// tokenURL checks an oauth2 tokenUrl. Unlike a source's url it is https even
+// for a Service, since it carries the client secret, and it may hold a query.
+// Its errors don't repeat the value, which may hold a credential.
+func tokenURL(path, raw string) (*url.URL, error) {
+	if raw == "" {
+		return nil, bad(path, "is required: the https URL of the token endpoint")
+	}
+	u, err := url.Parse(raw)
+	switch {
+	case strings.IndexFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0:
+		return nil, bad(path, "holds whitespace or a control character")
+	case err != nil:
+		return nil, bad(path, "is not a URL")
+	case u.Scheme != "https":
+		return nil, bad(path, "must start with https://, also for an in-cluster Service: the request carries the client secret")
+	case u.Opaque != "" || u.Host == "" || u.Hostname() == "" || !validHost(u) || !validPort(u):
+		return nil, bad(path, "has no valid host and port")
+	case u.User != nil:
+		return nil, bad(path, "holds userinfo: put credentials in the source's secret and auth.keys")
+	case u.Fragment != "" || strings.Contains(raw, "#"):
+		return nil, bad(path, "has a fragment")
+	}
+	return u, nil
 }
 
 func secretKey(p, key string, hasSecret bool) error {

@@ -1,0 +1,35 @@
+title: HD9 SRETrigger created, changed or deleted
+id: 2b0f6c1a-9d47-4c3e-8a15-6f2d9c7b4e81
+status: stable
+description: >-
+  Someone wrote an SRETrigger: a create, a change (a switch to Active included) or a delete (harness §11.4 HD9). A trigger starts agent sessions with no person asking. Dry runs are excluded, and so are kaddie-sessions' own status writes.
+references:
+  - docs/audit-policy.md
+tags:
+  - kaddie.hd9
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    verb: [create, update, patch, delete, deletecollection]
+    objectRef.apiGroup: kaddie.org
+    objectRef.resource: sretriggers
+  filter_dry_run:
+    requestURI|contains: dryRun=All
+  filter_own_status:
+    user.username: system:serviceaccount:kaddie-system:kaddie-sessions
+    objectRef.subresource: status
+  # A new leader always sends this create; 409 says the trigger was already there.
+  filter_outcome_exists:
+    verb: create
+    user.username: system:serviceaccount:kaddie-system:kaddie-sessions
+    objectRef.name: proposal-outcome
+    responseStatus.code: 409
+  condition: selection and not filter_dry_run and not filter_own_status and not filter_outcome_exists
+falsepositives:
+  - >-
+    kaddie-sessions creates the proposal-outcome trigger when it becomes leader and the trigger is missing, and deletes it when sessions.triggers.proposalOutcome.enabled is false.
+  - >-
+    A deployment or GitOps sync that applies trigger manifests.
+level: informational

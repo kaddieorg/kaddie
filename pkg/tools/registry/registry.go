@@ -7,9 +7,9 @@
 //
 // A source type (http, mcp) plugs in as a Factory, keyed by
 // config.SourceType in a Factories map. A Factory gets an Env (the source's
-// config, its egress client, its credentials, a logger and the metrics) and
-// returns a Source. A Source reports its tools as plain data in a Listing:
-// each Tool's source-local name, description, effective input schema and
+// config, a Sender that sends its requests with its credential, a logger and
+// the metrics) and returns a Source. A Source reports its tools as plain data
+// in a Listing: each Tool's source-local name, description, effective input schema and
 // handler, plus the tools (or, with an empty Tool name, the whole source) it
 // could not serve and why.
 //
@@ -28,6 +28,16 @@
 //   - the definition hash and, for a Listing with LiveDefinitions, the
 //     logged and counted definition changes (D20);
 //   - the §6.5 log lines and the source and tool gauges.
+//
+// # OAuth 2
+//
+// For auth type oauth2 the registry also builds the source's oauth.Tokens,
+// with its own egress client pinned to the token endpoint and given the
+// source's CA and client certificate, and runs it beside the Source. A source
+// that has never had a token is unavailable with TokenRequestFailed. Once it
+// has had one, a failed request leaves its tools in the catalog: the source
+// counts as down and its calls fail with SourceUnavailable
+// (TokenRequestFailed), which takes precedence over Unreachable.
 //
 // A Source calls the changed func Run gives it after it re-lists; the
 // registry then rebuilds the catalog and logs that source's lines.
@@ -74,6 +84,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/tools/config"
 	"github.com/kaddieorg/kaddie/pkg/tools/egress"
 	"github.com/kaddieorg/kaddie/pkg/tools/limits"
+	"github.com/kaddieorg/kaddie/pkg/tools/oauth"
 	"github.com/kaddieorg/kaddie/pkg/tools/result"
 	"github.com/kaddieorg/kaddie/pkg/tools/schema"
 )
@@ -96,6 +107,9 @@ type Options struct {
 	// ReloadInterval and CredentialInterval default to the constants.
 	ReloadInterval     time.Duration
 	CredentialInterval time.Duration
+	// TokenBackoffMin and TokenBackoffMax default to oauth's constants.
+	TokenBackoffMin time.Duration
+	TokenBackoffMax time.Duration
 }
 
 type Registry struct {
@@ -122,6 +136,9 @@ type runtime struct {
 	creds   *Credentials
 	client  *egress.Client
 	ca      []byte
+	// tokens and tokenClient are set for auth type oauth2.
+	tokens      *oauth.Tokens
+	tokenClient *egress.Client
 	// reason is a fixed catalog-level reason: Disabled, CAInvalid or
 	// ConfigInvalid, the last with the error in err.
 	reason string
@@ -204,6 +221,9 @@ func (r *Registry) start(rt *runtime) {
 	}
 	ctx, cancel := context.WithCancel(r.ctx)
 	rt.cancel = cancel
+	if rt.tokens != nil {
+		go rt.tokens.Run(ctx)
+	}
 	go rt.src.Run(ctx, func() {
 		rt.dirty.Store(true)
 		r.poke()
@@ -293,8 +313,23 @@ func (r *Registry) newRuntime(s config.Source, clusterDomain string) *runtime {
 	if err != nil {
 		return misconfigured(rt, &config.Error{Path: fmt.Sprintf("sources[%d].url", s.Index), Problem: err.Error()})
 	}
+	sender := &Sender{source: s.Name, client: client, creds: rt.creds}
+	if o := s.Auth.OAuth2; o != nil {
+		// The source's CA was accepted above, so this fails only for the URL.
+		ecfg.URL, ecfg.OnRefused = o.TokenURL, r.onTokenRefused(s.Name)
+		if rt.tokenClient, err = r.opts.NewClient(ecfg); err != nil {
+			return misconfigured(rt, &config.Error{Path: fmt.Sprintf("sources[%d].auth.oauth2.tokenUrl", s.Index), Problem: err.Error()})
+		}
+		rt.tokens = oauth.New(oauth.Config{
+			Client: rt.tokenClient, URL: o.TokenURL, Scopes: o.Scopes, Audience: o.Audience,
+			InBody: o.ClientAuth == config.ClientAuthPost, Timeout: s.Limits.Timeout,
+			Credential: rt.creds.client, Report: r.tokenReport(rt),
+			BackoffMin: r.opts.TokenBackoffMin, BackoffMax: r.opts.TokenBackoffMax,
+		})
+		sender.tokens = rt.tokens
+	}
 	src, err := factory(Env{
-		Config: s, HTTP: client, Creds: rt.creds, Metrics: r.opts.Metrics,
+		Config: s, HTTP: sender, Metrics: r.opts.Metrics,
 		Log: r.opts.Log.With("source", s.Name),
 	})
 	if err != nil {
@@ -326,10 +361,53 @@ func (r *Registry) onRefused(source string) func(context.Context, string, bool) 
 	}
 }
 
+// onTokenRefused logs and counts a dial-time refusal at a token endpoint. A
+// call never returns it as its own error, so it is counted here.
+func (r *Registry) onTokenRefused(source string) func(context.Context, string, bool) {
+	return func(_ context.Context, addr string, _ bool) {
+		r.opts.Log.Warn("destination refused", "source", source, "address", addr)
+		if r.opts.Metrics.Rejected != nil {
+			r.opts.Metrics.Rejected.WithLabelValues(source, api.ReasonDestination).Inc()
+		}
+	}
+}
+
+// tokenReport counts and logs each token request of rt, rebuilds the catalog
+// and gauges when its state changed, and wakes a Waker when a token arrives
+// after a failure. With no failure before it, the source is waiting on that
+// same request, so it needs no wake.
+func (r *Registry) tokenReport(rt *runtime) func(oauth.Event) {
+	return func(e oauth.Event) {
+		name := rt.cfg.Name
+		r.opts.Metrics.TokenRefresh.WithLabelValues(name, string(e.Outcome)).Inc()
+		if e.Outcome != oauth.OutcomeSuccess {
+			r.opts.Log.Warn("token request failed", "source", name, "outcome", string(e.Outcome),
+				"status", e.Status, "errorCode", e.Code, "cause", e.Cause)
+		}
+		if !e.Changed {
+			return
+		}
+		rt.dirty.Store(true)
+		r.poke()
+		if w, ok := rt.src.(Waker); ok && e.Recovered {
+			w.Wake()
+		}
+	}
+}
+
+// tokenFailed reports whether rt's last token request failed.
+func (rt *runtime) tokenFailed() bool { return rt.tokens != nil && rt.tokens.State().Failed() }
+
+// up reports whether rt's source answers and, with oauth2, its token endpoint.
+func (rt *runtime) up() bool { return rt.src.Up() && !rt.tokenFailed() }
+
 // wrap is §10.2 steps 4 and 6 around a source's handler.
 func (rt *runtime) wrap(h catalog.Handler) catalog.Handler {
 	return func(ctx context.Context, c catalog.Call) (catalog.Result, error) {
 		reason := rt.creds.Reason()
+		if reason == "" && rt.tokenFailed() {
+			return catalog.Result{}, tokenUnavailable(rt.cfg.Name)
+		}
 		if reason == "" && !rt.src.Up() {
 			reason = api.AvailUnreachable
 		}
@@ -417,8 +495,18 @@ func (r *Registry) refresh() {
 			continue
 		}
 		reasonChanged, certChanged := rt.creds.refresh()
-		if certChanged && rt.client != nil {
-			rt.client.CloseIdleConnections()
+		if certChanged {
+			for _, c := range []*egress.Client{rt.client, rt.tokenClient} {
+				if c != nil {
+					c.CloseIdleConnections()
+				}
+			}
+		}
+		if rt.tokens != nil {
+			rt.tokens.Check()
+			if (reasonChanged || certChanged) && rt.creds.Reason() == "" {
+				rt.tokens.Retry()
+			}
 		}
 		if reasonChanged {
 			rt.dirty.Store(true)
@@ -507,6 +595,9 @@ func (r *Registry) view(rt *runtime, taken map[string]bool) (view, []catalog.Bui
 	if v.reason == "" {
 		v.reason = rt.creds.Reason()
 	}
+	if v.reason == "" && rt.tokens != nil && !rt.tokens.State().Issued() {
+		v.reason = api.AvailTokenRequestFailed
+	}
 	if v.reason != "" {
 		return v, nil
 	}
@@ -514,6 +605,9 @@ func (r *Registry) view(rt *runtime, taken map[string]bool) (view, []catalog.Bui
 	for _, u := range v.listing.Unavailable {
 		if u.Tool == "" {
 			v.reason = u.Reason
+			if rt.tokenFailed() {
+				v.reason = api.AvailTokenRequestFailed
+			}
 			return v, nil
 		}
 	}
@@ -575,7 +669,7 @@ func (r *Registry) observe(views []view, logged func(*runtime) bool) {
 		name := v.rt.cfg.Name
 		sources[name] = true
 		up := 0.0
-		if v.reason == "" && v.rt.src.Up() {
+		if v.reason == "" && v.rt.up() {
 			up = 1
 		}
 		m.SourceUp.WithLabelValues(name).Set(up)
@@ -654,7 +748,7 @@ func (r *Registry) logLines(v view) {
 		return
 	}
 	deferred := rt.cfg.Type == config.TypeMCP
-	attrs := []any{"source", name, "type", typ, "up", rt.src.Up()}
+	attrs := []any{"source", name, "type", typ, "up", rt.up()}
 	if v.listing.Protocol != "" {
 		attrs = append(attrs, "protocol", v.listing.Protocol)
 	}

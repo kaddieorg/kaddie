@@ -16,13 +16,13 @@ import (
 	"github.com/kaddieorg/kaddie/test/internal/testutil"
 )
 
-// v1Detections is every detection the v1 release ships (implementation plan
-// T6.11): base D1 to D12, HD1, HD2, HD5, HD6, HD8, UD2, UD4, UD5, and Session
-// Store §16.4's flapping leadership. HD3 waits for MCP and HD4, HD7, HD9 and
-// TD1 to TD5 for triggers and tools (T11.6).
+// v1Detections is every detection the release ships: base D1 to D12, HD1 to
+// HD9, UD2, UD4, UD5, kaddie-tools TD1 to TD5, and Session Store §16.4's
+// flapping leadership.
 var v1Detections = []string{
 	"D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12",
-	"HD1", "HD2", "HD5", "HD6", "HD8", "UD2", "UD4", "UD5", "SS16.4",
+	"HD1", "HD2", "HD3", "HD4", "HD5", "HD6", "HD7", "HD8", "HD9",
+	"TD1", "TD2", "TD3", "TD4", "TD5", "UD2", "UD4", "UD5", "SS16.4",
 }
 
 var uuidRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)

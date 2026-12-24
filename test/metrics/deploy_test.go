@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"sigs.k8s.io/yaml"
@@ -96,6 +97,12 @@ func TestDashboards_EveryPanelQueriesOnlyV1Metrics(t *testing.T) {
 		"kaddie_agent_proposals_total", "kaddie_agent_proposals_high_risk_total", "kaddie_agent_reads_forbidden_total",
 		"kaddie_tools_redaction_failures_total", "kaddie_sessions_integrity_failures_total",
 		"kaddie_sessions_auth_total", "kaddie_ui_executions_total", "kaddie_ui_execution_hash_mismatch_total",
+		"kaddie_sessions_trigger_evaluations_total", "kaddie_sessions_trigger_fired_total",
+		"kaddie_sessions_trigger_suppressed_total", "kaddie_sessions_trigger_instances",
+		"kaddie_sessions_trigger_invalid", "kaddie_sessions_triggers_paused", "kaddie_sessions_webhook_requests_total",
+		"kaddie_tools_source_up", "kaddie_tools_tool_available", "kaddie_tools_rejected_total",
+		"kaddie_tools_results_truncated_total", "kaddie_tools_definition_changed_total",
+		"kaddie_tools_mcp_server_requests_refused_total", "kaddie_tools_config_reload_failed",
 	} {
 		if !used[name] {
 			t.Errorf("no dashboard panel shows %s", name)
@@ -119,6 +126,9 @@ func TestDetections_EveryPrometheusRuleParsesAndQueriesOnlyV1Metrics(t *testing.
 			if _, err := Check(r.Expr); err != nil {
 				t.Errorf("%s: %v", r.Alert, err)
 			}
+			if strings.Contains(r.Expr, "avg_over_time") {
+				t.Errorf("%s: avg_over_time skips the hours before a series existed, so a problem that starts with its series never exceeds it: use sum_over_time over the whole window", r.Alert)
+			}
 			if r.Labels["spec"] == "" || r.Labels["severity"] == "" || r.Annotations["summary"] == "" {
 				t.Errorf("%s: needs the labels spec and severity and a summary", r.Alert)
 			}
@@ -132,7 +142,7 @@ func TestDetections_EveryPrometheusRuleParsesAndQueriesOnlyV1Metrics(t *testing.
 func TestCheck_RejectsWhatTheDashboardsAndRulesMustNeverDo(t *testing.T) {
 	for name, expr := range map[string]string{
 		"syntax error":                 `sum(rate(kaddie_ui_auth_total[5m])`,
-		"a metric outside the v1 set":  `kaddie_tools_token_refresh_total > 0`,
+		"a metric outside the v1 set":  `kaddie_sessions_forwarded_total > 0`,
 		"a metric that doesn't exist":  `rate(kaddie_made_up_total[5m])`,
 		"a label the metric lacks":     `kaddie_ui_auth_total{user="alice"}`,
 		"grouping by a label it lacks": `sum by (user) (rate(kaddie_ui_auth_total[5m]))`,

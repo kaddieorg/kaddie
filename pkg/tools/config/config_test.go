@@ -292,8 +292,20 @@ func TestTT5_ASourceErrorMakesOnlyThatSourceInvalid(t *testing.T) {
 		{"no-break space in the path", "sources: [ { name: a, type: mcp, url: \"https://a.example/m\u00a0cp\" } ]", "sources[0].url", "whitespace"},
 		{"TT14 http outside the cluster", `sources: [ { name: a, type: mcp, url: "http://grafana.example.com/mcp" } ]`, "sources[0].url", "outside the cluster"},
 		{"http to another cluster domain", `sources: [ { name: a, type: mcp, url: "http://g.monitoring.svc.other.local/mcp" } ]`, "sources[0].url", "outside the cluster"},
-		{"oauth2 before v1.2", `sources: [ { name: a, type: mcp, url: "https://a.example", auth: { type: oauth2 } } ]`, "sources[0].auth.type", "v1.2"},
-		{"unknown auth", `sources: [ { name: a, type: mcp, url: "https://a.example", auth: { type: digest } } ]`, "sources[0].auth.type", "none, bearer or basic"},
+		{"oauth2 without its block", oauthSource(``), "sources[0].auth.oauth2", "required"},
+		{"oauth2 block on bearer", `sources: [ { name: a, type: mcp, url: "https://a.example", secret: a, auth: { type: bearer, keys: { token: t }, oauth2: { tokenUrl: "https://idp.example/t" } } } ]`, "sources[0].auth.oauth2", "only for"},
+		{"oauth2 block on no auth", `sources: [ { name: a, type: mcp, url: "https://a.example", auth: { oauth2: { tokenUrl: "https://idp.example/t" } } } ]`, "sources[0].auth.oauth2", "only for"},
+		{"oauth2 without tokenUrl", oauthSource(`, oauth2: {}`), "sources[0].auth.oauth2.tokenUrl", "required"},
+		{"TT14 http tokenUrl", oauthSource(`, oauth2: { tokenUrl: "http://idp.example/token" }`), "sources[0].auth.oauth2.tokenUrl", "https://"},
+		{"TT14 http tokenUrl in the cluster", oauthSource(`, oauth2: { tokenUrl: "http://idp.auth.svc/token" }`), "sources[0].auth.oauth2.tokenUrl", "https://"},
+		{"tokenUrl with userinfo", oauthSource(`, oauth2: { tokenUrl: "https://u:p@idp.example/token" }`), "sources[0].auth.oauth2.tokenUrl", "userinfo"},
+		{"tokenUrl with a fragment", oauthSource(`, oauth2: { tokenUrl: "https://idp.example/token#x" }`), "sources[0].auth.oauth2.tokenUrl", "fragment"},
+		{"tokenUrl without a host", oauthSource(`, oauth2: { tokenUrl: "https:///token" }`), "sources[0].auth.oauth2.tokenUrl", "host"},
+		{"two scopes in one entry", oauthSource(`, oauth2: { tokenUrl: "https://idp.example/t", scopes: [ "a b" ] }`), "sources[0].auth.oauth2.scopes[0]", "scope"},
+		{"unknown clientAuth", oauthSource(`, oauth2: { tokenUrl: "https://idp.example/t", clientAuth: jwt }`), "sources[0].auth.oauth2.clientAuth", "basic or post"},
+		{"unknown oauth2 key", oauthSource(`, oauth2: { tokenUrl: "https://idp.example/t", resource: x }`), "sources[0].auth.oauth2.resource", "not a known key"},
+		{"oauth2 without clientSecret", `sources: [ { name: a, type: mcp, url: "https://a.example", secret: a, auth: { type: oauth2, keys: { clientId: id }, oauth2: { tokenUrl: "https://idp.example/t" } } } ]`, "sources[0].auth.keys", "clientId and clientSecret"},
+		{"unknown auth", `sources: [ { name: a, type: mcp, url: "https://a.example", auth: { type: digest } } ]`, "sources[0].auth.type", "none, bearer, basic or oauth2"},
 		{"bearer without token key", `sources: [ { name: a, type: mcp, url: "https://a.example", secret: a, auth: { type: bearer, keys: { password: p } } } ]`, "sources[0].auth.keys", "token"},
 		{"basic missing password", `sources: [ { name: a, type: mcp, url: "https://a.example", secret: a, auth: { type: basic, keys: { username: u } } } ]`, "sources[0].auth.keys", "password and username"},
 		{"none with keys", `sources: [ { name: a, type: mcp, url: "https://a.example", auth: { type: none, keys: { token: t } } } ]`, "sources[0].auth.keys", "no keys"},
@@ -528,5 +540,21 @@ func TestLoad(t *testing.T) {
 	var ce *config.Error
 	if !errors.As(err, &ce) || !strings.Contains(err.Error(), p) {
 		t.Errorf("a structural error: %v", err)
+	}
+}
+
+// oauthSource is an oauth2 mcp source with rest added to its auth.
+func oauthSource(rest string) string {
+	return `sources: [ { name: a, type: mcp, url: "https://a.example", secret: a, auth: { type: oauth2, keys: { clientId: id, clientSecret: secret }` + rest + ` } } ]`
+}
+
+func TestTT20_AnOAuth2Source(t *testing.T) {
+	c, err := parse(t, oauthSource(`, oauth2: { tokenUrl: "https://idp.example/oauth2/token?tenant=a", scopes: [ metrics_read, logs_read ], audience: "" }`))
+	if err != nil || len(c.Invalid) != 0 {
+		t.Fatalf("%v %v", err, c.Invalid)
+	}
+	o := c.Sources[0].Auth.OAuth2
+	if o.TokenURL.String() != "https://idp.example/oauth2/token?tenant=a" || strings.Join(o.Scopes, " ") != "metrics_read logs_read" || o.Audience != "" || o.ClientAuth != config.ClientAuthBasic {
+		t.Errorf("oauth2 = %+v", o)
 	}
 }

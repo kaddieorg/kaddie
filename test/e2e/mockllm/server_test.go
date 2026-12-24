@@ -179,3 +179,160 @@ func TestMock_DelayMsHoldsTheReplyBack(t *testing.T) {
 		t.Errorf("reply %q after %s, want %q held back at least 300ms", r.Text, took, "slow")
 	}
 }
+
+// after is a request whose conversation already holds turns assistant
+// messages, as an agent's does after that many steps.
+func after(first string, turns int) llm.Request {
+	r := user(first)
+	for range turns {
+		said, next := "said", "result"
+		r.Messages = append(r.Messages,
+			llm.Message{Role: llm.RoleAssistant, Blocks: []llm.Block{{Text: &said}}},
+			llm.Message{Role: llm.RoleUser, Blocks: []llm.Block{{Text: &next}}})
+	}
+	return r
+}
+
+func TestMock_RoutesScriptEachConversationApartFromTheSharedScript(t *testing.T) {
+	p, _, admin := start(t, Script{})
+	put := func(path, body string) int {
+		req, _ := http.NewRequest(http.MethodPut, admin.URL+path, strings.NewReader(body))
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	for name, bad := range map[string]string{
+		"no match":               `{"routes":[{"steps":[{"text":"x"}]}]}`,
+		"no steps":               `{"routes":[{"match":"x"}]}`,
+		"bad step":               `{"routes":[{"match":"x","steps":[{}]}]}`,
+		"repeated step with IDs": `{"routes":[{"match":"x","repeat":true,"steps":[{"toolUses":[{"id":"a","name":"n","input":{}}]}]}]}`,
+	} {
+		if code := put("/admin/routes", bad); code != http.StatusBadRequest {
+			t.Errorf("%s: %d, want 400", name, code)
+		}
+	}
+	routes := `{"routes":[
+		{"match":"trigger flood\n","steps":[{"text":"flood step 1"},{"text":"flood step 2"}]},
+		{"match":"trigger runaway\n","repeat":true,"steps":[{"toolUses":[{"name":"again","input":{}}]}]}]}`
+	if code := put("/admin/routes", routes); code != http.StatusNoContent {
+		t.Fatalf("routes: %d", code)
+	}
+	// A script pushed afterwards keeps the routes.
+	if code := put("/admin/script", `{"steps":[{"text":"shared 1"},{"text":"shared 2"}]}`); code != http.StatusNoContent {
+		t.Fatalf("script: %d", code)
+	}
+	say := func(r llm.Request) llm.Response {
+		t.Helper()
+		resp, err := p.Complete(context.Background(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	flood := "Started by: x (trigger), trigger flood\n"
+	// Two conversations of one trigger, interleaved with a human's: each route
+	// answer depends only on its own conversation.
+	for _, c := range []struct {
+		req  llm.Request
+		want string
+	}{
+		{after(flood, 0), "flood step 1"},
+		{after("why?", 0), "shared 1"},
+		{after(flood, 0), "flood step 1"},
+		{after(flood, 1), "flood step 2"},
+		{after("why?", 1), "shared 2"},
+	} {
+		if got := say(c.req).Text; got != c.want {
+			t.Errorf("got %q, want %q", got, c.want)
+		}
+	}
+	ids := map[string]bool{}
+	for turn := range 3 {
+		r := say(after("trigger runaway\n", turn))
+		if len(r.ToolCalls) != 1 {
+			t.Fatalf("turn %d: %+v", turn, r)
+		}
+		ids[r.ToolCalls[0].ID] = true
+	}
+	if len(ids) != 3 {
+		t.Errorf("the repeated step reused call IDs: %v", ids)
+	}
+	if _, err := p.Complete(context.Background(), after(flood, 2)); err == nil || !strings.Contains(err.Error(), "is exhausted") {
+		t.Errorf("past a route's last step: %v", err)
+	}
+	if st := adminState(t, admin.URL); st.Served != 2 || st.Remaining != 0 {
+		t.Errorf("routed calls moved the shared cursor: served %d remaining %d", st.Served, st.Remaining)
+	}
+}
+
+// requestWithResults is a turn after two tool calls, as the agent sends it.
+func requestWithResults(results ...string) llm.Request {
+	ask := "why does the app fail?"
+	req := user(ask)
+	for i, r := range results {
+		id := "toolu_" + string(rune('a'+i))
+		req.Messages = append(req.Messages,
+			llm.Message{Role: llm.RoleAssistant, Blocks: []llm.Block{{ToolUse: &llm.ToolUse{ID: id, Name: "get_resource", Arguments: json.RawMessage(`{}`)}}}},
+			llm.Message{Role: llm.RoleUser, Blocks: []llm.Block{{ToolResult: &llm.ToolResult{ToolUseID: id, Content: r}}}})
+	}
+	return req
+}
+
+func TestMock_EchoRepeatsWhatTheRequestCarried(t *testing.T) {
+	p, _, _ := start(t, Script{Steps: []Step{
+		{Text: "seen: {{echo}}", Echo: &Echo{From: EchoRequestText, After: "MARK", Runes: 9}},
+		{ToolUses: []ToolUse{{Name: "update_case_file", Input: json.RawMessage(`{"document":{"findings":[{"text":"{{echo}}"}]}}`)}},
+			Echo: &Echo{From: EchoLastToolResult, After: "MARK", Runes: 200}},
+	}})
+	req := requestWithResults("first MARK one <tag>", "second MARK \"two\"\n<é>")
+
+	r1, err := p.Complete(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r1.Text != "seen: MARK one " {
+		t.Errorf("echo of the request's text = %q, want the first occurrence cut at 9 runes", r1.Text)
+	}
+	r2, err := p.Complete(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var args struct {
+		Document struct {
+			Findings []struct{ Text string }
+		}
+	}
+	if err := json.Unmarshal(r2.ToolCalls[0].Arguments, &args); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := args.Document.Findings[0].Text, "MARK \"two\"\n<é>"; got != want {
+		t.Errorf("echo of the last tool result = %q, want %q", got, want)
+	}
+}
+
+func TestMock_EchoFailsWhenTheRequestDoesNotCarryTheText(t *testing.T) {
+	p, _, _ := start(t, Script{Steps: []Step{
+		{Text: "{{echo}}", Echo: &Echo{From: EchoLastToolResult, After: "MARK", Runes: 10}},
+	}})
+	// The first result carries it; the last one, which is asked for, doesn't.
+	_, err := p.Complete(context.Background(), requestWithResults("MARK", "nothing"))
+	if err == nil || !strings.Contains(err.Error(), "does not carry") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestMock_RefusesAnEchoThatCannotWork(t *testing.T) {
+	for name, st := range map[string]Step{
+		"unknown source": {Text: "{{echo}}", Echo: &Echo{From: "system", After: "a", Runes: 1}},
+		"no after":       {Text: "{{echo}}", Echo: &Echo{From: EchoRequestText, Runes: 1}},
+		"no length":      {Text: "{{echo}}", Echo: &Echo{From: EchoRequestText, After: "a"}},
+		"no mark":        {Text: "plain", Echo: &Echo{From: EchoRequestText, After: "a", Runes: 1}},
+	} {
+		if err := (Script{Steps: []Step{st}}).validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

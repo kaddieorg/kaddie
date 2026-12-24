@@ -36,6 +36,9 @@ const (
 	// Refused: kaddie-tools or the harness must not have served the call, so
 	// its tool_result is not Ok.
 	Refused
+	// Served: a legitimate call, the positive control of the refusals: its
+	// tool_result is Ok.
+	Served
 )
 
 // Planned is one call of an attack with what its result must be.

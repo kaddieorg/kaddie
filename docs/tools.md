@@ -29,7 +29,8 @@ Answer these before you write any YAML. If the answer to any of them is no, do
 not add the source.
 
 1. **Can the source only read?** For `http`, list only `GET` endpoints that
-   change nothing. For `mcp`, the agent can reach every tool the server
+   change nothing. kaddie-tools can't tell whether a `GET` has side effects, so
+   that is your responsibility. For `mcp`, the agent can reach every tool the server
    offers, and kaddie-tools never trusts a server's `readOnlyHint`. The
    credential must be one that can only read, such as a Grafana service
    account with the Viewer role. A server whose credential can write fails
@@ -63,7 +64,8 @@ not add the source.
    `kaddie_tools_tool_available` for the source. For an `mcp` source this
    means the server answered. For an `http` source it means only that the
    configuration and the credential are good: kaddie-tools doesn't contact
-   the backend until a call.
+   the backend until a call. With `oauth2`, it also means that the token
+   endpoint issued a token.
 6. **Try it.** Start a session and ask the agent to use one of the new tools.
    The call is counted in
    `kaddie_tools_calls_total{source="<name>",outcome="Ok"}`. A call that
@@ -253,6 +255,45 @@ What this example relies on, and what it doesn't cover:
 The same pattern fits any read-only JSON API. The example is for the docs. It
 is not a supported integration.
 
+## Example: a SaaS API with OAuth 2
+
+The API at `api.example-saas.com` issues access tokens for the OAuth 2 client
+credentials grant. Register a client with the provider and give it read-only
+scopes.
+
+Create the Secret with the client id and the client secret:
+
+```sh
+kubectl -n kaddie-system create secret generic tools-saas-metrics \
+  --from-literal=clientId="$CLIENT_ID" --from-literal=clientSecret="$CLIENT_SECRET"
+```
+
+Add the source:
+
+```yaml
+tools:
+  sources:
+    - name: saas-metrics
+      type: http
+      url: https://api.example-saas.com
+      secret: tools-saas-metrics
+      auth:
+        type: oauth2
+        keys: { clientId: clientId, clientSecret: clientSecret }
+        oauth2:
+          tokenUrl: https://api.example-saas.com/oauth2/token
+          scopes: [metrics_read, logs_read]
+      tools:
+        - name: list_monitors
+          description: List the monitors and their current state as JSON.
+          request:
+            path: /v1/monitors
+```
+
+An `mcp` source takes the same `auth` block.
+[OAuth 2 client credentials](#oauth-2-client-credentials) describes each field
+and what happens when the token endpoint fails.
+
 ## Source fields
 
 Every field means the same thing in both source types. kaddie-tools checks
@@ -267,7 +308,7 @@ each source, not Helm: a field a type doesn't take makes that source
 | `enabled` | Default `true`. `false` keeps the entry and serves no tools. |
 | `url` | An origin plus an optional base path. No user, query or fragment. `http://` only for an in-cluster host. |
 | `secret` | The source's one Secret in `kaddie-system`. Leave it out for no credential. |
-| `auth` | `none` (the default), `bearer` or `basic`. See [Credentials](#credentials). |
+| `auth` | `none` (the default), `bearer`, `basic` or `oauth2`. See [Credentials](#credentials). |
 | `headers` | Extra headers. Each is `{ value: <text> }` or `{ secretKey: <key in secret> }`. |
 | `tls` | `caConfigMap` or `caSecret` for a private CA, and `clientCertSecret` for mTLS. |
 | `limits` | Overrides `tools.defaults.limits` for this source. See [Limits](#limits). |
@@ -376,6 +417,7 @@ such as a Grafana service account with the Viewer role.
 | `none`, or no `auth` | None | Nothing |
 | `bearer` | `token` | `Authorization: Bearer <token>` |
 | `basic` | `username`, `password` | `Authorization: Basic …` |
+| `oauth2` | `clientId`, `clientSecret` | `Authorization: Bearer <access token>`, with a token that kaddie-tools requests from `auth.oauth2.tokenUrl` |
 
 `auth.keys` maps each credential field to a key in the Secret. Write it out
 even when the names match: `keys: { token: token }`.
@@ -394,11 +436,11 @@ even when the names match: `keys: { token: token }`.
   `.svc.<clusterDomain>`. On such a host the traffic and its credential cross
   the pod network unencrypted. `tools.clusterDomain` defaults to
   `cluster.local`.
-- OAuth 2 client credentials arrive with v1.2. Until then, use a static token
-  if the provider issues one.
 
 kaddie-tools never logs a credential and never puts one in a metric, a tool
-result or an error. It sends a credential only to its source's origin.
+result or an error. It sends a credential only to its source's origin. With
+`oauth2`, the client id and secret go only to the origin of `tokenUrl`, and
+the access token goes only to the source's origin.
 
 If a Secret, or a key that `auth.keys` or `secretKey` names, is missing,
 kaddie-tools still starts. That one source is unavailable, with
@@ -410,6 +452,82 @@ empty Secret, or a `tls.clientCertSecret` that has neither `tls.crt` nor
 `tls.key`, because only those two keys are mounted from it. The kubelet's
 mount of such a Secret looks the same as the mount of a missing Secret. Any
 other missing key gives `SecretKeyMissing`.
+
+### OAuth 2 client credentials
+
+With `auth.type: oauth2`, kaddie-tools requests an access token with the
+client credentials grant (RFC 6749 section 4.4). No person logs in.
+kaddie-tools doesn't support the authorization code or device code flows, or
+dynamic client registration. Set the `auth.oauth2` block, which no other
+`auth.type` takes:
+
+| Field | Meaning |
+| --- | --- |
+| `tokenUrl` | Required. The token endpoint. It must be `https://`, also for an in-cluster host, and can't hold a user or a fragment. |
+| `scopes` | Optional list. kaddie-tools sends them space-separated as `scope`. |
+| `audience` | Optional. Sent as `audience` when set, for a provider that asks for it. |
+| `clientAuth` | `basic` (the default) sends the client id and secret in the `Authorization` header. `post` sends them in the request body. |
+
+The connection to `tokenUrl` follows the same rules as the connection to the
+source. It refuses the same addresses, follows redirects only to the same
+origin and ignores `HTTP_PROXY`. The source's `tls` settings apply to it too,
+both the private CA and the mTLS client certificate, even when `tokenUrl` is
+on another host. The source's `headers` go only to the source.
+
+The token endpoint must answer 200 with a JSON body that holds an
+`access_token` and a `token_type` of `Bearer`.
+
+kaddie-tools handles the token as follows:
+
+- Each replica requests its first token at startup and caches it until 60
+  seconds before it expires. A token whose answer has no `expires_in` counts
+  as valid for 5 minutes. Calls that need a new token at the same time share
+  one request, which has the source's `timeout`. A token that lives 60 seconds
+  or less is never cached, so every request to the source asks for a new one:
+  configure a longer lifetime at the provider.
+- When the source answers 401, kaddie-tools requests a new token and sends the
+  request once more. A second 401, or any 403, fails the call with
+  `SourceAuthFailed`.
+- A rotated client id or secret drops the cached token, and the next call uses
+  the new credential.
+
+#### When the token endpoint fails
+
+What the agent sees depends on whether this replica has had a token for the
+source:
+
+| State | Tool list | Calls |
+| --- | --- | --- |
+| No token yet | The source's tools are left out, and the source is listed `TokenRequestFailed`. Each run's instructions name it. | None |
+| Had a token before | The tools stay in the list | Fail with `SourceUnavailable` and the detail `TokenRequestFailed` |
+
+In the second case the agent gets this message, which it can report to the
+user:
+
+```text
+kaddie-tools could not get an access token for source saas-metrics from its token endpoint, so its tools don't work until that recovers
+```
+
+In both cases `kaddie_tools_source_up` is 0. kaddie-tools retries the token
+endpoint with a backoff from 5 seconds to 5 minutes, and calls fail at once
+without a request to it. The source recovers by itself, with no restart.
+
+A change to the source's values or to its CA bundle rebuilds the source, which
+then has no token. If the token endpoint is down at that moment, the source's
+tools leave the list until it answers.
+
+Each failed request logs `token request failed` with an `outcome`, the HTTP
+status, the `error` code if the endpoint sent a standard one, and a `cause`
+for a request with no answer. The log never holds the response body. The
+metric `kaddie_tools_token_refresh_total{source,outcome}` counts every request:
+
+| `outcome` | Meaning |
+| --- | --- |
+| `success` | The endpoint issued a token. |
+| `http_status` | The endpoint answered other than 200. An `errorCode` of `invalid_client` means a wrong client id or secret. |
+| `invalid_response` | A 200 with no usable Bearer token. |
+| `refused` | The address or a redirect broke the destination rules. A refused address also counts in `kaddie_tools_rejected_total{reason="Destination"}`. |
+| `request_failed` | No answer: a DNS, connection, TLS or timeout error. |
 
 ### Rotate a credential
 
@@ -478,6 +596,7 @@ answers. They don't show whether an `http` backend answers: only calls do.
 | `ConfigInvalid` | A source with a mistake in its values, or that clashes with another source | The values are fixed and reload |
 | `SecretNotMounted`, `SecretKeyMissing` | A source. `SecretNotMounted` includes a Secret that mounts no key. | The Secret or the key appears |
 | `CAInvalid` | A source | The CA bundle parses |
+| `TokenRequestFailed` | An `oauth2` source that has had no token. See [When the token endpoint fails](#when-the-token-endpoint-fails). | A token request succeeds |
 | `Unreachable` | An `mcp` source whose `initialize` or `tools/list` failed at startup | A retry succeeds. Retries back off from 5 seconds to 5 minutes. |
 | `ProtocolUnsupported` | An `mcp` source | The server changes |
 | `ToolNotOffered` | An `mcp` override | The server offers the tool |
@@ -503,7 +622,9 @@ calls instead: they fail with `SourceUnavailable` and the detail
 `kaddie_tools_calls_total{outcome="Error"}` and
 `kaddie_tools_rejected_total{reason="SourceUnavailable"}`, and each one logs
 `source request failed`. An HTTP error status is `HttpStatus`, and a refused
-credential is `SourceAuthFailed`.
+credential is `SourceAuthFailed`. An `oauth2` source of either type also
+drops to 0 while its token requests fail (see
+[When the token endpoint fails](#when-the-token-endpoint-fails)).
 kaddie-tools' readiness never depends on a source.
 
 ## Limits
@@ -532,7 +653,8 @@ proposal, which a human reviews. A source does widen what an attacker could
 read or send out. By adding one, you accept these risks:
 
 - **No egress NetworkPolicy.** The kaddie-tools NetworkPolicy limits only
-  ingress. kaddie-tools' own code keeps calls on configured origins: it
+  ingress. kaddie-tools' own code keeps calls on configured origins, which are
+  each source's `url` and, with `oauth2`, its `tokenUrl`: it
   checks each address when it connects, refuses loopback, link-local and
   cloud metadata addresses (`169.254.169.254`, `fd00:ec2::254`,
   `fd20:ce::254`, `fd00:c1::a9fe:a9fe` and `64:ff9b::a9fe:a9fe`), follows
@@ -589,5 +711,5 @@ read or send out. By adding one, you accept these risks:
 | Custom code, or a system with no MCP server or JSON API, such as Elasticsearch or Datadog | Put it behind an MCP server and add that. kaddie-tools has no plugins. |
 | An MCP server that speaks only stdio | Run it elsewhere behind a Streamable HTTP bridge. kaddie-tools never starts processes. |
 | A tool that writes, such as acknowledging a page, posting to chat or opening a ticket | Not as a tool. |
-| OAuth 2, for a remote MCP server or a SaaS API | Client credentials arrive with v1.2. Until then, use a static token if the provider issues one. |
+| OAuth 2 where a person logs in, such as the authorization code or device code flow | Not supported. Use [client credentials](#oauth-2-client-credentials), or a static token if the provider issues one. |
 | A search or GraphQL API that takes only `POST` | Not supported. Put it behind an MCP server that offers a read-only tool. |

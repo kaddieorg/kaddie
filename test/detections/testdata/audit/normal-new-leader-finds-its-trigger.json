@@ -1,0 +1,81 @@
+{
+  "annotations": {
+    "authorization.k8s.io/decision": "allow",
+    "authorization.k8s.io/reason": "RBAC: allowed by ClusterRoleBinding \"kaddie-sessions\" of ClusterRole \"kaddie-sessions\" to ServiceAccount \"kaddie-sessions/kaddie-system\""
+  },
+  "apiVersion": "audit.k8s.io/v1",
+  "auditID": "b1e0ea08-9e27-4742-bc41-b8bcc990a069",
+  "kind": "Event",
+  "level": "RequestResponse",
+  "objectRef": {
+    "apiGroup": "kaddie.org",
+    "apiVersion": "v1alpha1",
+    "name": "proposal-outcome",
+    "resource": "sretriggers"
+  },
+  "requestObject": {
+    "apiVersion": "kaddie.org/v1alpha1",
+    "kind": "SRETrigger",
+    "metadata": {
+      "creationTimestamp": null,
+      "labels": {
+        "app.kubernetes.io/managed-by": "kaddie-sessions"
+      },
+      "name": "proposal-outcome"
+    },
+    "spec": {
+      "controls": {
+        "cooldown": "10s"
+      },
+      "mode": "Active",
+      "session": {
+        "goal": "A proposal from this session has an outcome, was dismissed by an operator, or couldn't be pushed, so no PR was opened. Check whether the problem is resolved. If it isn't, investigate further; if it couldn't be pushed, read the reason before redrafting.",
+        "resume": "ProposalSession"
+      },
+      "watch": {
+        "apiVersion": "kaddie.org/v1alpha1",
+        "resource": "sreproposals",
+        "when": "(has(object.status.execution) \u0026\u0026 has(object.status.execution.phase)) || (has(object.status.approval) \u0026\u0026 object.status.approval.phase == 'Dismissed') || (has(object.status.render) \u0026\u0026 object.status.render.phase == 'Failed') || (has(object.status.pr) \u0026\u0026 object.status.pr.state in ['Merged', 'Closed']) || has(object.status.pushFailure)"
+      }
+    },
+    "status": {}
+  },
+  "requestReceivedTimestamp": "2026-12-24T22:09:17.308184Z",
+  "requestURI": "/apis/kaddie.org/v1alpha1/sretriggers",
+  "responseStatus": {
+    "code": 409,
+    "details": {
+      "group": "kaddie.org",
+      "kind": "sretriggers",
+      "name": "proposal-outcome"
+    },
+    "message": "sretriggers.kaddie.org \"proposal-outcome\" already exists",
+    "metadata": {},
+    "reason": "AlreadyExists",
+    "status": "Failure"
+  },
+  "sourceIPs": [
+    "10.244.0.36"
+  ],
+  "stage": "ResponseComplete",
+  "stageTimestamp": "2026-12-24T22:09:17.312680Z",
+  "user": {
+    "extra": {
+      "authentication.kubernetes.io/pod-name": [
+        "kaddie-sessions-649cc4c8c7-ndhss"
+      ],
+      "authentication.kubernetes.io/pod-uid": [
+        "6ceaf03c-7f27-48bd-bd28-a55cf99a75f1"
+      ]
+    },
+    "groups": [
+      "system:serviceaccounts",
+      "system:serviceaccounts:kaddie-system",
+      "system:authenticated"
+    ],
+    "uid": "da83b0ce-3bc9-4fc9-82a5-fcd10524f3a0",
+    "username": "system:serviceaccount:kaddie-system:kaddie-sessions"
+  },
+  "userAgent": "component/v0.0.0 (linux/amd64) kubernetes/$Format",
+  "verb": "create"
+}

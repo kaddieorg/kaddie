@@ -90,8 +90,15 @@ func New(cfg Config) *Handler {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	status, outcome := h.serve(r)
-	h.cfg.Metrics.request(outcome)
+	status, path, outcome := h.serve(r)
+	// The path's last trigger may have gone since the lookup, and its series
+	// with it.
+	if path != "" {
+		if _, ok := h.cfg.Evaluator.LookupWebhook(path); !ok {
+			path = ""
+		}
+	}
+	h.cfg.Metrics.request(path, outcome)
 	if status == http.StatusServiceUnavailable {
 		w.Header().Set("Retry-After", "1")
 	}
@@ -101,44 +108,45 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(status)
 }
 
-// serve answers with a bare status (§15.4).
-func (h *Handler) serve(r *http.Request) (int, Outcome) {
+// serve answers with a bare status (§15.4). The label is the path once a
+// valid trigger is found to serve it, else empty.
+func (h *Handler) serve(r *http.Request) (status int, label string, outcome Outcome) {
 	path, ok := strings.CutPrefix(r.URL.Path, pathPrefix)
 	if !ok || path == "" || strings.Contains(path, "/") || r.Method != http.MethodPost {
-		return http.StatusNotFound, OutcomeNotFound
+		return http.StatusNotFound, "", OutcomeNotFound
 	}
 	if h.cfg.Serving != nil && !h.cfg.Serving() {
-		return http.StatusServiceUnavailable, OutcomeNotLeader
+		return http.StatusServiceUnavailable, "", OutcomeNotLeader
 	}
 	target, ok := h.cfg.Evaluator.LookupWebhook(path)
 	if !ok {
-		return http.StatusNotFound, OutcomeNotFound
+		return http.StatusNotFound, "", OutcomeNotFound
 	}
 	if !h.allow(path) {
-		return http.StatusTooManyRequests, OutcomeRateLimited
+		return http.StatusTooManyRequests, path, OutcomeRateLimited
 	}
 
 	bodyAuthentic, st, oc := h.authenticate(r, target)
 	if st != 0 {
-		return st, oc
+		return st, path, oc
 	}
 	body, st, oc := readBody(r)
 	if st != 0 {
-		return st, oc
+		return st, path, oc
 	}
 	if !bodyAuthentic(body) {
-		return http.StatusUnauthorized, OutcomeUnauthorized
+		return http.StatusUnauthorized, path, OutcomeUnauthorized
 	}
 
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err != nil || payload == nil {
-		return http.StatusBadRequest, OutcomeBadRequest
+		return http.StatusBadRequest, path, OutcomeBadRequest
 	}
 	if err := h.cfg.Evaluator.Deliver(r.Context(), path, payload, body); err != nil {
 		h.log.Warn("webhook delivery not queued", "trigger", target.Trigger, "error", err.Error())
-		return http.StatusAccepted, OutcomeDeliverFailed
+		return http.StatusAccepted, path, OutcomeDeliverFailed
 	}
-	return http.StatusAccepted, OutcomeAccepted
+	return http.StatusAccepted, path, OutcomeAccepted
 }
 
 func (h *Handler) authenticate(r *http.Request, t triggers.WebhookTarget) (func(body []byte) bool, int, Outcome) {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,6 +15,9 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 
 	agenttools "github.com/kaddieorg/kaddie/pkg/agent/tools"
@@ -31,10 +35,10 @@ const captureSessionsAuditEnv = "KADDIE_CAPTURE_SESSIONS_AUDIT"
 
 // TestT31_BreakGlassLevelsTakeEffect runs the commands of docs/runbook.md on
 // the agent stack, as written: L1 (Halted), L2 (the propose RoleBinding), L3
-// (the read ClusterRoleBinding), L4 (the agent to zero) and L6 (kaddie-sessions
-// to zero). L2 and L3 must take effect on the very next request, and the helm
-// upgrade the runbook gives as their undo must bring them back. L5 needs
-// triggers, which v1 doesn't ship. The cluster is left as found.
+// (the read ClusterRoleBinding), L4 (the agent to zero), L5 (triggersPaused)
+// and L6 (kaddie-sessions to zero). L2 and L3 must take effect on the very next
+// request, and the helm upgrade the runbook gives as their undo must bring them
+// back. The cluster is left as found.
 //
 // Needs the images of test/infra/e2e-images.sh (skips without them).
 func TestT31_BreakGlassLevelsTakeEffect(t *testing.T) {
@@ -201,6 +205,10 @@ func TestT31_BreakGlassLevelsTakeEffect(t *testing.T) {
 
 	captureSessionsAudit(t) // the pod still holds the start and the claim of L4's session
 
+	t.Run("L5 triggersPaused stops automatic sessions, not a person's, and undoing it lets the trigger fire", func(t *testing.T) {
+		checkPauseTriggers(t, st)
+	})
+
 	t.Run("L6 scaling kaddie-sessions to zero ends sessions, leaves proposals and the kill switch alone", func(t *testing.T) {
 		kubectl(t, "-n", systemNamespace, "scale", "deploy/"+sessionsService, "--replicas=0")
 		t.Cleanup(func() {
@@ -243,6 +251,68 @@ func TestT31_BreakGlassLevelsTakeEffect(t *testing.T) {
 			t.Errorf("the mode is %s, want Enabled", got)
 		}
 	})
+}
+
+// checkPauseTriggers runs L5 of the runbook against an Active watch trigger.
+func checkPauseTriggers(t *testing.T, st *agentStack) {
+	const name = "breakglass-cm"
+	grantOperatorVisibility(t)
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: triggerNamespace}}
+	if err := admin.Create(ctx, ns); err != nil && !apierrors.IsAlreadyExists(err) {
+		t.Fatal(err)
+	}
+	tr := watchConfigMaps(name, v1.TriggerModeActive)
+	t.Cleanup(func() {
+		setConfig(t, func(s *v1.SREConfigSpec) { s.TriggersPaused = false })
+		deleteIfPresent(t, tr)
+		deleteIfPresent(t, ns)
+	})
+	if err := admin.Create(ctx, tr); err != nil {
+		t.Fatal(err)
+	}
+	s := newTriggerStack(t, st.sessionsCA)
+	eventually(t, name+" to become Valid", 2*time.Minute, func() bool {
+		status, _ := validCondition(t, name)
+		return status == "True"
+	})
+	broken := func(cm string) {
+		t.Helper()
+		if err := admin.Create(ctx, configMap(cm)); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { deleteIfPresent(t, configMap(cm)) })
+	}
+	broken("broken-before-pause")
+	eventually(t, "the trigger to start a session before the pause", 2*time.Minute, func() bool { return len(s.sessionsOf(t, name)) == 1 })
+
+	metrics := portForward(t, "deploy/"+sessionsService, 9090)
+	paused := func(want string) {
+		t.Helper()
+		eventually(t, "kaddie_sessions_triggers_paused to be "+want, time.Minute, func() bool {
+			res, err := http.Get("http://" + metrics + "/metrics")
+			if err != nil {
+				return false
+			}
+			defer res.Body.Close()
+			b, err := io.ReadAll(res.Body)
+			return err == nil && strings.Contains(string(b), "\nkaddie_sessions_triggers_paused "+want+"\n")
+		})
+	}
+
+	kubectl(t, "patch", "sreconfig", "default", "--type", "merge", "-p", `{"spec":{"triggersPaused":true}}`)
+	if got := kubectl(t, "get", "sreconfig", "default", "-o", "jsonpath={.spec.triggersPaused}"); strings.TrimSpace(got) != "true" {
+		t.Errorf("the runbook's check prints %q, want true", got)
+	}
+	paused("1")
+	broken("broken-while-paused")
+	stays(t, "no instance and no session while paused", 30*time.Second, func() bool {
+		return len(s.instances(t, name)) == 1 && len(s.sessionsOf(t, name)) == 1
+	})
+	st.startSession(t, "A person can still start a session while triggers are paused.")
+
+	kubectl(t, "patch", "sreconfig", "default", "--type", "merge", "-p", `{"spec":{"triggersPaused":false}}`)
+	paused("0")
+	eventually(t, "the object that matched while paused to start a session", 2*time.Minute, func() bool { return len(s.sessionsOf(t, name)) == 2 })
 }
 
 func mustMode(t *testing.T, tools *agenttools.Client) string {

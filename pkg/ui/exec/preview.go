@@ -140,6 +140,18 @@ func (s *session) resolveAll(pv *Preview, reqs []v1alpha1.APIRequest, applied in
 				pv.Requests[i].Namespaced = &ns
 				continue
 			}
+			// The CRD may be one already applied: discovery lags behind it.
+			if crd, namespaced, ok := definedBy(reqs[:i], req.RequestFields); ok && !t.served {
+				if why = scopeMismatch(req.RequestFields, namespaced); why == "" {
+					pv.Requests[i].Namespaced = &namespaced
+					if i >= applied {
+						pv.Requests[i].DryRun = DryRun{Reason: reasonNotServedYet, Message: fmt.Sprintf(
+							"The cluster serves %s in %s only after request %d creates it.",
+							clip(resourceName(req.RequestFields)), clip(req.APIVersion), crd+1)}
+					}
+					continue
+				}
+			}
 			reason = why
 		}
 		if i < applied {

@@ -27,6 +27,9 @@ const (
 const (
 	reasonNotPreviewed = "NotPreviewed"
 	reasonApplied      = "Applied"
+	// NotServedYet: an earlier request of the proposal creates the CRD that
+	// will serve the resource.
+	reasonNotServedYet = "NotServedYet"
 )
 
 // FieldChange is one leaf field a request changes. Before is absent for an

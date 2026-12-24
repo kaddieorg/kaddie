@@ -22,6 +22,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -1199,6 +1200,120 @@ func TestT19_AStopNeverOverwritesAnotherOperatorsProgress(t *testing.T) {
 	if ex := getProposal(t, p.Name).Status.Execution; ex == nil || ex.ActedBy != "someone-else" {
 		t.Errorf("status.execution = %+v, want the other operator's left alone", ex)
 	}
+}
+
+const crdResource = "customresourcedefinitions"
+
+func crdBody(group, plural, kind string) string {
+	return `{"apiVersion":"apiextensions.k8s.io/v1","kind":"CustomResourceDefinition","metadata":{"name":"` + plural + "." + group + `"},` +
+		`"spec":{"group":"` + group + `","scope":"Namespaced","names":{"plural":"` + plural + `","singular":"` + strings.ToLower(kind) + `","kind":"` + kind + `"},` +
+		`"versions":[{"name":"v1","served":true,"storage":true,"schema":{"openAPIV3Schema":{"type":"object",` +
+		`"properties":{"spec":{"type":"object","properties":{"size":{"type":"integer"}}}}}}}]}}`
+}
+
+func crdCreate(group, plural, kind string) v1.APIRequest {
+	return v1.APIRequest{RequestFields: v1.RequestFields{Verb: "create", APIVersion: "apiextensions.k8s.io/v1", Resource: crdResource,
+		Body: crdBody(group, plural, kind)}}
+}
+
+func crCreate(group, plural, kind, ns string) v1.APIRequest {
+	return v1.APIRequest{RequestFields: v1.RequestFields{Verb: "create", APIVersion: group + "/v1", Resource: plural, Namespace: ns,
+		Body: `{"apiVersion":"` + group + `/v1","kind":"` + kind + `","metadata":{"name":"one","namespace":"` + ns + `"},"spec":{"size":1}}`}}
+}
+
+func deleteCRDAfter(t *testing.T, name string) {
+	t.Helper()
+	t.Cleanup(func() {
+		u := &unstructured.Unstructured{}
+		u.SetAPIVersion("apiextensions.k8s.io/v1")
+		u.SetKind("CustomResourceDefinition")
+		u.SetName(name)
+		_ = k8s.Delete(ctx, u)
+	})
+}
+
+func crdOperator(t *testing.T, name, group string, plurals ...string) (token, user string) {
+	t.Helper()
+	return uiOperator(t, name, append(operatorRules(),
+		rule("apiextensions.k8s.io", []string{"get", "create"}, crdResource),
+		rule(group, []string{"get", "create"}, plurals...))...)
+}
+
+// runCRDThenCR executes a CRD and a custom resource of it: the run stops
+// after the CRD, and the rest runs once the cluster serves the kind.
+func runCRDThenCR(t *testing.T, rig *uiRig, token, user string, p *v1.SREProposal) {
+	t.Helper()
+	pv := rig.preview(t, token, p.Name)
+	rp := pv.Requests[1]
+	if len(pv.CanAct) != 0 || rp.DryRun.OK || rp.DryRun.Reason != "NotServedYet" || !strings.Contains(rp.DryRun.Message, "after request 1 creates it") ||
+		rp.Resolved || rp.Namespaced == nil || !*rp.Namespaced {
+		t.Fatalf("preview = %+v", pv)
+	}
+	assertStoppedBefore(t, rig.execute(t, token, p.Name, confirmed(pv, true)), 1)
+	assertStarted(t, p.Name, user, 1)
+
+	eventually(t, "the new kind to be dry-run", func() error {
+		pv = rig.preview(t, token, p.Name)
+		if len(pv.CanAct) != 0 {
+			t.Fatalf("canAct = %+v after the CRD was applied", pv.CanAct)
+		}
+		if !pv.Requests[1].DryRun.OK {
+			return fmt.Errorf("dry run = %+v", pv.Requests[1].DryRun)
+		}
+		return nil
+	})
+	if resp := rig.execute(t, token, p.Name, confirmed(pv, true)); resp.Result != uiexec.ResultExecuted || resp.Phase != "Executed" {
+		t.Fatalf("response = %+v", resp)
+	}
+}
+
+func TestT11_T17_ACustomResourceRunsAfterTheRequestThatCreatesItsCRD(t *testing.T) {
+	rig := newUIRig(t, "crd", nil)
+	const group = "uix-new.example.com"
+	token, user := crdOperator(t, "crd", group, "widgets")
+	deleteCRDAfter(t, "widgets."+group)
+
+	for name, bad := range map[string]v1.APIRequest{
+		"another plural":  crCreate(group, "gizmos", "Widget", rig.ns),
+		"another group":   crCreate("uix-other.example.com", "widgets", "Widget", rig.ns),
+		"the wrong scope": crCreate(group, "widgets", "Widget", ""),
+	} {
+		p := createProposal(t, crdCreate(group, "widgets", "Widget"), bad)
+		if pv := rig.preview(t, token, p.Name); len(pv.CanAct) != 1 || pv.CanAct[0].Reason != "Unresolvable" {
+			t.Errorf("%s: canAct = %+v, want Unresolvable", name, pv.CanAct)
+		}
+	}
+	reversed := createProposal(t, crCreate(group, "widgets", "Widget", rig.ns), crdCreate(group, "widgets", "Widget"))
+	if pv := rig.preview(t, token, reversed.Name); len(pv.CanAct) != 1 || pv.CanAct[0].Reason != "Unresolvable" {
+		t.Errorf("a CRD created afterwards: canAct = %+v, want Unresolvable", pv.CanAct)
+	}
+
+	runCRDThenCR(t, rig, token, user, createProposal(t, crdCreate(group, "widgets", "Widget"), crCreate(group, "widgets", "Widget", rig.ns)))
+}
+
+func TestT11_T17_AKindAddedToAGroupThatWasAlreadyReadIsFound(t *testing.T) {
+	rig := newUIRig(t, "crd-cached", nil)
+	const group = "uix-cached.example.com"
+	token, user := crdOperator(t, "crd-cached", group, "gadgets", "doohickeys")
+	deleteCRDAfter(t, "gadgets."+group)
+	deleteCRDAfter(t, "doohickeys."+group)
+	first := &unstructured.Unstructured{}
+	if err := first.UnmarshalJSON([]byte(crdBody(group, "gadgets", "Gadget"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := k8s.Create(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	gadget := createProposal(t, crCreate(group, "gadgets", "Gadget", rig.ns))
+	eventually(t, "the first kind to be served", func() error {
+		if pv := rig.preview(t, token, gadget.Name); len(pv.CanAct) != 0 || !pv.Requests[0].DryRun.OK {
+			return fmt.Errorf("preview = %+v", pv)
+		}
+		return nil
+	})
+
+	runCRDThenCR(t, rig, token, user,
+		createProposal(t, crdCreate(group, "doohickeys", "Doohickey"), crCreate(group, "doohickeys", "Doohickey", rig.ns)))
 }
 
 func TestT19_AConflictingStatusWriteNeverOverwritesAnOutcome(t *testing.T) {

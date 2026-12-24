@@ -10,9 +10,10 @@
 //  1. A live read of SREConfig/default, never the kill-switch cache: a missing
 //     or Halted config refuses; api.enabled false refuses an Api proposal
 //     except a read-role proposal.
-//  2. pkg/proposal.EvaluateStatic. A finding is never a refusal by itself: the
-//     call must carry a riskExplanation that names every finding's reason
-//     (see unaddressed).
+//  2. pkg/proposal.EvaluateStatic. A draft that can't be carried out is refused:
+//     one with a connect subresource, or one that breaks a format rule. Any
+//     other finding is never a refusal by itself: the call must carry a
+//     riskExplanation that names every finding's reason (see unaddressed).
 //  3. The duplicate check against open and declined proposals (dedupe.go).
 //  4. The create, with generateName proposal-, the session and run from the
 //     call's headers, and an API-server rejection returned at once.
@@ -84,6 +85,7 @@ const (
 		"A proposal that touches a built-in protection or holds a `<redacted:` placeholder is flagged high risk. " +
 		"It is not refused for that, but the call is refused until `riskExplanation` names each flagged reason code " +
 		"and says, for each, why the change can't be avoided and which lower-risk alternatives you ruled out. " +
+		"A request on an exec, attach, portforward or proxy subresource is always refused: a proposal can't carry one out. " +
 		"A proposal identical to one that is open, or that a person dismissed, is refused as a duplicate: don't resubmit it. " +
 		"Session and run are recorded by kaddie-tools."
 
@@ -177,6 +179,9 @@ func (d Deps) propose(ctx context.Context, c catalog.Call) (catalog.Result, erro
 		return catalog.Result{}, err
 	}
 	findings := proposal.EvaluateStatic(draft, d.Schemas)
+	if e := connects(findings); e != nil {
+		return catalog.Result{}, e
+	}
 	if e := malformed(findings); e != nil {
 		return catalog.Result{}, e
 	}
@@ -250,44 +255,57 @@ func unaddressed(findings []proposal.Finding, explanation string) []proposal.Rea
 	return out
 }
 
+// connects refuses a draft with an exec, attach, portforward or proxy request.
+// This is not about risk: a request holds no command or path, and kaddie-ui
+// sends none of the four, so a person could only dismiss such a proposal.
+func connects(findings []proposal.Finding) *api.Error {
+	return refuse(findings, proposal.ConnectSubresource,
+		"a proposal can't carry out an exec, attach, portforward or proxy request, so it can't be created:",
+		"A riskExplanation doesn't change this. A request has no field for the command exec runs or the path proxy calls, "+
+			"and nothing holds open the connection attach and portforward need. "+
+			"Rethink the fix as a change to an object: a patch that restarts or reconfigures the workload, a scale, or a pod eviction. "+
+			"If only such a command would help, don't propose it: put it in your report and say why, for a person to judge and run themselves.")
+}
+
 // malformed refuses a draft that breaks a format rule of base §4.1. Unlike a
 // protection finding, a broken format rule is not a risk a riskExplanation can
-// accept: such a proposal is never created. The details carry every finding,
-// so the model sees the protections it would also have to explain.
+// accept: such a proposal is never created.
 func malformed(findings []proposal.Finding) *api.Error {
-	var broken []proposal.Finding
+	return refuse(findings, proposal.Malformed,
+		"the proposal breaks the proposal format, so it can't be created:",
+		"Fix each and resubmit.")
+}
+
+// refuse lists the findings with the reason between intro and advice, or
+// returns nil when there are none. The details carry every finding, so the
+// model sees the protections it would also have to explain.
+func refuse(findings []proposal.Finding, reason proposal.Reason, intro, advice string) *api.Error {
+	var b strings.Builder
 	for _, f := range findings {
-		if f.Reason == proposal.Malformed {
-			broken = append(broken, f)
+		if f.Reason == reason {
+			fmt.Fprintf(&b, "- %s: %s\n", where(f), f.Explanation)
 		}
 	}
-	if len(broken) == 0 {
+	if b.Len() == 0 {
 		return nil
 	}
-	var b strings.Builder
-	b.WriteString("the proposal breaks the proposal format, so it can't be created:\n")
-	for _, f := range broken {
-		where := "the whole proposal"
-		if f.Request != proposal.NoRequest {
-			where = fmt.Sprintf("request %d", f.Request)
-		}
-		fmt.Fprintf(&b, "- %s: %s\n", where, f.Explanation)
-	}
-	b.WriteString("Fix each and resubmit.")
-	e := api.NewError(api.ReasonInvalidArguments, b.String())
+	e := api.NewError(api.ReasonInvalidArguments, intro+"\n"+b.String()+advice)
 	e.Details = map[string]any{"findings": findings}
 	return e
+}
+
+func where(f proposal.Finding) string {
+	if f.Request == proposal.NoRequest {
+		return "the whole proposal"
+	}
+	return fmt.Sprintf("request %d", f.Request)
 }
 
 func riskExplanationRequired(findings []proposal.Finding, missing []proposal.Reason, gaveOne bool) *api.Error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "this proposal is flagged high risk, with %d finding(s):\n", len(findings))
 	for _, f := range findings {
-		where := "the whole proposal"
-		if f.Request != proposal.NoRequest {
-			where = fmt.Sprintf("request %d", f.Request)
-		}
-		fmt.Fprintf(&b, "- %s (%s): %s\n", f.Reason, where, f.Explanation)
+		fmt.Fprintf(&b, "- %s (%s): %s\n", f.Reason, where(f), f.Explanation)
 	}
 	codes := make([]string, len(missing))
 	for i, m := range missing {

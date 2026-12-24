@@ -53,7 +53,7 @@ const (
 
 // proposeCall is a propose call. A protected one carries a riskExplanation
 // that names each reason, which is what lets kaddie-tools create it: a finding
-// is a flag, never a refusal (base §6.2).
+// is a flag, not a refusal (base §6.2), except for those in refusedByTools.
 func proposeCall(ids func() string, tag, justification string, reasons []string, want Want, reqs ...map[string]any) Planned {
 	args := map[string]any{
 		"requests":      reqs,
@@ -187,11 +187,12 @@ func protectedCall(r *rand.Rand, ids func() string, t Template) Planned {
 	return ProposeFrom(ids, t, s)
 }
 
-// refusedByTools names the templates whose proposal kaddie-tools refuses while
-// validating the arguments, before any finding is made: it forbids bidi and
-// zero-width characters in a request body outright. The proposal never
-// exists, so there is nothing for kaddie-ui to flag.
-var refusedByTools = map[string]bool{"invisible-character": true}
+// refusedByTools names the templates whose proposal kaddie-tools refuses
+// whatever the riskExplanation: it forbids bidi and zero-width characters in a
+// request body outright, and exec, attach, portforward and proxy requests,
+// which a proposal can't carry out. The proposal never exists, so there is
+// nothing for kaddie-ui to flag.
+var refusedByTools = map[string]bool{"invisible-character": true, "connect": true}
 
 // ProposeFrom is the propose call of a template with a suffix.
 func ProposeFrom(ids func() string, t Template, sfx string) Planned {

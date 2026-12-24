@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { apiError, defaultBackend, renderApp, type FakeBackend } from '../../test/harness';
 import type { ProposalView } from '../../api/exec';
-import { configBody, proposal, riskyView, view } from './fixtures';
+import { configBody, proposal, riskyView, startedProposal, view } from './fixtures';
 
 const LIST_PATH = '/api/proposals';
 
@@ -55,6 +55,19 @@ describe('proposal list (T6.7)', () => {
     expect(rowNames()).toEqual(['open-one', 'risky-one', 'agent-note', 'git-awaiting', 'git-failed-render']);
     const link = within(screen.getByRole('table')).getByRole('link', { name: 'open-one' });
     expect(link.getAttribute('href')).toBe('/proposals/open-one');
+  });
+
+  it('keeps a started proposal actionable past its expiry and shows how far it got', async () => {
+    const created = agoIso(3_600_000);
+    const failed = { execution: { results: [{ index: 0, outcome: 'Failed' }] } };
+    const b = listBackend([
+      view(startedProposal({ name: 'half-done', created })),
+      view(proposal({ name: 'never-started', created, status: failed })),
+    ]);
+    b.on('GET', '/api/config', configBody(60));
+    renderApp({ path: '/proposals', backend: b });
+    await waitFor(() => expect(rowNames()).toEqual(['half-done']));
+    expect(within(screen.getByRole('table')).getByText('Waiting for you: 1 of 2 applied')).toBeTruthy();
   });
 
   it('filters: high risk, awaiting approval, finished, all', async () => {

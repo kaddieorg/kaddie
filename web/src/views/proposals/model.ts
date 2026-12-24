@@ -1,5 +1,5 @@
 import type { LiveProposal } from '../../api/k8s';
-import type { ProposalView, Refusal } from '../../api/exec';
+import type { DryRun, ProposalView, Refusal } from '../../api/exec';
 import type { ResourceAddress } from '../../api/resources';
 import { arr, obj, splitApiVersion, str, type Obj } from '../../components/records/decode';
 import type { SreModeState } from '../../components/ModeBanner';
@@ -72,8 +72,24 @@ export function terminalOutcome(p: LiveProposal): string {
   return '';
 }
 
+/** How many leading requests are recorded as applied. Mirrors Go's proposal.Applied. */
+export function applied(p: LiveProposal): number {
+  if (proposalType(p) !== 'Api') return 0;
+  const results = arr(p.status?.execution?.results);
+  const requests = arr(obj(p.spec.api).requests).length;
+  let n = 0;
+  while (n < requests && n < results.length && obj(results[n]).index === n && obj(results[n]).outcome === 'Succeeded') n++;
+  return n;
+}
+
+/** The requests applied by a proposal that is still open; above 0 it waits for the operator and no longer expires. */
+export const appliedWhileOpen = (p: LiveProposal): number => (hasOutcome(p) ? 0 : applied(p));
+
+/** Whether execution has to stop before this request, because its dry run could not check it. */
+export const unchecked = (d: DryRun): boolean => !d.ok && d.reason !== 'NotPreviewed' && d.reason !== 'Applied';
+
 export function isExpired(p: LiveProposal, expirySeconds: number, now: number): boolean {
-  if (!(expirySeconds > 0) || !p.metadata.creationTimestamp) return false;
+  if (!(expirySeconds > 0) || !p.metadata.creationTimestamp || appliedWhileOpen(p) > 0) return false;
   const created = Date.parse(p.metadata.creationTimestamp);
   return !Number.isNaN(created) && now >= created + expirySeconds * 1000;
 }

@@ -11,6 +11,7 @@ import { arr, obj, objectRefs, str } from './decode';
 import { useLiveProposal } from './live';
 import type { CreatedProposal } from '../../views/sessions/model';
 import { Forbidden } from '../Forbidden';
+import { appliedWhileOpen, REQUESTS_OF } from '../../views/proposals/model';
 
 export interface ProposalRisk {
   highRisk: boolean;
@@ -47,6 +48,8 @@ function requestLines(spec: unknown): { heading: string; lines: string[] } {
 export function liveOutcome(p: LiveProposal): string {
   const st = p.status ?? {};
   const parts: string[] = [];
+  const done = appliedWhileOpen(p);
+  if (done > 0) parts.push(`Waiting for you: ${done} of ${REQUESTS_OF(p).length} applied`);
   if (st.execution?.phase) {
     parts.push(`${st.execution.phase}${st.execution.actedBy ? ` by ${st.execution.actedBy}` : ''}`);
   }

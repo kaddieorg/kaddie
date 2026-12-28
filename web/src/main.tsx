@@ -3,7 +3,8 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 
 import { App } from './App';
-import './app.css';
+import './styles/tokens.css';
+import './styles/app.css';
 import { createServices, ServicesProvider } from './services';
 
 const root = document.getElementById('root');

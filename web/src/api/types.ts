@@ -136,6 +136,4 @@ export interface WhoAmI {
   extra?: Record<string, string[]>;
 }
 
-export const MAX_MESSAGE_BYTES = 16 * 1024;
-
 export type FollowEndReason = 'VisibilityLost' | 'Deleted' | 'LeaderLost' | 'ServerShutdown' | 'SlowConsumer' | (string & {});

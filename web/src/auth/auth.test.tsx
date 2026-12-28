@@ -1,7 +1,8 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { apiError, defaultBackend, renderApp } from '../test/harness';
+import { readTheme, saveTheme } from '../prefs/theme';
+import { apiError, defaultBackend, renderApp, SRECONFIG_PATH } from '../test/harness';
 import { createServices } from '../services';
 import { AuthController } from './controller';
 import { TokenStore } from './tokens';
@@ -70,7 +71,9 @@ describe('sign-in', () => {
 
     const backend = defaultBackend().on('POST', '/api/auth/callback', tokenResponse());
     const app = renderApp({ path: `/auth/callback?code=c0de&state=${p.state}`, signedIn: false, backend });
-    await waitFor(() => expect(backend.callsTo('GET', /^\/api\/sessions\/ses_x$/).length).toBeGreaterThan(0));
+    // Back on the deep link: the Sessions page, on that session.
+    await waitFor(() => expect(app.services.ui.get().lastSession).toBe('ses_x'));
+    await waitFor(() => expect(backend.callsTo('GET', SRECONFIG_PATH).length).toBeGreaterThan(0));
 
     expect(backend.callsTo('POST', '/api/auth/callback')[0]?.body).toEqual({
       code: 'c0de',
@@ -79,9 +82,11 @@ describe('sign-in', () => {
       nonce: p.nonce,
     });
     expect(window.sessionStorage.getItem('kaddie.pkce')).toBeNull();
-    expect(Object.keys(window.sessionStorage)).toEqual(['kaddie.tokens']);
+    // Tokens live under one key. The only other key is what the person has open (state/ui.ts), which holds no token.
+    expect(Object.keys(window.sessionStorage).sort()).toEqual(['kaddie.tokens', 'kaddie.ui']);
+    expect(window.sessionStorage.getItem('kaddie.ui')).not.toContain('kube-token-abc');
     expect(app.services.tokens.idToken()).toBe('kube-token-abc');
-    expect(backend.callsTo('GET', /^\/api\/sessions\/ses_x$/)[0]?.headers.authorization).toBe('Bearer kube-token-abc');
+    expect(backend.callsTo('GET', SRECONFIG_PATH)[0]?.headers.authorization).toBe('Bearer kube-token-abc');
     expectNoPersistentStorage();
   });
 
@@ -99,18 +104,22 @@ describe('sign-in', () => {
   });
 
   it('UT4 a reload keeps the sign-in from sessionStorage', async () => {
-    const a = renderApp({ path: '/system' });
+    const a = renderApp({ path: '/settings/system' });
     expect(a.services.tokens.get()).not.toBeNull();
     a.unmount();
-    renderApp({ path: '/system', signedIn: false });
-    expect(await screen.findByRole('heading', { name: 'System' })).toBeTruthy();
+    renderApp({ path: '/settings/system', signedIn: false });
+    await waitFor(() => expect(document.title).toBe('System · Kaddie'));
+    expect(screen.getByRole('navigation', { name: 'Main' })).toBeTruthy();
   });
 
   it('UT4 sign-out clears memory and sessionStorage, ends the provider session and shows signed out', async () => {
     const backend = defaultBackend().on('POST', '/api/auth/logout', { endSessionURL: 'https://issuer.test/logout?x=1' });
-    const { services, navigate } = renderApp({ path: '/system', backend });
+    const { services, navigate } = renderApp({ path: '/settings/general', backend });
     expect(Object.keys(window.sessionStorage)).toContain('kaddie.tokens');
-    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close the drawer' }));
+    expect(Object.keys(window.sessionStorage)).toContain('kaddie.ui');
+    const signOut = await screen.findByRole('button', { name: 'Sign out' });
+    await act(async () => void fireEvent.click(signOut));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('https://issuer.test/logout?x=1'));
 
     expect(window.sessionStorage.length).toBe(0);
@@ -122,8 +131,9 @@ describe('sign-in', () => {
 
   it('UT4 sign-out never navigates to a non-http end-session URL', async () => {
     const backend = defaultBackend().on('POST', '/api/auth/logout', { endSessionURL: 'javascript:alert(1)' });
-    const { navigate, services } = renderApp({ path: '/system', backend });
-    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    const { navigate, services } = renderApp({ path: '/settings/general', backend });
+    const signOut = await screen.findByRole('button', { name: 'Sign out' });
+    await act(async () => void fireEvent.click(signOut));
     await waitFor(() => expect(backend.callsTo('POST', '/api/auth/logout')).toHaveLength(1));
     await waitFor(() => expect(services.tokens.get()).toBeNull());
     expect(navigate).not.toHaveBeenCalled();
@@ -167,7 +177,7 @@ describe('sign-in', () => {
     window.sessionStorage.setItem('kaddie.pkce', JSON.stringify({ ...p, returnTo: '//evil.example/x' }));
     const backend = defaultBackend().on('POST', '/api/auth/callback', tokenResponse());
     const { container } = renderApp({ path: `/auth/callback?code=c&state=${p.state}`, signedIn: false, backend });
-    await screen.findByRole('heading', { name: 'Inbox' });
+    await screen.findByRole('heading', { name: 'Cluster' });
     expect(container.textContent).not.toContain('evil.example');
   });
 
@@ -230,12 +240,19 @@ describe('token refresh', () => {
 });
 
 describe('storage', () => {
-  it('UT4 no source file outside tests touches localStorage, IndexedDB or cookies', () => {
+  it('UT4 no source file outside tests touches localStorage, IndexedDB or cookies, but for the theme choice', () => {
     const files = import.meta.glob('/src/**/*.{ts,tsx}', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
     const offenders = Object.entries(files)
       .filter(([f]) => !/\.test\.tsx?$/.test(f) && !f.startsWith('/src/test/') && f !== '/src/test-setup.ts')
       .filter(([, text]) => /localStorage|indexedDB|document\.cookie/.test(text.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')))
       .map(([f]) => f);
-    expect(offenders).toEqual([]);
+    // The light/dark choice is the one thing kept in localStorage: a display preference, set on Settings, General.
+    expect(offenders).toEqual(['/src/prefs/theme.ts']);
+    saveTheme('dark');
+    expect(Object.keys(window.localStorage)).toEqual(['kaddie-theme']);
+    expect(window.localStorage.getItem('kaddie-theme')).toBe('dark');
+    expect(readTheme()).toBe('dark');
+    saveTheme('system');
+    expect(document.documentElement.dataset.theme).toBeUndefined();
   });
 });

@@ -22,7 +22,8 @@ export default tseslint.config(
   },
   {
     files: ['src/**/*.{ts,tsx}'],
-    ignores: ['src/**/*.test.{ts,tsx}', 'src/test/**', 'src/test-setup.ts'],
+    // src/prefs/theme.ts keeps the light/dark choice in localStorage. It is the one file that may; tokens never go there.
+    ignores: ['src/**/*.test.{ts,tsx}', 'src/test/**', 'src/test-setup.ts', 'src/prefs/theme.ts'],
     rules: {
       'no-restricted-globals': [
         'error',
@@ -45,6 +46,10 @@ export default tseslint.config(
   {
     files: ['*.config.{js,ts}', 'eslint-rules/**/*.js', 'scripts/**/*.mjs'],
     languageOptions: { globals: globals.node },
+  },
+  {
+    files: ['public/**/*.js'],
+    languageOptions: { globals: globals.browser, sourceType: 'script' },
   },
   {
     files: ['vite.config.ts'],

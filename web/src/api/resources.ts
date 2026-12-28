@@ -1,4 +1,5 @@
 import type { ApiClient } from './client';
+import { ApiError } from './errors';
 import type { K8sApi } from './k8s';
 
 const seg = encodeURIComponent;
@@ -15,9 +16,6 @@ export interface ResourceAddress {
   namespace: string;
   name: string;
 }
-
-/** The identity of one object: address keys are equal exactly when the addresses are. */
-export const addressKey = (a: ResourceAddress): string => `${a.group}/${a.version}/${a.resource}/${a.namespace}/${a.name}`;
 
 export interface GraphNode extends ResourceAddress {
   kind: string;
@@ -103,6 +101,10 @@ export interface ResourceType {
   kind: string;
   namespaced: boolean;
   names: string[];
+  /** shortNames[] of discovery, as written. */
+  shortNames: string[];
+  /** Whether the type serves the verb list. */
+  listable: boolean;
   preferred: boolean;
 }
 
@@ -113,8 +115,11 @@ export const resourcesApi = (api: ApiClient, k8s: K8sApi) => ({
       signal ? { signal } : {},
     ),
 
-  /** The viewer's own, unredacted read of the object. */
-  get: (a: ResourceAddress, signal?: AbortSignal) => api.get<KubeObject>(objectApiPath(a), signal ? { signal } : {}),
+  /** The viewer's own, unredacted read of the object. Never of a Secret: kaddie-ui does not forward one. */
+  get: (a: ResourceAddress, signal?: AbortSignal) =>
+    a.group === '' && a.resource === 'secrets'
+      ? Promise.reject(new ApiError(403, 'Forbidden', 'secrets are never read'))
+      : api.get<KubeObject>(objectApiPath(a), signal ? { signal } : {}),
 
   /**
    * Events of the object, one page. A cluster-scoped object's events live in the default namespace and a
@@ -144,8 +149,11 @@ export const resourcesApi = (api: ApiClient, k8s: K8sApi) => ({
       ...(signal ? { signal } : {}),
     }),
 
-  /** Every kind the cluster serves, resolved through discovery. */
-  types: async (signal?: AbortSignal): Promise<ResourceType[]> => {
+  /**
+   * Every kind the cluster serves, resolved through discovery. A group that cannot be read is left out
+   * and named to `failed`.
+   */
+  types: async (signal?: AbortSignal, failed?: (group: string) => void): Promise<ResourceType[]> => {
     const out: ResourceType[] = [];
     const add = (group: string, version: string, preferred: boolean, list: Awaited<ReturnType<K8sApi['coreResources']>>) => {
       for (const r of list.resources ?? []) {
@@ -157,6 +165,8 @@ export const resourcesApi = (api: ApiClient, k8s: K8sApi) => ({
           kind: r.kind,
           namespaced: r.namespaced === true,
           names: [r.name, r.kind, r.singularName ?? '', ...(r.shortNames ?? [])].filter(Boolean).map((n) => n.toLowerCase()),
+          shortNames: r.shortNames ?? [],
+          listable: r.verbs?.includes('list') === true,
           preferred,
         });
       }
@@ -170,7 +180,7 @@ export const resourcesApi = (api: ApiClient, k8s: K8sApi) => ({
         return [
           k8s.groupResources(g.name, pv, signal).then(
             (l) => add(g.name, pv, true, l),
-            () => undefined,
+            () => void failed?.(g.name),
           ),
         ];
       }),

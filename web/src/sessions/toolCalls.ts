@@ -1,0 +1,84 @@
+/* One tool call as a conversation draws it: the line, the size, and what opening it shows. The argument names are
+   those of the tools' input schemas (pkg/tools). */
+import { arr, num, obj, str, type Obj } from '../api/decode';
+import { plural } from '../ui/words';
+import { kb } from './time';
+
+export type ToolResult =
+  /** No tool_result record yet. */
+  | { state: 'running' }
+  | {
+      state: 'ok' | 'failed';
+      outcome: string;
+      size: string;
+      output: string;
+      cut: string | null;
+    };
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  label: string;
+  args: string;
+  result: ToolResult;
+}
+
+/** "namespace/name", or the name alone. Null without a name. */
+function named(a: Obj): string | null {
+  const name = str(a.name);
+  if (!name) return null;
+  return str(a.namespace) ? `${str(a.namespace)}/${name}` : name;
+}
+
+const both = (verb: string, a: string, b: string | null): string | null => (a && b ? `${verb} ${a} ${b}` : null);
+
+type Phrase = (a: Obj) => string | null;
+
+const PHRASES: Record<string, Phrase> = {
+  get_resource: (a) => both('Read', str(a.kind), named(a)),
+  list_resources: (a) => (str(a.kind) ? `Listed ${str(a.kind)} in ${str(a.namespace) || 'every namespace'}` : null),
+  get_events: (a) => both('Read the events of', str(a.kind), named(a)),
+  get_pod_logs: (a) => (str(a.namespace) && str(a.pod) ? `Read the log of pod ${str(a.namespace)}/${str(a.pod)}` : null),
+  get_metrics: (a) => `Read ${str(a.kind) === 'Node' ? 'node' : 'pod'} usage${str(a.namespace) ? ` in ${str(a.namespace)}` : ''}`,
+  get_topology: (a) => (str(a.namespace) ? `Read the workload tree of ${str(a.namespace)}` : null),
+  get_protections: () => 'Read the high-risk rules',
+  list_api_resources: () => 'Listed the API types and which ones Kaddie can read',
+  describe_type: (a) => (str(a.kind) ? `Read the schema of ${str(a.kind)}` : null),
+  propose: (a) => (Array.isArray(a.requests) ? `Drafted a change with ${plural(arr(a.requests).length, 'request')}` : null),
+  propose_read: (a) => (str(a.resource) ? `Asked to read ${str(a.resource)}` : null),
+  get_proposal: (a) => (str(a.name) ? `Read the outcome of the change ${str(a.name)}` : null),
+  update_case_file: () => 'Updated the case file',
+  recall_records: () => 'Read back earlier records of this session',
+  search_tools: () => 'Searched for more tools',
+};
+
+/** A tool that is not on the list, or arguments that do not fit it, shows the recorded name. */
+export function toolLabel(name: string, args: unknown): string {
+  return (Object.hasOwn(PHRASES, name) ? PHRASES[name]?.(obj(args)) : null) ?? name;
+}
+
+/** The tool_result record's data, or undefined while there is none. */
+export function toolResult(data: unknown): ToolResult {
+  if (data === undefined) return { state: 'running' };
+  const d = obj(data);
+  const outcome = str(d.outcome);
+  return {
+    state: outcome === 'Ok' ? 'ok' : 'failed',
+    outcome,
+    size: kb(num(d.bytes) ?? 0),
+    output: str(d.error) || str(d.content) || '(empty)',
+    cut: d.truncated === true ? `Cut short. ${kb(num(d.omittedBytes) ?? 0)} left out.` : null,
+  };
+}
+
+/** The small text at the end of a call's row. */
+export const toolBadge = (r: ToolResult): string => (r.state === 'running' ? 'Running' : r.state === 'ok' ? r.size : r.outcome);
+
+/** The line above a result's text, after the word "Result". */
+export const resultHead = (r: Exclude<ToolResult, { state: 'running' }>): string => (r.state === 'ok' ? `${r.outcome}, ${r.size}` : r.outcome);
+
+/** The button of a group of calls. */
+export function workLabel(calls: readonly ToolCall[]): string {
+  const bad = calls.filter((c) => c.result.state === 'failed').length;
+  return `${plural(calls.length, 'tool call')}${bad ? `, ${bad} failed or refused` : ''}`;
+}

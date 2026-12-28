@@ -1,11 +1,15 @@
 import type { ApiClient } from './client';
 import { ApiError, PermissionError } from './errors';
 import type { GetSessionResponse, ListTriggerInstancesResponse, ListSessionsResponse, PostMessageResponse, StartSessionResponse } from './types';
-import type { SessionFilters } from '../routes';
 
 const seg = encodeURIComponent;
 
-async function asViewer<T>(verb: 'list' | 'get' | 'create', call: Promise<T>): Promise<T> {
+/** The filters GET /api/sessions takes (pkg/sessions). */
+export const SESSION_FILTER_KEYS = ['source', 'trigger', 'triggerInstance', 'requestedBy', 'namespace', 'object', 'proposal', 'from', 'to'] as const;
+export type SessionFilterKey = (typeof SESSION_FILTER_KEYS)[number];
+export type SessionFilters = Partial<Record<SessionFilterKey, string>>;
+
+async function asViewer<T>(verb: 'list' | 'get' | 'create' | 'delete', call: Promise<T>): Promise<T> {
   try {
     return await call;
   } catch (e) {
@@ -46,6 +50,9 @@ export const sessionsApi = (api: ApiClient) => ({
 
   start: (message: string, clientRequestId: string) =>
     asViewer('create', api.post<StartSessionResponse>('/api/sessions', { message, clientRequestId })),
+
+  /** DELETE /api/sessions/{id}: removes the session for everyone. */
+  remove: (id: string) => asViewer('delete', api.request<void>('DELETE', `/api/sessions/${seg(id)}`)),
 
   post: (id: string, text: string, clientRequestId: string) =>
     asViewer('create', api.post<PostMessageResponse>(`/api/sessions/${seg(id)}/messages`, { text, clientRequestId })),

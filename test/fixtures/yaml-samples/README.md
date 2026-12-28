@@ -12,7 +12,8 @@ Tests use them as follows:
 | `crds/` | `test/envtest`: every instance must be admitted by the generated CRDs |
 | `roles/`, `rolebindings/` | `test/chart`: rendered RBAC must match, apart from the illustrative extras |
 | `namespace/`, `serviceaccounts/` | `test/chart`: rendered objects must match |
-| `certificates/` | `test/chart`: in the default `tls.mode`, rendered objects must match apart from labels; only the certificates of components the chart has so far |
+| `certificates/` | `test/chart`: in the default `tls.mode`, rendered objects must match apart from labels |
+| `configmaps/`, `networkpolicies/`, `workloads/` | `test/chart`: objects rendered with `test/chart/testdata/sample-install.yaml` must match, apart from the differences listed in `test/chart/samples_test.go` |
 
 The binding samples other than `clusterrolebinding-kaddie-agent-read.yaml` and
 `clusterrolebinding-kaddie-operator.yaml` follow Architecture section 6.2's

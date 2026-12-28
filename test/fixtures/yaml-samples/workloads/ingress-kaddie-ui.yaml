@@ -1,0 +1,22 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: kaddie-ui
+  namespace: kaddie-system
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: HTTPS
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [sre.example.com]
+      secretName: kaddie-ui-ingress-tls
+  rules:
+    - host: sre.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: kaddie-ui
+                port: { name: https }

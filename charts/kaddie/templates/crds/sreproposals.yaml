@@ -431,8 +431,8 @@ spec:
                     type: array
                   reason:
                     description: |-
-                      Reason is a stable code: BaseTooOld, EditsDontApply, TreeMismatch,
-                      TooLarge or ProtectedPath.
+                      Reason is a stable code: BaseTooOld, EditsDontApply, TreeMismatch or
+                      TooLarge.
                     type: string
                 type: object
               render:

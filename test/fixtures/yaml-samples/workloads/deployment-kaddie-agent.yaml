@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kaddie-agent
+  namespace: kaddie-system
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kaddie-agent
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kaddie-agent
+    spec:
+      serviceAccountName: kaddie-agent
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: kaddie-agent
+          image: registry.example.com/kaddie/kaddie-agent@sha256:1f2e3d4c5b6a79880716253443526170f9e8d7c6b5a4938271605f4e3d2c1b0a
+          args: [--config=/etc/kaddie-agent/config.yaml]
+          ports:
+            - { name: metrics, containerPort: 9090 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: config, mountPath: /etc/kaddie-agent, readOnly: true }
+            - { name: llm-credentials, mountPath: /var/run/secrets/kaddie/llm, readOnly: true }
+            - { name: component-tokens, mountPath: /var/run/secrets/kaddie/tokens, readOnly: true }
+            - { name: kaddie-ca, mountPath: /var/run/secrets/kaddie/ca, readOnly: true }
+      volumes:
+        - name: config
+          configMap: { name: kaddie-agent }
+        - name: llm-credentials
+          secret: { secretName: kaddie-agent-llm }
+        - name: component-tokens
+          projected:
+            sources:
+              - serviceAccountToken: { path: kaddie-sessions, audience: kaddie-sessions, expirationSeconds: 3600 }
+              - serviceAccountToken: { path: kaddie-tools, audience: kaddie-tools, expirationSeconds: 3600 }
+        - name: kaddie-ca
+          secret: { secretName: kaddie-ca, items: [ { key: ca.crt, path: ca.crt } ] }

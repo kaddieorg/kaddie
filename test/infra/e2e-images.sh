@@ -14,7 +14,8 @@
 # (test/mocks/mcp/Dockerfile) and recording proxy (test/e2e/capture).
 # COMPONENTS narrows the set, for example COMPONENTS="kaddie-agent mockllm"
 # after changing only the agent. NO_BUILD=1 skips the builds and loads what is
-# already tagged.
+# already tagged. It also loads the third-party images the tests run with
+# imagePullPolicy Never, when the node lacks them.
 set -euo pipefail
 
 CLUSTER="${KIND_CLUSTER:-kaddie-e2e}"
@@ -80,4 +81,15 @@ for c in $COMPONENTS; do
   digest="$(pin_digest "$REPO/$name")" || true
   [ -n "$digest" ] || { echo "e2e-images: $NODE has no loaded image $REPO/$name:$TAG" >&2; exit 1; }
   echo "export $(env_name "$c")=$REPO/$name@$digest"
+done
+
+# Docker's containerd image store keeps every platform of a pulled image, which
+# `kind load` can't import, so the fallback sends the node's platform alone.
+platform="linux/$(docker exec "$NODE" uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"
+for image in busybox:1.36 prom/prometheus:v3.5.0; do
+  docker exec "$NODE" ctr -n k8s.io images ls -q | grep -q "/$image\$" && continue
+  echo "e2e-images: loading $image into $CLUSTER" >&2
+  docker pull -q --platform "$platform" "$image" >&2
+  kind load docker-image "$image" --name "$CLUSTER" >&2 ||
+    docker save --platform "$platform" "$image" | docker exec -i "$NODE" ctr -n k8s.io images import --platform "$platform" - >&2
 done

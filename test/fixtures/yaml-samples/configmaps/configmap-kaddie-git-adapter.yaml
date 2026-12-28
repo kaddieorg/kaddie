@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kaddie-git-adapter
+  namespace: kaddie-system
+data:
+  config.yaml: |
+    limits:                                             # Render step. Per render and per deploy path; exceeding one records Failed (SandboxLimit).
+      timeout: 60s                                      # Wall-clock time.
+      memory: 512Mi                                     # Sandbox memory.
+      outputBytes: 10485760                             # Rendered output, 10 MiB.
+      objects: 5000                                     # Rendered objects.
+      repoBytes: 268435456                              # Fetched tree size cap, 256 MiB; also applies to the push step's fetch.
+      repoFiles: 50000                                  # Fetched tree file cap.
+    maxRequests: 200                                    # Render step. More rendered requests than this records Failed (TooLarge).
+    maxRenderBytes: 524288                              # Render step. Cap on the whole status.render block, 512 KiB.
+    rerenderOnConfigChange: true                        # Render step. Re-render while awaiting approval when the repository entry or its deploy paths change.
+    sandboxSocket: /run/render/sock                     # Render step. Unix socket to the render-sandbox container.
+    recheckIntervalMinutes: 15                          # Push step. How often open PRs are re-checked (paths and edit application); at most 60.
+    proposals: { expirySeconds: 0 }                     # From the chart-wide Helm value; 0 means no proposal expires, so no PR is closed for expiry.

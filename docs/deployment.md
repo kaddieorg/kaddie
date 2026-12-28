@@ -45,7 +45,10 @@ Install the chart, create the Secrets it names, then bind your operators.
    mount, each with the command that creates it:
    - `kaddie-agent-llm`, the LLM API key (`apiKey`)
    - `kaddie-redaction-key`, the key kaddie-tools tags redacted values with
-     (`hmacKey`, 32 random bytes from `openssl rand -base64 32`)
+     (`hmacKey`, 32 random bytes from `openssl rand -base64 32`). kaddie-tools
+     reads the key once, at startup. After you rotate it and restart
+     kaddie-tools, every tag changes: a value no longer has the tag it had in
+     older sessions.
    - with kaddie-ui registered as a confidential OIDC client: the Secret named
      by `ui.oidc.clientSecretName` (default `kaddie-ui-oidc`), key
      `clientSecret`. A public client needs no Secret: set
@@ -96,12 +99,15 @@ YAML
 
 SREConfig is a cluster scoped singleton. Helm doesn't own the object. `helm upgrade`, `helm uninstall`, a reinstall and any reconciler sync leave it untouched.
 
-You can manage the settings declaratively, with server-side apply from git,
-Argo CD or Flux. Those manifests must omit `spec.mode`, `spec.reason`,
-`spec.changedBy` and `spec.triggersPaused`, and your reconciler must ignore
-those fields. Otherwise a sync can turn `Halted` back into `Enabled`, or resume
-triggers that someone paused. If such a manifest creates the object, `mode` is
-`Halted`. The identity that applies it needs write access to `sreconfigs`.
+You can keep `SREConfig` in git and apply it with Argo CD or Flux. The manifest
+can set `mode`, `reason` and `changedBy`. The manifest that creates the object
+must set `mode`, or the object is created `Halted`. The identity that applies
+the manifest needs write access to `sreconfigs`.
+
+When a reconciler applies the manifest, git holds the run state. To pause, halt
+or enable Kaddie, change the manifest. A `kubectl patch` of a field the manifest
+sets lasts only until the next sync. To halt at once, suspend the reconciler's
+sync of this object, then patch it (see [L1](runbook.md#l1-halt-kaddie)).
 
 ## Who owns the agent's read role
 
@@ -326,6 +332,9 @@ PersistentVolumeClaim:
   that node. The chart renders the Deployment with the `Recreate` strategy and
   one replica, because a second pod couldn't attach the volume. If the node is
   lost, the pod can't start elsewhere until the volume is released.
+- Use block storage, not a network filesystem such as NFS. A network filesystem
+  can lose a write the driver already reported as stored, for example when its
+  server crashes.
 - kaddie-sessions applies `sessions.retentionDays` itself with the filesystem
   driver. A driver that declares `NativeRetention` leaves expiry to you, in the
   backend. S3 and PostgreSQL drivers are not supported.

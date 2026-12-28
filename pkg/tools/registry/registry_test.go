@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -74,6 +75,9 @@ func TestTT1_CatalogOrderAndUnavailable(t *testing.T) {
 	want := []api.Unavailable{{Source: "paused", Reason: api.AvailDisabled}, {Source: "late", Reason: api.AvailUnreachable}}
 	if fmt.Sprint(c.Unavailable) != fmt.Sprint(want) {
 		t.Errorf("unavailable = %+v, want %+v", c.Unavailable, want)
+	}
+	if other := orderRig(t).catalog(); !reflect.DeepEqual(c, other) {
+		t.Errorf("a second replica with the same config serves %+v, want %+v", other, c)
 	}
 }
 

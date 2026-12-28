@@ -152,7 +152,6 @@ const (
 	ReasonDuplicate               = "Duplicate"
 	ReasonRiskExplanationRequired = "RiskExplanationRequired"
 	ReasonRepositoryNotRegistered = "RepositoryNotRegistered"
-	ReasonProtectedPath           = "ProtectedPath"
 	ReasonReadAlreadyGranted      = "ReadAlreadyGranted"
 	ReasonEditsDontApply          = "EditsDontApply"
 	// ReasonRejected is an API-server rejection of a proposal create (base
@@ -230,7 +229,6 @@ var statusTable = map[string]statusRule{
 	ReasonDuplicate:               {http.StatusUnprocessableEntity, false},
 	ReasonRiskExplanationRequired: {http.StatusUnprocessableEntity, false},
 	ReasonRepositoryNotRegistered: {http.StatusUnprocessableEntity, false},
-	ReasonProtectedPath:           {http.StatusUnprocessableEntity, false},
 	ReasonReadAlreadyGranted:      {http.StatusUnprocessableEntity, false},
 	ReasonEditsDontApply:          {http.StatusUnprocessableEntity, false},
 	ReasonRejected:                {http.StatusUnprocessableEntity, false},

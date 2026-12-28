@@ -12,6 +12,8 @@ var certificateSamples = []string{
 	"certificate-kaddie-ca.yaml",
 	"issuer-kaddie-ca.yaml",
 	"certificate-kaddie-sessions-tls.yaml",
+	"certificate-kaddie-tools-tls.yaml",
+	"certificate-kaddie-ui-tls.yaml",
 }
 
 // TestT53_CertManagerRequired: in the default mode, rendering for a cluster
@@ -44,7 +46,7 @@ func TestT53_CertManagerRequired(t *testing.T) {
 // Certificates of yaml-samples/certificates/, and the serving certificate of
 // a component only when the component is enabled.
 func TestTLS_CertificatesMatchSamples(t *testing.T) {
-	objs := render(t, chartDir)
+	objs := render(t, chartDir, withPodTLS()...)
 	for _, file := range certificateSamples {
 		want := sample(t, "certificates", file)
 		got := find(objs, want.GetKind(), want.GetName())

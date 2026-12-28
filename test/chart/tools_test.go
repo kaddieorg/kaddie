@@ -63,9 +63,6 @@ func TestToolsMountsAndSecrets(t *testing.T) {
 	if key["secretName"] != "kaddie-redaction-key" || key["optional"] != true {
 		t.Errorf("redaction key volume = %v, want kaddie-redaction-key, optional so the binary can name it", key)
 	}
-	if got, want := fmt.Sprint(c["args"]), "[--config=/etc/kaddie-tools/config.yaml --redaction-key-file=/var/run/secrets/kaddie/redaction/hmacKey --tls-dir=/var/run/secrets/kaddie/tls --namespace=kaddie-system]"; got != want {
-		t.Errorf("args = %s, want %s", got, want)
-	}
 	tmp := volumeNamed(spec, "tmp")["emptyDir"].(map[string]any)
 	if tmp["sizeLimit"] != "64Mi" {
 		t.Errorf("tmp = %v, want 64Mi", tmp)

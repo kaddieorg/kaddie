@@ -39,9 +39,8 @@ const (
 // readable with no restart (T24, UT12). Other RBAC writes, a read-role patch
 // beside another request and a write verb in the role are high risk (T26). An
 // open read proposal is returned instead of a second one, and a dismissed one
-// isn't proposed again, from any session (T47). The read-scope manager's editor
-// flags a rule on secrets (UT12), and a viewer without get on the role sees
-// what it can (UT25).
+// isn't proposed again, from any session (T47). A viewer without get on the
+// role sees what it can (UT25).
 func TestT24_T26_T47_UT12_UT25_ReadProposals(t *testing.T) {
 	st := installUIStack(t)
 	ensureEnabledSREConfig(t)

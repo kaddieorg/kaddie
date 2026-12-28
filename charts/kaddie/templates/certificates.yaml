@@ -121,7 +121,6 @@ spec:
   usages: [digital signature, key encipherment, server auth]
   dnsNames:
     - kaddie-ui.{{ include "kaddie.namespace" . }}.svc
-    - kaddie-ui.{{ include "kaddie.namespace" . }}.svc.cluster.local
   issuerRef:
     name: kaddie-ca
     kind: Issuer

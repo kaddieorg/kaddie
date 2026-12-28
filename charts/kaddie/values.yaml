@@ -264,8 +264,7 @@ tools:
   # sources reloads in place within about a minute, with no rollout, except
   # one that adds or removes a Secret volume (docs/tools.md).
   defaults:
-    # Every source inherits these unless its own limits set them. The chart
-    # writes each source's limits out in full.
+    # Every source inherits these unless its own limits set them.
     limits:
       timeout: 10s                # per call, connect to last byte
       maxConcurrent: 4            # calls in flight to one source, per replica
@@ -281,7 +280,7 @@ tools:
   #     enabled: true           # false keeps the entry but serves no tools
   #     url: https://catalog.internal/api   # origin plus an optional base path
   #     secret: tools-catalog   # the source's one Secret in kaddie-system, mounted at /var/run/secrets/kaddie/sources/<name>/
-  #     auth:                   # none (the default), bearer {keys: {token}} or basic {keys: {username, password}}
+  #     auth:                   # none (the default), bearer {keys: {token}}, basic {keys: {username, password}} or oauth2 (docs/tools.md)
   #       type: bearer
   #       keys: { token: token }            # credential field -> key in secret, always written out
   #     headers:                # a fixed value or a key in secret; never Authorization, Host or Mcp-*

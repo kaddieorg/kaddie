@@ -416,10 +416,11 @@ func wentOffline(t *testing.T, args []string, want ...string) {
 	}
 }
 
-// TestTT5_HelmTemplateFailsNamingTheField covers the chart half of TT5: helm
-// template never fails for a mistake inside tools.sources. It renders, and
-// kaddie-tools takes the source offline with ConfigInvalid, naming the key.
-func TestTT5_HelmTemplateFailsNamingTheField(t *testing.T) {
+// TestTT5_HelmTemplateRendersAMistakeInASource covers the chart half of TT5:
+// helm template never fails for a mistake inside tools.sources. It renders a
+// pod the API server accepts, and kaddie-tools takes the source offline with
+// ConfigInvalid, naming the key.
+func TestTT5_HelmTemplateRendersAMistakeInASource(t *testing.T) {
 	long := strings.Repeat("a", 62)
 	for _, tc := range []struct {
 		name, sources string
@@ -440,6 +441,9 @@ func TestTT5_HelmTemplateFailsNamingTheField(t *testing.T) {
 		{"placeholder with no parameter", `[{"name":"g","type":"http","url":"https://g.example.com","tools":[
 			{"name":"a",` + okDesc + `,"request":{"path":"/x/{id}"}}]}]`,
 			[]string{"g sources[0].tools[0].request.pathParams:"}},
+		{"two sources with one name and one Secret", `[{"name":"g","type":"mcp","url":"https://m.example.com/mcp","secret":"s"},
+			{"name":"g","type":"mcp","url":"https://m.example.com/mcp","secret":"s"}]`,
+			[]string{"g sources[0].name:", "g sources[1].name:"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) { wentOffline(t, sources(tc.sources), tc.want...) })
 	}
@@ -461,8 +465,6 @@ func TestToolsSourceRefusals(t *testing.T) {
 		name, sources string
 		want          []string
 	}{
-		{"duplicate source names", `[{"name":"g",` + mcp + `},{"name":"g",` + mcp + `}]`,
-			[]string{"g sources[0].name:", "g sources[1].name:"}},
 		{"git arrives with v2", `[{"name":"g","type":"git","url":"https://git.example.com"}]`,
 			[]string{"g sources[0].type:"}},
 		{"unknown type", `[{"name":"g","type":"prometheus","url":"https://p.example.com"}]`,

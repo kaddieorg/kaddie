@@ -1,0 +1,20 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: kaddie-ui-tls
+  namespace: kaddie-system
+spec:
+  secretName: kaddie-ui-tls
+  duration: 2160h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages: [digital signature, key encipherment, server auth]
+  dnsNames:
+    - kaddie-ui.kaddie-system.svc
+  issuerRef:
+    name: kaddie-ca
+    kind: Issuer
+    group: cert-manager.io

@@ -149,7 +149,7 @@ func TestT43_SREConfigUntouchedByHelm(t *testing.T) {
 	check("reinstall")
 }
 
-// TestT27_AgentReadSurvivesHelm is base T27's cluster-mode part: helm upgrade
+// TestT27_AgentReadSurvivesHelm is base T27 for a chart installed by hand: helm upgrade
 // leaves rules added to kaddie-agent-read after install in place and its
 // notes list new shipped allowlist entries; helm uninstall keeps the role.
 func TestT27_AgentReadSurvivesHelm(t *testing.T) {
@@ -249,7 +249,7 @@ func deleteSREConfig(t *testing.T) {
 }
 
 // resetAgentRead deletes kaddie-agent-read and reinstalls, so the chart
-// renders the shipped role again (cluster mode renders it only when absent).
+// renders the shipped role again (the chart renders it only when absent).
 func resetAgentRead(t *testing.T) {
 	t.Helper()
 	err := admin.Delete(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "kaddie-agent-read"}})

@@ -30,8 +30,10 @@ func TestPodsMeetTheRestrictedProfile(t *testing.T) {
 	for _, w := range workloads {
 		spec := podSpec(t, w)
 		name := w.GetKind() + "/" + w.GetName()
-		if spec["automountServiceAccountToken"] != false {
-			t.Errorf("%s: automountServiceAccountToken = %v, want false", name, spec["automountServiceAccountToken"])
+		// kaddie-tools reads the cluster for the agent, so it alone gets the
+		// token automounted (kaddie-tools tab §4.1).
+		if want := w.GetName() == "kaddie-tools"; spec["automountServiceAccountToken"] != want {
+			t.Errorf("%s: automountServiceAccountToken = %v, want %v", name, spec["automountServiceAccountToken"], want)
 		}
 		for _, k := range []string{"hostNetwork", "hostPID", "hostIPC"} {
 			if spec[k] == true {

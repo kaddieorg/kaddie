@@ -1,0 +1,63 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kaddie-git-adapter
+  namespace: kaddie-system
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kaddie-git-adapter
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kaddie-git-adapter
+    spec:
+      serviceAccountName: kaddie-git-adapter
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: controller
+          image: registry.example.com/kaddie/kaddie-git-adapter@sha256:6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d
+          args: [--config=/etc/kaddie-git-adapter/config.yaml, --leader-elect, --lease-name=kaddie-git-adapter-leader]
+          ports:
+            - { name: metrics, containerPort: 9090 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: config, mountPath: /etc/kaddie-git-adapter, readOnly: true }
+            - { name: kube-token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true }
+            - { name: git-credentials, mountPath: /var/run/secrets/kaddie/git, readOnly: true }
+            - { name: work, mountPath: /work }
+            - { name: socket, mountPath: /run/render }
+        - name: render-sandbox
+          image: registry.example.com/kaddie/kaddie-git-adapter@sha256:6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d
+          args: [render-sandbox, --socket=/run/render/sock, --no-network, --no-plugins]
+          resources:
+            limits: { cpu: "1", memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: work, mountPath: /work, readOnly: true }
+            - { name: socket, mountPath: /run/render }
+      volumes:
+        - name: config
+          configMap: { name: kaddie-git-adapter }
+        - name: kube-token
+          projected:
+            sources:
+              - serviceAccountToken: { path: token, expirationSeconds: 3600 }
+              - configMap: { name: kube-root-ca.crt, items: [{ key: ca.crt, path: ca.crt }] }
+              - downwardAPI: { items: [{ path: namespace, fieldRef: { fieldPath: metadata.namespace } }] }
+        - name: git-credentials
+          secret: { secretName: kaddie-git-credentials, optional: true }
+        - name: work
+          emptyDir: { sizeLimit: 1Gi }
+        - name: socket
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }

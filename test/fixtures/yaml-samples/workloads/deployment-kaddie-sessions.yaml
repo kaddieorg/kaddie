@@ -1,0 +1,77 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kaddie-sessions
+  namespace: kaddie-system
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kaddie-sessions
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kaddie-sessions
+    spec:
+      serviceAccountName: kaddie-sessions
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - { maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: { matchLabels: { app.kubernetes.io/name: kaddie-sessions } } }
+        - { maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: { matchLabels: { app.kubernetes.io/name: kaddie-sessions } } }
+      containers:
+        - name: kaddie-sessions
+          image: registry.example.com/kaddie/kaddie-sessions@sha256:2a3b4c5d6e7f80910a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677a
+          args: [--config=/etc/kaddie-sessions/config.yaml, --leader-elect, --lease-name=kaddie-sessions-leader]
+          env:
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: POD_IP
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+          ports:
+            - { name: api, containerPort: 8443 }
+            - { name: webhooks, containerPort: 9443 }
+            - { name: metrics, containerPort: 9090 }
+          readinessProbe:
+            httpGet: { path: /readyz, port: metrics }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /livez, port: metrics }
+            periodSeconds: 10
+            failureThreshold: 6
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: config, mountPath: /etc/kaddie-sessions, readOnly: true }
+            - { name: store-socket, mountPath: /var/run/kaddie/store }
+            - { name: sa-token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true }
+            - { name: webhook-alertmanager, mountPath: /var/run/secrets/kaddie/webhooks/kaddie-webhook-alertmanager, readOnly: true }
+            - { name: tls, mountPath: /var/run/secrets/kaddie/tls, readOnly: true }
+        - name: store-driver
+          image: registry.example.com/kaddie/kaddie-store-postgres@sha256:7c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5
+          args: [--socket=/var/run/kaddie/store/store.sock, --credentials=/var/run/secrets/kaddie/store]
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts:
+            - { name: store-socket, mountPath: /var/run/kaddie/store }
+            - { name: store-credentials, mountPath: /var/run/secrets/kaddie/store, readOnly: true }
+      volumes:
+        - name: config
+          configMap: { name: kaddie-sessions }
+        - name: store-socket
+          emptyDir: { medium: Memory }
+        - name: sa-token
+          projected: { sources: [ { serviceAccountToken: { path: token, expirationSeconds: 3600 } }, { configMap: { name: kube-root-ca.crt, items: [ { key: ca.crt, path: ca.crt } ] } }, { downwardAPI: { items: [ { path: namespace, fieldRef: { fieldPath: metadata.namespace } } ] } } ] }
+        - name: store-credentials
+          secret: { secretName: kaddie-sessions-store }
+        - name: webhook-alertmanager
+          secret: { secretName: kaddie-webhook-alertmanager }
+        - name: tls
+          secret: { secretName: kaddie-sessions-tls }

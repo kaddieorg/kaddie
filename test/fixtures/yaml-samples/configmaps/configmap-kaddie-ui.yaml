@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kaddie-ui
+  namespace: kaddie-system
+data:
+  config.yaml: |
+    oidc:                                               # Sign-in with the identity provider the kube-apiserver trusts.
+      issuer: https://idp.example.com/realms/platform   # OIDC issuer; its discovery document and JWKS are checked at startup.
+      clientID: kaddie-ui                               # Client whose ID token the kube-apiserver accepts.
+      scopes: [openid, email, groups]                   # Scopes requested at sign-in.
+      clientSecretRef: { name: kaddie-ui-oidc, key: clientSecret } # Only for providers that require a confidential client.
+    sessionsURL: https://kaddie-sessions.kaddie-system.svc:8443 # Where sessions requests go, with kaddie-ui's own token and an assertion.
+    inboxRefreshSeconds: 30                             # How often the inbox re-reads its sources.
+    recurrenceThreshold: 2                              # Sessions in the window before the recurrence view flags a pattern.
+    maxConcurrentPreviews: 8                            # Proposal previews run in parallel per replica.
+    clientErrorReporting: false                         # When true, the SPA posts unhandled JavaScript errors to kaddie-ui's own log endpoint.
+    proposals: { expirySeconds: 0 }                     # From the chart-wide Helm value; 0 means proposals never expire.

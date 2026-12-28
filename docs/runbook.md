@@ -35,17 +35,20 @@ the _kill switch_.
 - Run each command as a person allowed to make that change.
 - Use the namespace the chart is installed in. The commands below use
   `kaddie-system`.
-- The `helm upgrade` undo assumes release `kaddie`, chart `charts/kaddie` (or
-  the published chart) and the values you installed with. `--reuse-values`
-  keeps those values.
+- The `helm upgrade` undo assumes release `kaddie` in the `default` namespace,
+  where the [install guide](deployment.md#install) puts it, chart
+  `charts/kaddie` (or the published chart) and the values you installed with.
+  `--reuse-values` keeps those values.
 
 If a GitOps controller (Argo CD, Flux) manages the release, it restores what
 you delete or scale, usually within minutes. Suspend its sync for the
 `Application` or `HelmRelease` before L2, L3, L4 or L6. Resume it when you undo
 the step.
 
-L1 and L5 change `SREConfig`, which Helm doesn't own. GitOps controllers leave
-them alone.
+L1 and L5 change `SREConfig`, which Helm doesn't own. A sync of the chart leaves
+it alone. If a GitOps controller applies your `SREConfig` from git, its next
+sync puts back every field the manifest sets. Suspend its sync of that object
+before L1 or L5, and change the manifest before you resume it.
 
 ## L1: Halt Kaddie
 
@@ -115,7 +118,7 @@ reads, and people use kaddie-ui.
 **Undo:** Run `helm upgrade` to recreate the binding:
 
 ```sh
-helm upgrade kaddie charts/kaddie --namespace kaddie-system --reuse-values
+helm upgrade kaddie charts/kaddie --namespace default --reuse-values
 ```
 
 Helm recreates any missing object in its release, so no other change is
@@ -198,9 +201,8 @@ evaluator. If it doesn't, use L6.
 - `kaddie_sessions_triggers_paused` is `1` in the kaddie-sessions metrics. It
   doesn't change when `mode` is `Halted`, which also stops triggers.
 
-Anyone who can change `mode` can change `triggersPaused`. See
-[Enabling the system](deployment.md#enabling-the-system) for what declarative
-`SREConfig` manifests must omit.
+Anyone who can change `mode` can change `triggersPaused`. If you keep
+`SREConfig` in git, see [Enabling the system](deployment.md#enabling-the-system).
 
 **Undo:**
 

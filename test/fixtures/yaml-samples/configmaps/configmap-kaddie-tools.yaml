@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kaddie-tools
+  namespace: kaddie-system
+data:
+  config.yaml: |
+    defaults:                                           # Every source inherits these unless it sets its own.
+      limits: { timeout: 10s, maxConcurrent: 4, callsPerMinute: 60, maxResultBytes: 65536, maxResponseBytes: 8388608, maxArgumentBytes: 16384 }   # Per replica. maxResultBytes is the one cap on any tool result, built-in cluster tools included; 65536 (64 KiB) when unset, and longer results are truncated with a marker.
+    sources:                                            # tools.sources from the Helm values, copied as written; kaddie-tools checks each source and derives its mount paths (kaddie-tools tab §5.1).
+      - name: grafana                                   # Tools appear to the LLM as grafana__<tool>, and in records as grafana.<tool>.
+        type: mcp                                       # A Model Context Protocol server over Streamable HTTP.
+        url: http://grafana-mcp.monitoring.svc:8000/mcp   # Fixed destination; plain http is allowed only because the host is in-cluster.
+        secret: tools-grafana                           # Credential for the MCP server; must only be able to read (e.g. a Viewer-role token).
+        # Mounted at /var/run/secrets/kaddie/sources/grafana; kaddie-tools derives the path from the name.
+        auth: { type: bearer, keys: { token: token } }
+        tools:                                          # Optional overrides. Every tool the server offers is available through search_tools (kaddie-tools tab §9.5), so the token must be read-only. Definitions come live from the server.
+          - name: query_loki_logs                       # The server's tool name, exactly.
+            inputs: { logql: { maxLength: 2000 }, limit: { maximum: 500 } }       # Overlay; may only tighten the server's schema.
+          - name: search_dashboards                     # A second overridden tool.
+            description: Search Grafana dashboards by title. Returns titles and UIDs only.   # The installer's text replaces the server's.
+      - name: git                                       # Repository reads; built in and always present, listed only to change its limits.
+        type: git                                       # Built-in typed source; hosts and credentials come from the Secret kaddie-git-credentials, repositories and branches from SREConfig entries.
+        limits: { timeout: 10s }                        # Common caps only.
+        options: { maxFileBytes: 65536, maxEntries: 1000 }   # git-specific caps on file size and listing length.
+    proposals: { expirySeconds: 0 }                     # From the chart-wide Helm value; 0 means proposals never expire, so the duplicate check treats open ones as open.

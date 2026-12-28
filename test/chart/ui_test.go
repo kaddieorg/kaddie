@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"sigs.k8s.io/yaml"
 
 	"github.com/kaddieorg/kaddie/pkg/ui/app"
 	"github.com/kaddieorg/kaddie/pkg/ui/startup"
@@ -54,67 +53,6 @@ func TestUI_DefaultRenderHasNoUIObjects(t *testing.T) {
 		if strings.Contains(o.GetName(), "kaddie-ui") && o.GetKind() != "ServiceAccount" {
 			t.Errorf("%s/%s rendered with ui.enabled=false", o.GetKind(), o.GetName())
 		}
-	}
-}
-
-func TestUI_DeploymentMatchesTheSample(t *testing.T) {
-	d := uiDeployment(t, withPodTLS()...)
-	if r := nestedInt(d.Object, "spec", "replicas"); r != 2 {
-		t.Errorf("replicas = %d, want 2", r)
-	}
-	spec := podSpec(t, d)
-	if spec["serviceAccountName"] != "kaddie-ui" {
-		t.Errorf("serviceAccountName = %v", spec["serviceAccountName"])
-	}
-	if spec["automountServiceAccountToken"] != false {
-		t.Errorf("automountServiceAccountToken = %v, want false", spec["automountServiceAccountToken"])
-	}
-	psc := spec["securityContext"].(map[string]any)
-	seccomp, _ := psc["seccompProfile"].(map[string]any)
-	if psc["runAsNonRoot"] != true || seccomp["type"] != "RuntimeDefault" {
-		t.Errorf("pod securityContext = %v", psc)
-	}
-	c := containerNamed(t, spec, "kaddie-ui")
-	if img, _ := c["image"].(string); !strings.Contains(img, "@sha256:") {
-		t.Errorf("image %q is not pinned by digest", img)
-	}
-	if got, want := c["args"], []any{"--config=/etc/kaddie-ui/config.yaml"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("args = %v, want %v", got, want)
-	}
-	sc := c["securityContext"].(map[string]any)
-	if sc["allowPrivilegeEscalation"] != false || sc["readOnlyRootFilesystem"] != true {
-		t.Errorf("container securityContext = %v", sc)
-	}
-	ready := c["readinessProbe"].(map[string]any)["httpGet"].(map[string]any)
-	if ready["path"] != "/readyz" || ready["port"] != "https" || ready["scheme"] != "HTTPS" {
-		t.Errorf("readinessProbe = %v", ready)
-	}
-	ports := map[string]int64{}
-	for _, p := range c["ports"].([]any) {
-		m := p.(map[string]any)
-		ports[m["name"].(string)] = toInt64(m["containerPort"])
-	}
-	if !reflect.DeepEqual(ports, map[string]int64{"https": 8443, "metrics": 9090}) {
-		t.Errorf("ports = %v", ports)
-	}
-	wantMounts := map[string]string{
-		"config":         "/etc/kaddie-ui",
-		"oidc":           "/var/run/secrets/kaddie/oidc",
-		"sessions-token": "/var/run/secrets/kaddie/tokens",
-		"kaddie-ca":      "/var/run/secrets/kaddie/ca",
-		"kube-ca":        "/var/run/secrets/kaddie/kube-ca",
-		"tls":            "/var/run/secrets/kaddie/tls",
-	}
-	for v, path := range wantMounts {
-		if got := mountPath(t, c, v); got != path {
-			t.Errorf("volume %s mounted at %s, want %s", v, got, path)
-		}
-		if volumeNamed(spec, v) == nil {
-			t.Errorf("volume %s isn't declared", v)
-		}
-	}
-	if len(mountedVolumes(c)) != len(wantMounts) {
-		t.Errorf("mounts = %v, want only %d", mountedVolumes(c), len(wantMounts))
 	}
 }
 
@@ -235,37 +173,6 @@ func loadUIConfig(t *testing.T, args ...string) *app.Config {
 	return cfg
 }
 
-func TestUI_ConfigMapMatchesTheSample(t *testing.T) {
-	// yaml-samples-ui.md: clientSecretRef maps to oidc.clientSecretFile.
-	const want = `
-oidc:
-  issuer: https://idp.example.com/realms/platform
-  clientID: kaddie-ui
-  scopes: [openid, email, groups]
-  clientSecretFile: /var/run/secrets/kaddie/oidc/clientSecret
-  clientSecretName: kaddie-ui-oidc
-sessionsURL: https://kaddie-sessions.kaddie-system.svc:8443
-inboxRefreshSeconds: 30
-recurrenceThreshold: 2
-maxConcurrentPreviews: 8
-clientErrorReporting: false
-proposals: { expirySeconds: 0 }
-tls:
-  certFile: /var/run/secrets/kaddie/tls/tls.crt
-  keyFile: /var/run/secrets/kaddie/tls/tls.key
-`
-	var got, wantMap map[string]any
-	if err := yaml.Unmarshal([]byte(uiConfigText(t, withPodTLS()...)), &got); err != nil {
-		t.Fatal(err)
-	}
-	if err := yaml.Unmarshal([]byte(want), &wantMap); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(got, wantMap) {
-		t.Errorf("config.yaml = %v\nwant %v", got, wantMap)
-	}
-}
-
 func TestUI_ConfigPathsAreTheMountedOnes(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -330,24 +237,6 @@ func TestUI_ConfigValuesFlowThrough(t *testing.T) {
 	}
 }
 
-func TestUI_ServiceMatchesTheSample(t *testing.T) {
-	svc := find(render(t, chartDir, withPodTLS()...), "Service", "kaddie-ui")
-	if svc == nil {
-		t.Fatal("no kaddie-ui Service")
-	}
-	spec := svc.Object["spec"].(map[string]any)
-	if spec["type"] != "ClusterIP" {
-		t.Errorf("type = %v", spec["type"])
-	}
-	want := []any{map[string]any{"name": "https", "port": 8443, "targetPort": "https"}}
-	if !sameJSON(spec["ports"], want) {
-		t.Errorf("ports = %v, want %v", spec["ports"], want)
-	}
-	if !reflect.DeepEqual(spec["selector"], map[string]any{"app.kubernetes.io/name": "kaddie-ui"}) {
-		t.Errorf("selector = %v", spec["selector"])
-	}
-}
-
 func TestUI_ByDefaultTheIngressTerminatesTLSAndThePodServesPlainHTTP(t *testing.T) {
 	args := withUI("--set", "ui.ingress.enabled=true", "--set", "ui.ingress.host=kaddie.example.com")
 	objs := render(t, chartDir, args...)
@@ -377,23 +266,6 @@ func TestUI_ByDefaultTheIngressTerminatesTLSAndThePodServesPlainHTTP(t *testing.
 }
 
 func TestUITLS_UIServingCertificate(t *testing.T) {
-	cert := find(render(t, chartDir, withPodTLS()...), "Certificate", "kaddie-ui-tls")
-	if cert == nil {
-		t.Fatal("no kaddie-ui-tls Certificate rendered")
-	}
-	want := map[string]any{
-		"secretName":  "kaddie-ui-tls",
-		"duration":    "2160h",
-		"renewBefore": "720h",
-		"privateKey":  map[string]any{"algorithm": "ECDSA", "size": 256, "rotationPolicy": "Always"},
-		"usages":      []any{"digital signature", "key encipherment", "server auth"},
-		"dnsNames":    []any{"kaddie-ui.kaddie-system.svc", "kaddie-ui.kaddie-system.svc.cluster.local"},
-		"issuerRef":   map[string]any{"name": "kaddie-ca", "kind": "Issuer", "group": "cert-manager.io"},
-	}
-	if got := cert.Object["spec"]; !sameJSON(got, want) {
-		t.Errorf("spec = %v\nwant %v", got, want)
-	}
-
 	for name, args := range map[string][]string{
 		"disabled":       {},
 		"existing":       withPodTLS("--set", "tls.mode=existing"),
@@ -410,45 +282,11 @@ func TestUITLS_UIServingCertificate(t *testing.T) {
 	}
 }
 
-func TestUI_IngressMatchesTheSample(t *testing.T) {
+func TestUI_IngressFollowsItsValues(t *testing.T) {
 	if find(render(t, chartDir, uiArgs...), "Ingress", "kaddie-ui") != nil {
 		t.Error("an Ingress is rendered without ui.ingress.enabled")
 	}
-	args := withPodTLS(
-		"--set", "ui.ingress.enabled=true",
-		"--set", "ui.ingress.className=nginx",
-		"--set", "ui.ingress.host=sre.example.com",
-		"--set", "ui.ingress.tlsSecretName=kaddie-ui-ingress-tls",
-		"--set", `ui.ingress.annotations.nginx\.ingress\.kubernetes\.io/backend-protocol=HTTPS`,
-	)
-	ing := find(render(t, chartDir, args...), "Ingress", "kaddie-ui")
-	if ing == nil {
-		t.Fatal("no Ingress rendered")
-	}
-	if ann := ing.GetAnnotations(); ann["nginx.ingress.kubernetes.io/backend-protocol"] != "HTTPS" {
-		t.Errorf("annotations = %v", ann)
-	}
-	const want = `
-ingressClassName: nginx
-tls:
-  - { hosts: [sre.example.com], secretName: kaddie-ui-ingress-tls }
-rules:
-  - host: sre.example.com
-    http:
-      paths:
-        - path: /
-          pathType: Prefix
-          backend: { service: { name: kaddie-ui, port: { name: https } } }
-`
-	var wantSpec map[string]any
-	if err := yaml.Unmarshal([]byte(want), &wantSpec); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(ing.Object["spec"], wantSpec) {
-		t.Errorf("spec = %v\nwant %v", ing.Object["spec"], wantSpec)
-	}
-
-	ing = find(render(t, chartDir, withUI("--set", "ui.ingress.enabled=true", "--set", "ui.ingress.host=h.example.com")...), "Ingress", "kaddie-ui")
+	ing := find(render(t, chartDir, withUI("--set", "ui.ingress.enabled=true", "--set", "ui.ingress.host=h.example.com")...), "Ingress", "kaddie-ui")
 	spec := ing.Object["spec"].(map[string]any)
 	if _, ok := spec["tls"]; ok {
 		t.Errorf("tls block rendered without ui.ingress.tlsSecretName: %v", spec["tls"])

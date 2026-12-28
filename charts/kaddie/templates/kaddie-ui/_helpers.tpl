@@ -63,10 +63,10 @@ app.kubernetes.io/name: kaddie-ui
   "recurrenceThreshold" $u.recurrenceThreshold
   "maxConcurrentPreviews" $u.maxConcurrentPreviews
   "clientErrorReporting" $u.clientErrorReporting
-  "proposals" (dict "expirySeconds" .Values.proposals.expirySeconds)
-  "tls" (dict "certFile" "" "keyFile" "") -}}
-{{- if include "kaddie.ui.podTLS" . -}}
-{{- $_ := set $cfg "tls" (dict "certFile" (printf "%s/tls.crt" $paths.tls) "keyFile" (printf "%s/tls.key" $paths.tls)) -}}
+  "proposals" (dict "expirySeconds" .Values.proposals.expirySeconds) -}}
+{{- /* kaddie-ui serves HTTPS with kaddie-ui-tls unless both files are empty. */ -}}
+{{- if not (include "kaddie.ui.podTLS" .) -}}
+{{- $_ := set $cfg "tls" (dict "certFile" "" "keyFile" "") -}}
 {{- end -}}
 {{- toYaml $cfg -}}
 {{- end -}}

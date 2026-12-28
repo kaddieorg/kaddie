@@ -17,7 +17,7 @@ app.kubernetes.io/name: kaddie-tools
 
 {{/* The mount path of every volume of the pod. */}}
 {{- define "kaddie.tools.mountPaths" -}}
-{{- toJson (dict "config" "/etc/kaddie-tools" "sa-token" "/var/run/secrets/kubernetes.io/serviceaccount" "tls" "/var/run/secrets/kaddie/tls" "redaction-key" "/var/run/secrets/kaddie/redaction" "tmp" "/tmp") -}}
+{{- toJson (dict "config" "/etc/kaddie-tools" "tls" "/var/run/secrets/kaddie/tls" "redaction-key" "/var/run/secrets/kaddie/redaction" "tmp" "/tmp") -}}
 {{- end -}}
 
 {{/* config.yaml, the contract pkg/tools/config parses. */}}

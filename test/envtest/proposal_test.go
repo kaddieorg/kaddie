@@ -14,6 +14,7 @@ import (
 	k8sschema "k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	"github.com/kaddieorg/kaddie/pkg/proposal"
@@ -203,5 +204,54 @@ func TestProposal_ExactReadRoleOnRealDryRuns(t *testing.T) {
 				t.Fatalf("exact findings = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestProposal_RepositoryProposalOnARealServer runs built repository proposals
+// against a real SREConfig, whose list is empty at first and whose defaults
+// the server fills in: the dry run raises no finding, and the patch registers
+// the repository, then replaces its deploy paths.
+func TestProposal_RepositoryProposalOnARealServer(t *testing.T) {
+	setMode(t, v1alpha1.ModeEnabled)
+	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configs := dyn.Resource(v1alpha1.GroupVersion.WithResource("sreconfigs"))
+	want := v1alpha1.Repository{Name: "shop", URL: "https://git.example.com/org/shop.git", TargetBranch: "main",
+		DeployPaths: []v1alpha1.DeployPath{{Name: "shop", Path: "deploy", Tool: "Plain"}}}
+	for _, path := range []string{"deploy", "charts/shop"} {
+		want.DeployPaths[0].Path = path
+		var live v1alpha1.SREConfig
+		if err := k8s.Get(ctx, client.ObjectKey{Name: v1alpha1.SREConfigName}, &live); err != nil {
+			t.Fatal(err)
+		}
+		spec, err := proposal.BuildRepositoryProposal(&live, want, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, err := configs.Get(ctx, v1alpha1.SREConfigName, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := []byte(spec.API.Requests[0].Body)
+		out, err := configs.Patch(ctx, v1alpha1.SREConfigName, types.JSONPatchType, body, metav1.PatchOptions{DryRun: []string{metav1.DryRunAll}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := &v1alpha1.SREProposal{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: systemNamespace}, Spec: spec}
+		obs := proposal.Observed{Live: mustJSON(t, before), DryRun: mustJSON(t, out)}
+		if got := proposal.EvaluateExact(p, []proposal.Observed{obs}, schema.Vendored()); len(got) != 0 {
+			t.Errorf("exact findings = %+v, want none", got)
+		}
+		if _, err := configs.Patch(ctx, v1alpha1.SREConfigName, types.JSONPatchType, body, metav1.PatchOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := k8s.Get(ctx, client.ObjectKey{Name: v1alpha1.SREConfigName}, &live); err != nil {
+			t.Fatal(err)
+		}
+		if r := live.Spec.Repositories; len(r) != 1 || r[0].Name != "shop" || len(r[0].DeployPaths) != 1 || r[0].DeployPaths[0].Path != path {
+			t.Errorf("repositories = %+v, want shop with the deploy path %s", r, path)
+		}
 	}
 }

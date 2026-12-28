@@ -274,6 +274,9 @@ func TestRenderPolicy(t *testing.T) {
 	if !strings.Contains(got, "kaddie-agent-read") {
 		t.Error("the RBAC line doesn't tell the model about the kaddie-agent-read exception")
 	}
+	if !strings.Contains(lines[0], "SREConfig/default") || !strings.Contains(lines[0], "repository") {
+		t.Error("the kaddie.org line doesn't tell the model about the repository exception")
+	}
 }
 
 func TestProtections_AreTheCatalogueOfBase6_3InOrder(t *testing.T) {
@@ -293,8 +296,8 @@ func TestProtections_AreTheCatalogueOfBase6_3InOrder(t *testing.T) {
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("protections (-want +got):\n%s", diff)
 	}
-	if proposal.ProtectionsVersion != "1" {
-		t.Errorf("ProtectionsVersion = %q, want 1", proposal.ProtectionsVersion)
+	if proposal.ProtectionsVersion != "2" {
+		t.Errorf("ProtectionsVersion = %q, want 2", proposal.ProtectionsVersion)
 	}
 }
 

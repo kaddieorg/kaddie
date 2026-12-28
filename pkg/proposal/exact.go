@@ -28,8 +28,9 @@ type Observed struct {
 // SourceRequest when an own change matches, otherwise SourceAdmission. For
 // create, own changes are the body's fields and admission's are body fields
 // whose dry-run value differs, so server-applied defaults don't count. The
-// kaddie-agent-read exception holds only in a read-role proposal and only
-// when the DryRun role passes the read-role rule. Requests without an
+// exceptions are judged on the objects, whatever the patch said: the DryRun
+// role must pass the read-role rule, and the DryRun SREConfig may differ from
+// Live only by one repository entry or its deploy paths. Requests without an
 // Observed entry, and entries for requests the proposal doesn't have, are
 // skipped. Findings are in request
 // order, and well-formedness and body hygiene are left to EvaluateStatic.
@@ -40,7 +41,7 @@ func EvaluateExact(p *v1alpha1.SREProposal, observed []Observed, schemas schema.
 		return nil
 	}
 	sorted := slices.SortedStableFunc(slices.Values(observed), func(a, b Observed) int { return a.Request - b.Request })
-	readRole := readRoleProposal(p.Spec.API.Requests)
+	excepted := exceptedProtection(p.Spec.API.Requests)
 	var out []Finding
 	for _, obs := range sorted {
 		if obs.Request < 0 || obs.Request >= len(p.Spec.API.Requests) {
@@ -52,14 +53,13 @@ func EvaluateExact(p *v1alpha1.SREProposal, observed []Observed, schemas schema.
 			continue
 		}
 		out = append(out, matchProtections(protectionInput{
-			index:            obs.Request,
-			t:                t,
-			ownSource:        SourceRequest,
-			readRoleProposal: readRole,
+			index:     obs.Request,
+			t:         t,
+			ownSource: SourceRequest,
+			exception: exactException(excepted, obs),
 			changed: sync.OnceValue(func() requestChanges {
 				return exactChanges(req, t, obs, schemas)
 			}),
-			readRolePasses: func() bool { return roleStaysReadOnly(obs.DryRun) },
 		})...)
 	}
 	return out

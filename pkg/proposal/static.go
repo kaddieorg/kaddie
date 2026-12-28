@@ -14,10 +14,11 @@ import (
 // EvaluateStatic evaluates a proposal from its own content, with no cluster
 // access (base §6.2): well-formedness, the proposal namespace, body hygiene,
 // and the built-in protections with field rules evaluated on changes.Static.
-// The kaddie-agent-read exception applies only in a read-role proposal, and
-// only to a patch whose every operation adds, replaces or removes whole
-// rules, each passing the read-role rule (base §5.4.4). No findings means not
-// high risk. Findings are ordered: the proposal's own (NoRequest) first, then
+// The exceptions are judged on the patch body: the kaddie-agent-read one
+// holds only for a patch whose every operation adds, replaces or removes
+// whole rules, each passing the read-role rule (base §5.4.4), and the
+// repository one only for the two patches of GitOps §13.5. No findings means
+// not high risk. Findings are ordered: the proposal's own (NoRequest) first, then
 // by request, and within
 // a request Malformed, body hygiene, then catalogue order. Git proposals get
 // the proposal checks only until pkg/gitproposal's static checks land (T12.2).
@@ -26,29 +27,29 @@ func EvaluateStatic(p *v1alpha1.SREProposal, schemas schema.Provider) []Finding 
 	if p.Spec.Type != v1alpha1.ProposalTypeAPI || p.Spec.API == nil {
 		return out
 	}
-	readRole := readRoleProposal(p.Spec.API.Requests)
+	excepted := exceptedProtection(p.Spec.API.Requests)
 	for i, req := range p.Spec.API.Requests {
 		out = append(out, requestMalformed(i, req.RequestFields)...)
 		out = append(out, hygieneFindings(i, req.RequestFields)...)
-		out = append(out, protectionFindings(i, req.RequestFields, readRole, schemas)...)
+		out = append(out, protectionFindings(i, req.RequestFields, excepted, schemas)...)
 	}
 	return out
 }
 
 // protectionFindings matches one request against the catalogue from its own
-// content: field rules see the changes it may make (changes.Static), and the
-// kaddie-agent-read exception is judged on its patch body. A request whose
+// content: field rules see the changes it may make (changes.Static), and an
+// exception is judged on its patch body. A request whose
 // address isn't valid (apiVersion, resource, subresource, namespace or name)
 // has no target, so Malformed is all that reports it.
-func protectionFindings(index int, req v1alpha1.RequestFields, readRoleProposal bool, schemas schema.Provider) []Finding {
+func protectionFindings(index int, req v1alpha1.RequestFields, excepted Reason, schemas schema.Provider) []Finding {
 	t, err := targetOf(req)
 	if err != nil {
 		return nil
 	}
 	return matchProtections(protectionInput{
-		index:            index,
-		t:                t,
-		readRoleProposal: readRoleProposal,
+		index:     index,
+		t:         t,
+		exception: staticException(excepted, req),
 		changed: sync.OnceValue(func() requestChanges {
 			root := rootOf(req, t, schemas)
 			return requestChanges{
@@ -56,7 +57,6 @@ func protectionFindings(index int, req v1alpha1.RequestFields, readRoleProposal 
 				own:  withoutIgnored(changes.Static(req.Verb, req.PatchType, []byte(req.Body), root), t.subresource),
 			}
 		}),
-		readRolePasses: func() bool { return patchPassesReadRole(req.PatchType, req.Body) },
 	})
 }
 
@@ -81,11 +81,8 @@ type protectionInput struct {
 	ownSource Source
 	// changed returns the changes field rules match against. Most requests
 	// match no field rule, and then it is never called.
-	changed          func() requestChanges
-	readRoleProposal bool
-	// readRolePasses judges the kaddie-agent-read exception: whether the
-	// role the request leaves behind passes the read-role rule.
-	readRolePasses func() bool
+	changed   func() requestChanges
+	exception exception
 }
 
 // matchProtections matches one request against the catalogue, in catalogue
@@ -129,11 +126,7 @@ func matchProtections(in protectionInput) []Finding {
 			}
 		}
 		if targetHit {
-			if reason, flagged := applyException(prot.Reason, in.t, in.readRoleProposal, in.readRolePasses); flagged {
-				explanation := prot.Explanation
-				if reason == ReadRoleRule {
-					explanation = readRoleExplanation
-				}
+			if reason, explanation, flagged := applyException(prot, in.exception); flagged {
 				out = append(out, Finding{Reason: reason, Request: in.index, Source: in.ownSource, Explanation: explanation})
 			}
 		}

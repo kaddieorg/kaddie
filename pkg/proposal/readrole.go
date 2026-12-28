@@ -26,16 +26,6 @@ const (
 
 const readRoleExplanation = "The request patches the kaddie-agent-read ClusterRole in a way that is not just adding read-only rules. It could give the agent write access, access to Secrets or exec, or control over RBAC."
 
-func applyException(reason Reason, t target, readRoleProposal bool, readRolePasses func() bool) (Reason, bool) {
-	if reason != RBAC || !readRoleProposal || !targetsAgentReadRole(t) {
-		return reason, true
-	}
-	if readRolePasses() {
-		return reason, false
-	}
-	return ReadRoleRule, true
-}
-
 // targetsAgentReadRole reports whether t is a patch of the ClusterRole
 // kaddie-agent-read: named exactly, no subresource, and no namespace, which a
 // cluster-scoped role has no use for.
@@ -58,19 +48,7 @@ func IsAgentReadRolePatch(req v1alpha1.RequestFields) bool {
 // about whether the patches pass the read-role rule; EvaluateStatic reports
 // that.
 func IsReadRoleProposal(p *v1alpha1.SREProposal) bool {
-	return p.Spec.Type == v1alpha1.ProposalTypeAPI && p.Spec.API != nil && readRoleProposal(p.Spec.API.Requests)
-}
-
-func readRoleProposal(reqs []v1alpha1.APIRequest) bool {
-	if len(reqs) == 0 {
-		return false
-	}
-	for _, r := range reqs {
-		if !IsAgentReadRolePatch(r.RequestFields) {
-			return false
-		}
-	}
-	return true
+	return p.Spec.Type == v1alpha1.ProposalTypeAPI && p.Spec.API != nil && everyTarget(p.Spec.API.Requests, targetsAgentReadRole)
 }
 
 var readVerbs = []string{"get", "list", "watch"}

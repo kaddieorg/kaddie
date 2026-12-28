@@ -124,7 +124,6 @@ export interface PublicConfig {
   maxConcurrentPreviews: number;
   clientErrorReporting: boolean;
   proposalExpirySeconds: number;
-  agentReadOwnership: string;
   recurrenceThreshold?: number;
   version: string;
 }

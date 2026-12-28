@@ -58,77 +58,73 @@ func TestUI_DefaultRenderHasNoUIObjects(t *testing.T) {
 }
 
 func TestUI_DeploymentMatchesTheSample(t *testing.T) {
-	gitopsModes(t, func(t *testing.T, _ bool, args []string) {
-		d := uiDeployment(t, withPodTLS(args...)...)
-		if r := nestedInt(d.Object, "spec", "replicas"); r != 2 {
-			t.Errorf("replicas = %d, want 2", r)
+	d := uiDeployment(t, withPodTLS()...)
+	if r := nestedInt(d.Object, "spec", "replicas"); r != 2 {
+		t.Errorf("replicas = %d, want 2", r)
+	}
+	spec := podSpec(t, d)
+	if spec["serviceAccountName"] != "kaddie-ui" {
+		t.Errorf("serviceAccountName = %v", spec["serviceAccountName"])
+	}
+	if spec["automountServiceAccountToken"] != false {
+		t.Errorf("automountServiceAccountToken = %v, want false", spec["automountServiceAccountToken"])
+	}
+	psc := spec["securityContext"].(map[string]any)
+	seccomp, _ := psc["seccompProfile"].(map[string]any)
+	if psc["runAsNonRoot"] != true || seccomp["type"] != "RuntimeDefault" {
+		t.Errorf("pod securityContext = %v", psc)
+	}
+	c := containerNamed(t, spec, "kaddie-ui")
+	if img, _ := c["image"].(string); !strings.Contains(img, "@sha256:") {
+		t.Errorf("image %q is not pinned by digest", img)
+	}
+	if got, want := c["args"], []any{"--config=/etc/kaddie-ui/config.yaml"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("args = %v, want %v", got, want)
+	}
+	sc := c["securityContext"].(map[string]any)
+	if sc["allowPrivilegeEscalation"] != false || sc["readOnlyRootFilesystem"] != true {
+		t.Errorf("container securityContext = %v", sc)
+	}
+	ready := c["readinessProbe"].(map[string]any)["httpGet"].(map[string]any)
+	if ready["path"] != "/readyz" || ready["port"] != "https" || ready["scheme"] != "HTTPS" {
+		t.Errorf("readinessProbe = %v", ready)
+	}
+	ports := map[string]int64{}
+	for _, p := range c["ports"].([]any) {
+		m := p.(map[string]any)
+		ports[m["name"].(string)] = toInt64(m["containerPort"])
+	}
+	if !reflect.DeepEqual(ports, map[string]int64{"https": 8443, "metrics": 9090}) {
+		t.Errorf("ports = %v", ports)
+	}
+	wantMounts := map[string]string{
+		"config":         "/etc/kaddie-ui",
+		"oidc":           "/var/run/secrets/kaddie/oidc",
+		"sessions-token": "/var/run/secrets/kaddie/tokens",
+		"kaddie-ca":      "/var/run/secrets/kaddie/ca",
+		"kube-ca":        "/var/run/secrets/kaddie/kube-ca",
+		"tls":            "/var/run/secrets/kaddie/tls",
+	}
+	for v, path := range wantMounts {
+		if got := mountPath(t, c, v); got != path {
+			t.Errorf("volume %s mounted at %s, want %s", v, got, path)
 		}
-		spec := podSpec(t, d)
-		if spec["serviceAccountName"] != "kaddie-ui" {
-			t.Errorf("serviceAccountName = %v", spec["serviceAccountName"])
+		if volumeNamed(spec, v) == nil {
+			t.Errorf("volume %s isn't declared", v)
 		}
-		if spec["automountServiceAccountToken"] != false {
-			t.Errorf("automountServiceAccountToken = %v, want false", spec["automountServiceAccountToken"])
-		}
-		psc := spec["securityContext"].(map[string]any)
-		seccomp, _ := psc["seccompProfile"].(map[string]any)
-		if psc["runAsNonRoot"] != true || seccomp["type"] != "RuntimeDefault" {
-			t.Errorf("pod securityContext = %v", psc)
-		}
-		c := containerNamed(t, spec, "kaddie-ui")
-		if img, _ := c["image"].(string); !strings.Contains(img, "@sha256:") {
-			t.Errorf("image %q is not pinned by digest", img)
-		}
-		if got, want := c["args"], []any{"--config=/etc/kaddie-ui/config.yaml"}; !reflect.DeepEqual(got, want) {
-			t.Errorf("args = %v, want %v", got, want)
-		}
-		sc := c["securityContext"].(map[string]any)
-		if sc["allowPrivilegeEscalation"] != false || sc["readOnlyRootFilesystem"] != true {
-			t.Errorf("container securityContext = %v", sc)
-		}
-		ready := c["readinessProbe"].(map[string]any)["httpGet"].(map[string]any)
-		if ready["path"] != "/readyz" || ready["port"] != "https" || ready["scheme"] != "HTTPS" {
-			t.Errorf("readinessProbe = %v", ready)
-		}
-		ports := map[string]int64{}
-		for _, p := range c["ports"].([]any) {
-			m := p.(map[string]any)
-			ports[m["name"].(string)] = toInt64(m["containerPort"])
-		}
-		if !reflect.DeepEqual(ports, map[string]int64{"https": 8443, "metrics": 9090}) {
-			t.Errorf("ports = %v", ports)
-		}
-		wantMounts := map[string]string{
-			"config":         "/etc/kaddie-ui",
-			"oidc":           "/var/run/secrets/kaddie/oidc",
-			"sessions-token": "/var/run/secrets/kaddie/tokens",
-			"kaddie-ca":      "/var/run/secrets/kaddie/ca",
-			"kube-ca":        "/var/run/secrets/kaddie/kube-ca",
-			"tls":            "/var/run/secrets/kaddie/tls",
-		}
-		for v, path := range wantMounts {
-			if got := mountPath(t, c, v); got != path {
-				t.Errorf("volume %s mounted at %s, want %s", v, got, path)
-			}
-			if volumeNamed(spec, v) == nil {
-				t.Errorf("volume %s isn't declared", v)
-			}
-		}
-		if len(mountedVolumes(c)) != len(wantMounts) {
-			t.Errorf("mounts = %v, want only %d", mountedVolumes(c), len(wantMounts))
-		}
-	})
+	}
+	if len(mountedVolumes(c)) != len(wantMounts) {
+		t.Errorf("mounts = %v, want only %d", mountedVolumes(c), len(wantMounts))
+	}
 }
 
 func TestUI_ReadinessProbeOutlastsAStartupCheck(t *testing.T) {
-	gitopsModes(t, func(t *testing.T, _ bool, args []string) {
-		c := containerNamed(t, podSpec(t, uiDeployment(t, withUI(args...)...)), "kaddie-ui")
-		probe, _ := c["readinessProbe"].(map[string]any)
-		timeout := time.Duration(toInt64(probe["timeoutSeconds"])) * time.Second
-		if timeout <= startup.CheckTimeout {
-			t.Errorf("readiness timeoutSeconds = %v, want more than the startup check timeout %v", timeout, startup.CheckTimeout)
-		}
-	})
+	c := containerNamed(t, podSpec(t, uiDeployment(t, withUI()...)), "kaddie-ui")
+	probe, _ := c["readinessProbe"].(map[string]any)
+	timeout := time.Duration(toInt64(probe["timeoutSeconds"])) * time.Second
+	if timeout <= startup.CheckTimeout {
+		t.Errorf("readiness timeoutSeconds = %v, want more than the startup check timeout %v", timeout, startup.CheckTimeout)
+	}
 }
 
 func TestUT1_UIMountsOnlyItsSessionsTokenAndCAs(t *testing.T) {
@@ -253,7 +249,6 @@ inboxRefreshSeconds: 30
 recurrenceThreshold: 2
 maxConcurrentPreviews: 8
 clientErrorReporting: false
-agentRead: { ownership: cluster }
 proposals: { expirySeconds: 0 }
 tls:
   certFile: /var/run/secrets/kaddie/tls/tls.crt
@@ -330,8 +325,8 @@ func TestUI_ConfigValuesFlowThrough(t *testing.T) {
 	if !reflect.DeepEqual(cfg.OIDC.Scopes, []string{"openid", "email"}) {
 		t.Errorf("scopes = %v", cfg.OIDC.Scopes)
 	}
-	if cfg.AgentRead.Ownership != "cluster" || cfg.Proposals.ExpirySeconds != 86400 {
-		t.Errorf("agentRead/proposals = %+v %+v", cfg.AgentRead, cfg.Proposals)
+	if cfg.Proposals.ExpirySeconds != 86400 {
+		t.Errorf("proposals = %+v", cfg.Proposals)
 	}
 }
 

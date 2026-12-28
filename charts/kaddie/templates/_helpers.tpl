@@ -14,11 +14,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 
 {{/* Component ServiceAccounts, in the order the chart renders them. */}}
 {{- define "kaddie.components" -}}
-{{- $c := list "kaddie-agent" "kaddie-sessions" "kaddie-tools" "kaddie-ui" -}}
-{{- if .Values.gitops.enabled -}}
-{{- $c = concat $c (list "kaddie-git-writer" "kaddie-renderer") -}}
-{{- end -}}
-{{- toJson $c -}}
+{{- toJson (list "kaddie-agent" "kaddie-sessions" "kaddie-tools" "kaddie-ui" "kaddie-git-adapter") -}}
 {{- end -}}
 
 {{/* Ports the Deployments, Services and NetworkPolicies share. */}}

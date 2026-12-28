@@ -41,7 +41,7 @@ const (
 	StateMerged State = "Merged"
 	// StateReviewerClosed is a Git proposal whose PR was closed unmerged.
 	StateReviewerClosed State = "ReviewerClosed"
-	// StatePushFailed: kaddie-git-writer couldn't push the approved edits. No
+	// StatePushFailed: kaddie-git-adapter couldn't push the approved edits. No
 	// PR exists and no human declined, so a redraft is welcome (plan T5.5).
 	StatePushFailed State = "PushFailed"
 )

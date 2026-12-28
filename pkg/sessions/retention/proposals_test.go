@@ -56,7 +56,7 @@ func TestT46_ClosedAt(t *testing.T) {
 	withStatusWrite := func(p *v1.SREProposal) {
 		p.ManagedFields = []metav1.ManagedFieldsEntry{
 			{Manager: "spec", Operation: metav1.ManagedFieldsOperationUpdate, Time: ts(t0.Add(-90 * time.Hour))},
-			{Manager: "git-writer", Operation: metav1.ManagedFieldsOperationUpdate, Subresource: "status", Time: ts(statusWrite)},
+			{Manager: "git-adapter", Operation: metav1.ManagedFieldsOperationUpdate, Subresource: "status", Time: ts(statusWrite)},
 		}
 	}
 	compose := func(fs ...func(*v1.SREProposal)) func(*v1.SREProposal) {

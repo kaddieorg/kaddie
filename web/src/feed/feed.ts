@@ -231,7 +231,7 @@ function standing(view: ProposalView, siblings: readonly LiveProposal[], expiryS
   return view.readType ? 'access' : 'review';
 }
 
-/** Git proposals are left out of the Feed until kaddie-git-writer exists. */
+/** Git proposals are left out of the Feed until kaddie-git-adapter exists. */
 const changesOf = (proposals: readonly ProposalView[]) => proposals.filter((v) => v.proposal.spec.type !== 'Git');
 
 /** The sessions the changes with a card came from: any that is not in the pages of the list is read on its own. */

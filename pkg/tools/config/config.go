@@ -6,7 +6,7 @@
 //
 // A problem inside one source makes only that source invalid: Config.Invalid
 // lists it and the registry reports it unavailable with ConfigInvalid. A
-// problem anywhere else (the file, clusterDomain, defaults, agentRead,
+// problem anywhere else (the file, clusterDomain, defaults,
 // proposals) is an error for the whole file. Problems that depend on the far
 // side (a missing Secret, an unreachable server, a schema an MCP server
 // sends) are not structural: the source registry reports them as
@@ -72,7 +72,6 @@ type Config struct {
 	// Sources are the valid sources and Invalid the rest, each in file order.
 	Sources   []Source
 	Invalid   []InvalidSource
-	AgentRead AgentRead
 	Proposals Proposals
 }
 
@@ -84,11 +83,6 @@ type InvalidSource struct {
 	// when it has none.
 	Name string
 	Err  *Error
-}
-
-type AgentRead struct {
-	// Ownership is cluster; git arrives with v2.
-	Ownership string
 }
 
 type Proposals struct {
@@ -366,9 +360,6 @@ type rawConfig struct {
 		Limits rawLimits `json:"limits"`
 	} `json:"defaults"`
 	Sources   []json.RawMessage `json:"sources"`
-	AgentRead struct {
-		Ownership *string `json:"ownership"`
-	} `json:"agentRead"`
 	Proposals struct {
 		ExpirySeconds *int `json:"expirySeconds"`
 	} `json:"proposals"`
@@ -442,7 +433,7 @@ type rawRef struct {
 }
 
 func (r *rawConfig) resolve() (*Config, error) {
-	c := &Config{ClusterDomain: defaultClusterDomain, AgentRead: AgentRead{Ownership: "cluster"}}
+	c := &Config{ClusterDomain: defaultClusterDomain}
 	if r.ClusterDomain != nil {
 		c.ClusterDomain = *r.ClusterDomain
 		if !dnsName.MatchString(c.ClusterDomain) {
@@ -452,16 +443,6 @@ func (r *rawConfig) resolve() (*Config, error) {
 	var err error
 	if c.Defaults, err = r.Defaults.Limits.resolve("defaults.limits", defaultLimits); err != nil {
 		return nil, err
-	}
-	if o := r.AgentRead.Ownership; o != nil {
-		c.AgentRead.Ownership = *o
-	}
-	switch c.AgentRead.Ownership {
-	case "cluster":
-	case "git":
-		return nil, bad("agentRead.ownership", "git ownership arrives with v2 (implementation plan T12.10); until then propose_read builds only cluster-mode read proposals")
-	default:
-		return nil, bad("agentRead.ownership", "must be cluster or git, got %q", c.AgentRead.Ownership)
 	}
 	if e := r.Proposals.ExpirySeconds; e != nil {
 		if *e < 0 {

@@ -38,7 +38,6 @@ type Deps struct {
 	KubeCAFile            string
 	MaxConcurrentPreviews int
 	ProposalExpirySeconds int64
-	AgentReadOwnership    string
 
 	// Transport replaces the TLS transport built from KubeCAFile; the
 	// viewer's token is still added around it.

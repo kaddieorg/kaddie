@@ -20,28 +20,26 @@ func toolsDeployment(t *testing.T, args ...string) *unstructured.Unstructured {
 }
 
 func TestToolsDeploymentShape(t *testing.T) {
-	gitopsModes(t, func(t *testing.T, _ bool, args []string) {
-		d := toolsDeployment(t, args...)
-		if r := nestedInt(d.Object, "spec", "replicas"); r != 2 {
-			t.Errorf("replicas = %d, want 2", r)
-		}
-		strategy, _, _ := unstructured.NestedMap(d.Object, "spec", "strategy")
-		if fmt.Sprint(strategy) != "map[rollingUpdate:map[maxSurge:1 maxUnavailable:0] type:RollingUpdate]" {
-			t.Errorf("strategy = %v, want a rolling update that never drops below the replica count", strategy)
-		}
-		spec := podSpec(t, d)
-		if spec["serviceAccountName"] != "kaddie-tools" {
-			t.Errorf("serviceAccountName = %v", spec["serviceAccountName"])
-		}
-		tsc, _ := spec["topologySpreadConstraints"].([]any)
-		if len(tsc) != 1 {
-			t.Fatalf("topologySpreadConstraints = %v, want one", tsc)
-		}
-		c := tsc[0].(map[string]any)
-		if c["topologyKey"] != "kubernetes.io/hostname" || c["whenUnsatisfiable"] != "ScheduleAnyway" {
-			t.Errorf("topology spread = %v, want hostname with ScheduleAnyway", c)
-		}
-	})
+	d := toolsDeployment(t)
+	if r := nestedInt(d.Object, "spec", "replicas"); r != 2 {
+		t.Errorf("replicas = %d, want 2", r)
+	}
+	strategy, _, _ := unstructured.NestedMap(d.Object, "spec", "strategy")
+	if fmt.Sprint(strategy) != "map[rollingUpdate:map[maxSurge:1 maxUnavailable:0] type:RollingUpdate]" {
+		t.Errorf("strategy = %v, want a rolling update that never drops below the replica count", strategy)
+	}
+	spec := podSpec(t, d)
+	if spec["serviceAccountName"] != "kaddie-tools" {
+		t.Errorf("serviceAccountName = %v", spec["serviceAccountName"])
+	}
+	tsc, _ := spec["topologySpreadConstraints"].([]any)
+	if len(tsc) != 1 {
+		t.Fatalf("topologySpreadConstraints = %v, want one", tsc)
+	}
+	c := tsc[0].(map[string]any)
+	if c["topologyKey"] != "kubernetes.io/hostname" || c["whenUnsatisfiable"] != "ScheduleAnyway" {
+		t.Errorf("topology spread = %v, want hostname with ScheduleAnyway", c)
+	}
 }
 
 func TestToolsMountsAndSecrets(t *testing.T) {
@@ -169,7 +167,7 @@ func TestToolsConfigMap(t *testing.T) {
 	if err := yaml.Unmarshal([]byte(raw), &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(cfg["sources"]) != "[]" || cfg["clusterDomain"] != "cluster.local" || fmt.Sprint(cfg["agentRead"]) != "map[ownership:cluster]" || fmt.Sprint(cfg["proposals"]) != "map[expirySeconds:3600]" {
+	if fmt.Sprint(cfg["sources"]) != "[]" || cfg["clusterDomain"] != "cluster.local" || fmt.Sprint(cfg["proposals"]) != "map[expirySeconds:3600]" {
 		t.Errorf("config = %v", cfg)
 	}
 	limits := cfg["defaults"].(map[string]any)["limits"].(map[string]any)

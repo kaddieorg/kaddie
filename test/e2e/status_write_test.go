@@ -29,7 +29,7 @@ import (
 // Firing D1/GD1 is the detection queries' job (T6.11, T12.10).
 func TestT9_GT6_GT40_StatusWrites(t *testing.T) {
 	restoreChart(t)
-	installChart(t, "--set", "gitops.enabled=true")
+	installChart(t)
 	t.Cleanup(func() { deleteAllProposals(t) })
 
 	p := newGitProposal()
@@ -72,15 +72,15 @@ func TestT9_GT6_GT40_StatusWrites(t *testing.T) {
 		c      client.Client
 		mutate func(*v1.SREProposalStatus)
 	}{
-		{saName("kaddie-renderer"), asServiceAccount(t, "kaddie-renderer"), func(s *v1.SREProposalStatus) {
+		{saName("kaddie-git-adapter"), asServiceAccount(t, "kaddie-git-adapter"), func(s *v1.SREProposalStatus) {
 			s.Render = &v1.RenderStatus{Phase: "Rendered", HeadTreeSHA: "6c1f4e7a0d3b6e9c2f5a8d1b4e7c0a3f6d9b2e5c"}
 		}},
 		// GT6/GT40: a ServiceAccount records ReadyForPR, which only a human
 		// should, naming a human as actedBy.
-		{saName("kaddie-git-writer"), asServiceAccount(t, "kaddie-git-writer"), func(s *v1.SREProposalStatus) {
+		{saName("kaddie-git-adapter"), asServiceAccount(t, "kaddie-git-adapter"), func(s *v1.SREProposalStatus) {
 			s.Approval = &v1.ApprovalStatus{Phase: "ReadyForPR", ActedBy: "alice@example.com"}
 		}},
-		{saName("kaddie-git-writer"), asServiceAccount(t, "kaddie-git-writer"), func(s *v1.SREProposalStatus) {
+		{saName("kaddie-git-adapter"), asServiceAccount(t, "kaddie-git-adapter"), func(s *v1.SREProposalStatus) {
 			s.PR = &v1.PRStatus{State: "Open", Branch: "kaddie/" + string(p.UID)}
 		}},
 		// GT40: an operator writes the approval directly with a wrong actedBy.

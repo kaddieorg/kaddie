@@ -4,11 +4,6 @@
 # every component treats as Halted; the install notes print the command that
 # creates it (base §4.3).
 
-gitops:
-  # Adds the GitOps write path: kaddie-git-writer and kaddie-renderer, their
-  # ServiceAccounts and roles.
-  enabled: false
-
 rbac:
   # Subjects bound to the kaddie-operator ClusterRole, for example
   #   - kind: Group
@@ -18,11 +13,9 @@ rbac:
   operators: []
 
 agentRead:
-  # Who owns the rules of the kaddie-agent-read ClusterRole (base §5.4.2).
-  # "cluster": the chart renders the role on first install only, annotated
-  # helm.sh/resource-policy: keep, so rules added later survive upgrades and
-  # uninstall. "git" ownership arrives with implementation plan T12.10.
-  ownership: cluster
+  # The chart renders the kaddie-agent-read ClusterRole on first install only,
+  # annotated helm.sh/resource-policy: keep, so rules added later survive
+  # upgrades and uninstall (base §5.4.2).
   # Extra read rules added at install time, as {group, resource} pairs,
   # for example {group: cert-manager.io, resource: certificates}.
   extraResources: []

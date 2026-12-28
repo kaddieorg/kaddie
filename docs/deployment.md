@@ -105,16 +105,13 @@ triggers that someone paused. If such a manifest creates the object, `mode` is
 
 ## Who owns the agent's read role
 
-This installation uses the `cluster` ownership mode
-(`agentRead.ownership: cluster`). The chart renders the `kaddie-agent-read`
-ClusterRole on first install only, and you own its rules from then on. The
-`git` mode, for a chart reconciled from git, comes with the GitOps release.
-kaddie-tools refuses it today.
+The chart renders the `kaddie-agent-read` ClusterRole on first install only,
+and you own its rules from then on.
 
-Don't mix the two. A tool that renders the chart without reading the cluster,
-such as Argo CD with `helm template`, renders the role again on every sync. The
-sync overwrites the rules you added in the cluster. With such a tool, add kinds
-in `agentRead.extraResources` instead.
+A tool that renders the chart without reading the cluster, such as Argo CD with
+`helm template`, renders the role again on every sync. The sync overwrites the
+rules you added in the cluster. With such a tool, add kinds in
+`agentRead.extraResources` instead.
 
 ## kaddie-ui and OIDC
 

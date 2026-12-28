@@ -27,7 +27,6 @@ app.kubernetes.io/name: kaddie-tools
   "clusterDomain" $t.clusterDomain
   "defaults" $t.defaults
   "sources" $t.sources
-  "agentRead" (dict "ownership" .Values.agentRead.ownership)
   "proposals" (dict "expirySeconds" .Values.proposals.expirySeconds) -}}
 {{- toYaml $cfg -}}
 {{- end -}}

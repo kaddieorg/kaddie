@@ -36,47 +36,45 @@ func ingressOnlySpec(pods string, rules ...any) map[string]any {
 }
 
 func TestT50_HT2_TT3_IngressOnlyPolicies(t *testing.T) {
-	gitopsModes(t, func(t *testing.T, _ bool, args []string) {
-		objs := render(t, chartDir, withUI(args...)...)
-		want := map[string]map[string]any{
-			// Nothing reaches the agent but the scrape (T50, HT2).
-			"kaddie-agent": ingressOnlySpec("kaddie-agent", scrapeRule("monitoring")),
-			// The agent's pods on the API port and the scrape (TT3).
-			"kaddie-tools": ingressOnlySpec("kaddie-tools",
-				map[string]any{
-					"from":  []any{map[string]any{"podSelector": nameSelector("kaddie-agent")}},
-					"ports": []any{tcp(8443)},
-				},
-				scrapeRule("monitoring")),
-			"kaddie-ui": ingressOnlySpec("kaddie-ui",
-				map[string]any{
-					"from":  []any{map[string]any{"namespaceSelector": nsSelector("ingress-nginx")}},
-					"ports": []any{tcp(8443)},
-				},
-				scrapeRule("monitoring")),
+	objs := render(t, chartDir, withUI()...)
+	want := map[string]map[string]any{
+		// Nothing reaches the agent but the scrape (T50, HT2).
+		"kaddie-agent": ingressOnlySpec("kaddie-agent", scrapeRule("monitoring")),
+		// The agent's pods on the API port and the scrape (TT3).
+		"kaddie-tools": ingressOnlySpec("kaddie-tools",
+			map[string]any{
+				"from":  []any{map[string]any{"podSelector": nameSelector("kaddie-agent")}},
+				"ports": []any{tcp(8443)},
+			},
+			scrapeRule("monitoring")),
+		"kaddie-ui": ingressOnlySpec("kaddie-ui",
+			map[string]any{
+				"from":  []any{map[string]any{"namespaceSelector": nsSelector("ingress-nginx")}},
+				"ports": []any{tcp(8443)},
+			},
+			scrapeRule("monitoring")),
+	}
+	for name, spec := range want {
+		np := find(objs, "NetworkPolicy", name)
+		if np == nil {
+			t.Errorf("no %s NetworkPolicy", name)
+			continue
 		}
-		for name, spec := range want {
-			np := find(objs, "NetworkPolicy", name)
-			if np == nil {
-				t.Errorf("no %s NetworkPolicy", name)
-				continue
-			}
-			got, _, _ := unstructured.NestedMap(np.Object, "spec")
-			if !sameJSON(got, spec) {
-				t.Errorf("%s spec = %v, want %v", name, got, spec)
-			}
-			if np.GetNamespace() != "kaddie-system" {
-				t.Errorf("%s is in namespace %q", name, np.GetNamespace())
-			}
+		got, _, _ := unstructured.NestedMap(np.Object, "spec")
+		if !sameJSON(got, spec) {
+			t.Errorf("%s spec = %v, want %v", name, got, spec)
 		}
-		sessions := find(objs, "NetworkPolicy", "kaddie-sessions")
-		if sessions == nil {
-			t.Fatal("the kaddie-sessions NetworkPolicy is gone")
+		if np.GetNamespace() != "kaddie-system" {
+			t.Errorf("%s is in namespace %q", name, np.GetNamespace())
 		}
-		if got, _, _ := unstructured.NestedStringSlice(sessions.Object, "spec", "policyTypes"); !slices.Equal(got, []string{"Ingress", "Egress"}) {
-			t.Errorf("kaddie-sessions policyTypes = %v", got)
-		}
-	})
+	}
+	sessions := find(objs, "NetworkPolicy", "kaddie-sessions")
+	if sessions == nil {
+		t.Fatal("the kaddie-sessions NetworkPolicy is gone")
+	}
+	if got, _, _ := unstructured.NestedStringSlice(sessions.Object, "spec", "policyTypes"); !slices.Equal(got, []string{"Ingress", "Egress"}) {
+		t.Errorf("kaddie-sessions policyTypes = %v", got)
+	}
 }
 
 func TestNetworkPoliciesFollowTheirComponent(t *testing.T) {

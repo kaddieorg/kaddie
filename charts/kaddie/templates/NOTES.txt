@@ -63,8 +63,7 @@ Review what every ServiceAccount can do:
 {{- end }}
 {{- end }}
 
-kaddie-agent-read is owned by the cluster (agentRead.ownership: cluster), so
-this upgrade left its rules as they are.
+This upgrade left the rules of kaddie-agent-read as they are.
 {{- if $missing }} The new chart ships read access to
 these kinds, which the live role lacks; add them by hand if you want them:
 {{- range $missing }}

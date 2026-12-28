@@ -456,8 +456,8 @@ func (r *Registry) reload() {
 	for _, rt := range created {
 		r.start(rt)
 	}
-	if prev.AgentRead != cfg.AgentRead || prev.Proposals != cfg.Proposals {
-		r.opts.Log.Warn("config agentRead and proposals take effect at the next restart", "file", path)
+	if prev.Proposals != cfg.Proposals {
+		r.opts.Log.Warn("config proposals takes effect at the next restart", "file", path)
 	}
 	if err := r.rebuild(func(*runtime) bool { return true }); err != nil {
 		r.opts.Log.Error("tools catalog not rebuilt", "error", err.Error())

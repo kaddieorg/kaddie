@@ -31,8 +31,8 @@ func wireAuthAndProxy(cfg *Config, f Flags, srv *server.Server, log *slog.Logger
 			Issuer: cfg.OIDC.Issuer, ClientID: cfg.OIDC.ClientID, Scopes: cfg.OIDC.Scopes,
 			InboxRefreshSeconds: cfg.InboxRefreshSeconds, MaxConcurrentPreviews: cfg.MaxConcurrentPreviews,
 			ClientErrorReporting: cfg.ClientErrorReporting, ProposalExpirySeconds: cfg.Proposals.ExpirySeconds,
-			AgentReadOwnership: cfg.AgentRead.Ownership, RecurrenceThreshold: cfg.RecurrenceThreshold,
-			Version: version.Version,
+			RecurrenceThreshold: cfg.RecurrenceThreshold,
+			Version:             version.Version,
 		},
 		Issuer: issuer, Reviewer: reviewer, ClientErrorReporting: cfg.ClientErrorReporting,
 	}).Routes(srv.Mux())

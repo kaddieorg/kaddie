@@ -39,11 +39,7 @@ roleRef:
   name: kaddie-agent-propose
 subjects:
   {{- include "kaddie.saSubject" (dict "name" "kaddie-tools" "namespace" $ns) | nindent 2 }}
-{{- $own := list "kaddie-sessions" "kaddie-tools" }}
-{{- if .Values.gitops.enabled }}
-{{- $own = concat $own (list "kaddie-git-writer" "kaddie-renderer") }}
-{{- end }}
-{{- range $name := $own }}
+{{- range $name := list "kaddie-sessions" "kaddie-tools" "kaddie-git-adapter" }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

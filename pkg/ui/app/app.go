@@ -117,7 +117,6 @@ func Build(cfg *Config, f Flags, web fs.FS, log *slog.Logger) (*server.Server, e
 		Log: log, Metrics: srv.Metrics,
 		KubeAPIServer: f.KubeAPIServer, KubeCAFile: f.KubeCAFile,
 		MaxConcurrentPreviews: cfg.MaxConcurrentPreviews, ProposalExpirySeconds: cfg.Proposals.ExpirySeconds,
-		AgentReadOwnership: cfg.AgentRead.Ownership,
 	}).Routes(mux)
 	return srv, nil
 }

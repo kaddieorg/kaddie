@@ -23,7 +23,6 @@ func chartConfig(t *testing.T) map[string]any {
 		t.Fatal(err)
 	}
 	var values struct {
-		AgentRead map[string]any `json:"agentRead"`
 		Proposals map[string]any `json:"proposals"`
 		Tools     map[string]any `json:"tools"`
 	}
@@ -33,7 +32,6 @@ func chartConfig(t *testing.T) map[string]any {
 	return map[string]any{
 		"defaults":  values.Tools["defaults"],
 		"sources":   values.Tools["sources"],
-		"agentRead": map[string]any{"ownership": values.AgentRead["ownership"]},
 		"proposals": map[string]any{"expirySeconds": values.Proposals["expirySeconds"]},
 	}
 }
@@ -62,7 +60,7 @@ func TestParse_AcceptsWhatTheChartRenders(t *testing.T) {
 		t.Fatalf("the chart's default config is refused: %v", err)
 	}
 	want := config.Limits{Timeout: 10 * time.Second, MaxConcurrent: 4, CallsPerMinute: 60, MaxResultBytes: 65536, MaxResponseBytes: 8388608, MaxArgumentBytes: 16384}
-	if c.Defaults != want || c.ClusterDomain != "cluster.local" || c.AgentRead.Ownership != "cluster" || c.Proposals.Expiry != 0 {
+	if c.Defaults != want || c.ClusterDomain != "cluster.local" || c.Proposals.Expiry != 0 {
 		t.Fatalf("config = %+v", c)
 	}
 }
@@ -78,7 +76,6 @@ func TestParse_EmptyFileIsTheDefaults(t *testing.T) {
 const full = `
 clusterDomain: cluster.local
 defaults: { limits: { timeout: 10s, maxConcurrent: 4, callsPerMinute: 60, maxResultBytes: 65536, maxResponseBytes: 8388608, maxArgumentBytes: 16384 } }
-agentRead: { ownership: cluster }
 proposals: { expirySeconds: 3600 }
 sources:
   - name: catalog
@@ -203,8 +200,6 @@ func TestTT5_FileErrorsNameTheKey(t *testing.T) {
 		{"result cap under the marker", `defaults: { limits: { maxResultBytes: 100 } }`, "defaults.limits.maxResultBytes", "at least 1024"},
 		{"no response cap", `defaults: { limits: { maxResponseBytes: 0 } }`, "defaults.limits.maxResponseBytes", "at least 1"},
 		{"no argument cap", `defaults: { limits: { maxArgumentBytes: 0 } }`, "defaults.limits.maxArgumentBytes", "at least 1"},
-		{"unknown ownership", `agentRead: { ownership: both }`, "agentRead.ownership", "cluster or git"},
-		{"git ownership before T12.10", `agentRead: { ownership: git }`, "agentRead.ownership", "T12.10"},
 		{"negative expiry", `proposals: { expirySeconds: -1 }`, "proposals.expirySeconds", "negative"},
 		{"bad cluster domain", `clusterDomain: "Cluster Local"`, "clusterDomain", "DNS name"},
 		{"sources not a list", `sources: { a: { type: mcp } }`, "sources", "must be a list"},

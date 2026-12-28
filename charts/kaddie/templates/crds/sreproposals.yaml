@@ -287,7 +287,7 @@ spec:
                     type: string
                   headTreeSHA:
                     description: |-
-                      HeadTreeSHA is the render's tree the operator saw; kaddie-git-writer
+                      HeadTreeSHA is the render's tree the operator saw; kaddie-git-adapter
                       pushes only this tree.
                     maxLength: 64
                     type: string
@@ -352,7 +352,7 @@ spec:
                     type: array
                 type: object
               pr:
-                description: PR is the Git PR state, written by kaddie-git-writer.
+                description: PR is the Git PR state, written by kaddie-git-adapter.
                 properties:
                   approvedBy:
                     items:
@@ -407,7 +407,7 @@ spec:
                     type: string
                 type: object
               pushFailure:
-                description: PushFailure says why kaddie-git-writer couldn't push
+                description: PushFailure says why kaddie-git-adapter couldn't push
                   an approved proposal.
                 properties:
                   at:
@@ -436,8 +436,8 @@ spec:
                     type: string
                 type: object
               render:
-                description: Render is what kaddie-renderer rendered; advisory, never
-                  executed.
+                description: Render is what kaddie-git-adapter rendered; advisory,
+                  never executed.
                 properties:
                   deployPaths:
                     description: DeployPaths are the affected deploy paths.
@@ -505,7 +505,7 @@ spec:
                       Failed (TooLarge).
                     items:
                       description: |-
-                        RenderedRequest is one request kaddie-renderer recorded: exactly the item
+                        RenderedRequest is one request kaddie-git-adapter recorded: exactly the item
                         shape of spec.api.requests. Advisory; nothing ever executes it.
                       properties:
                         apiVersion:

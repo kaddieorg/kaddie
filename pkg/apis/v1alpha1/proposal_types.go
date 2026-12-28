@@ -153,7 +153,7 @@ type APIRequest struct {
 	RequestFields `json:",inline"`
 }
 
-// RenderedRequest is one request kaddie-renderer recorded: exactly the item
+// RenderedRequest is one request kaddie-git-adapter recorded: exactly the item
 // shape of spec.api.requests. Advisory; nothing ever executes it.
 type RenderedRequest struct {
 	RequestFields `json:",inline"`
@@ -226,17 +226,17 @@ type SREProposalStatus struct {
 	// Execution is the Api outcome, written by kaddie-ui as the acting human.
 	// +optional
 	Execution *ExecutionStatus `json:"execution,omitempty"`
-	// Render is what kaddie-renderer rendered; advisory, never executed.
+	// Render is what kaddie-git-adapter rendered; advisory, never executed.
 	// +optional
 	Render *RenderStatus `json:"render,omitempty"`
 	// Approval is an operator's decision on a Git proposal, written through
 	// kaddie-ui as that operator.
 	// +optional
 	Approval *ApprovalStatus `json:"approval,omitempty"`
-	// PR is the Git PR state, written by kaddie-git-writer.
+	// PR is the Git PR state, written by kaddie-git-adapter.
 	// +optional
 	PR *PRStatus `json:"pr,omitempty"`
-	// PushFailure says why kaddie-git-writer couldn't push an approved proposal.
+	// PushFailure says why kaddie-git-adapter couldn't push an approved proposal.
 	// +optional
 	PushFailure *PushFailure `json:"pushFailure,omitempty"`
 }
@@ -293,7 +293,7 @@ type RenderPhase string
 // +kubebuilder:validation:Enum=Plain;Helm;Kustomize
 type RenderTool string
 
-// RenderStatus is what kaddie-renderer recorded for a Git proposal.
+// RenderStatus is what kaddie-git-adapter recorded for a Git proposal.
 type RenderStatus struct {
 	// Phase is the outcome of the render.
 	// +optional
@@ -364,7 +364,7 @@ type ApprovalStatus struct {
 	// ActedAt is when the operator decided.
 	// +optional
 	ActedAt *metav1.Time `json:"actedAt,omitempty"`
-	// HeadTreeSHA is the render's tree the operator saw; kaddie-git-writer
+	// HeadTreeSHA is the render's tree the operator saw; kaddie-git-adapter
 	// pushes only this tree.
 	// +kubebuilder:validation:MaxLength=64
 	// +optional
@@ -381,7 +381,7 @@ const (
 	PRStateClosed PRState = "Closed"
 )
 
-// PRStatus is the pull request kaddie-git-writer opened.
+// PRStatus is the pull request kaddie-git-adapter opened.
 type PRStatus struct {
 	// +optional
 	URL string `json:"url,omitempty"`

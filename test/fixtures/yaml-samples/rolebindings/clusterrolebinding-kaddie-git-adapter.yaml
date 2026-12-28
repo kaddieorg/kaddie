@@ -1,12 +1,12 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: kaddie-git-writer
+  name: kaddie-git-adapter
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: kaddie-git-writer
+  name: kaddie-git-adapter
 subjects:
   - kind: ServiceAccount
-    name: kaddie-git-writer
+    name: kaddie-git-adapter
     namespace: kaddie-system

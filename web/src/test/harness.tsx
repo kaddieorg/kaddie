@@ -104,7 +104,6 @@ export function defaultBackend(): FakeBackend {
       maxConcurrentPreviews: 8,
       clientErrorReporting: false,
       proposalExpirySeconds: 0,
-      agentReadOwnership: 'Chart',
       version: 'test',
     })
     .on('GET', '/api/whoami', { username: 'alice', uid: 'u1', groups: ['ops'] })

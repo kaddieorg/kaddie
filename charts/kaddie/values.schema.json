@@ -6,15 +6,6 @@
     "global": {
       "type": "object"
     },
-    "gitops": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        }
-      }
-    },
     "rbac": {
       "type": "object",
       "additionalProperties": false,
@@ -56,12 +47,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "ownership": {
-          "type": "string",
-          "enum": [
-            "cluster"
-          ]
-        },
         "extraResources": {
           "type": "array",
           "items": {

@@ -100,7 +100,7 @@ func TestRefusesIncompleteOrBadDigests(t *testing.T) {
 	v, _ := chartVersion(t, chartCopy(t))
 	for name, digests := range map[string]string{
 		"missing component": digestFile(t, "ghcr.io/kaddieorg", components[1:]...),
-		"unknown component": digestFile(t, "ghcr.io/kaddieorg", append(components, "kaddie-renderer")...),
+		"unknown component": digestFile(t, "ghcr.io/kaddieorg", append(components, "kaddie-unknown")...),
 	} {
 		if err := run(chartCopy(t), v, false, digests); err == nil {
 			t.Errorf("%s: no error", name)

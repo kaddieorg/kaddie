@@ -1,9 +1,9 @@
 {{- /*
 The agent's two roles, held for it by kaddie-tools (base §5.1).
 
-kaddie-agent-read, cluster ownership mode (base §5.4.2): rendered on first
-install only. When the role already exists the chart leaves it out of the
-manifest; helm.sh/resource-policy: keep stops Helm deleting it, so rules
+kaddie-agent-read is rendered on first install only (base §5.4.2). When the
+role already exists the chart leaves it out of the manifest;
+helm.sh/resource-policy: keep stops Helm deleting it, so rules
 operators add later survive every upgrade and uninstall (T27). NOTES.txt
 lists new shipped entries for the installer to apply by hand.
 */}}

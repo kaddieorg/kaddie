@@ -31,30 +31,26 @@ func TestT53_VersionGate(t *testing.T) {
 // TestT43_ChartCreatesNoSREConfig: the chart never renders SREConfig, so a
 // fresh install is Halted and Helm never owns the object.
 func TestT43_ChartCreatesNoSREConfig(t *testing.T) {
-	gitopsModes(t, func(t *testing.T, _ bool, args []string) {
-		if objs := ofKind(render(t, chartDir, args...), "SREConfig"); len(objs) != 0 {
-			t.Errorf("chart renders SREConfig/%s; it must never create one", objs[0].GetName())
-		}
-	})
+	if objs := ofKind(render(t, chartDir), "SREConfig"); len(objs) != 0 {
+		t.Errorf("chart renders SREConfig/%s; it must never create one", objs[0].GetName())
+	}
 }
 
 // TestCRDsAreKeptTemplates: the CRDs render as templates, so helm upgrade
 // applies their changes, and each carries helm.sh/resource-policy: keep, so
 // helm uninstall never deletes them and every SREProposal with them.
 func TestCRDsAreKeptTemplates(t *testing.T) {
-	gitopsModes(t, func(t *testing.T, _ bool, args []string) {
-		var names []string
-		for _, o := range ofKind(render(t, chartDir, args...), "CustomResourceDefinition") {
-			names = append(names, o.GetName())
-			if p := o.GetAnnotations()["helm.sh/resource-policy"]; p != "keep" {
-				t.Errorf("CRD %s: helm.sh/resource-policy = %q, want keep", o.GetName(), p)
-			}
+	var names []string
+	for _, o := range ofKind(render(t, chartDir), "CustomResourceDefinition") {
+		names = append(names, o.GetName())
+		if p := o.GetAnnotations()["helm.sh/resource-policy"]; p != "keep" {
+			t.Errorf("CRD %s: helm.sh/resource-policy = %q, want keep", o.GetName(), p)
 		}
-		sort.Strings(names)
-		if want := []string{"sreconfigs.kaddie.org", "sreproposals.kaddie.org", "sretriggers.kaddie.org"}; !slices.Equal(names, want) {
-			t.Errorf("chart renders CRDs %v, want %v", names, want)
-		}
-	})
+	}
+	sort.Strings(names)
+	if want := []string{"sreconfigs.kaddie.org", "sreproposals.kaddie.org", "sretriggers.kaddie.org"}; !slices.Equal(names, want) {
+		t.Errorf("chart renders CRDs %v, want %v", names, want)
+	}
 }
 
 func TestNamespaceAndQuotaMatchSamples(t *testing.T) {
@@ -91,31 +87,26 @@ func TestNamespaceAndQuotaMatchSamples(t *testing.T) {
 }
 
 func TestServiceAccountsMatchSamples(t *testing.T) {
-	gitopsModes(t, func(t *testing.T, gitops bool, args []string) {
-		want := []string{"kaddie-agent", "kaddie-sessions", "kaddie-tools", "kaddie-ui"}
-		if gitops {
-			want = append(want, "kaddie-git-writer", "kaddie-renderer")
+	want := []string{"kaddie-agent", "kaddie-sessions", "kaddie-tools", "kaddie-ui", "kaddie-git-adapter"}
+	objs := render(t, chartDir)
+	sas := ofKind(objs, "ServiceAccount")
+	if len(sas) != len(want) {
+		t.Errorf("rendered %d ServiceAccounts, want %d", len(sas), len(want))
+	}
+	for _, name := range want {
+		got := find(objs, "ServiceAccount", name)
+		if got == nil {
+			t.Errorf("ServiceAccount %s not rendered", name)
+			continue
 		}
-		objs := render(t, chartDir, args...)
-		sas := ofKind(objs, "ServiceAccount")
-		if len(sas) != len(want) {
-			t.Errorf("rendered %d ServiceAccounts, want %d", len(sas), len(want))
+		exp := sample(t, "serviceaccounts", "serviceaccount-"+name+".yaml")
+		if got.GetNamespace() != exp.GetNamespace() {
+			t.Errorf("%s namespace = %q, want %q", name, got.GetNamespace(), exp.GetNamespace())
 		}
-		for _, name := range want {
-			got := find(objs, "ServiceAccount", name)
-			if got == nil {
-				t.Errorf("ServiceAccount %s not rendered", name)
-				continue
-			}
-			exp := sample(t, "serviceaccounts", "serviceaccount-"+name+".yaml")
-			if got.GetNamespace() != exp.GetNamespace() {
-				t.Errorf("%s namespace = %q, want %q", name, got.GetNamespace(), exp.GetNamespace())
-			}
-			g, gok, _ := unstructured.NestedBool(got.Object, "automountServiceAccountToken")
-			e, eok, _ := unstructured.NestedBool(exp.Object, "automountServiceAccountToken")
-			if gok != eok || g != e {
-				t.Errorf("%s automountServiceAccountToken = %v (set %v), want %v (set %v)", name, g, gok, e, eok)
-			}
+		g, gok, _ := unstructured.NestedBool(got.Object, "automountServiceAccountToken")
+		e, eok, _ := unstructured.NestedBool(exp.Object, "automountServiceAccountToken")
+		if gok != eok || g != e {
+			t.Errorf("%s automountServiceAccountToken = %v (set %v), want %v (set %v)", name, g, gok, e, eok)
 		}
-	})
+	}
 }

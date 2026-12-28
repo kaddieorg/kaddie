@@ -72,19 +72,17 @@ func TestTLS_CertificatesMatchSamples(t *testing.T) {
 // TestTLS_RenderIsDeterministic: the chart generates no key material, so two
 // renders with the same values are identical.
 func TestTLS_RenderIsDeterministic(t *testing.T) {
-	gitopsModes(t, func(t *testing.T, _ bool, args []string) {
-		first, err := helmTemplate(chartDir, args...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		second, err := helmTemplate(chartDir, args...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(first, second) {
-			t.Error("two renders with the same values differ")
-		}
-	})
+	first, err := helmTemplate(chartDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := helmTemplate(chartDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(first, second) {
+		t.Error("two renders with the same values differ")
+	}
 }
 
 // TestTLS_NoPodMountsAnotherKey: no container mounts the CA's private key or

@@ -228,7 +228,7 @@ func TestTools_DuplicatesOpenAndDeclinedAreRefusedOutcomesAreNot(t *testing.T) {
 	setOutcome(failed.Name, "Failed")
 	r.mustPropose(t, deployArgs("dup3-ns", "scale", ""))
 
-	// A Git proposal kaddie-git-writer couldn't push has an outcome of its own
+	// A Git proposal kaddie-git-adapter couldn't push has an outcome of its own
 	// that blocks nothing.
 	sha := strings.Repeat("a", 40)
 	git := &v1.SREProposal{

@@ -37,7 +37,7 @@ func TestConfigDefaultsAndRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Listen != ":8443" || cfg.MetricsListen != ":9090" || cfg.MaxConcurrentPreviews != 8 || cfg.InboxRefreshSeconds != 30 || cfg.AgentRead.Ownership != "cluster" {
+	if cfg.Listen != ":8443" || cfg.MetricsListen != ":9090" || cfg.MaxConcurrentPreviews != 8 || cfg.InboxRefreshSeconds != 30 {
 		t.Errorf("defaults = %+v", cfg)
 	}
 
@@ -48,7 +48,6 @@ func TestConfigDefaultsAndRefusals(t *testing.T) {
 		{"missing sessions URL", "oidc:\n  issuer: https://i\n  clientID: x\n", "sessionsURL"},
 		{"half a TLS pair", validConfig + "tls:\n  keyFile: \"\"\n", "tls"},
 		{"no previews", validConfig + "maxConcurrentPreviews: 0\n", "maxConcurrentPreviews"},
-		{"bad ownership", validConfig + "agentRead:\n  ownership: both\n", "agentRead.ownership"},
 		{"same listeners", validConfig + "listen: :9090\n", "metricsListen"},
 		{"unknown key", validConfig + "surprise: true\n", "surprise"},
 		{"token storage", "oidc:\n  issuer: https://i\n  clientID: x\n  tokenStorage: memory\nsessionsURL: https://s\n", "tokenStorage"},

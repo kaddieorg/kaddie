@@ -66,12 +66,12 @@ Read more about [installing and configuring Kaddie](docs/deployment.md#install).
 
 | Path | What |
 | --- | --- |
-| `cmd/` | One binary per component: kaddie-agent, kaddie-sessions, kaddie-store-fs, kaddie-tools, kaddie-ui, kaddie-git-writer, kaddie-renderer |
+| `cmd/` | One binary per component: kaddie-agent, kaddie-sessions, kaddie-store-fs, kaddie-tools, kaddie-ui, kaddie-git-adapter |
 | `pkg/apis/v1alpha1` | API types for `kaddie.org/v1alpha1`; the CRDs are generated from them |
 | `charts/kaddie` | The Helm chart; `templates/crds/` is generated, RBAC comes only from `templates/_rbac_rules.tpl` |
 | `hack/` | Developer tools: CRD post-processing, the traceability checker, release scripts |
 | `test/envtest` | CRD and CEL tests against a real 1.28 kube-apiserver |
-| `test/chart` | Render tests for the chart, GitOps on and off |
+| `test/chart` | Render tests for the chart |
 | `test/e2e` | kind tests: RBAC enumeration, quota, audit, OIDC |
 | `test/fixtures/yaml-samples` | The spec's YAML samples, used as test fixtures |
 | `test/mocks/oidc` | Mock OIDC issuer for e2e tests |

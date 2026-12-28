@@ -63,7 +63,6 @@ app.kubernetes.io/name: kaddie-ui
   "recurrenceThreshold" $u.recurrenceThreshold
   "maxConcurrentPreviews" $u.maxConcurrentPreviews
   "clientErrorReporting" $u.clientErrorReporting
-  "agentRead" (dict "ownership" .Values.agentRead.ownership)
   "proposals" (dict "expirySeconds" .Values.proposals.expirySeconds)
   "tls" (dict "certFile" "" "keyFile" "") -}}
 {{- if include "kaddie.ui.podTLS" . -}}

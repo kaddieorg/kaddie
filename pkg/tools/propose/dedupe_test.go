@@ -227,7 +227,7 @@ func TestStateOf(t *testing.T) {
 		{"Git: PR merged", git(func(s *v1alpha1.SREProposalStatus) {
 			s.Approval, s.PR = approved, &v1alpha1.PRStatus{State: v1alpha1.PRStateMerged}
 		}), propose.StateMerged, false},
-		{"Git: kaddie-git-writer couldn't push", git(func(s *v1alpha1.SREProposalStatus) {
+		{"Git: kaddie-git-adapter couldn't push", git(func(s *v1alpha1.SREProposalStatus) {
 			s.Approval, s.PushFailure = approved, &v1alpha1.PushFailure{Reason: "EditsDontApply"}
 		}), propose.StatePushFailed, false},
 		{"Api: no outcome", existing(t, "p", nil), propose.StateOpen, true},

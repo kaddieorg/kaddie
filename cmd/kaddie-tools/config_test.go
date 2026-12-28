@@ -23,7 +23,6 @@ func chartConfig(t *testing.T) map[string]any {
 		t.Fatal(err)
 	}
 	var values struct {
-		AgentRead map[string]any `json:"agentRead"`
 		Proposals map[string]any `json:"proposals"`
 		Tools     map[string]any `json:"tools"`
 	}
@@ -33,7 +32,6 @@ func chartConfig(t *testing.T) map[string]any {
 	return map[string]any{
 		"defaults":  values.Tools["defaults"],
 		"sources":   values.Tools["sources"],
-		"agentRead": map[string]any{"ownership": values.AgentRead["ownership"]},
 		"proposals": map[string]any{"expirySeconds": values.Proposals["expirySeconds"]},
 	}
 }

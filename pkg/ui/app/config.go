@@ -43,10 +43,7 @@ type Config struct {
 	RecurrenceThreshold   int  `json:"recurrenceThreshold"`
 	MaxConcurrentPreviews int  `json:"maxConcurrentPreviews"`
 	ClientErrorReporting  bool `json:"clientErrorReporting"`
-	AgentRead             struct {
-		Ownership string `json:"ownership"`
-	} `json:"agentRead"`
-	Proposals struct {
+	Proposals             struct {
 		ExpirySeconds int64 `json:"expirySeconds"`
 	} `json:"proposals"`
 	Listen        string `json:"listen"`
@@ -67,7 +64,6 @@ func defaultConfig() *Config {
 	c.TLS.KeyFile = "/var/run/secrets/kaddie/tls/tls.key"
 	c.OIDC.Scopes = []string{"openid", "profile", "email"}
 	c.OIDC.ClientSecretName = "kaddie-ui-oidc"
-	c.AgentRead.Ownership = "cluster"
 	return c
 }
 
@@ -120,8 +116,6 @@ func (c *Config) validate() error {
 		return bad("recurrenceThreshold", "must not be negative, got %d", c.RecurrenceThreshold)
 	case c.MaxConcurrentPreviews < 1:
 		return bad("maxConcurrentPreviews", "must be at least 1, got %d", c.MaxConcurrentPreviews)
-	case c.AgentRead.Ownership != "cluster" && c.AgentRead.Ownership != "git":
-		return bad("agentRead.ownership", "must be cluster or git, got %q", c.AgentRead.Ownership)
 	case c.Proposals.ExpirySeconds < 0:
 		return bad("proposals.expirySeconds", "must not be negative, got %d", c.Proposals.ExpirySeconds)
 	case c.Listen == "":

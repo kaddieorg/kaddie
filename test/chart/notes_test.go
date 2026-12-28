@@ -105,24 +105,21 @@ func TestInstallNotes_ListExactlytheSecretsTheDeploymentsMount(t *testing.T) {
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {
-			gitopsModes(t, func(t *testing.T, _ bool, gitops []string) {
-				all := append(append([]string{}, args...), gitops...)
-				objs := render(t, probe, all...)
-				cm := find(objs, "ConfigMap", "notes-probe")
-				if cm == nil {
-					t.Fatal("the probe ConfigMap did not render")
-				}
-				text, _, _ := unstructured.NestedString(cm.Object, "data", "secrets")
-				var listed []string
-				for _, m := range createSecret.FindAllStringSubmatch(text, -1) {
-					listed = append(listed, m[1])
-				}
-				slices.Sort(listed)
-				mounted := mountedSecrets(objs)
-				if !slices.Equal(listed, mounted) {
-					t.Errorf("the notes create %v but the Deployments mount %v\n%s", listed, mounted, text)
-				}
-			})
+			objs := render(t, probe, args...)
+			cm := find(objs, "ConfigMap", "notes-probe")
+			if cm == nil {
+				t.Fatal("the probe ConfigMap did not render")
+			}
+			text, _, _ := unstructured.NestedString(cm.Object, "data", "secrets")
+			var listed []string
+			for _, m := range createSecret.FindAllStringSubmatch(text, -1) {
+				listed = append(listed, m[1])
+			}
+			slices.Sort(listed)
+			mounted := mountedSecrets(objs)
+			if !slices.Equal(listed, mounted) {
+				t.Errorf("the notes create %v but the Deployments mount %v\n%s", listed, mounted, text)
+			}
 		})
 	}
 }

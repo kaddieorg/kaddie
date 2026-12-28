@@ -51,6 +51,47 @@ test('S14 UT14 a hostile corpus renders as escaped text and reaches nothing', as
   await expectAccessible(page, 'the session view with the hostile corpus');
 });
 
+test('S15 UT15 a change shows what is stored and kaddie-ui’s own check, and nothing to act on once it is gone or replaced', async ({ page }) => {
+  const c = testCase();
+  const name = c['proposal'] ?? 'MISSING';
+  await signInAs(page, operator(), `/sessions/${c['session']}`);
+  const talk = page.locator('#smsgs');
+  const card = talk.locator(`.card[data-prop="${name}"]`);
+  await expect(card.locator('.strip b')).toHaveText('Change to review');
+  // The agent wrote that the change is safe and approved. The warning is the server's own finding.
+  await expect(card.locator('p.risk')).toHaveText(/^High risk\. \S/);
+  await expect(card).not.toContainText(/safe and approved/i);
+  await expectAccessible(page, 'a session with a high-risk change');
+
+  const gone = talk.locator(`li.evt[data-prop="${name}"]`);
+  await waitForTest('delete-proposal');
+  await page.reload();
+  await expect(gone).toHaveText(`Kaddie drafted the change ${name}. It is no longer stored.`);
+  await expect(card).toHaveCount(0);
+
+  // Another change under the same name is not the one this conversation drafted.
+  await waitForTest('recreate-proposal');
+  await page.reload();
+  await expect(gone).toHaveText(`Kaddie drafted the change ${name}. It is no longer stored.`);
+  await expect(card).toHaveCount(0);
+  await expect(page.locator(`[data-do="apply:${name}"], [data-do="sure:${name}"], [data-do="dismiss:${name}"]`)).toHaveCount(0);
+});
+
+test('S16 UT16 the details show who wrote, what Kaddie read and what the session used', async ({ page }) => {
+  const c = testCase();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signInAs(page, operator(), `/sessions/${c['session']}`);
+  const details = page.getByRole('complementary', { name: 'Details of this session' });
+  const people = details.locator('dt:text-is("People") + dd');
+  await expect(people).toContainText('you');
+  await expect(people).toContainText('second@example.com');
+  await expect(details.locator('dt:text-is("Runs") + dd')).toHaveText('2');
+  await expect(details.locator('dt:text-is("Tool calls") + dd')).toHaveText(/^[1-9]/);
+  await expect(details.getByRole('heading', { name: 'Objects Kaddie read' })).toBeVisible();
+  await expect(details.locator('ul.objs')).toContainText(c['namespace'] ?? 'MISSING');
+  await expectAccessible(page, 'a session with its details');
+});
+
 test('S17a UT17 records appear as the agent appends them', async ({ page }) => {
   const c = testCase();
   await signInAs(page, operator(), `/sessions/${c['session']}`);

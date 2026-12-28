@@ -1,14 +1,23 @@
 package app
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+
+	"github.com/kaddieorg/kaddie/pkg/tools/api"
+	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
 )
 
 // TT14: proxy variables on the pod change nothing, the API server client
@@ -37,5 +46,62 @@ func TestTT14_TheKubeClientIgnoresProxyVariables(t *testing.T) {
 	}
 	if n := proxied.Load(); n != 0 {
 		t.Errorf("the API server client sent %d requests to the proxy", n)
+	}
+}
+
+// The git tools find a repository in the SREConfig as it is at each call, and
+// a credential in the mounted Secret.
+func TestNew_GitToolsReadTheLiveSREConfig(t *testing.T) {
+	var sreConfig atomic.Value
+	sreConfig.Store("")
+	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		body := sreConfig.Load().(string)
+		switch {
+		case r.URL.Path == "/apis":
+			_, _ = w.Write([]byte(`{"kind":"APIGroupList","apiVersion":"v1","groups":[{"name":"kaddie.org","versions":[{"groupVersion":"kaddie.org/v1alpha1","version":"v1alpha1"}],"preferredVersion":{"groupVersion":"kaddie.org/v1alpha1","version":"v1alpha1"}}]}`))
+		case r.URL.Path == "/apis/kaddie.org/v1alpha1":
+			_, _ = w.Write([]byte(`{"kind":"APIResourceList","apiVersion":"v1","groupVersion":"kaddie.org/v1alpha1","resources":[{"name":"sreconfigs","singularName":"sreconfig","namespaced":false,"kind":"SREConfig","verbs":["get"]},{"name":"sreproposals","singularName":"sreproposal","namespaced":true,"kind":"SREProposal","verbs":["get"]}]}`))
+		case r.URL.Path == "/apis/kaddie.org/v1alpha1/sreconfigs/default" && body != "":
+			_, _ = w.Write([]byte(body))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404}`))
+		}
+	}))
+	defer apiServer.Close()
+
+	creds := t.TempDir()
+	a, err := New(Config{
+		Rest: &rest.Config{Host: apiServer.URL}, Key: bytes.Repeat([]byte("k"), 40), Namespace: "kaddie-system",
+		GitCredentialsDir: creds, GitCacheDir: t.TempDir(), GitCacheBytes: 1 << 20,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reason := func() string {
+		e, err := a.Sources.Store().Resolve("git__read_repo_file")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = e.Handle(context.Background(), catalog.Call{Args: json.RawMessage(`{"repository":"app","path":"a.txt"}`)})
+		var refused *api.Error
+		if !errors.As(err, &refused) {
+			t.Fatalf("err = %v, want an api.Error", err)
+		}
+		return refused.Reason
+	}
+	if got := reason(); got != api.ReasonRepositoryNotRegistered {
+		t.Errorf("with no SREConfig: %s", got)
+	}
+	sreConfig.Store(`{"apiVersion":"kaddie.org/v1alpha1","kind":"SREConfig","metadata":{"name":"default"},"spec":{"mode":"Enabled","repositories":[{"name":"app","url":"https://127.0.0.1:1/app.git","targetBranch":"main"}]}}`)
+	if got := reason(); got != api.ReasonNoGitCredential {
+		t.Errorf("registered, no credential: %s", got)
+	}
+	if err := os.WriteFile(filepath.Join(creds, "127.0.0.1"), []byte("token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := reason(); got != api.ReasonDestination {
+		t.Errorf("a loopback host: %s", got)
 	}
 }

@@ -295,7 +295,7 @@ tools:
 		t.Errorf("defaults = %v", cfg["defaults"])
 	}
 	c := parsedConfig(t, objs)
-	if len(c.Sources) != 2 || len(c.Invalid) != 0 {
+	if len(c.Sources) != 3 || c.Sources[2].Name != config.GitName || len(c.Invalid) != 0 {
 		t.Fatalf("parsed = %+v", c)
 	}
 	inv, docs := c.Sources[0], c.Sources[1]
@@ -380,7 +380,8 @@ func uniqueMounts(t *testing.T, spec map[string]any) {
 }
 
 // offline renders sources and returns what kaddie-tools says of each invalid
-// one, as "name path: problem", and the names it serves. The render must
+// one, as "name path: problem", and the names it serves besides git, which
+// every config has. The render must
 // succeed and its pod must be one the API server accepts.
 func offline(t *testing.T, args []string) (bad, ok []string) {
 	t.Helper()
@@ -391,7 +392,9 @@ func offline(t *testing.T, args []string) (bad, ok []string) {
 		bad = append(bad, inv.Name+" "+inv.Err.Path+": "+inv.Err.Problem)
 	}
 	for _, s := range c.Sources {
-		ok = append(ok, s.Name)
+		if s.Name != config.GitName {
+			ok = append(ok, s.Name)
+		}
 	}
 	return bad, ok
 }
@@ -465,8 +468,8 @@ func TestToolsSourceRefusals(t *testing.T) {
 		name, sources string
 		want          []string
 	}{
-		{"git arrives with v2", `[{"name":"g","type":"git","url":"https://git.example.com"}]`,
-			[]string{"g sources[0].type:"}},
+		{"git source under another name", `[{"name":"g","type":"git"}]`,
+			[]string{"g sources[0].name:"}},
 		{"unknown type", `[{"name":"g","type":"prometheus","url":"https://p.example.com"}]`,
 			[]string{"g sources[0].type:"}},
 		{"oauth2 without its block", `[{"name":"g",` + mcp + `,"secret":"s","auth":{"type":"oauth2","keys":{"clientId":"id","clientSecret":"s"}}}]`,

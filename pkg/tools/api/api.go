@@ -152,8 +152,11 @@ const (
 	ReasonDuplicate               = "Duplicate"
 	ReasonRiskExplanationRequired = "RiskExplanationRequired"
 	ReasonRepositoryNotRegistered = "RepositoryNotRegistered"
-	ReasonReadAlreadyGranted      = "ReadAlreadyGranted"
-	ReasonEditsDontApply          = "EditsDontApply"
+	// ReasonNoGitCredential: kaddie-git-credentials has no key for the
+	// repository's host.
+	ReasonNoGitCredential    = "NoGitCredential" //nolint:gosec // G101: the name of a reason, not a credential.
+	ReasonReadAlreadyGranted = "ReadAlreadyGranted"
+	ReasonEditsDontApply     = "EditsDontApply"
 	// ReasonRejected is an API-server rejection of a proposal create (base
 	// §6.1), returned to the model at once (base §10.2).
 	ReasonRejected          = "Rejected"
@@ -229,6 +232,7 @@ var statusTable = map[string]statusRule{
 	ReasonDuplicate:               {http.StatusUnprocessableEntity, false},
 	ReasonRiskExplanationRequired: {http.StatusUnprocessableEntity, false},
 	ReasonRepositoryNotRegistered: {http.StatusUnprocessableEntity, false},
+	ReasonNoGitCredential:         {http.StatusUnprocessableEntity, false},
 	ReasonReadAlreadyGranted:      {http.StatusUnprocessableEntity, false},
 	ReasonEditsDontApply:          {http.StatusUnprocessableEntity, false},
 	ReasonRejected:                {http.StatusUnprocessableEntity, false},

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -78,6 +79,20 @@ func (c *Config) addSources(entries []sourceEntry) {
 		sources[i].Index = i
 		c.Sources = append(c.Sources, sources[i])
 	}
+	if !slices.ContainsFunc(entries, sourceEntry.isGit) {
+		c.Sources = append(c.Sources, Source{
+			Index: len(entries), Name: GitName, Type: TypeGit, Enabled: true,
+			Auth: Auth{Type: AuthNone}, Limits: c.Defaults, Options: gitDefaults(c.Defaults),
+		})
+	}
+}
+
+// isGit reports whether the entry stands for the git source, valid or not: a
+// mistake in it takes the source offline instead of serving it without the
+// installer's limits.
+func (e sourceEntry) isGit() bool {
+	m, _ := e.generic.(map[string]any)
+	return e.name == GitName || m["name"] == GitName || m["type"] == string(TypeGit)
 }
 
 func asError(p string, err error) *Error {
@@ -242,17 +257,24 @@ func (r rawSource) resolve(p string, c *Config) (Source, error) {
 		return s, bad(p+".name", "%q must match %s: lowercase letters, digits and -, up to 24 characters, starting with a letter and not ending in -", r.Name, SourceNamePattern)
 	}
 	switch SourceType(r.Type) {
-	case TypeHTTP, TypeMCP:
+	case TypeHTTP, TypeMCP, TypeGit:
 		s.Type = SourceType(r.Type)
-	case "git":
-		return s, bad(p+".type", "git sources arrive with v2 (implementation plan T12.1)")
 	case "prometheus":
 		return s, bad(p+".type", "there is no prometheus type: add a Prometheus-compatible server as an http source")
 	default:
-		return s, bad(p+".type", "must be mcp or http, got %q", r.Type)
+		return s, bad(p+".type", "must be mcp, http or git, got %q", r.Type)
 	}
 	if r.Enabled != nil {
 		s.Enabled = *r.Enabled
+	}
+	if s.Type == TypeGit {
+		return r.resolveGit(p, s, c.Defaults)
+	}
+	switch {
+	case r.Name == GitName:
+		return s, bad(p+".name", "%q is the name of the built-in git source: give this source another", r.Name)
+	case r.Options != nil:
+		return s, bad(p+".options", "is only for the git source")
 	}
 	var err error
 	if s.URL, err = validURL(p+".url", r.URL, c.ClusterDomain); err != nil {
@@ -290,29 +312,92 @@ func (r rawSource) resolve(p string, c *Config) (Source, error) {
 	if s.Limits, err = r.Limits.resolve(p+".limits", c.Defaults); err != nil {
 		return s, err
 	}
+	s.Tools, err = r.resolveTools(p, s)
+	return s, err
+}
+
+// resolveGit checks the entry of the git source. Its hosts and credentials
+// come from the Secret kaddie-git-credentials and its repositories from the
+// SREConfig, so it takes none of the keys that name a destination.
+func (r rawSource) resolveGit(p string, s Source, defaults Limits) (Source, error) {
+	if r.Name != GitName {
+		return s, bad(p+".name", "the git source is built in and named %q, got %q", GitName, r.Name)
+	}
+	for _, f := range []struct {
+		key string
+		set bool
+	}{{"url", r.URL != ""}, {"secret", r.Secret != ""}, {"auth", r.Auth != nil}, {"headers", r.Headers != nil}, {"tls", r.TLS != nil}} {
+		if f.set {
+			return s, bad(p+"."+f.key, "is not for the git source: its credentials are the keys of the Secret kaddie-git-credentials and its repositories are registered in the SREConfig")
+		}
+	}
+	s.Auth.Type = AuthNone
+	var err error
+	if s.Limits, err = r.Limits.resolve(p+".limits", defaults); err != nil {
+		return s, err
+	}
+	if s.Options, err = r.Options.resolve(p+".options", s.Limits); err != nil {
+		return s, err
+	}
+	s.Tools, err = r.resolveTools(p, s)
+	return s, err
+}
+
+func gitDefaults(l Limits) GitOptions {
+	o := defaultGitOptions
+	o.MaxFileBytes = min(o.MaxFileBytes, l.MaxResultBytes)
+	return o
+}
+
+func (r *rawGitOptions) resolve(p string, l Limits) (GitOptions, error) {
+	o := gitDefaults(l)
+	if r == nil {
+		return o, nil
+	}
+	if v := r.MaxFileBytes; v != nil {
+		switch {
+		case *v < 1:
+			return o, bad(p+".maxFileBytes", "must be at least 1, got %d", *v)
+		case *v > l.MaxResultBytes:
+			return o, bad(p+".maxFileBytes", "%d is over the source's limits.maxResultBytes of %d, which would cut a file", *v, l.MaxResultBytes)
+		}
+		o.MaxFileBytes = *v
+	}
+	if v := r.MaxEntries; v != nil {
+		if *v < 1 {
+			return o, bad(p+".maxEntries", "must be at least 1, got %d", *v)
+		}
+		o.MaxEntries = *v
+	}
+	return o, nil
+}
+
+func (r rawSource) resolveTools(p string, s Source) ([]Tool, error) {
+	var tools []Tool
 	wires := map[string]int{}
 	for i, rt := range r.Tools {
 		tp := fmt.Sprintf("%s.tools[%d]", p, i)
 		var t Tool
+		var err error
 		if s.Type == TypeHTTP {
 			t, err = rt.resolveHTTP(tp)
 		} else {
-			t, err = rt.resolveMCP(tp)
+			t, err = rt.resolveOverride(tp, s.Type)
 		}
 		if err != nil {
-			return s, err
+			return nil, err
 		}
 		wire := catalog.WireName(s.Name, t.Name)
 		if j, dup := wires[wire]; dup {
-			return s, bad(tp+".name", "%q has the wire name %s, as %s.tools[%d] does: wire names are unique", t.Name, wire, p, j)
+			return nil, bad(tp+".name", "%q has the wire name %s, as %s.tools[%d] does: wire names are unique", t.Name, wire, p, j)
 		}
 		if s.Type == TypeHTTP && !catalog.WireNamePattern.MatchString(wire) {
-			return s, bad(tp+".name", "the wire name %s is %d characters: at most 64 are allowed (§9.2)", wire, len(wire))
+			return nil, bad(tp+".name", "the wire name %s is %d characters: at most 64 are allowed (§9.2)", wire, len(wire))
 		}
 		wires[wire] = i
-		s.Tools = append(s.Tools, t)
+		tools = append(tools, t)
 	}
-	return s, nil
+	return tools, nil
 }
 
 // SourcesRoot is where the chart mounts each source's Secret, CA bundle
@@ -474,19 +559,23 @@ func validHeaderValue(v string) bool {
 	return true
 }
 
-func (r rawTool) resolveMCP(p string) (Tool, error) {
+// resolveOverride checks an entry that overrides a tool of an mcp server or
+// of the git source.
+func (r rawTool) resolveOverride(p string, typ SourceType) (Tool, error) {
 	t := Tool{Name: r.Name, Inputs: r.Inputs}
 	switch {
 	case r.Name == "":
-		return t, bad(p+".name", "is required: the name of the server's tool this entry overrides")
+		return t, bad(p+".name", "is required: the name of the tool this entry overrides")
+	case typ == TypeGit && r.Name != GitListRepoFiles && r.Name != GitReadRepoFile:
+		return t, bad(p+".name", "%q is not a tool of the git source: it has %s and %s", r.Name, GitListRepoFiles, GitReadRepoFile)
 	case r.Request != nil:
-		return t, bad(p+".request", "an mcp tool takes no request: the server defines how it is called")
+		return t, bad(p+".request", "is only for http tools: this tool already defines how it is called")
 	case len(r.Required) > 0:
-		return t, bad(p+".required", "an mcp tool takes no required: the server's schema says what is required")
+		return t, bad(p+".required", "is only for http tools: this tool's own schema says what is required")
 	}
 	if r.Description != nil {
 		if *r.Description == "" {
-			return t, bad(p+".description", "is empty: leave it out to keep the server's description")
+			return t, bad(p+".description", "is empty: leave it out to keep the tool's own description")
 		}
 		t.Description = *r.Description
 	}

@@ -131,7 +131,9 @@ func (r Remote) connect(ctx context.Context) (transport.UploadPackSession, *pack
 		return nil, nil, err
 	}
 	auth := &githttp.BasicAuth{Username: username, Password: r.Credential.token}
-	session, err := githttp.NewClient(r.HTTP).NewUploadPackSession(ep, auth)
+	hc := *r.HTTP
+	hc.Transport = refsLimit{next: hc.Transport}
+	session, err := githttp.NewClient(&hc).NewUploadPackSession(ep, auth)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -140,6 +142,38 @@ func (r Remote) connect(ctx context.Context) (transport.UploadPackSession, *pack
 		return nil, nil, requestError(ctx, "read the repository's refs", err)
 	}
 	return session, adv, nil
+}
+
+// maxRefsBytes caps a host's list of refs. It is parsed in memory, whatever
+// Remote.HTTP lets through for a pack.
+const maxRefsBytes = 4 << 20
+
+type refsLimit struct{ next http.RoundTripper }
+
+func (t refsLimit) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.next.RoundTrip(req)
+	if err != nil || !strings.HasSuffix(req.URL.Path, "/info/refs") {
+		return resp, err
+	}
+	resp.Body = &refsBody{ReadCloser: resp.Body, left: maxRefsBytes}
+	return resp, nil
+}
+
+type refsBody struct {
+	io.ReadCloser
+	left int64
+}
+
+func (b *refsBody) Read(p []byte) (int, error) {
+	if b.left <= 0 {
+		return 0, fmt.Errorf("the repository's list of refs is %w of %d bytes", ErrTooLarge, maxRefsBytes)
+	}
+	if int64(len(p)) > b.left {
+		p = p[:b.left]
+	}
+	n, err := b.ReadCloser.Read(p)
+	b.left -= int64(n)
+	return n, err
 }
 
 // requestError maps what go-git returns for a failed request. The text a host

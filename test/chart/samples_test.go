@@ -80,7 +80,7 @@ var sampleExtras = map[string]map[string]string{
 		"terminationGracePeriodSeconds":                                                   extraSetting,
 		"containers.kaddie-tools.securityContext.runAsNonRoot":                            extraNonRoot,
 		"containers.kaddie-tools.volumeMounts." + secretDir + "redaction.secret.optional": extraOptional,
-		"containers.kaddie-tools.volumeMounts." + secretDir + "git":                       "kaddie-tools has no git source yet",
+		"containers.kaddie-tools.volumeMounts." + secretDir + "git":                       "the chart does not mount the git credentials yet",
 	}),
 	"deployment-kaddie-ui.yaml": podExtras("kaddie-ui", map[string]string{
 		"terminationGracePeriodSeconds":                                           extraSetting,

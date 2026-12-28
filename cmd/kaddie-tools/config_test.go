@@ -77,6 +77,12 @@ func TestRun_ExitCodes(t *testing.T) {
 			t.Errorf("exit %d", code)
 		}
 	})
+	t.Run("a git cache of no size", func(t *testing.T) {
+		code, msg := startup(t, "--config", good, "--git-cache-size", "0")
+		if code != exitBadConfig || !strings.Contains(msg, "--git-cache-size") {
+			t.Errorf("exit %d, stderr %q", code, msg)
+		}
+	})
 	t.Run("missing config", func(t *testing.T) {
 		code, msg := startup(t, "--config", filepath.Join(t.TempDir(), "absent.yaml"))
 		if code != exitBadConfig || !strings.Contains(msg, "config") {

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"sync/atomic"
@@ -32,10 +33,13 @@ import (
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	"github.com/kaddieorg/kaddie/pkg/authn"
+	"github.com/kaddieorg/kaddie/pkg/gitrepo"
 	"github.com/kaddieorg/kaddie/pkg/killswitch"
 	proposalschema "github.com/kaddieorg/kaddie/pkg/proposal/schema"
 	"github.com/kaddieorg/kaddie/pkg/redact"
 	"github.com/kaddieorg/kaddie/pkg/tools/config"
+	"github.com/kaddieorg/kaddie/pkg/tools/egress"
+	"github.com/kaddieorg/kaddie/pkg/tools/git"
 	httpsource "github.com/kaddieorg/kaddie/pkg/tools/http"
 	"github.com/kaddieorg/kaddie/pkg/tools/kube/discovery"
 	"github.com/kaddieorg/kaddie/pkg/tools/kube/events"
@@ -52,8 +56,8 @@ import (
 )
 
 // SourceTypes are the external source types this build serves (kaddie-tools
-// tab §7). A config naming any other type is refused at startup and on
-// reload.
+// tab §7), besides the built-in git source, which New adds. A config naming
+// any other type is refused at startup and on reload.
 var SourceTypes = registry.Factories{
 	config.TypeHTTP: httpsource.New,
 	config.TypeMCP:  mcp.New,
@@ -79,6 +83,12 @@ type Config struct {
 	// nil means the defaults and no sources, with no file to watch.
 	Tools *config.File
 	Log   *slog.Logger
+	// GitCredentialsDir is where the Secret kaddie-git-credentials is mounted.
+	GitCredentialsDir string
+	// GitCacheDir and GitCacheBytes are the git cache volume and its size
+	// limit. Without them the git source is unavailable with ConfigInvalid.
+	GitCacheDir   string
+	GitCacheBytes int64
 	// ExtraReady adds a check to /readyz, such as the TLS pair being readable.
 	ExtraReady func() error
 	// DiscoveryInterval defaults to discovery.DefaultInterval.
@@ -198,7 +208,19 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 	a.Registry = reg
-	a.Sources, err = registry.New(registry.Options{File: file, Builtins: builtins, Types: SourceTypes, Log: log, Metrics: metrics.Sources})
+	repos := git.NewService(git.Deps{
+		Repositories: func(ctx context.Context) ([]v1alpha1.Repository, error) { return repositories(ctx, control) },
+		Credentials:  gitrepo.NewCredentials(cfg.GitCredentialsDir),
+		NewClient: func(u *url.URL) (*egress.Client, error) {
+			return egress.New(egress.Config{URL: u, ClusterDomain: file.Config.ClusterDomain, OnRefused: registry.OnRefused(log, metrics.Sources, config.GitName)})
+		},
+		Halted:   a.halted,
+		CacheDir: cfg.GitCacheDir, CacheBytes: cfg.GitCacheBytes,
+		Log: log,
+	})
+	types := maps.Clone(SourceTypes)
+	types[config.TypeGit] = repos.Factory
+	a.Sources, err = registry.New(registry.Options{File: file, Builtins: builtins, Types: types, Log: log, Metrics: metrics.Sources})
 	if err != nil {
 		return nil, err
 	}
@@ -212,6 +234,21 @@ func New(cfg Config) (*App, error) {
 		Ready: func() error { return a.ready(cfg.ExtraReady) },
 	})
 	return a, nil
+}
+
+// repositories reads the registered repositories from the API server. No
+// SREConfig means none.
+func repositories(ctx context.Context, c client.Reader) ([]v1alpha1.Repository, error) {
+	var cfg v1alpha1.SREConfig
+	if err := c.Get(ctx, client.ObjectKey{Name: v1alpha1.SREConfigName}, &cfg); err != nil {
+		return nil, client.IgnoreNotFound(err)
+	}
+	return cfg.Spec.Repositories, nil
+}
+
+func (a *App) halted(ctx context.Context) bool {
+	m, _ := a.sw.Mode(ctx)
+	return m != v1alpha1.ModeEnabled && m != v1alpha1.ModeExecutionPaused
 }
 
 // Metrics are the collectors of the server and of the source registry.

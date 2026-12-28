@@ -27,20 +27,11 @@ func fetched(t *testing.T, h *gitHost, sha plumbing.Hash) *gitrepo.Tree {
 	return tree
 }
 
-// special adds a symlink to dir, and a submodule, to r's index.
-func special(r repo) {
-	target := filepath.Join(r.t.TempDir(), "target")
-	writeFile(r.t, target, "dir")
-	link := r.git("hash-object", "-w", filepath.ToSlash(target))
-	r.git("update-index", "--add", "--cacheinfo", "120000,"+link+",link")
-	r.git("update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("1", 40)+",sub")
-}
-
 func TestTree_List(t *testing.T) {
 	h := newHost(t)
-	r := h.repo(t, "app.git")
-	special(r)
-	tree := fetched(t, h, r.commit("a.txt", "one", "dir/b.txt", "", "dir/deep/c.txt", "three", "dir2/d.txt", "four"))
+	r := h.Repo(t, "app.git")
+	r.AddLinks()
+	tree := fetched(t, h, r.Commit("a.txt", "one", "dir/b.txt", "", "dir/deep/c.txt", "three", "dir2/d.txt", "four"))
 
 	for _, tc := range []struct {
 		name      string
@@ -122,15 +113,15 @@ func TestTree_ReadText(t *testing.T) {
 	}
 
 	h := newHost(t)
-	r := h.repo(t, "app.git")
-	special(r)
+	r := h.Repo(t, "app.git")
+	r.AddLinks()
 	var files, contents []string
 	for c := range cases {
 		files = append(files, "f/"+string(rune('a'+len(contents))), c)
 		contents = append(contents, c)
 	}
 	files = append(files, "big.yaml", strings.Repeat("x", 101))
-	tree := fetched(t, h, r.commit(files...))
+	tree := fetched(t, h, r.Commit(files...))
 
 	for i, content := range contents {
 		got, err := tree.ReadText(files[2*i], 100)

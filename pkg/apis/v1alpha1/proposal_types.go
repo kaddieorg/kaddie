@@ -313,10 +313,10 @@ type RenderStatus struct {
 	// RenderedAt is when it rendered.
 	// +optional
 	RenderedAt *metav1.Time `json:"renderedAt,omitempty"`
-	// Targets are the affected deploy paths.
+	// DeployPaths are the affected deploy paths.
 	// +kubebuilder:validation:MaxItems=50
 	// +optional
-	Targets []RenderTarget `json:"targets,omitempty"`
+	DeployPaths []RenderedDeployPath `json:"deployPaths,omitempty"`
 	// Requests are the rendered requests; a larger render is recorded as
 	// Failed (TooLarge).
 	// +kubebuilder:validation:MaxItems=200
@@ -324,8 +324,8 @@ type RenderStatus struct {
 	Requests []RenderedRequest `json:"requests,omitempty"`
 }
 
-// RenderTarget is one affected deploy path.
-type RenderTarget struct {
+// RenderedDeployPath is one affected deploy path.
+type RenderedDeployPath struct {
 	// +optional
 	Name string `json:"name,omitempty"`
 	// +optional
@@ -410,14 +410,14 @@ type PRStatus struct {
 	MergedBy string `json:"mergedBy,omitempty"`
 	// +optional
 	ApprovedBy []string `json:"approvedBy,omitempty"`
-	// Targets are the deploy paths the merge affects, copied from
+	// DeployPaths are the deploy paths the merge affects, copied from
 	// status.render at push time.
 	// +optional
-	Targets []PRTarget `json:"targets,omitempty"`
+	DeployPaths []PRDeployPath `json:"deployPaths,omitempty"`
 }
 
-// PRTarget is a deploy path listed on a PR.
-type PRTarget struct {
+// PRDeployPath is a deploy path listed on a PR.
+type PRDeployPath struct {
 	// +optional
 	Name string `json:"name,omitempty"`
 	// Namespace is the namespace for rendered objects that have none.

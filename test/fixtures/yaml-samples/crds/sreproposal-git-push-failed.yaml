@@ -22,7 +22,7 @@ status:
     headTreeSHA: 6c1f4e7a0d3b6e9c2f5a8d1b4e7c0a3f6d9b2e5c
     rendererVersion: "1.4.0 (helm 3.16.2, kustomize 5.4.3)"
     renderedAt: "2026-11-11T10:00:40Z"
-    targets:
+    deployPaths:
       - { name: payments-prod, tool: Helm, namespace: payments, rendered: true, requestIndexes: [0] }
     requests:
       - { verb: patch, apiVersion: apps/v1, resource: deployments, namespace: payments, name: api, patchType: application/merge-patch+json, body: '{"spec":{"replicas":6}}' }

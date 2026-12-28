@@ -29,7 +29,7 @@ status:
     headTreeSHA: e2f0b3d6a9c2f5e8b1d4a7c0f3e6b9d2a5c8f1e4
     rendererVersion: "1.4.0 (helm 3.16.2, kustomize 5.4.3)"
     renderedAt: "2026-11-11T09:01:30Z"
-    targets:
+    deployPaths:
       - { name: payments-prod, tool: Kustomize, namespace: payments, rendered: true, requestIndexes: [0, 1] }
     requests:
       - verb: patch
@@ -63,5 +63,5 @@ status:
     mergeCommitSHA: 5b8e1d4a7c0f3e6b9d2a5c8f1e4b7d0a3c6f9e2b
     mergedBy: carol
     approvedBy: [dave, erin]
-    targets:
+    deployPaths:
       - { name: payments-prod, namespace: payments }

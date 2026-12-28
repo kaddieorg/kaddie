@@ -140,7 +140,7 @@ spec:
                     headTreeSHA: { type: string, maxLength: 64 }
                     rendererVersion: { type: string, maxLength: 63 }
                     renderedAt: { type: string, format: date-time }
-                    targets:
+                    deployPaths:
                       type: array
                       maxItems: 50
                       items:
@@ -189,7 +189,7 @@ spec:
                     mergeCommitSHA: { type: string }
                     mergedBy: { type: string }
                     approvedBy: { type: array, items: { type: string } }
-                    targets:
+                    deployPaths:
                       type: array
                       items:
                         type: object

@@ -366,6 +366,21 @@ spec:
                     type: string
                   closedReason:
                     type: string
+                  deployPaths:
+                    description: |-
+                      DeployPaths are the deploy paths the merge affects, copied from
+                      status.render at push time.
+                    items:
+                      description: PRDeployPath is a deploy path listed on a PR.
+                      properties:
+                        name:
+                          type: string
+                        namespace:
+                          description: Namespace is the namespace for rendered objects
+                            that have none.
+                          type: string
+                      type: object
+                    type: array
                   headSHA:
                     description: HeadSHA is the pushed commit.
                     type: string
@@ -388,21 +403,6 @@ spec:
                     - Merged
                     - Closed
                     type: string
-                  targets:
-                    description: |-
-                      Targets are the deploy paths the merge affects, copied from
-                      status.render at push time.
-                    items:
-                      description: PRTarget is a deploy path listed on a PR.
-                      properties:
-                        name:
-                          type: string
-                        namespace:
-                          description: Namespace is the namespace for rendered objects
-                            that have none.
-                          type: string
-                      type: object
-                    type: array
                   url:
                     type: string
                 type: object
@@ -439,6 +439,41 @@ spec:
                 description: Render is what kaddie-renderer rendered; advisory, never
                   executed.
                 properties:
+                  deployPaths:
+                    description: DeployPaths are the affected deploy paths.
+                    items:
+                      description: RenderedDeployPath is one affected deploy path.
+                      properties:
+                        name:
+                          type: string
+                        namespace:
+                          description: Namespace is the namespace for rendered objects
+                            that have none.
+                          type: string
+                        reason:
+                          description: Reason says why it couldn't be rendered.
+                          type: string
+                        rendered:
+                          description: Rendered is false when the deploy path is Unrenderable.
+                          type: boolean
+                        requestIndexes:
+                          description: RequestIndexes lists which requests came from
+                            this deploy path.
+                          items:
+                            format: int64
+                            minimum: 0
+                            type: integer
+                          type: array
+                        tool:
+                          description: RenderTool says how a deploy path is rendered.
+                          enum:
+                          - Plain
+                          - Helm
+                          - Kustomize
+                          type: string
+                      type: object
+                    maxItems: 50
+                    type: array
                   headTreeSHA:
                     description: HeadTreeSHA is the tree of baseSHA with the edits
                       applied.
@@ -520,41 +555,6 @@ spec:
                       - verb
                       type: object
                     maxItems: 200
-                    type: array
-                  targets:
-                    description: Targets are the affected deploy paths.
-                    items:
-                      description: RenderTarget is one affected deploy path.
-                      properties:
-                        name:
-                          type: string
-                        namespace:
-                          description: Namespace is the namespace for rendered objects
-                            that have none.
-                          type: string
-                        reason:
-                          description: Reason says why it couldn't be rendered.
-                          type: string
-                        rendered:
-                          description: Rendered is false when the deploy path is Unrenderable.
-                          type: boolean
-                        requestIndexes:
-                          description: RequestIndexes lists which requests came from
-                            this deploy path.
-                          items:
-                            format: int64
-                            minimum: 0
-                            type: integer
-                          type: array
-                        tool:
-                          description: RenderTool says how a deploy path is rendered.
-                          enum:
-                          - Plain
-                          - Helm
-                          - Kustomize
-                          type: string
-                      type: object
-                    maxItems: 50
                     type: array
                 type: object
             type: object

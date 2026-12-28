@@ -219,8 +219,7 @@ func TestT42_GT3_OnlyOperatorsChangeSREConfig(t *testing.T) {
 	patches := map[string]string{
 		"mode":           `{"spec":{"mode":"Enabled","reason":"go","changedBy":"operator@example.com"}}`,
 		"triggersPaused": `{"spec":{"triggersPaused":true}}`,
-		"api.enabled":    `{"spec":{"api":{"enabled":false}}}`,
-		"repositories":   `{"spec":{"repositories":[{"name":"r","url":"https://git.example.com/r.git","targetBranch":"main","protectedPaths":["secrets/**"],"pr":{"minRequiredApprovals":3}}]}}`,
+		"repositories":   `{"spec":{"repositories":[{"name":"r","url":"https://git.example.com/r.git","targetBranch":"main","deployPaths":[{"name":"app","path":"apps/app","tool":"Kustomize"}]}]}}`,
 	}
 	cfg := &v1.SREConfig{ObjectMeta: metav1.ObjectMeta{Name: "default"}}
 	for field, patch := range patches {
@@ -229,7 +228,7 @@ func TestT42_GT3_OnlyOperatorsChangeSREConfig(t *testing.T) {
 		}
 	}
 	got := getSREConfig(t)
-	if got.Spec.Mode != v1.ModeEnabled || !got.Spec.TriggersPaused || *got.Spec.API.Enabled || len(got.Spec.Repositories) != 1 {
+	if got.Spec.Mode != v1.ModeEnabled || !got.Spec.TriggersPaused || len(got.Spec.Repositories) != 1 {
 		t.Errorf("operator's changes not applied: %+v", got.Spec)
 	}
 	if err := op.Delete(ctx, cfg.DeepCopy()); !apierrors.IsForbidden(err) {

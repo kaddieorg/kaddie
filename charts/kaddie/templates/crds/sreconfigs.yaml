@@ -61,17 +61,6 @@ spec:
             default: {}
             description: Spec is the kill switch and settings.
             properties:
-              api:
-                default: {}
-                description: API holds the direct API write path settings.
-                properties:
-                  enabled:
-                    default: true
-                    description: |-
-                      Enabled says whether Api proposals may be created; the harness re-reads
-                      it before creating one. Read-role patches are allowed either way.
-                    type: boolean
-                type: object
               changedBy:
                 description: ChangedBy is who last changed the mode; kaddie-ui sets
                   it to the viewer.
@@ -125,11 +114,12 @@ spec:
                             type: string
                           path:
                             description: |-
-                              Path is the repository path it consumes; kaddie-renderer runs the tool
-                              from inside it.
+                              Path is the repository path it consumes; kaddie-git-adapter runs the
+                              tool from inside it.
                             type: string
                           tool:
-                            description: Tool is how kaddie-renderer renders the path.
+                            description: Tool is how kaddie-git-adapter renders the
+                              path.
                             enum:
                             - Plain
                             - Helm
@@ -145,52 +135,6 @@ spec:
                       description: Name is the key Git proposals refer to.
                       maxLength: 63
                       type: string
-                    pr:
-                      default: {}
-                      description: PR says how pull requests are opened.
-                      properties:
-                        attestations:
-                          default: []
-                          description: Attestations are host settings an operator
-                            attests to.
-                          items:
-                            type: string
-                          type: array
-                        branchPrefix:
-                          default: kaddie/
-                          description: BranchPrefix is the fixed prefix of every pushed
-                            branch.
-                          enum:
-                          - kaddie/
-                          type: string
-                        includeJustification:
-                          default: true
-                          description: IncludeJustification says whether the justification
-                            goes into the PR body.
-                          type: boolean
-                        labels:
-                          default: []
-                          description: Labels are added to every PR.
-                          items:
-                            type: string
-                          type: array
-                        minRequiredApprovals:
-                          default: 1
-                          description: |-
-                            MinRequiredApprovals is how many approvals preflight requires branch
-                            protection to demand.
-                          format: int64
-                          minimum: 1
-                          type: integer
-                      type: object
-                    protectedPaths:
-                      default: []
-                      description: |-
-                        ProtectedPaths are a hard blacklist: globs the agent can't read or
-                        propose edits to. Everything else is readable and editable.
-                      items:
-                        type: string
-                      type: array
                     targetBranch:
                       description: TargetBranch is the branch PRs target.
                       maxLength: 255

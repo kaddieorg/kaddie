@@ -6,8 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -98,9 +100,6 @@ func TestCRD_T43_SREConfigSingleton(t *testing.T) {
 		if s.TriggersPaused {
 			t.Error("triggersPaused defaulted to true")
 		}
-		if s.API.Enabled == nil || !*s.API.Enabled {
-			t.Error("api.enabled did not default to true")
-		}
 		if s.Repositories == nil || len(s.Repositories) != 0 {
 			t.Errorf("repositories = %#v, want []", s.Repositories)
 		}
@@ -126,14 +125,40 @@ func TestCRD_T43_SREConfigSingleton(t *testing.T) {
 		}
 		expectAdmitted(t, cfg)
 		r := cfg.Spec.Repositories[0]
-		if r.ProtectedPaths == nil || len(r.ProtectedPaths) != 0 {
-			t.Errorf("protectedPaths = %#v, want []", r.ProtectedPaths)
-		}
 		if d := r.DeployPaths[0]; d.ExtraArgs == nil || len(d.ExtraArgs) != 0 {
 			t.Errorf("deployPaths[0].extraArgs = %#v, want []", d.ExtraArgs)
 		}
-		if r.PR.BranchPrefix != "kaddie/" || r.PR.MinRequiredApprovals == nil || *r.PR.MinRequiredApprovals != 1 {
-			t.Errorf("pr defaults = %+v", r.PR)
-		}
 	})
+}
+
+// TestCRD_SREConfigRemovedFieldsArePruned covers the settings that left the
+// schema (GitOps §5.2): the API server stores an SREConfig without them.
+func TestCRD_SREConfigRemovedFieldsArePruned(t *testing.T) {
+	cfg := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": v1.GroupVersion.String(),
+		"kind":       "SREConfig",
+		"metadata":   map[string]any{"name": v1.SREConfigName},
+		"spec": map[string]any{
+			"api": map[string]any{"enabled": false},
+			"repositories": []any{map[string]any{
+				"name": "r", "url": "https://git.example.com/r.git", "targetBranch": "main",
+				"protectedPaths": []any{"secrets/**"},
+				"pr":             map[string]any{"minRequiredApprovals": int64(2)},
+				"deployTargets":  []any{map[string]any{"name": "app"}},
+			}},
+		},
+	}}
+	expectAdmitted(t, cfg)
+
+	if _, found, _ := unstructured.NestedFieldNoCopy(cfg.Object, "spec", "api"); found {
+		t.Error("spec.api was stored")
+	}
+	repos, _, _ := unstructured.NestedSlice(cfg.Object, "spec", "repositories")
+	if len(repos) != 1 {
+		t.Fatalf("repositories = %#v, want one entry", repos)
+	}
+	want := map[string]any{"name": "r", "url": "https://git.example.com/r.git", "targetBranch": "main", "deployPaths": []any{}}
+	if !equality.Semantic.DeepEqual(repos[0], want) {
+		t.Errorf("repository = %#v, want %#v", repos[0], want)
+	}
 }

@@ -41,7 +41,6 @@ export interface Repository {
   name: string;
   url?: string;
   targetBranch: string;
-  protectedPaths?: string[];
   deployPaths?: DeployPath[];
 }
 
@@ -52,7 +51,6 @@ export interface SreConfig {
     reason?: string;
     changedBy?: string;
     triggersPaused?: boolean;
-    api?: { enabled?: boolean };
     repositories?: Repository[];
   };
 }

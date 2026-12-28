@@ -52,11 +52,11 @@ func highRiskDeployment(ns, name string) v1.APIRequest {
 func TestUT7_PermissionsAndRunStateInTheBrowser(t *testing.T) {
 	st := installUIStack(t)
 	updateSREConfig(t, func(c *v1.SREConfig) {
-		c.Spec.Mode, c.Spec.TriggersPaused, c.Spec.API.Enabled = v1.ModeEnabled, false, ptrOf(true)
+		c.Spec.Mode, c.Spec.TriggersPaused = v1.ModeEnabled, false
 	})
 	t.Cleanup(func() {
 		updateSREConfig(t, func(c *v1.SREConfig) {
-			c.Spec.Mode, c.Spec.TriggersPaused, c.Spec.API.Enabled = v1.ModeEnabled, false, nil
+			c.Spec.Mode, c.Spec.TriggersPaused = v1.ModeEnabled, false
 		})
 	})
 

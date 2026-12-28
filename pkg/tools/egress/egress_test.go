@@ -453,3 +453,85 @@ func TestTT13_ARefusalBeforeAnAddressThatAnswersIsReported(t *testing.T) {
 		t.Errorf("the server saw %d requests", hits.Load())
 	}
 }
+
+func TestHTTPClient_AppliesTheClientsRules(t *testing.T) {
+	var hits atomic.Int32
+	other := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer other.Close()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/same":
+			http.Redirect(w, r, "/landed", http.StatusFound)
+		case "/cross":
+			http.Redirect(w, r, other.URL, http.StatusFound)
+		}
+	}))
+	defer srv.Close()
+	hc := client(t, srv).HTTPClient(100)
+
+	resp, err := hc.Get(srv.URL + "/same")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.Request.URL.Path != "/landed" {
+		t.Errorf("the response names %s as its request, want /landed", resp.Request.URL)
+	}
+	for url, want := range map[string]string{
+		srv.URL + "/cross": api.ReasonRedirectRefused,
+		other.URL:          api.ReasonDestination,
+	} {
+		resp, err := hc.Get(url)
+		if err == nil {
+			resp.Body.Close()
+		}
+		if reason(err) != want {
+			t.Errorf("%s: err = %v, want %s", url, err, want)
+		}
+	}
+	if hits.Load() != 0 {
+		t.Error("the other origin was reached")
+	}
+
+	var r refusals
+	blocked := client(t, srv, func(c *egress.Config) { c.AllowLoopback, c.OnRefused = false, r.record })
+	resp, err = blocked.HTTPClient(100).Get(srv.URL)
+	if err == nil {
+		resp.Body.Close()
+	}
+	if addrs, _ := r.seen(); reason(err) != api.ReasonDestination || len(addrs) != 1 {
+		t.Errorf("a loopback address: err = %v with refusals %v, want Destination and one", err, addrs)
+	}
+}
+
+func TestHTTPClient_LimitsBodies(t *testing.T) {
+	const errorLimit = 64 << 10
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var status, size int
+		_, _ = fmt.Sscanf(r.URL.Path, "/%d/%d", &status, &size)
+		w.WriteHeader(status)
+		_, _ = w.Write(make([]byte, size))
+	}))
+	defer srv.Close()
+	for _, tc := range []struct {
+		max          int64
+		status, size int
+		want         int
+		reason       string
+	}{
+		{100, 200, 100, 100, ""},
+		{100, 200, 101, 100, api.ReasonResponseTooLarge},
+		{2 * errorLimit, 200, 2 * errorLimit, 2 * errorLimit, ""},
+		{2 * errorLimit, 500, errorLimit + 1, errorLimit, api.ReasonResponseTooLarge},
+	} {
+		resp, err := client(t, srv).HTTPClient(tc.max).Get(fmt.Sprintf("%s/%d/%d", srv.URL, tc.status, tc.size))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if len(b) != tc.want || reason(err) != tc.reason {
+			t.Errorf("%+v: read %d bytes, err = %v", tc, len(b), err)
+		}
+	}
+}

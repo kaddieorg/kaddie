@@ -1,0 +1,168 @@
+package gitrepo
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/protocol/packp"
+	"github.com/go-git/go-git/v5/plumbing/protocol/packp/capability"
+	"github.com/go-git/go-git/v5/plumbing/protocol/packp/sideband"
+	"github.com/go-git/go-git/v5/plumbing/transport"
+	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
+)
+
+// Remote is one repository on a git host.
+type Remote struct {
+	URL *url.URL
+	// HTTP sends every request. It is required: go-git would fall back to
+	// net/http's default transport, which has no destination rules.
+	HTTP       *http.Client
+	Credential Credential
+}
+
+// Tip returns the commit the host advertises for branch.
+func (r Remote) Tip(ctx context.Context, branch string) (plumbing.Hash, error) {
+	_, adv, err := r.connect(ctx)
+	if errors.Is(err, transport.ErrEmptyRemoteRepository) {
+		return plumbing.ZeroHash, ErrBranchNotFound
+	}
+	if err != nil {
+		return plumbing.ZeroHash, err
+	}
+	tip, ok := adv.References[plumbing.NewBranchReferenceName(branch).String()]
+	if !ok {
+		return plumbing.ZeroHash, ErrBranchNotFound
+	}
+	return tip, nil
+}
+
+// Fetch writes the tree of commit sha to dir, without the commit's history,
+// for Open to read. dir appears complete or not at all; its parent must
+// exist. A dir that already holds the commit is left as it is.
+//
+// A pack over maxPackBytes, or one holding an object too large to index in
+// memory, fails with ErrTooLarge. ErrCommitGone means the branch moved: get
+// its tip again and fetch that.
+func (r Remote) Fetch(ctx context.Context, sha plumbing.Hash, dir string, maxPackBytes int64) error {
+	if _, err := Open(dir, sha); err == nil {
+		return nil
+	}
+	session, adv, err := r.connect(ctx)
+	if errors.Is(err, transport.ErrEmptyRemoteRepository) {
+		return ErrCommitGone
+	}
+	if err != nil {
+		return err
+	}
+	if !adv.Capabilities.Supports(capability.Shallow) {
+		return errors.New("the git host doesn't support shallow fetches")
+	}
+	req, err := depthOne(sha, adv.Capabilities)
+	if err != nil {
+		return err
+	}
+	// go-git leaves the response body open when it can't decode the start of
+	// it; ending the request's context closes it.
+	reqCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	resp, err := session.UploadPack(reqCtx, req)
+	if err != nil {
+		if err = requestError(ctx, "fetch the commit", err); refusedWant(err) {
+			return ErrCommitGone
+		}
+		return err
+	}
+	defer resp.Close()
+	var pack io.Reader = resp
+	if req.Capabilities.Supports(capability.Sideband64k) {
+		pack = sideband.NewDemuxer(sideband.Sideband64k, resp)
+	}
+
+	tmp, err := os.MkdirTemp(filepath.Dir(dir), ".fetch-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	if err := storePack(ctx, tmp, pack, maxPackBytes); err != nil {
+		return requestError(ctx, "fetch the commit", err)
+	}
+	if _, err := Open(tmp, sha); err != nil {
+		return fmt.Errorf("the git host's pack doesn't hold the commit: %w", err)
+	}
+	return os.Rename(tmp, dir)
+}
+
+func depthOne(sha plumbing.Hash, offered *capability.List) (*packp.UploadPackRequest, error) {
+	req := packp.NewUploadPackRequest()
+	req.Wants = []plumbing.Hash{sha}
+	req.Depth = packp.DepthCommits(1)
+	for _, c := range []capability.Capability{capability.Shallow, capability.Sideband64k, capability.OFSDelta, capability.NoProgress} {
+		if !offered.Supports(c) {
+			continue
+		}
+		if err := req.Capabilities.Set(c); err != nil {
+			return nil, err
+		}
+	}
+	return req, nil
+}
+
+// connect reads the ref advertisement. The session it returns sends to where
+// a redirect of the advertisement led.
+func (r Remote) connect(ctx context.Context) (transport.UploadPackSession, *packp.AdvRefs, error) {
+	if r.HTTP == nil || r.HTTP.Transport == nil {
+		return nil, nil, errors.New("gitrepo: Remote.HTTP has no transport")
+	}
+	if r.Credential.token == "" {
+		return nil, nil, ErrNoCredential
+	}
+	u := *r.URL
+	u.User = nil
+	ep, err := transport.NewEndpoint(u.String())
+	if err != nil {
+		return nil, nil, err
+	}
+	auth := &githttp.BasicAuth{Username: username, Password: r.Credential.token}
+	session, err := githttp.NewClient(r.HTTP).NewUploadPackSession(ep, auth)
+	if err != nil {
+		return nil, nil, err
+	}
+	adv, err := session.AdvertisedReferencesContext(ctx)
+	if err != nil {
+		return nil, nil, requestError(ctx, "read the repository's refs", err)
+	}
+	return session, adv, nil
+}
+
+// requestError maps what go-git returns for a failed request. The text a host
+// sends with a 401, 403 or 404 is dropped. An error of Remote.HTTP's
+// transport still matches errors.As.
+func requestError(ctx context.Context, doing string, err error) error {
+	if ctx.Err() != nil {
+		return fmt.Errorf("%s: %w", doing, ctx.Err())
+	}
+	switch {
+	case errors.Is(err, transport.ErrAuthenticationRequired), errors.Is(err, transport.ErrAuthorizationFailed):
+		return ErrUnauthorized
+	case errors.Is(err, transport.ErrRepositoryNotFound):
+		return ErrRepoNotFound
+	}
+	// UnexpectedError has no Unwrap method.
+	var unexpected *plumbing.UnexpectedError
+	if errors.As(err, &unexpected) {
+		err = unexpected.Err
+	}
+	return fmt.Errorf("%s: %w", doing, err)
+}
+
+// refusedWant says whether the host answered that it doesn't serve the wanted
+// commit. go-git keeps only the text of git's error line.
+func refusedWant(err error) bool { return strings.Contains(err.Error(), "not our ref") }

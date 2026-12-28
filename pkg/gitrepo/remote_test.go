@@ -1,0 +1,392 @@
+package gitrepo_test
+
+import (
+	"bytes"
+	"compress/zlib"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/go-git/go-git/v5/plumbing"
+
+	"github.com/kaddieorg/kaddie/pkg/gitrepo"
+	"github.com/kaddieorg/kaddie/pkg/tools/api"
+)
+
+const mib = 1 << 20
+
+func reason(err error) string {
+	var e *api.Error
+	if errors.As(err, &e) {
+		return e.Reason
+	}
+	return ""
+}
+
+// noise is n bytes that don't compress.
+func noise(n int) string {
+	b := make([]byte, n)
+	state := uint64(1)
+	for i := range b {
+		state ^= state << 13
+		state ^= state >> 7
+		state ^= state << 17
+		b[i] = byte(state)
+	}
+	return string(b)
+}
+
+// assertEmpty fails if a fetch into dir's parent left anything there.
+func assertEmpty(t *testing.T, dir string) {
+	t.Helper()
+	left, err := os.ReadDir(filepath.Dir(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 {
+		t.Errorf("the failed fetch left %v", left)
+	}
+}
+
+func TestTip(t *testing.T) {
+	h := newHost(t)
+	r := h.repo(t, "app.git")
+	r.commit("a.txt", "one")
+	r.git("branch", "release/1.0")
+	want := r.commit("a.txt", "two")
+
+	remote := h.remote(t, "app.git", mib)
+	got, err := remote.Tip(context.Background(), "main")
+	if err != nil || got != want {
+		t.Fatalf("Tip(main) = %s, %v, want %s", got, err, want)
+	}
+	got, err = remote.Tip(context.Background(), "release/1.0")
+	if older := plumbing.NewHash(r.git("rev-parse", "release/1.0")); err != nil || got != older {
+		t.Fatalf("Tip(release/1.0) = %s, %v, want %s", got, err, older)
+	}
+}
+
+func TestTip_Failures(t *testing.T) {
+	h := newHost(t)
+	h.repo(t, "app.git").commit("a.txt", "one")
+	h.repo(t, "empty.git")
+
+	for _, tc := range []struct {
+		name, repo, branch, token string
+		want                      error
+	}{
+		{"missing branch", "app.git", "nope", token, gitrepo.ErrBranchNotFound},
+		{"repository without commits", "empty.git", "main", token, gitrepo.ErrBranchNotFound},
+		{"missing repository", "nope.git", "main", token, gitrepo.ErrRepoNotFound},
+		{"wrong credential", "app.git", "main", "wrong", gitrepo.ErrUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			remote := h.remote(t, tc.repo, mib)
+			remote.Credential = credential(t, tc.token)
+			if _, err := remote.Tip(context.Background(), tc.branch); !errors.Is(err, tc.want) {
+				t.Errorf("err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+
+	h.intercept = func(w http.ResponseWriter, _ *http.Request) bool {
+		http.Error(w, "no", http.StatusForbidden)
+		return true
+	}
+	if _, err := h.remote(t, "app.git", mib).Tip(context.Background(), "main"); !errors.Is(err, gitrepo.ErrUnauthorized) {
+		t.Errorf("HTTP 403: err = %v, want ErrUnauthorized", err)
+	}
+}
+
+func TestRemote_NeedsACredentialAndATransport(t *testing.T) {
+	h := newHost(t)
+	h.repo(t, "app.git").commit("a.txt", "one")
+	remote := h.remote(t, "app.git", mib)
+	remote.Credential = gitrepo.Credential{}
+	if _, err := remote.Tip(context.Background(), "main"); !errors.Is(err, gitrepo.ErrNoCredential) {
+		t.Errorf("no credential: err = %v", err)
+	}
+	remote = h.remote(t, "app.git", mib)
+	for _, c := range []*http.Client{nil, {}} {
+		remote.HTTP = c
+		if _, err := remote.Tip(context.Background(), "main"); err == nil {
+			t.Errorf("Tip worked with the client %v", c)
+		}
+	}
+	if n := len(h.seen()); n != 0 {
+		t.Errorf("%d requests were sent", n)
+	}
+}
+
+// The pack's own list of objects comes from git, which also checks the pack
+// against its index.
+func TestFetch_BringsOneCommitsTreeAndNothingElse(t *testing.T) {
+	h := newHost(t)
+	r := h.repo(t, "app.git")
+	old := r.commit("secret.txt", "OLD-MARKER", "keep.txt", "kept")
+	r.git("checkout", "-q", "-b", "other")
+	other := r.commit("other.txt", "OTHER-MARKER")
+	r.git("checkout", "-q", "main")
+	r.git("rm", "-q", "secret.txt")
+	tip := r.commit("dir/new.txt", "new")
+
+	dir := filepath.Join(t.TempDir(), "tree")
+	if err := h.remote(t, "app.git", mib).Fetch(context.Background(), tip, dir, mib); err != nil {
+		t.Fatal(err)
+	}
+
+	var post string
+	for _, q := range h.seen() {
+		if q.method == http.MethodPost {
+			if post != "" {
+				t.Error("more than one git-upload-pack request")
+			}
+			post = q.body
+		}
+	}
+	if n := strings.Count(post, "want "); n != 1 || !strings.Contains(post, "want "+tip.String()) {
+		t.Errorf("the request holds %d wants: %q", n, post)
+	}
+	if !strings.Contains(post, "deepen 1\n") || strings.Contains(post, "have ") {
+		t.Errorf("the request isn't depth 1 without haves: %q", post)
+	}
+
+	idx, err := filepath.Glob(filepath.Join(dir, "objects", "pack", "*.idx"))
+	if err != nil || len(idx) != 1 {
+		t.Fatalf("indexes = %v, %v", idx, err)
+	}
+	var got []string
+	for line := range strings.Lines(r.git("verify-pack", "-v", filepath.ToSlash(idx[0]))) {
+		if f := strings.Fields(line); len(f) >= 5 && len(f[0]) == 40 {
+			got = append(got, f[0])
+		}
+	}
+	want := []string{tip.String(), r.git("rev-parse", "main^{tree}")}
+	for line := range strings.Lines(r.git("ls-tree", "-r", "-t", "main")) {
+		want = append(want, strings.Fields(line)[2])
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("fetched objects = %v, want %v", got, want)
+	}
+
+	tree, err := gitrepo.Open(dir, tip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := tree.ReadText("dir/new.txt", 100); err != nil || string(b) != "new" {
+		t.Errorf("dir/new.txt = %q, %v", b, err)
+	}
+	for _, path := range []string{"secret.txt", "other.txt"} {
+		if b, err := tree.ReadText(path, 100); !errors.Is(err, gitrepo.ErrPathNotFound) {
+			t.Errorf("%s = %q, %v, want ErrPathNotFound", path, b, err)
+		}
+	}
+	for _, sha := range []plumbing.Hash{old, other} {
+		if _, err := gitrepo.Open(dir, sha); err == nil {
+			t.Errorf("commit %s can be opened", sha)
+		}
+	}
+}
+
+func TestFetch_ADirectoryThatHoldsTheCommitIsKept(t *testing.T) {
+	h := newHost(t)
+	tip := h.repo(t, "app.git").commit("a.txt", "one")
+	dir := filepath.Join(t.TempDir(), "tree")
+	remote := h.remote(t, "app.git", mib)
+	for range 2 {
+		if err := remote.Fetch(context.Background(), tip, dir, mib); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := len(h.seen()); n != 2 {
+		t.Errorf("two fetches sent %d requests, want the 2 of the first", n)
+	}
+}
+
+func TestFetch_FollowsASameOriginRedirect(t *testing.T) {
+	h := newHost(t)
+	tip := h.repo(t, "app.git").commit("a.txt", "one")
+	h.intercept = func(w http.ResponseWriter, r *http.Request) bool {
+		rest, ok := strings.CutPrefix(r.URL.Path, "/app/")
+		if ok {
+			http.Redirect(w, r, "/app.git/"+rest+"?"+r.URL.RawQuery, http.StatusMovedPermanently)
+		}
+		return ok
+	}
+	dir := filepath.Join(t.TempDir(), "tree")
+	if err := h.remote(t, "app", mib).Fetch(context.Background(), tip, dir, mib); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitrepo.Open(dir, tip); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestRemote_ACrossOriginRedirectIsRefused(t *testing.T) {
+	var hits atomic.Int32
+	other := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer other.Close()
+	h := newHost(t)
+	tip := h.repo(t, "app.git").commit("a.txt", "one")
+	remote := h.remote(t, "app.git", mib)
+
+	for _, path := range []string{"/app.git/info/refs", "/app.git/git-upload-pack"} {
+		h.intercept = func(w http.ResponseWriter, r *http.Request) bool {
+			if r.URL.Path != path {
+				return false
+			}
+			http.Redirect(w, r, other.URL+r.URL.RequestURI(), http.StatusTemporaryRedirect)
+			return true
+		}
+		dir := filepath.Join(t.TempDir(), "tree")
+		if err := remote.Fetch(context.Background(), tip, dir, mib); reason(err) != api.ReasonRedirectRefused {
+			t.Errorf("%s redirected: err = %v, want RedirectRefused", path, err)
+		}
+		assertEmpty(t, dir)
+	}
+	if hits.Load() != 0 {
+		t.Error("the other origin was reached")
+	}
+}
+
+func TestFetch_OversizedPacksLeaveNothingBehind(t *testing.T) {
+	h := newHost(t)
+	tip := h.repo(t, "app.git").commit("big.bin", noise(mib))
+	t.Run("over the pack cap", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "tree")
+		if err := h.remote(t, "app.git", 4*mib).Fetch(context.Background(), tip, dir, mib/2); !errors.Is(err, gitrepo.ErrTooLarge) {
+			t.Errorf("err = %v, want ErrTooLarge", err)
+		}
+		assertEmpty(t, dir)
+	})
+	t.Run("over the client's cap", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "tree")
+		if err := h.remote(t, "app.git", mib/2).Fetch(context.Background(), tip, dir, 4*mib); reason(err) != api.ReasonResponseTooLarge {
+			t.Errorf("err = %v, want ResponseTooLarge", err)
+		}
+		assertEmpty(t, dir)
+	})
+	t.Run("the refs are over the client's cap", func(t *testing.T) {
+		if _, err := h.remote(t, "app.git", 100).Tip(context.Background(), "main"); reason(err) != api.ReasonResponseTooLarge {
+			t.Errorf("err = %v, want ResponseTooLarge", err)
+		}
+	})
+}
+
+// A small pack can hold an object that takes far more memory than the pack.
+func TestFetch_AnObjectTooLargeToIndexIsRefused(t *testing.T) {
+	h := newHost(t)
+	tip := h.repo(t, "app.git").commit("zeros", strings.Repeat("\x00", 64*mib+1))
+	fetch := func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "tree")
+		if err := h.remote(t, "app.git", mib).Fetch(context.Background(), tip, dir, mib); !errors.Is(err, gitrepo.ErrTooLarge) {
+			t.Errorf("err = %v, want ErrTooLarge", err)
+		}
+		assertEmpty(t, dir)
+	}
+	t.Run("whole", fetch)
+
+	t.Run("made by a delta", func(t *testing.T) {
+		delta := binary.AppendUvarint([]byte{1}, 1<<40)
+		blob := append([]byte{3<<4 | 1}, deflate("a")...)
+		ofsDelta := append([]byte{6<<4 | byte(len(delta)), byte(len(blob))}, deflate(string(delta))...)
+		h.intercept = servePack(tip, 2, append(blob, ofsDelta...))
+		fetch(t)
+	})
+}
+
+func deflate(s string) []byte {
+	var b bytes.Buffer
+	w := zlib.NewWriter(&b)
+	_, _ = w.Write([]byte(s))
+	_ = w.Close()
+	return b.Bytes()
+}
+
+// servePack answers git-upload-pack with a pack that says it holds count
+// objects, encoded in body. It has no checksum.
+func servePack(tip plumbing.Hash, count byte, body []byte) func(http.ResponseWriter, *http.Request) bool {
+	return func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodPost {
+			return false
+		}
+		band := "\x01PACK\x00\x00\x00\x02\x00\x00\x00" + string(count) + string(body)
+		_, _ = fmt.Fprintf(w, "0034shallow %s00000008NAK\n%04x%s0000", tip, len(band)+4, band)
+		return true
+	}
+}
+
+func TestFetch_ABranchThatMoved(t *testing.T) {
+	h := newHost(t)
+	r := h.repo(t, "app.git")
+	r.commit("a.txt", "one")
+	remote := h.remote(t, "app.git", mib)
+	fetchOld := func(move func()) error {
+		stale, err := remote.Tip(context.Background(), "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		move()
+		return remote.Fetch(context.Background(), stale, filepath.Join(t.TempDir(), "tree"), mib)
+	}
+
+	t.Run("forward", func(t *testing.T) {
+		if err := fetchOld(func() { r.commit("a.txt", "two") }); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Run("force pushed, then retried", func(t *testing.T) {
+		err := fetchOld(func() { r.git("commit", "-q", "--amend", "-m", "rewritten") })
+		if !errors.Is(err, gitrepo.ErrCommitGone) {
+			t.Fatalf("err = %v, want ErrCommitGone", err)
+		}
+		tip, err := remote.Tip(context.Background(), "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := remote.Fetch(context.Background(), tip, filepath.Join(t.TempDir(), "tree"), mib); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+func TestFetch_ABadPackLeavesNothingBehind(t *testing.T) {
+	h := newHost(t)
+	tip := h.repo(t, "app.git").commit("a.txt", "one")
+	h.intercept = servePack(tip, 1, []byte("garbage"))
+	dir := filepath.Join(t.TempDir(), "tree")
+	if err := h.remote(t, "app.git", mib).Fetch(context.Background(), tip, dir, mib); err == nil {
+		t.Error("a bad pack was accepted")
+	}
+	assertEmpty(t, dir)
+}
+
+func TestFetch_StopsWhenTheContextEnds(t *testing.T) {
+	h := newHost(t)
+	tip := h.repo(t, "app.git").commit("a.txt", "one")
+	ctx, cancel := context.WithCancel(context.Background())
+	h.intercept = func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodPost {
+			return false
+		}
+		cancel()
+		<-r.Context().Done()
+		return true
+	}
+	dir := filepath.Join(t.TempDir(), "tree")
+	if err := h.remote(t, "app.git", mib).Fetch(ctx, tip, dir, mib); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	assertEmpty(t, dir)
+}

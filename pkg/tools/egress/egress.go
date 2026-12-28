@@ -55,6 +55,10 @@ const (
 	dialTimeout      = 10 * time.Second
 	handshakeTimeout = 10 * time.Second
 	idleConnTimeout  = 90 * time.Second
+
+	// maxErrorBody is how much of a non-2xx body an HTTPClient lets through:
+	// go-git reads such a body into memory whole.
+	maxErrorBody = 64 << 10
 )
 
 type Config struct {
@@ -180,6 +184,51 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 		return nil, api.NewError(api.ReasonRedirectRefused, fmt.Sprintf("the source redirected to another origin or more than %d times", MaxRedirects))
 	}
 	return nil, err
+}
+
+// HTTPClient is c for a library that takes an *http.Client. Every request goes
+// through Do. A response body fails with ResponseTooLarge once more than
+// maxBodyBytes of it are read, and a non-2xx one after 64 KiB at the latest.
+//
+// Do's errors come back inside a *url.Error, so errors.As finds them.
+func (c *Client) HTTPClient(maxBodyBytes int64) *http.Client {
+	return &http.Client{Transport: roundTripper{client: c, maxBody: maxBodyBytes}}
+}
+
+type roundTripper struct {
+	client  *Client
+	maxBody int64
+}
+
+func (t roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	limit := t.maxBody
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		limit = min(limit, maxErrorBody)
+	}
+	resp.Body = &limitedBody{ReadCloser: resp.Body, limit: limit, left: limit}
+	return resp, nil
+}
+
+type limitedBody struct {
+	io.ReadCloser
+	limit, left int64
+}
+
+func (b *limitedBody) Read(p []byte) (int, error) {
+	if int64(len(p)) > b.left+1 {
+		p = p[:b.left+1]
+	}
+	n, err := b.ReadCloser.Read(p)
+	if int64(n) > b.left {
+		n = int(b.left)
+		err = api.NewError(api.ReasonResponseTooLarge, fmt.Sprintf("the source's response is over the %d byte limit", b.limit))
+	}
+	b.left -= int64(n)
+	return n, err
 }
 
 var errRedirect = errors.New("redirect refused")

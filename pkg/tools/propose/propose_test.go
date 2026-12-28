@@ -51,14 +51,13 @@ type rig struct {
 type option func(*rigConfig)
 
 type rigConfig struct {
-	objs      []client.Object
-	funcs     interceptor.Funcs
-	noConfig  bool
-	expiry    time.Duration
-	now       time.Time
-	apiConfig *v1alpha1.APISettings
-	mode      v1alpha1.Mode
-	types     propose.Types
+	objs     []client.Object
+	funcs    interceptor.Funcs
+	noConfig bool
+	expiry   time.Duration
+	now      time.Time
+	mode     v1alpha1.Mode
+	types    propose.Types
 }
 
 func withObjects(o ...client.Object) option {
@@ -68,9 +67,6 @@ func withMode(m v1alpha1.Mode) option { return func(c *rigConfig) { c.mode = m }
 func withoutConfig() option           { return func(c *rigConfig) { c.noConfig = true } }
 func withInterceptor(f interceptor.Funcs) option {
 	return func(c *rigConfig) { c.funcs = f }
-}
-func withAPIEnabled(b bool) option {
-	return func(c *rigConfig) { c.apiConfig = &v1alpha1.APISettings{Enabled: &b} }
 }
 func withTypes(t propose.Types) option { return func(c *rigConfig) { c.types = t } }
 func withExpiry(d time.Duration, now time.Time) option {
@@ -90,9 +86,6 @@ func newRig(t *testing.T, opts ...option) *rig {
 	objs := rc.objs
 	if !rc.noConfig {
 		cfg := &v1alpha1.SREConfig{ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.SREConfigName}, Spec: v1alpha1.SREConfigSpec{Mode: rc.mode}}
-		if rc.apiConfig != nil {
-			cfg.Spec.API = *rc.apiConfig
-		}
 		objs = append(objs, cfg)
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).WithInterceptorFuncs(rc.funcs).Build()
@@ -656,59 +649,6 @@ func TestPreCheckIsALiveReadEveryCall(t *testing.T) {
 func TestExecutionPausedStillAcceptsProposals(t *testing.T) {
 	r := newRig(t, withMode(v1alpha1.ModeExecutionPaused))
 	r.mustPropose(scaleArgs)
-}
-
-// T44, kaddie-tools part: with api.enabled false no Api proposal is created
-// except the single kaddie-agent-read patch.
-func TestT44_APIDisabledRefusesApiProposalsExceptTheReadRolePatch(t *testing.T) {
-	readPatch := func(extra string) string {
-		return `{"requests":[{"verb":"patch","apiVersion":"rbac.authorization.k8s.io/v1","resource":"clusterroles","name":"kaddie-agent-read","patchType":"application/json-patch+json",` +
-			`"body":"[{\"op\":\"add\",\"path\":\"/rules/-\",\"value\":{\"apiGroups\":[\"cert-manager.io\"],\"resources\":[\"certificates\"],\"verbs\":[\"get\",\"list\",\"watch\"]}}]"}` + extra + `],"justification":"I need to read certificates"}`
-	}
-	t.Run("an ordinary proposal is refused", func(t *testing.T) {
-		r := newRig(t, withAPIEnabled(false))
-		_, e := r.propose(scaleArgs)
-		if e == nil || e.Reason != api.ReasonAPIProposalsDisabled {
-			t.Fatalf("got %v, want ApiProposalsDisabled", e)
-		}
-		r.wantNothingCreated()
-	})
-	t.Run("the single read-role patch is created", func(t *testing.T) {
-		r := newRig(t, withAPIEnabled(false))
-		pc := r.mustPropose(readPatch(""))
-		if len(r.stored()) != 1 || r.stored()[0].Name != pc.Name {
-			t.Errorf("stored %d", len(r.stored()))
-		}
-	})
-	t.Run("the read-role patch plus another request is refused", func(t *testing.T) {
-		r := newRig(t, withAPIEnabled(false))
-		_, e := r.propose(readPatch(`,{"verb":"delete","apiVersion":"v1","resource":"pods","namespace":"a","name":"x"}`))
-		if e == nil || e.Reason != api.ReasonAPIProposalsDisabled {
-			t.Fatalf("got %v", e)
-		}
-	})
-	t.Run("a patch of any other ClusterRole is refused", func(t *testing.T) {
-		r := newRig(t, withAPIEnabled(false))
-		_, e := r.propose(strings.Replace(readPatch(""), "kaddie-agent-read", "cluster-admin", 1))
-		if e == nil || e.Reason != api.ReasonAPIProposalsDisabled {
-			t.Fatalf("got %v", e)
-		}
-	})
-	t.Run("the exception skips only that check: a read patch that breaks the read-role rule still needs an explanation", func(t *testing.T) {
-		r := newRig(t, withAPIEnabled(false))
-		bad := strings.Replace(readPatch(""), `[\"get\",\"list\",\"watch\"]`, `[\"*\"]`, 1)
-		_, e := r.propose(bad)
-		if e == nil || e.Reason != api.ReasonRiskExplanationRequired {
-			t.Fatalf("got %v", e)
-		}
-		if got := reasons(findingsOf(t, e)); len(got) != 1 || got[0] != "ReadRoleRule@0" {
-			t.Errorf("findings = %v", got)
-		}
-	})
-	t.Run("api.enabled true or unset accepts an ordinary proposal", func(t *testing.T) {
-		newRig(t, withAPIEnabled(true)).mustPropose(scaleArgs)
-		newRig(t).mustPropose(scaleArgs)
-	})
 }
 
 func TestAPIServerRejectionsComeBackAtOnce(t *testing.T) {

@@ -151,7 +151,6 @@ const (
 	ReasonUnknownTool             = "UnknownTool"
 	ReasonDuplicate               = "Duplicate"
 	ReasonRiskExplanationRequired = "RiskExplanationRequired"
-	ReasonAPIProposalsDisabled    = "ApiProposalsDisabled"
 	ReasonRepositoryNotRegistered = "RepositoryNotRegistered"
 	ReasonProtectedPath           = "ProtectedPath"
 	ReasonReadAlreadyGranted      = "ReadAlreadyGranted"
@@ -230,7 +229,6 @@ var statusTable = map[string]statusRule{
 	ReasonNotFound:                {http.StatusNotFound, false},
 	ReasonDuplicate:               {http.StatusUnprocessableEntity, false},
 	ReasonRiskExplanationRequired: {http.StatusUnprocessableEntity, false},
-	ReasonAPIProposalsDisabled:    {http.StatusUnprocessableEntity, false},
 	ReasonRepositoryNotRegistered: {http.StatusUnprocessableEntity, false},
 	ReasonProtectedPath:           {http.StatusUnprocessableEntity, false},
 	ReasonReadAlreadyGranted:      {http.StatusUnprocessableEntity, false},

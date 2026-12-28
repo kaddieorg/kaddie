@@ -166,12 +166,7 @@ func TestT47_ADismissedReadProposalIsNotProposedAgain(t *testing.T) {
 	}
 }
 
-// TestT44_ProposeReadWorksWithApiProposalsDisabled: api.enabled false never
-// stops a read proposal, and Halted stops it like any other.
-func TestT44_ProposeReadWorksWithApiProposalsDisabled(t *testing.T) {
-	if _, e := newRig(t, withAPIEnabled(false)).proposeRead("cert-manager.io", "certificates"); e != nil {
-		t.Errorf("with api.enabled false: %v", e)
-	}
+func TestProposeReadIsRefusedWhileHalted(t *testing.T) {
 	r := newRig(t, withMode(v1alpha1.ModeHalted))
 	if _, e := r.proposeRead("cert-manager.io", "certificates"); e == nil || e.Reason != api.ReasonHalted {
 		t.Errorf("halted: %v, want Halted", e)

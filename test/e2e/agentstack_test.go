@@ -90,8 +90,7 @@ type agentStack struct {
 }
 
 // installAgentStack installs the chart with sessions, tools and agent on, the
-// mock LLM beside them, and an SREConfig in Enabled mode with api.enabled
-// true. It skips the test when an image variable is unset (see
+// mock LLM beside them, and an SREConfig in Enabled mode. It skips the test when an image variable is unset (see
 // test/infra/e2e-images.sh) and removes everything it added when the test ends.
 func installAgentStack(t *testing.T, opts ...stackOption) *agentStack {
 	t.Helper()

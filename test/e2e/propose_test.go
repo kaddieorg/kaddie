@@ -23,19 +23,18 @@ import (
 
 var proposeIDs = api.IDs{Session: "ses-e2e-propose", Run: "run-e2e-propose"}
 
-// TestT29_T30_T34_T44_ProposeThroughKaddieTools runs the chart's kaddie-tools
+// TestT29_T30_T34_ProposeThroughKaddieTools runs the chart's kaddie-tools
 // on the kind cluster and drives propose with the agent's client and token,
 // then looks at what exists with kubectl's own view (the admin client): a
 // draft with a placeholder is created only with a riskExplanation (T34), and
-// nothing is created while SREConfig is Halted (T29) or missing (T30), or for
-// an Api proposal while api.enabled is false, except the kaddie-agent-read
-// patch (T44). The agent's half of each, with the mock LLM, is T5.2's e2e.
-func TestT29_T30_T34_T44_ProposeThroughKaddieTools(t *testing.T) {
+// nothing is created while SREConfig is Halted (T29) or missing (T30). The
+// agent's half of each, with the mock LLM, is T5.2's e2e.
+func TestT29_T30_T34_ProposeThroughKaddieTools(t *testing.T) {
 	repo, digest := splitImage(t, toolsImageEnv)
 	restoreChart(t)
 	caPEM := installTools(t, repo, digest)
 	ensureEnabledSREConfig(t)
-	t.Cleanup(func() { ensureEnabledSREConfig(t); setAPIEnabled(t, true) })
+	t.Cleanup(func() { ensureEnabledSREConfig(t) })
 
 	forward := portForward(t, "svc/"+toolsService, toolsAPIPort)
 	dir := t.TempDir()
@@ -141,39 +140,4 @@ func TestT29_T30_T34_T44_ProposeThroughKaddieTools(t *testing.T) {
 		ensureEnabledSREConfig(t)
 		waitMode("Enabled")
 	})
-
-	t.Run("T44 api.enabled false creates no Api proposal except the read-role patch", func(t *testing.T) {
-		before := len(mine())
-		setAPIEnabled(t, false)
-		if _, e := propose(draft("apioff-ns", "scale", "")); e == nil || e.Reason != api.ReasonAPIProposalsDisabled {
-			t.Errorf("an ordinary proposal: %v, want ApiProposalsDisabled", e)
-		}
-		if n := len(mine()); n != before {
-			t.Errorf("%d proposals, was %d", n, before)
-		}
-		read := `{"requests":[{"verb":"patch","apiVersion":"rbac.authorization.k8s.io/v1","resource":"clusterroles","name":"kaddie-agent-read","patchType":"application/json-patch+json",` +
-			`"body":"[{\"op\":\"add\",\"path\":\"/rules/-\",\"value\":{\"apiGroups\":[\"cert-manager.io\"],\"resources\":[\"certificates\"],\"verbs\":[\"get\",\"list\",\"watch\"]}}]"}],"justification":"read certificates"}`
-		if _, e := propose(read); e != nil {
-			t.Errorf("the read-role patch: %v", e)
-		}
-		if n := len(mine()); n != before+1 {
-			t.Errorf("%d proposals, want %d", n, before+1)
-		}
-	})
-
-}
-
-func setAPIEnabled(t *testing.T, enabled bool) {
-	t.Helper()
-	cfg := &v1.SREConfig{}
-	if err := admin.Get(ctx, client.ObjectKey{Name: "default"}, cfg); err != nil {
-		if apierrors.IsNotFound(err) {
-			return
-		}
-		t.Fatal(err)
-	}
-	cfg.Spec.API.Enabled = &enabled
-	if err := admin.Update(ctx, cfg); err != nil {
-		t.Fatal(err)
-	}
 }

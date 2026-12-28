@@ -8,8 +8,7 @@
 //
 // propose runs, in this order:
 //  1. A live read of SREConfig/default, never the kill-switch cache: a missing
-//     or Halted config refuses; api.enabled false refuses an Api proposal
-//     except a read-role proposal.
+//     or Halted config refuses.
 //  2. pkg/proposal.EvaluateStatic. A draft that can't be carried out is refused:
 //     one with a connect subresource, or one that breaks a format rule. Any
 //     other finding is never a refusal by itself: the call must carry a
@@ -176,7 +175,7 @@ func (d Deps) propose(ctx context.Context, c catalog.Call) (catalog.Result, erro
 	}
 	draft := &v1alpha1.SREProposal{ObjectMeta: metav1.ObjectMeta{Namespace: d.Namespace}, Spec: spec}
 
-	if err := d.preCheck(ctx, draft); err != nil {
+	if err := d.preCheck(ctx); err != nil {
 		return catalog.Result{}, err
 	}
 	findings := proposal.EvaluateStatic(draft, d.Schemas)
@@ -221,7 +220,7 @@ func (d Deps) dedupeAndCreate(ctx context.Context, spec v1alpha1.SREProposalSpec
 	return d.created(obj, findings)
 }
 
-func (d Deps) preCheck(ctx context.Context, p *v1alpha1.SREProposal) error {
+func (d Deps) preCheck(ctx context.Context) error {
 	var cfg v1alpha1.SREConfig
 	err := d.Cluster.Get(ctx, client.ObjectKey{Name: v1alpha1.SREConfigName}, &cfg)
 	switch {
@@ -234,11 +233,6 @@ func (d Deps) preCheck(ctx context.Context, p *v1alpha1.SREProposal) error {
 		return api.NewError(api.ReasonHalted, "SREConfig/default could not be read, which means Halted: no proposal was created")
 	case cfg.Spec.Mode != v1alpha1.ModeEnabled && cfg.Spec.Mode != v1alpha1.ModeExecutionPaused:
 		return api.NewError(api.ReasonHalted, "kaddie is halted: no proposal was created")
-	}
-	if enabled := cfg.Spec.API.Enabled; enabled != nil && !*enabled && !proposal.IsReadRoleProposal(p) {
-		return api.NewError(api.ReasonAPIProposalsDisabled,
-			"api.enabled is false in SREConfig, so Api proposals aren't accepted. The only exception is a single patch of the "+
-				"kaddie-agent-read ClusterRole, to ask for read access.")
 	}
 	return nil
 }

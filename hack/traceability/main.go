@@ -36,7 +36,7 @@ func expectedIDs() []string {
 			}
 		}
 	}
-	add("T", 53)
+	add("T", 53, 44) // T44 went with the api.enabled switch
 	add("HT", 38)
 	add("GT", 42, 38) // GT38 was dropped (GitOps R7)
 	add("UT", 31)

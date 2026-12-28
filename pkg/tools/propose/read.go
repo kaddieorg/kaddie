@@ -69,7 +69,7 @@ func (d Deps) proposeRead(ctx context.Context, c catalog.Call) (catalog.Result, 
 		RunID:         c.Run,
 	}
 	draft := &v1alpha1.SREProposal{ObjectMeta: metav1.ObjectMeta{Namespace: d.Namespace}, Spec: spec}
-	if err := d.preCheck(ctx, draft); err != nil {
+	if err := d.preCheck(ctx); err != nil {
 		return catalog.Result{}, err
 	}
 	if err := d.checkTypeOnly(typ); err != nil {

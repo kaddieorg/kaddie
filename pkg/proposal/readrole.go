@@ -54,8 +54,7 @@ func IsAgentReadRolePatch(req v1alpha1.RequestFields) bool {
 
 // IsReadRoleProposal reports whether p is a read-role proposal: an Api
 // proposal whose every request patches the ClusterRole kaddie-agent-read.
-// It is the only kind of Api proposal api.enabled never stops (base §10.1),
-// and the only kind in which the read-role exception holds. It says nothing
+// It is the only kind in which the read-role exception holds. It says nothing
 // about whether the patches pass the read-role rule; EvaluateStatic reports
 // that.
 func IsReadRoleProposal(p *v1alpha1.SREProposal) bool {

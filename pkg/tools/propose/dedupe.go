@@ -125,11 +125,20 @@ func findDuplicate(ctx context.Context, c client.Reader, namespace, hash string,
 	if err := c.List(ctx, &list, client.InNamespace(namespace), client.MatchingLabels{LabelContentHash: hash}); err != nil {
 		return nil, err
 	}
+	return oldestBlocking(list.Items, expiry, now, func(p *v1alpha1.SREProposal) bool {
+		got, err := ContentHash(&p.Spec)
+		return err == nil && got == hash
+	}), nil
+}
+
+// oldestBlocking returns the oldest of the proposals that match and still
+// block the same proposal, or nil.
+func oldestBlocking(items []v1alpha1.SREProposal, expiry time.Duration, now time.Time, match func(*v1alpha1.SREProposal) bool) *duplicate {
 	var found *duplicate
 	var foundAt time.Time
-	for i := range list.Items {
-		p := &list.Items[i]
-		if got, err := ContentHash(&p.Spec); err != nil || got != hash {
+	for i := range items {
+		p := &items[i]
+		if !match(p) {
 			continue
 		}
 		state := StateOf(p, expiry, now)
@@ -140,7 +149,7 @@ func findDuplicate(ctx context.Context, c client.Reader, namespace, hash string,
 			found, foundAt = &duplicate{Name: p.Name, State: state}, at
 		}
 	}
-	return found, nil
+	return found
 }
 
 func (d *duplicate) refuse() *api.Error {

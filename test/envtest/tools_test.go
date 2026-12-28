@@ -156,7 +156,7 @@ type toolsRig struct {
 // buildTools assembles the real kaddie-tools with the identity
 // system:serviceaccount:kaddie-system:kaddie-tools, whose rights are the two
 // ClusterRoles above, against the envtest API server. It doesn't run it.
-func buildTools(t *testing.T) (*app.App, *syncBuffer) {
+func buildTools(t *testing.T, tweaks ...func(*app.Config)) (*app.App, *syncBuffer) {
 	t.Helper()
 	for _, sa := range []string{"kaddie-agent", "kaddie-ui", "kaddie-tools"} {
 		ensureServiceAccount(t, systemNamespace, sa)
@@ -175,11 +175,15 @@ func buildTools(t *testing.T) (*app.App, *syncBuffer) {
 		Groups:   []string{"system:serviceaccounts", "system:serviceaccounts:" + systemNamespace, "system:authenticated"},
 	}
 	logs := &syncBuffer{}
-	a, err := app.New(app.Config{
+	config := app.Config{
 		Rest: rc, Key: bytes.Repeat([]byte("k"), 40), Namespace: systemNamespace,
 		Log:               slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		DiscoveryInterval: 500 * time.Millisecond,
-	})
+	}
+	for _, tweak := range tweaks {
+		tweak(&config)
+	}
+	a, err := app.New(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,9 +205,9 @@ func runTools(t *testing.T, a *app.App) {
 }
 
 // newToolsRig runs the assembly of buildTools and serves it over HTTP.
-func newToolsRig(t *testing.T) *toolsRig {
+func newToolsRig(t *testing.T, tweaks ...func(*app.Config)) *toolsRig {
 	t.Helper()
-	a, logs := buildTools(t)
+	a, logs := buildTools(t, tweaks...)
 	runTools(t, a)
 	srv := httptest.NewServer(a.Server.Handler())
 	t.Cleanup(srv.Close)

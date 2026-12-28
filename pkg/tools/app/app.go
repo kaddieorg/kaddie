@@ -52,6 +52,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/tools/mcp"
 	"github.com/kaddieorg/kaddie/pkg/tools/propose"
 	"github.com/kaddieorg/kaddie/pkg/tools/registry"
+	"github.com/kaddieorg/kaddie/pkg/tools/repos"
 	"github.com/kaddieorg/kaddie/pkg/tools/server"
 )
 
@@ -186,6 +187,25 @@ func New(cfg Config) (*App, error) {
 	})
 	a.Discovery = svc
 
+	modeGauge := killswitch.NewModeGauge()
+	a.sw = killswitch.New(killswitch.Config{Client: control, Mode: modeGauge, MaxAge: cfg.ModeMaxAge, Logger: log})
+	reg, metrics, err := NewRegistry(red, modeGauge)
+	if err != nil {
+		return nil, err
+	}
+	a.Registry = reg
+	registered := func(ctx context.Context) ([]v1alpha1.Repository, error) { return repositories(ctx, control) }
+	gitRepos := git.NewService(git.Deps{
+		Repositories: registered,
+		Credentials:  gitrepo.NewCredentials(cfg.GitCredentialsDir),
+		NewClient: func(u *url.URL) (*egress.Client, error) {
+			return egress.New(egress.Config{URL: u, ClusterDomain: file.Config.ClusterDomain, OnRefused: registry.OnRefused(log, metrics.Sources, config.GitName)})
+		},
+		Halted:   a.halted,
+		CacheDir: cfg.GitCacheDir, CacheBytes: cfg.GitCacheBytes,
+		Log: log,
+	})
+
 	builtins := discovery.Tools(discovery.Deps{
 		Service: svc,
 		Schemas: discovery.KubeSchemas{CRDs: crds, OpenAPI: func() openapi.Client { return kube.Discovery().OpenAPIV3() }},
@@ -197,29 +217,13 @@ func New(cfg Config) (*App, error) {
 	builtins = append(builtins, topology.Tools(topology.Deps{Dynamic: dyn, Types: svc, Redactor: red})...)
 	builtins = append(builtins, kubemetrics.Tools(kubemetrics.Deps{Dynamic: dyn, Types: svc, Redactor: red})...)
 	builtins = append(builtins, protections.Tools()...)
+	builtins = append(builtins, repos.Tools(repos.Deps{Repositories: registered, Git: gitRepos, Redactor: red, Log: log})...)
 	builtins = append(builtins, propose.Tools(propose.Deps{
-		Cluster: control, Namespace: cfg.Namespace, Redactor: red, Schemas: proposalschema.Vendored(), Types: svc, Expiry: file.Config.Proposals.Expiry,
+		Cluster: control, Namespace: cfg.Namespace, Redactor: red, Schemas: proposalschema.Vendored(), Types: svc, Git: gitRepos, Expiry: file.Config.Proposals.Expiry,
 	})...)
 
-	modeGauge := killswitch.NewModeGauge()
-	a.sw = killswitch.New(killswitch.Config{Client: control, Mode: modeGauge, MaxAge: cfg.ModeMaxAge, Logger: log})
-	reg, metrics, err := NewRegistry(red, modeGauge)
-	if err != nil {
-		return nil, err
-	}
-	a.Registry = reg
-	repos := git.NewService(git.Deps{
-		Repositories: func(ctx context.Context) ([]v1alpha1.Repository, error) { return repositories(ctx, control) },
-		Credentials:  gitrepo.NewCredentials(cfg.GitCredentialsDir),
-		NewClient: func(u *url.URL) (*egress.Client, error) {
-			return egress.New(egress.Config{URL: u, ClusterDomain: file.Config.ClusterDomain, OnRefused: registry.OnRefused(log, metrics.Sources, config.GitName)})
-		},
-		Halted:   a.halted,
-		CacheDir: cfg.GitCacheDir, CacheBytes: cfg.GitCacheBytes,
-		Log: log,
-	})
 	types := maps.Clone(SourceTypes)
-	types[config.TypeGit] = repos.Factory
+	types[config.TypeGit] = gitRepos.Factory
 	a.Sources, err = registry.New(registry.Options{File: file, Builtins: builtins, Types: types, Log: log, Metrics: metrics.Sources})
 	if err != nil {
 		return nil, err

@@ -139,7 +139,7 @@ Tasks done: T0.1, T0.2, T0.3, T1.1, T1.2, T1.3, T1.4, T1.5, T1.6, T2.1, T2.2, T2
 | GT18 | gitops | The PR title and body contain no unescaped LLM text. | T12.8 | v2 | unclaimed |
 | GT20 | gitops | A foreign commit on a PR branch causes failure status and closure. | T12.9 | v2 | unclaimed |
 | GT21 | gitops | The git credential can't merge, approve or push to the target branch (verified against the test git server'... | T12.6 | v2 | unclaimed |
-| GT22 | gitops | `propose_repository` creates an `Api` proposal whose only request is a JSON Patch on `SREConfig/default` th... | T12.1 | v2 | unclaimed |
+| GT22 | gitops | `propose_repository` creates an `Api` proposal whose only request is a JSON Patch on `SREConfig/default` th... | T12.1 | v2 | partial: test/envtest/repository_test.go:TestGT22_ProposeRepositoryRegistersARepositoryWhenAnOperatorExecutesIt (the follow-up Git proposal on a marked SREConfig) |
 | GT23 | gitops | With no `kaddie-git-credentials` Secret, kaddie-tools and kaddie-git-adapter start and run; a registered re... | T12.1 | v2 | unclaimed |
 | GT24 | gitops | With an expiry configured, expiry closes the PR or ends an unapproved proposal; with none, neither happens. | T12.9 | v2 | unclaimed |
 | GT25 | gitops | A proposal closed by a reviewer, dismissed by an operator, or not pushable by kaddie-git-adapter, is remove... | T12.9 | v2 | unclaimed |

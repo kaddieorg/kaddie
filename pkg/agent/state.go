@@ -119,14 +119,15 @@ var tailTypes = []string{
 }
 
 const (
-	ToolPropose     = "propose"
-	ToolProposeRead = "propose_read"
-	ToolProposeGit  = "propose_git"
+	ToolPropose           = "propose"
+	ToolProposeRead       = "propose_read"
+	ToolProposeGit        = "propose_git"
+	ToolProposeRepository = "propose_repository"
 )
 
 func proposalTool(name string) (is, read bool) {
 	switch name {
-	case ToolPropose, ToolProposeGit:
+	case ToolPropose, ToolProposeGit, ToolProposeRepository:
 		return true, false
 	case ToolProposeRead:
 		return true, true

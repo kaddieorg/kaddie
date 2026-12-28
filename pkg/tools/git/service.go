@@ -116,6 +116,33 @@ func (s *Service) HasCredential(rawURL string) bool {
 	return err == nil || errors.Is(err, gitrepo.ErrAppCredential)
 }
 
+const readableURLs = "kaddie-tools reads repositories registered with an https:// URL, or http:// for a host in the cluster"
+
+// CheckURL reports why a repository registered with rawURL couldn't be read
+// whatever its host's credential, or nil.
+func (s *Service) CheckURL(rawURL string) error {
+	u, ok := parseURL(rawURL)
+	if !ok {
+		return errors.New(readableURLs)
+	}
+	if u.User != nil {
+		return errors.New("credentials must not appear in the URL: they belong in the Secret kaddie-git-credentials")
+	}
+	if _, err := s.NewClient(u); err != nil {
+		return errors.New(readableURLs)
+	}
+	return nil
+}
+
+// parseURL parses a URL with a scheme and a host that git is read over.
+func parseURL(rawURL string) (*url.URL, bool) {
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
+		return nil, false
+	}
+	return u, true
+}
+
 // Tip returns the commit at the tip of the repository's target branch.
 func (s *Service) Tip(ctx context.Context, repository string) (string, error) {
 	t, err := s.find(ctx, repository)
@@ -203,9 +230,9 @@ func (s *Service) find(ctx context.Context, repository string) (target, error) {
 	if i < 0 {
 		return target{}, api.NewError(api.ReasonRepositoryNotRegistered, fmt.Sprintf("no repository named %q is registered", repository))
 	}
-	unreadable := api.NewError(api.ReasonInvalidArguments, fmt.Sprintf("repository %s can't be read: kaddie-tools reads repositories registered with an https:// URL, or http:// for a host in the cluster", repository))
-	u, err := url.Parse(repos[i].URL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
+	unreadable := api.NewError(api.ReasonInvalidArguments, fmt.Sprintf("repository %s can't be read: %s", repository, readableURLs))
+	u, ok := parseURL(repos[i].URL)
+	if !ok {
 		return target{}, unreadable
 	}
 	cred, err := s.Credentials.For(u.Hostname())

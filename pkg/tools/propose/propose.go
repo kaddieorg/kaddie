@@ -1,8 +1,10 @@
 // Package propose serves the proposal tools of kaddie-tools (base §6.1, §6.2,
 // §10.1, §10.2; kaddie-tools tab §12.4): propose, which checks a drafted Api
 // proposal and creates the SREProposal; propose_read, which builds a read
-// proposal for one type and creates it the same way (read.go); and
-// get_proposal, which reads one back with its outcome. kaddie-tools is the
+// proposal for one type and creates it the same way (read.go);
+// propose_repository, which does so for a repository registration
+// (repository.go); and get_proposal, which reads one back with its outcome.
+// kaddie-tools is the
 // only identity that can create a proposal (base §5.1), so the checks here
 // can't be skipped by the agent.
 //
@@ -57,6 +59,9 @@ type Deps struct {
 	// Types says which API types the agent can already read, for
 	// propose_read.
 	Types Types
+	// Git says which repositories kaddie-tools could read, for
+	// propose_repository.
+	Git Git
 	// Expiry is proposals.expirySeconds; zero means never. A proposal past it
 	// no longer counts as open for the duplicate check.
 	Expiry time.Duration
@@ -149,6 +154,7 @@ func Tools(d Deps) []catalog.Builtin {
 			Handle: d.get,
 		},
 		proposeReadTool(d),
+		proposeRepositoryTool(d),
 	}
 }
 
@@ -175,7 +181,7 @@ func (d Deps) propose(ctx context.Context, c catalog.Call) (catalog.Result, erro
 	}
 	draft := &v1alpha1.SREProposal{ObjectMeta: metav1.ObjectMeta{Namespace: d.Namespace}, Spec: spec}
 
-	if err := d.preCheck(ctx); err != nil {
+	if _, err := d.preCheck(ctx); err != nil {
 		return catalog.Result{}, err
 	}
 	findings := proposal.EvaluateStatic(draft, d.Schemas)
@@ -193,7 +199,8 @@ func (d Deps) propose(ctx context.Context, c catalog.Call) (catalog.Result, erro
 	return d.dedupeAndCreate(ctx, spec, findings)
 }
 
-func (d Deps) dedupeAndCreate(ctx context.Context, spec v1alpha1.SREProposalSpec, findings []proposal.Finding) (catalog.Result, error) {
+// dedupeAndCreate appends the notes to the message of a created proposal.
+func (d Deps) dedupeAndCreate(ctx context.Context, spec v1alpha1.SREProposalSpec, findings []proposal.Finding, notes ...string) (catalog.Result, error) {
 	hash, err := ContentHash(&spec)
 	if err != nil {
 		return catalog.Result{}, err
@@ -217,24 +224,26 @@ func (d Deps) dedupeAndCreate(ctx context.Context, spec v1alpha1.SREProposalSpec
 	if err := d.Cluster.Create(ctx, obj); err != nil {
 		return catalog.Result{}, createError(err)
 	}
-	return d.created(obj, findings)
+	return d.created(obj, findings, notes)
 }
 
-func (d Deps) preCheck(ctx context.Context) error {
+// preCheck refuses while kaddie is halted and returns the SREConfig it read
+// to find out.
+func (d Deps) preCheck(ctx context.Context) (*v1alpha1.SREConfig, error) {
 	var cfg v1alpha1.SREConfig
 	err := d.Cluster.Get(ctx, client.ObjectKey{Name: v1alpha1.SREConfigName}, &cfg)
 	switch {
 	case apierrors.IsNotFound(err):
-		return api.NewError(api.ReasonHalted, "SREConfig/default is missing, which means Halted: no proposal was created")
+		return nil, api.NewError(api.ReasonHalted, "SREConfig/default is missing, which means Halted: no proposal was created")
 	case err != nil:
 		if ctx.Err() != nil {
-			return err
+			return nil, err
 		}
-		return api.NewError(api.ReasonHalted, "SREConfig/default could not be read, which means Halted: no proposal was created")
+		return nil, api.NewError(api.ReasonHalted, "SREConfig/default could not be read, which means Halted: no proposal was created")
 	case cfg.Spec.Mode != v1alpha1.ModeEnabled && cfg.Spec.Mode != v1alpha1.ModeExecutionPaused:
-		return api.NewError(api.ReasonHalted, "kaddie is halted: no proposal was created")
+		return nil, api.NewError(api.ReasonHalted, "kaddie is halted: no proposal was created")
 	}
-	return nil
+	return &cfg, nil
 }
 
 func unaddressed(findings []proposal.Finding, explanation string) []proposal.Reason {
@@ -337,7 +346,7 @@ func createError(err error) error {
 	return err
 }
 
-func (d Deps) created(obj *v1alpha1.SREProposal, findings []proposal.Finding) (catalog.Result, error) {
+func (d Deps) created(obj *v1alpha1.SREProposal, findings []proposal.Finding, notes []string) (catalog.Result, error) {
 	spec, err := catalog.JSON(obj.Spec)
 	if err != nil {
 		return catalog.Result{}, err
@@ -355,6 +364,7 @@ func (d Deps) created(obj *v1alpha1.SREProposal, findings []proposal.Finding) (c
 		created.Message += " It is flagged high risk, and the person sees each finding next to your riskExplanation."
 		created.HighRiskReason = string(findings[0].Reason)
 	}
+	created.Message = strings.Join(append([]string{created.Message}, notes...), " ")
 	content, err := catalog.JSON(created)
 	if err != nil {
 		return catalog.Result{}, err

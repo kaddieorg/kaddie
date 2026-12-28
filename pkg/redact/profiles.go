@@ -63,6 +63,11 @@ func buildProfiles() map[schema.GroupKind]profile {
 			on("spec.postBuild.substitute", keyedValues(ClassKey)),
 		}),
 
+		// extraArgs are a helm or kubectl command line, like a container's args.
+		gk("kaddie.org", "SREConfig"): profileOf(rules{
+			on("spec.repositories[].deployPaths[].extraArgs", argv),
+		}),
+
 		gk("tekton.dev", "PipelineRun"): profileOf(tektonParams, tektonSteps),
 		gk("tekton.dev", "TaskRun"):     profileOf(tektonParams, tektonSteps),
 

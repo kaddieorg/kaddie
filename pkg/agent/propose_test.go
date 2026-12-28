@@ -18,9 +18,11 @@ import (
 )
 
 // withPropose adds the propose tool to kaddie-tools' catalog.
-func withPropose(cat api.Catalog) api.Catalog {
+func withPropose(cat api.Catalog) api.Catalog { return withProposalTool(cat, ToolPropose) }
+
+func withProposalTool(cat api.Catalog, tool string) api.Catalog {
 	cat.Tools = append(cat.Tools, api.ToolDef{
-		WireName: ToolPropose, DisplayName: ToolPropose, Kind: api.KindBuiltin, Description: "Creates an SREProposal.",
+		WireName: tool, DisplayName: tool, Kind: api.KindBuiltin, Description: "Creates an SREProposal.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"justification":{"type":"string"}},"required":["justification"]}`),
 	})
 	return cat
@@ -151,6 +153,8 @@ func TestProposeCapIsPerKindAndAppliesToProposeGitToo(t *testing.T) {
 		{ToolProposeGit, Counters{Proposals: 2}, true},
 		{ToolProposeRead, Counters{Proposals: 3}, true},
 		{ToolProposeRead, Counters{ReadProposals: 10}, false},
+		{ToolProposeRepository, Counters{Proposals: 3}, false},
+		{ToolProposeRepository, Counters{Proposals: 2, ReadProposals: 10}, true},
 	} {
 		is, read := proposalTool(tc.tool)
 		if !is || b.ProposalAllowed(tc.c, read) != tc.want {
@@ -245,11 +249,11 @@ func TestAProposeCallInTheWrapUpIsNotRun(t *testing.T) {
 
 // proposingButLosingTheAnswer is kaddie-tools creating every proposal and the
 // answer never reaching the agent: lose returns what the call got instead.
-func (h *harness) proposingButLosingTheAnswer(lose func() error) {
+func (h *harness) proposingButLosingTheAnswer(tool string, lose func() error) {
 	n := 0
-	h.tools.catalog = withPropose(testCatalog())
+	h.tools.catalog = withProposalTool(testCatalog(), tool)
 	h.tools.handler = func(name string, _ json.RawMessage) (api.CallResult, error) {
-		if name != ToolPropose {
+		if name != tool {
 			return api.CallResult{Tool: name, Content: "ok " + name}, nil
 		}
 		n++
@@ -264,35 +268,41 @@ func TestHT10_AProposeWhoseAnswerIsLostIsRecordedFromTheRunsProposalsAndCounts(t
 		"the retry answering Duplicate":         func() error { return api.NewError(api.ReasonDuplicate, "an open proposal already does this") },
 		"a response that is not the usual JSON": func() error { return errors.New("tools client: the response is not the expected JSON") },
 	} {
-		t.Run(name, func(t *testing.T) {
-			h := newMockHarness(t, nil, mcalls("four", 100, 10, proposeCalls(4)...), msay("done", 100, 10))
-			h.proposingButLosingTheAnswer(lose)
-			h.mustRun()
+		for _, tool := range []string{ToolPropose, ToolProposeRepository} {
+			t.Run(tool+", "+name, func(t *testing.T) {
+				var calls []llm.ToolUse
+				for i := 1; i <= 4; i++ {
+					calls = append(calls, call(fmt.Sprintf("p%d", i), tool, proposeArgs))
+				}
+				h := newMockHarness(t, nil, mcalls("four", 100, 10, calls...), msay("done", 100, 10))
+				h.proposingButLosingTheAnswer(tool, lose)
+				h.mustRun()
 
-			if got := slices.DeleteFunc(h.tools.called(), func(n string) bool { return n != ToolPropose }); len(got) != 3 {
-				t.Errorf("kaddie-tools got %d propose calls, want 3: the cap holds when answers are lost", len(got))
-			}
-			created := records[session.ProposalCreatedData](h.conn, session.TypeProposalCreated)
-			if len(created) != 3 {
-				t.Fatalf("proposal_created records = %d, want 3", len(created))
-			}
-			for i, id := range []string{"p1", "p2", "p3"} {
-				res := toolResultByCall(t, h, id)
-				var ack proposalAck
-				if err := json.Unmarshal([]byte(res.Content), &ack); err != nil || res.Outcome != session.ToolOutcomeOk || ack.Name != fmt.Sprintf("proposal-%d", i+1) || ack.UID != fmt.Sprintf("uid-proposal-%d", i+1) {
-					t.Errorf("call %s = %+v (%v), want the proposal it created", id, res, err)
+				if got := slices.DeleteFunc(h.tools.called(), func(n string) bool { return n != tool }); len(got) != 3 {
+					t.Errorf("kaddie-tools got %d propose calls, want 3: the cap holds when answers are lost", len(got))
 				}
-				if created[i].Name != fmt.Sprintf("proposal-%d", i+1) || len(created[i].Evidence) != 1 {
-					t.Errorf("proposal_created %d = %+v", i, created[i])
+				created := records[session.ProposalCreatedData](h.conn, session.TypeProposalCreated)
+				if len(created) != 3 {
+					t.Fatalf("proposal_created records = %d, want 3", len(created))
 				}
-			}
-			if res := toolResultByCall(t, h, "p4"); res.Outcome != session.ToolOutcomeRefused || !strings.Contains(res.Error, "limit of 3 proposals") {
-				t.Errorf("the fourth call = %+v", res)
-			}
-			if c := foldAll(t, h.conn.all(), "run_1").Counters; c.Proposals != 3 {
-				t.Errorf("proposals counted = %d, want 3", c.Proposals)
-			}
-		})
+				for i, id := range []string{"p1", "p2", "p3"} {
+					res := toolResultByCall(t, h, id)
+					var ack proposalAck
+					if err := json.Unmarshal([]byte(res.Content), &ack); err != nil || res.Outcome != session.ToolOutcomeOk || ack.Name != fmt.Sprintf("proposal-%d", i+1) || ack.UID != fmt.Sprintf("uid-proposal-%d", i+1) {
+						t.Errorf("call %s = %+v (%v), want the proposal it created", id, res, err)
+					}
+					if created[i].Name != fmt.Sprintf("proposal-%d", i+1) || len(created[i].Evidence) != 1 {
+						t.Errorf("proposal_created %d = %+v", i, created[i])
+					}
+				}
+				if res := toolResultByCall(t, h, "p4"); res.Outcome != session.ToolOutcomeRefused || !strings.Contains(res.Error, "limit of 3 proposals") {
+					t.Errorf("the fourth call = %+v", res)
+				}
+				if c := foldAll(t, h.conn.all(), "run_1").Counters; c.Proposals != 3 {
+					t.Errorf("proposals counted = %d, want 3", c.Proposals)
+				}
+			})
+		}
 	}
 }
 

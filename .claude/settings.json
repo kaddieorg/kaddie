@@ -1,6 +1,7 @@
 {
   "enabledPlugins": {
-    "pstack@pstack-claude": true
+    "pstack@pstack-claude": true,
+    "impeccable@impeccable": true
   },
   "extraKnownMarketplaces": {
     "pstack-claude": {

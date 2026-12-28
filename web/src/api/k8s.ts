@@ -99,6 +99,11 @@ export interface DeploymentItem {
   status?: { readyReplicas?: number; availableReplicas?: number };
 }
 
+export interface ConfigMapItem {
+  metadata?: { name?: string };
+  data?: Record<string, string>;
+}
+
 export interface QuotaItem {
   metadata: { name: string };
   status?: { hard?: Record<string, string>; used?: Record<string, string> };
@@ -174,6 +179,11 @@ export const k8sApi = (api: ApiClient) => ({
   patchTriggerMode: (name: string, mode: 'Shadow' | 'Active') =>
     api.patch<TriggerItem>(`${TRIGGERS_PATH}/${seg(name)}`, { spec: { mode } }, MERGE_PATCH),
 
+  deleteTrigger: (name: string) => api.request<unknown>('DELETE', `${TRIGGERS_PATH}/${seg(name)}`),
+
+  getSystemConfigMap: (name: string, signal?: AbortSignal) =>
+    api.get<ConfigMapItem>(`/api/k8s/api/v1/namespaces/${SYSTEM_NAMESPACE}/configmaps/${seg(name)}`, signal ? { signal } : {}),
+
   putTrigger: (name: string, body: unknown, opts: { dryRun?: boolean } = {}) =>
     api.put<TriggerItem>(`${TRIGGERS_PATH}/${seg(name)}`, body, opts.dryRun ? { query: { dryRun: 'All' } } : {}),
 
@@ -189,6 +199,22 @@ export const k8sApi = (api: ApiClient) => ({
   getAgentReadRole: (signal?: AbortSignal) => api.get<ClusterRole>(AGENT_READ_ROLE_PATH, signal ? { signal } : {}),
 
   putAgentReadRole: (role: unknown) => api.put<ClusterRole>(AGENT_READ_ROLE_PATH, role),
+
+  /** The names of every namespace the caller may list, A to Z. Needs list on namespaces across the cluster. */
+  listNamespaces: async (signal?: AbortSignal): Promise<string[]> => {
+    const names: string[] = [];
+    let token: string | undefined;
+    do {
+      const page = await api.get<{ items?: { metadata?: { name?: string } }[]; metadata?: { continue?: string } }>('/api/k8s/api/v1/namespaces', {
+        query: { limit: 500, continue: token },
+        headers: { Accept: 'application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json' },
+        ...(signal ? { signal } : {}),
+      });
+      for (const n of page.items ?? []) if (n.metadata?.name) names.push(n.metadata.name);
+      token = page.metadata?.continue || undefined;
+    } while (token);
+    return names.sort();
+  },
 
   coreResources: (signal?: AbortSignal) => api.get<ApiResourceList>('/api/k8s/api/v1', signal ? { signal } : {}),
 

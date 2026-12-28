@@ -71,19 +71,6 @@ export interface ReadType {
   resource: string;
 }
 
-export interface RoleProblem {
-  /** Index of the failing rule; -1 is the role as a whole. */
-  rule: number;
-  problem: string;
-}
-
-export interface ScopePreview {
-  dryRun: DryRun;
-  diff: FieldChange[];
-  problems: RoleProblem[];
-  highRisk: boolean;
-}
-
 export interface ProposalPage {
   items: ProposalView[];
   continue?: string;
@@ -153,8 +140,6 @@ export const execApi = (api: ApiClient) => ({
 
   preview: (name: string, signal?: AbortSignal) =>
     api.post<Preview>(`/api/proposals/${seg(name)}/preview`, {}, signal ? { signal } : {}),
-
-  scopePreview: (role: unknown) => api.post<ScopePreview>('/api/scope/preview', { role }),
 
   execute: (name: string, req: ExecuteRequest) => api.post<ExecuteResponse>(`/api/proposals/${seg(name)}/execute`, req),
 

@@ -110,6 +110,7 @@ export function defaultBackend(): FakeBackend {
     .on('GET', '/api/whoami', { username: 'alice', uid: 'u1', groups: ['ops'] })
     .on('GET', SRECONFIG_PATH, sreConfig('Enabled'))
     .on('POST', SSAR_PATH, { status: { allowed: true } })
+    .on('GET', '/api/k8s/api/v1/namespaces', { items: [{ metadata: { name: 'payments' } }, { metadata: { name: 'storefront' } }] })
     .on('GET', '/api/sessions', { sessions: [] });
 }
 
@@ -117,19 +118,16 @@ export interface RenderOptions {
   path?: string;
   backend?: FakeBackend;
   signedIn?: boolean;
-  reconnectDelay?: (attempt: number) => number;
+  /** The window's width, which decides whether the drawer starts open. Default 1440. */
+  width?: number;
 }
 
 export function renderApp(opts: RenderOptions = {}) {
   const backend = opts.backend ?? defaultBackend();
   const navigate = vi.fn();
-  const services = createServices({ storage: window.sessionStorage, fetchFn: backend.fetch, navigate, origin: () => 'http://localhost' });
+  const services = createServices({ storage: window.sessionStorage, fetchFn: backend.fetch, navigate, origin: () => 'http://localhost', width: opts.width ?? 1440 });
   if (opts.signedIn !== false) services.tokens.set({ idToken: 'kube-token-123', expiresAtMs: Date.now() + 3_600_000 });
-  const ui = renderWithServices(
-    <App {...(opts.reconnectDelay ? { reconnectDelay: opts.reconnectDelay } : {})} />,
-    services,
-    opts.path ?? '/',
-  );
+  const ui = renderWithServices(<App />, services, opts.path ?? '/');
   return { ...ui, services, backend, navigate };
 }
 

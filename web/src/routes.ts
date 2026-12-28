@@ -1,5 +1,3 @@
-import type { ResourceAddress } from './api/resources';
-
 declare const appRouteBrand: unique symbol;
 export type AppRoute = string & { readonly [appRouteBrand]: true };
 
@@ -15,66 +13,56 @@ function withQuery(path: string, params: Record<string, string | number | undefi
   return route(s ? `${path}?${s}` : path);
 }
 
-export const SESSION_FILTER_KEYS = [
-  'source',
-  'trigger',
-  'triggerInstance',
-  'requestedBy',
-  'namespace',
-  'object',
-  'proposal',
-  'from',
-  'to',
-] as const;
-export type SessionFilterKey = (typeof SESSION_FILTER_KEYS)[number];
-export type SessionFilters = Partial<Record<SessionFilterKey, string>>;
+declare const objectKeyBrand: unique symbol;
+/**
+ * One Kubernetes object, as the Cluster page and every link to it name it:
+ * `group/Kind/namespace/name`. The group is empty for the core group and the
+ * namespace is empty for a cluster-scoped object. None of the four parts can
+ * hold a slash, so the key splits back without escaping.
+ */
+export type ObjectKey = string & { readonly [objectKeyBrand]: true };
 
-export const TIMELINE_FILTER_KEYS = ['namespace', 'object', 'type', 'trigger', 'outcome', 'from', 'to', 'group'] as const;
-export type TimelineFilters = Partial<Record<(typeof TIMELINE_FILTER_KEYS)[number], string>>;
-
-export const RECURRENCE_FILTER_KEYS = ['object', 'namespace', 'trigger', 'from', 'to', 'group', 'recurring'] as const;
-export type RecurrenceFilters = Partial<Record<(typeof RECURRENCE_FILTER_KEYS)[number], string>>;
-
-export function parseFilters<K extends string>(search: URLSearchParams, keys: readonly K[]): Partial<Record<K, string>> {
-  const out: Partial<Record<K, string>> = {};
-  for (const k of keys) {
-    const v = search.get(k);
-    if (v) out[k] = v;
-  }
-  return out;
+export interface ObjectParts {
+  group: string;
+  kind: string;
+  namespace: string;
+  name: string;
 }
 
-/** The set filters, trimmed, in key order. */
-export function cleanFilters<K extends string>(f: Partial<Record<K, string>>, keys: readonly K[]): Partial<Record<K, string>> {
-  const out: Partial<Record<K, string>> = {};
-  for (const k of keys) {
-    const v = f[k]?.trim();
-    if (v) out[k] = v;
-  }
-  return out;
+export const objectKey = (o: ObjectParts): ObjectKey => `${o.group}/${o.kind}/${o.namespace}/${o.name}` as ObjectKey;
+
+export function parseObjectKey(key: string | null | undefined): ObjectParts | null {
+  const parts = (key ?? '').split('/');
+  if (parts.length !== 4) return null;
+  const [group = '', kind = '', namespace = '', name = ''] = parts;
+  return kind && name ? { group, kind, namespace, name } : null;
 }
+
+export const SETTINGS_PAGES = ['general', 'triggers', 'scope', 'tools', 'limits', 'system'] as const;
+export type SettingsPage = (typeof SETTINGS_PAGES)[number];
+export const isSettingsPage = (s: string | undefined): s is SettingsPage => SETTINGS_PAGES.includes(s as SettingsPage);
+
+/** The query keys the Cluster page keeps in its address, so a view can be bookmarked. */
+export const NS_PARAM = 'ns';
+export const OBJECT_PARAM = 'object';
+/** On a session: the change to bring into view. */
+export const CHANGE_PARAM = 'change';
+/** On Settings, Triggers: the trigger to show. */
+export const TRIGGER_PARAM = 'trigger';
+
+export const parseNamespaces = (search: URLSearchParams): string[] =>
+  (search.get(NS_PARAM) ?? '')
+    .split(',')
+    .filter((n) => n !== '')
+    .sort();
 
 export const routes = {
-  home: () => route('/'),
-  sessions: (filters: SessionFilters = {}) => withQuery('/sessions', filters),
-  session: (id: string, opts: { seq?: number; run?: string } = {}) =>
-    withQuery(`/sessions/${seg(id)}`, { seq: opts.seq, run: opts.run }),
-  proposals: (filters: Record<string, string> = {}) => withQuery('/proposals', filters),
-  proposal: (name: string) => route(`/proposals/${seg(name)}`),
-  triggers: () => route('/triggers'),
-  trigger: (name: string, tab?: string) => withQuery(`/triggers/${seg(name)}`, { tab }),
-  resource: (r: ResourceAddress) =>
-    route(
-      `/resources/${seg(r.group || 'core')}/${seg(r.version || '_')}/${seg(r.resource)}/${seg(r.namespace || '_')}/${seg(r.name)}`,
-    ),
-  timeline: (filters: TimelineFilters = {}) => withQuery('/timeline', filters),
-  recurrence: (filters: RecurrenceFilters = {}) => withQuery('/recurrence', filters),
-  policy: () => route('/policy'),
-  policyProtection: (name: string) => route(`/policy/${seg(name)}`),
-  policySimulate: () => route('/policy/simulate'),
-  scope: () => route('/scope'),
-  system: () => route('/system'),
-  runbook: () => route('/system/runbook'),
+  /** The Cluster page: the home page. `ns` is the namespace choice, `object` the object whose dependency graph is shown. */
+  cluster: (q: { ns?: readonly string[]; object?: ObjectKey } = {}) =>
+    withQuery('/cluster', { [NS_PARAM]: q.ns?.join(','), [OBJECT_PARAM]: q.object }),
+  sessions: (q: { ns?: readonly string[] } = {}) => withQuery('/sessions', { [NS_PARAM]: q.ns?.join(',') }),
+  session: (id: string, q: { change?: string } = {}) => withQuery(`/sessions/${seg(id)}`, { [CHANGE_PARAM]: q.change }),
+  settings: (page: SettingsPage, q: { trigger?: string } = {}) => withQuery(`/settings/${page}`, { [TRIGGER_PARAM]: q.trigger }),
 };
 
 export const CALLBACK_PATH = '/auth/callback';

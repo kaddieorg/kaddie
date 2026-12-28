@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -74,7 +75,7 @@ func TestUT14_UT15_UT16_UT17_UT18_SessionsInTheBrowser(t *testing.T) {
 		st.playwrightCase(t, "e2e/sessions.spec.ts", "S14", nil, caseJSON(t, env))
 	})
 
-	t.Run("S15 UT15 a card shows the live state and its own evaluation, then the drafted copy", func(t *testing.T) {
+	t.Run("S15 UT15 a change shows what is stored and kaddie-ui's own check, and nothing to act on once it is gone or replaced", func(t *testing.T) {
 		ns := uiNamespace(t, "e2e-s15")
 		dep := highRiskDeployment(ns, "claimed-safe")
 		st.mock.push(t,
@@ -117,7 +118,7 @@ func TestUT14_UT15_UT16_UT17_UT18_SessionsInTheBrowser(t *testing.T) {
 		}, caseJSON(t, map[string]any{"session": sid, "proposal": pc.Name}))
 	})
 
-	t.Run("S16 UT16 provenance, namespaces, the cluster-wide flag, participants and what the model saw", func(t *testing.T) {
+	t.Run("S16 UT16 the details show who wrote, what Kaddie read and what the session used", func(t *testing.T) {
 		ns := uiNamespace(t, "e2e-s16")
 		putConfigMap(t, ns, "cm", map[string]string{"k": "v"})
 		st.mock.push(t,
@@ -141,7 +142,9 @@ func TestUT14_UT15_UT16_UT17_UT18_SessionsInTheBrowser(t *testing.T) {
 	})
 
 	t.Run("S17 UT17 records appear as the agent appends them, and a lost view ends the stream with the reason", func(t *testing.T) {
-		ns, hidden := uiNamespace(t, "e2e-s17"), uiNamespace(t, "e2e-s17-hidden")
+		// The page lists every session beside the open one, and kaddie-sessions caches each access review. A session
+		// an earlier run left in a namespace of the same name would have that review cached as allowed.
+		ns, hidden := uiNamespace(t, "e2e-s17"), uiNamespace(t, fmt.Sprintf("e2e-s17-hidden-%d", time.Now().Unix()))
 		putConfigMap(t, ns, "cm", map[string]string{"k": "v"})
 		putConfigMap(t, hidden, "cm", map[string]string{"k": "v"})
 		st.mock.push(t,

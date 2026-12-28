@@ -33,7 +33,7 @@ export function Callback() {
   return (
     <main className="signin" id="main">
       <h1>Sign-in failed</h1>
-      <div className="notice notice-error" role="alert">
+      <div className="readfail" role="alert">
         <p>
           The identity provider or kaddie-ui reported: <Text value={error.code} />
         </p>
@@ -45,7 +45,7 @@ export function Callback() {
       </div>
       <button
         type="button"
-        className="primary"
+        className="btn pri"
         disabled={retrying}
         onClick={() => {
           setRetrying(true);

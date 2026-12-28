@@ -1,62 +1,70 @@
-import { expect, expectAccessible, operator, signInAs, test, testCase, waitForTest } from './fixtures';
+import { expect, expectAccessible, limited, operator, signInAs, test, testCase, waitForTest } from './fixtures';
 
-const limited = (): string => process.env['KADDIE_LIMITED'] ?? 'limited@example.com';
-
-test('W1 UT21 instances show their counts, promoting asks first and patches only the mode, and each Active instance links to its own sessions', async ({ page }) => {
+test('W1 UT21 a trigger shows what is firing, is made Active, and each object gets its own session', async ({ page }) => {
   const { name, instances } = testCase<{ name: string; instances: string }>();
   const count = Number(instances);
-  await signInAs(page, operator(), `/triggers/${name}?tab=instances`);
+  // A cluster used before may hold sessions an earlier run of this trigger started, under the same titles.
+  // With the title typed the list reads every page, so its last line means all of them are here.
+  await signInAs(page, operator(), '/sessions');
+  const find = page.getByRole('textbox', { name: 'Find a session by its title' });
+  await find.fill(`${name}: `);
+  await expect(page.locator('#rail').locator('p.end, p.none')).toBeVisible();
+  const old = await page.locator('#rail .srow').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-do') ?? ''));
+  const fresh = `#rail .srow${old.map((act) => `:not([data-do="${act}"])`).join('')}`;
 
-  const table = page.getByRole('table', { name: /Instances of the trigger in Shadow/ });
-  await expect(table.getByRole('row')).toHaveCount(count + 1);
-  for (const row of (await table.getByRole('row').all()).slice(1)) {
-    await expect(row.getByRole('rowheader')).toContainText('configmaps');
-    await expect(row.getByRole('cell').nth(0)).toHaveText('Yes');
-    await expect(row.getByRole('cell').nth(1)).toHaveText('1');
-  }
-  await expect(table.getByRole('link', { name: /Sessions this instance started/ })).toHaveCount(0);
-  await expectAccessible(page, 'the trigger view, instances');
+  await page.goto(`/settings/triggers?trigger=${encodeURIComponent(name)}`);
+  const row = page.locator('#view .trigs > li').filter({ has: page.locator(`[data-do="trig:${name}"]`) });
+  const line = row.locator('button.trow');
+  await expect(line).toHaveAttribute('aria-expanded', 'true');
+  await expect(line.locator('.mode')).toHaveText('Shadow');
+  await expect(line).toContainText(`${count} firing now`);
+  const firing = row.locator('dt:text-is("Firing now on") + dd > span');
+  await expect(firing).toHaveCount(count);
+  const subjects = (await firing.allInnerTexts()).map((t) => t.trim());
+  expect(new Set(subjects).size).toBe(count);
+  await expectAccessible(page, 'the open Shadow trigger');
 
-  await page.goto(`/triggers/${name}`);
-  await page.getByRole('button', { name: 'Promote to Active' }).click();
-  const dialog = page.getByRole('dialog', { name: new RegExp(`Promote ${name} to Active`) });
-  await expect(dialog).toContainText(`${count} Shadow instances are firing now`);
-  await expectAccessible(page, 'the promote dialog');
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
-  await expect(page.getByText(/Mode:\s*Shadow/)).toBeVisible();
+  const active = row.locator(`[data-do="trigmode:${name}:Active"]`);
+  await active.click();
+  await expect(page.locator('#say')).toContainText(`${name} is active.`);
+  await expect(active).toHaveAttribute('aria-pressed', 'true');
+  await expect(line.locator('.mode')).toHaveText('Active');
 
-  await page.getByRole('button', { name: 'Promote to Active' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Promote to Active' }).click();
-  await expect(page.getByText(/Mode:\s*Active/)).toBeVisible();
-
-  await page.goto(`/triggers/${name}?tab=instances`);
-  const active = page.getByRole('table', { name: /Instances of the trigger in Active/ });
-  const links = active.getByRole('link', { name: /Sessions this instance started/ });
-  await expect(links).toHaveCount(count, { timeout: 90_000 });
-  const hrefs = await links.evaluateAll((els) => els.map((e) => e.getAttribute('href') ?? ''));
-  expect(new Set(hrefs).size).toBe(count);
-  for (const href of hrefs) {
-    expect(href).toMatch(/^\/sessions\?triggerInstance=tri_[0-9a-f]{32}$/);
-    await page.goto(href);
-    await expect(page.locator('#main a[href^="/sessions/"]')).toHaveCount(1);
+  await page.locator('#nav-sessions').click();
+  await page.locator('#rail [data-do="sf:trig"]').click();
+  await find.fill(`${name}: `);
+  for (const subject of subjects) {
+    // A session a trigger started is titled "<trigger>: <kind>/<namespace>/<name>".
+    const session = page.locator(fresh).filter({ has: page.locator('b', { hasText: `${name}: ConfigMap/${subject}` }) });
+    await expect(session).toHaveCount(1, { timeout: 90_000 });
+    await session.click();
+    await expect(page.locator('#smsgs li.evt', { hasText: `The trigger ${name} matched ConfigMap ${subject}` })).toBeVisible();
   }
 });
 
-test('W2 UT21 a trigger that is not valid can’t be promoted, and the reason is shown', async ({ page }) => {
+test('W2 UT21 a trigger that is not valid can’t be made Active, and the reason is the one on screen', async ({ page }) => {
   const { name } = testCase<{ name: string }>();
-  await signInAs(page, operator(), `/triggers/${name}`);
-  await expect(page.getByRole('region', { name: 'Status' })).toContainText('InvalidExpression', { timeout: 60_000 });
-  await page.getByRole('button', { name: 'Promote to Active' }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('alert')).toContainText('InvalidExpression');
-  await expect(dialog.getByRole('button', { name: 'Promote to Active' })).toBeDisabled();
-  await expectAccessible(page, 'the refused promote dialog');
+  await signInAs(page, operator(), `/settings/triggers?trigger=${encodeURIComponent(name)}`);
+  const row = page.locator('#view .trigs > li').filter({ has: page.locator(`[data-do="trig:${name}"]`) });
+  await expect(row.locator('button.trow .mode')).toHaveText('Not valid', { timeout: 60_000 });
+  const why = row.locator('p.err');
+  await expect(why).toContainText('It can’t run until this is fixed:');
+  const active = row.locator(`[data-do="trigmode:${name}:Active"]`);
+  await expect(active).toBeDisabled();
+  await expect(active).toHaveAccessibleDescription(/It can’t run until this is fixed:/);
+  await expect(row.locator(`[data-do="trigmode:${name}:Shadow"]`)).toHaveAttribute('aria-pressed', 'true');
+  await expectAccessible(page, 'the trigger that is not valid');
+  // A click the page lets through would be a write: the Go test reads the trigger's mode now.
+  await active.click({ force: true });
   await waitForTest('promote-refused');
+  await expect(active).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('W3 UT25 without get on sretriggers the workbench names the missing permission', async ({ page }) => {
-  await signInAs(page, limited(), '/triggers');
-  const alert = page.locator('#main').getByRole('alert').filter({ hasText: /You lack/ }).first();
-  await expect(alert).toContainText(/list on sretriggers\.kaddie\.org/);
-  await expectAccessible(page, 'the workbench without access');
+test('W3 UT25 without get on sretriggers the page names the missing permission', async ({ page }) => {
+  await signInAs(page, limited(), '/settings/triggers');
+  const view = page.locator('#view');
+  await expect(view.getByRole('alert').filter({ hasText: 'You don’t have permission to list sretriggers.kaddie.org across the cluster.' })).toBeVisible();
+  await expect(view.getByText('You aren’t allowed to change triggers (update sretriggers).')).toBeVisible();
+  await expect(view.locator('.trow')).toHaveCount(0);
+  await expectAccessible(page, 'the triggers page without access');
 });

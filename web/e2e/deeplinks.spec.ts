@@ -2,10 +2,9 @@ import type { Page } from '@playwright/test';
 
 import { expect, operator, test, testCase, uiURL } from './fixtures';
 
-// ui UT26 for the routes this release serves: every deep link of ui §7 goes
-// through sign-in when signed out and lands on the same route, opens for a
-// viewer who may read it, shows the §5.5 message for one who may not, and no
-// URL the UI produces holds a token or content.
+// ui UT26: every deep link goes through sign-in when signed out and lands on the same address, opens for a
+// viewer who may read it, names the missing permission for one who may not, and no URL the UI produces holds
+// a token or content.
 
 interface Case {
   session: string;
@@ -17,59 +16,88 @@ interface Case {
 const nobody = (): string => process.env['KADDIE_NOBODY'] ?? 'nobody@example.com';
 
 interface RouteCase {
-  /** The route as a person would open it. */
+  /** The address as a person would open it. */
   path: string;
   /** What an authorized viewer sees. */
   opens: (page: Page, c: Case) => Promise<void>;
-  /** What a viewer with no RBAC sees: the §5.5 message, or the same page for a view that needs no permission. */
+  /** What a viewer with no RBAC sees: what is missing, or the same page for a view that needs no permission. */
   denied?: (page: Page) => Promise<void>;
 }
 
-const heading = (name: string | RegExp) => async (page: Page) => {
-  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+const forbidden = (what: string) => `You don’t have permission to ${what}.`;
+const says = (where: string, what: string) => async (page: Page) => {
+  await expect(page.locator(where).getByText(forbidden(what)).first()).toBeVisible();
 };
-/** A §5.5 message: the verb, the resource and where, and the kubectl line that checks it. */
-const lacks = (resource: RegExp) => async (page: Page) => {
-  // Inside the page: the system banner above it also names sreconfigs for a viewer who can't read it.
-  const alert = page.locator('#main').getByRole('alert').filter({ hasText: /You lack/ }).first();
-  await expect(alert).toBeVisible();
-  await expect.soft(alert).toContainText(resource);
-  await expect.soft(alert).toContainText(/kubectl auth can-i/);
+
+const settings = (path: string, title: string, denied?: string): RouteCase => ({
+  path,
+  opens: async (p) => {
+    await expect(p.locator('#view').getByRole('heading', { level: 1, name: title, exact: true })).toBeVisible();
+  },
+  ...(denied ? { denied: says('#view', denied) } : {}),
+});
+
+const drawn = async (page: Page) => {
+  await expect(page.locator('#stage > [data-card]').first()).toBeAttached();
+};
+const nothingListed = async (page: Page) => {
+  await expect(page.locator('#mapview')).toContainText(/No namespaces you can list\.|You can’t list /);
+};
+const cluster = (path: string): RouteCase => ({ path, opens: drawn, denied: nothingListed });
+
+const listed = async (page: Page, c: Case) => {
+  await expect(page.locator(`#rail [data-do="sess:${c.session}"]`)).toBeVisible();
 };
 
 const routesOf = (c: Case): RouteCase[] => [
-  { path: '/', opens: heading('Inbox') },
-  { path: '/sessions', opens: async (p) => { await heading('Sessions')(p); await expect(p.locator(`a[href^="/sessions/${c.session}"]`).first()).toBeVisible(); }, denied: lacks(/list on sresessions\.kaddie\.org at cluster scope/) },
-  { path: '/sessions?namespace=kaddie-system', opens: heading('Sessions') },
   {
-    path: `/sessions/${c.session}?seq=1`,
+    // A change has no address of its own: it is a card of the Feed, beside the home page.
+    path: '/',
     opens: async (p) => {
-      await expect(p.locator('[aria-label="Session transcript"]')).toContainText(c.planted);
+      await drawn(p);
+      await expect(p.locator(`#feedpane .card[data-key$=":${c.proposal}"]`)).toContainText(c.planted);
     },
-    denied: lacks(/get on sresessions\.kaddie\.org at cluster scope/),
+    denied: async (p) => {
+      await nothingListed(p);
+      await says('#feedpane', 'list sreproposals.kaddie.org in the namespace kaddie-system')(p);
+    },
+  },
+  cluster('/cluster'),
+  cluster('/cluster?ns=kaddie-system'),
+  { path: '/sessions', opens: listed, denied: says('#rail', 'list sresessions.kaddie.org across the cluster') },
+  { path: '/sessions?ns=kaddie-system', opens: listed, denied: says('#rail', 'list sresessions.kaddie.org across the cluster') },
+  {
+    path: `/sessions/${c.session}`,
+    opens: async (p) => {
+      await expect(p.locator('#smsgs li.you', { hasText: c.planted })).toBeVisible();
+    },
+    denied: says('#smsgs', 'get sresessions.kaddie.org across the cluster'),
   },
   {
-    path: '/proposals',
-    opens: async (p) => { await heading('Proposals')(p); await expect(p.getByRole('link', { name: c.proposal })).toBeVisible(); },
-    denied: lacks(/sreproposals/),
+    ...settings('/settings/general', 'General', 'get sreconfigs.kaddie.org across the cluster'),
+    opens: async (p) => {
+      await expect(p.getByRole('region', { name: 'Your access' })).toContainText(`oidc:${operator()}`);
+    },
   },
+  settings('/settings/triggers', 'Triggers', 'list sretriggers.kaddie.org across the cluster'),
   {
-    path: `/proposals/${c.proposal}`,
-    opens: async (p) => { await heading(`Proposal ${c.proposal}`)(p); await expect(p.getByText(c.planted).first()).toBeVisible(); },
-    denied: lacks(/sreproposals/),
+    // The chart installs this trigger.
+    path: '/settings/triggers?trigger=proposal-outcome',
+    opens: async (p) => {
+      await expect(p.locator('[data-do="trig:proposal-outcome"]')).toHaveAttribute('aria-expanded', 'true');
+    },
+    denied: says('#view', 'list sretriggers.kaddie.org across the cluster'),
   },
-  { path: '/system', opens: heading('System'), denied: lacks(/sreconfigs/) },
-  { path: '/system/runbook', opens: heading('Break-glass runbook') },
-  { path: '/triggers', opens: heading('Trigger workbench'), denied: lacks(/sretriggers/) },
-  { path: '/triggers/nightly?tab=instances', opens: heading('Trigger nightly'), denied: lacks(/sretriggers/) },
-  { path: '/resources/apps/v1/deployments/kaddie-system/kaddie-ui', opens: heading('Resource view'), denied: lacks(/deployments/) },
-  { path: '/timeline?namespace=prod', opens: heading('Agent change timeline') },
-  { path: '/recurrence', opens: heading('Recurrence view') },
-  { path: '/policy', opens: heading('Policy viewer') },
-  { path: '/policy/WorkloadField', opens: heading('Policy viewer') },
-  { path: '/policy/simulate', opens: heading('Policy simulator') },
-  { path: '/scope', opens: heading('Read-scope manager') },
-  { path: '/nope/at/all', opens: heading('Page not found') },
+  settings('/settings/scope', 'Read access', 'get clusterroles.rbac.authorization.k8s.io across the cluster'),
+  settings('/settings/tools', 'Tools'),
+  settings('/settings/limits', 'Limits', 'get configmaps in the namespace kaddie-system'),
+  settings('/settings/system', 'System', 'list deployments.apps in the namespace kaddie-system'),
+  {
+    // An address the app doesn't have shows the home page.
+    path: '/nope/at/all',
+    opens: drawn,
+    denied: nothingListed,
+  },
 ];
 
 const tokensOf = (page: Page) =>
@@ -78,12 +106,12 @@ const tokensOf = (page: Page) =>
     return raw ? (JSON.parse(raw) as { idToken: string; refreshToken?: string }) : null;
   });
 
-test('UT26 every route opens, refuses with the permission named, and no URL holds a token or content', async ({ page, context, watch }) => {
+test('UT26 every deep link opens, refuses with the permission named, and no URL holds a token or content', async ({ page, watch }) => {
+  test.setTimeout(8 * 60_000);
   const c = testCase<Case>();
   const ui = new URL(uiURL()).origin;
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: ui });
 
-  // Every URL the UI produced: the URL bar, link targets, copied links.
+  // Every URL the UI produced: the URL bar and link targets.
   const produced = new Set<string>();
   const secrets: { what: string; value: string }[] = [
     { what: 'the planted content', value: c.planted },
@@ -92,59 +120,49 @@ test('UT26 every route opens, refuses with the permission named, and no URL hold
   page.on('framenavigated', (f) => {
     if (f === page.mainFrame()) produced.add(f.url());
   });
-  let copied = 0;
   const harvest = async (): Promise<void> => {
     produced.add(page.url());
     const hrefs = await page.$$eval('[href],[action],[src]', (els) =>
       els.flatMap((e) => [e.getAttribute('href'), e.getAttribute('action'), e.getAttribute('src')]).filter((v): v is string => !!v),
     );
     for (const h of hrefs) produced.add(new URL(h, page.url()).toString());
-    const copies = page.getByRole('button', { name: /^Copy link/ });
-    for (let i = 0; i < (await copies.count()); i++) {
-      await copies.nth(i).click();
-      const text = await page.evaluate(() => navigator.clipboard.readText());
-      expect(text.startsWith(`${ui}/`), `a copied link is on kaddie-ui: ${text}`).toBe(true);
-      produced.add(text);
-      copied++;
-    }
     const t = await tokensOf(page);
     for (const [what, value] of [['the kube token', t?.idToken], ['the refresh token', t?.refreshToken]] as const) {
       if (value && !secrets.some((s) => s.value === value)) secrets.push({ what, value });
     }
   };
-  const open = async (user: string, r: RouteCase, expectation: (p: Page) => Promise<void>) => {
-    // Signed out: the link goes through sign-in, and sign-in returns to the same route.
+  const open = async (user: string, r: RouteCase, expectation: (p: Page) => Promise<void>, mayRead: boolean) => {
+    // Signed out: the link goes through sign-in, and sign-in returns to the same address.
     const hint = new URLSearchParams({ login_hint: user }).toString();
     await page.goto(`${r.path}${r.path.includes('?') ? '&' : '?'}${hint}`);
     await expect(page.getByRole('button', { name: 'Sign in' }), `${r.path} signed out`).toBeVisible();
     expect(await tokensOf(page)).toBeNull();
     await page.getByRole('button', { name: 'Sign in' }).click();
-    await expect(page.getByText(/Signed in as/)).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Main' }), `${r.path} signed in`).toBeVisible();
+    await expectation(page);
     const back = new URL(page.url());
     expect(back.origin + back.pathname + back.search, `${r.path} after sign-in`).toBe(ui + r.path);
-    await expectation(page);
-    await expect(page.getByRole('navigation', { name: 'Main' }), `${r.path} keeps its navigation`).toBeVisible();
+    if (!mayRead) expect(await page.locator('body').innerText(), `${r.path} shows content to ${user}`).not.toContain(c.planted);
     await harvest();
     await page.evaluate(() => window.sessionStorage.clear());
   };
 
   for (const r of routesOf(c)) {
-    await test.step(`${r.path} opens for ${operator()}`, () => open(operator(), r, (p) => r.opens(p, c)));
+    await test.step(`${r.path} opens for ${operator()}`, () => open(operator(), r, (p) => r.opens(p, c), true));
   }
   await test.step('a viewer without RBAC is told what is missing, never a blank page', async () => {
     for (const r of routesOf(c)) {
-      await test.step(`${r.path} for ${nobody()}`, () => open(nobody(), r, r.denied ?? ((p) => r.opens(p, c))));
+      await test.step(`${r.path} for ${nobody()}`, () => open(nobody(), r, r.denied ?? ((p) => r.opens(p, c)), false));
     }
   });
 
   // No URL the UI produced holds a token or content, or a username. One pass over the set, one assertion.
   expect(produced.size, 'URLs were collected').toBeGreaterThan(20);
   expect(secrets.length, 'tokens and content were recorded').toBeGreaterThanOrEqual(4);
-  expect(copied, 'Copy link buttons were used').toBeGreaterThan(0);
   const urls = new Set([...produced, ...watch.requests().map((r) => r.url)]);
   const leaks: string[] = [];
-  // The one request that may name the viewer: the inbox asks for its own sessions by requestedBy.
-  // A link or a copied URL may not.
+  // The one request that may name the viewer: a list of their own sessions is asked for by requestedBy.
+  // A link may not.
   const withoutOwnSessionsFilter = (u: string): string => {
     const url = new URL(u);
     if (produced.has(u) || url.pathname !== '/api/sessions') return u;

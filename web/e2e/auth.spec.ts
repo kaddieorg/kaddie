@@ -1,6 +1,7 @@
 import { expect, expectAccessible, issuerURL, operator, signInAs, test, uiURL } from './fixtures';
 
-const CSP = [
+// Read when the test runs, so that listing the specs needs no environment.
+const csp = () => [
   "default-src 'self'",
   "connect-src 'self'",
   "img-src 'self' data:",
@@ -12,7 +13,7 @@ const CSP = [
 
 test('UT4 the CSP header is exactly the spec and the unauthenticated page is not blank', async ({ page, watch }) => {
   const res = await page.goto('/sessions');
-  expect(res?.headers()['content-security-policy']).toBe(CSP);
+  expect(res?.headers()['content-security-policy']).toBe(csp());
   expect(res?.headers()['referrer-policy']).toBe('no-referrer');
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
   await expectAccessible(page, 'the sign-in page');
@@ -21,8 +22,7 @@ test('UT4 the CSP header is exactly the spec and the unauthenticated page is not
 
 test('UT2 UT4 sign in, keep tokens only in sessionStorage, resist an injected script, sign out', async ({ page, watch, context }) => {
   await signInAs(page, operator(), '/sessions');
-  await expect(page.getByText(`Signed in as oidc:${operator()}`)).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Sessions', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Sessions', level: 1, exact: true })).toBeVisible();
   await expectAccessible(page, 'the session list');
 
   expect(new URL(page.url()).pathname).toBe('/sessions');
@@ -43,7 +43,9 @@ test('UT2 UT4 sign in, keep tokens only in sessionStorage, resist an injected sc
   expect(storage.local).toEqual([]);
   expect(storage.cookie).toBe('');
   expect(storage.idb).toEqual([]);
-  expect(storage.session).toEqual(['kaddie.tokens']);
+  // kaddie.ui is what the person has open (web/src/state/ui.ts). It holds no token.
+  expect(storage.session.filter((k) => k !== 'kaddie.ui')).toEqual(['kaddie.tokens']);
+  expect(await page.evaluate(() => window.sessionStorage.getItem('kaddie.ui') ?? '')).not.toContain(idToken);
   expect(await context.cookies()).toEqual([]);
 
   const ui = new URL(uiURL()).origin;
@@ -68,6 +70,10 @@ test('UT2 UT4 sign in, keep tokens only in sessionStorage, resist an injected sc
   });
   expect(ran).toBe(false);
   expect((await watch.cspViolations()).join('\n')).toMatch(/script-src/);
+
+  // Who is signed in, and Sign out, are on Settings, General.
+  await page.locator('#nav-settings').click();
+  await expect(page.getByRole('region', { name: 'Your access' })).toContainText(`oidc:${operator()}`);
 
   const before = watch.requests().length;
   const ended = page.waitForRequest((r) => r.url().startsWith(issuerURL() + '/logout'), { timeout: 15_000 });

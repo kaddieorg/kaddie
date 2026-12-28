@@ -2,13 +2,15 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly retryable: boolean;
+  readonly retryAfterSeconds: number | undefined;
 
-  constructor(status: number, code: string, message: string, retryable = false) {
+  constructor(status: number, code: string, message: string, retryable = false, retryAfterSeconds?: number) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.retryable = retryable;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -64,7 +66,8 @@ export async function errorFromResponse(res: Response, method: string, path: str
   }
   if (isObj(body) && isObj(body.error)) {
     const e = body.error;
-    return new ApiError(res.status, str(e.code) || `HTTP${res.status}`, str(e.message), e.retryable === true);
+    const after = Number(res.headers.get('Retry-After') || NaN);
+    return new ApiError(res.status, str(e.code) || `HTTP${res.status}`, str(e.message), e.retryable === true, Number.isFinite(after) ? after : undefined);
   }
   if (isObj(body) && body.kind === 'Status') {
     return new ApiError(res.status, str(body.reason) || `HTTP${res.status}`, str(body.message));

@@ -6,6 +6,7 @@ import { expect, test as base, type Page } from '@playwright/test';
 export const uiURL = (): string => required('KADDIE_UI_URL');
 export const issuerURL = (): string => required('KADDIE_ISSUER_URL');
 export const operator = (): string => required('KADDIE_OPERATOR');
+export const limited = (): string => process.env['KADDIE_LIMITED'] ?? 'limited@example.com';
 
 export function required(name: string): string {
   const v = process.env[name];
@@ -80,18 +81,21 @@ export { expect };
 
 /** Checks one loaded view against WCAG 2.1 AA, colour contrast included. */
 export async function expectAccessible(page: Page, what: string): Promise<void> {
+  // A colour measured half way through a transition is not one the page holds.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
   const summary = results.violations.map((v) => `${v.id} (${v.impact}): ${v.nodes.length} nodes, e.g. ${v.nodes[0]?.target.join(' ')}`);
   expect(summary, `axe violations on ${what}`).toEqual([]);
   expect(results.passes.some((p) => p.id === 'color-contrast') || results.incomplete.some((p) => p.id === 'color-contrast'), 'colour contrast was checked').toBe(true);
 }
 
-export async function signInAs(page: Page, user: string, path = '/sessions'): Promise<void> {
+export async function signInAs(page: Page, user: string, path = '/'): Promise<void> {
   const q = new URLSearchParams({ login_hint: user });
   await page.goto(`${path}${path.includes('?') ? '&' : '?'}${q.toString()}`);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await page.waitForURL((u) => u.origin === new URL(uiURL()).origin && !u.pathname.startsWith('/auth/callback'));
-  await expect(page.getByText(/Signed in as/)).toBeVisible();
+  // The sign-in page has no navigation, so this waits for the app behind it.
+  await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
 }
 
 /** The per-test values the Go test passed in as JSON in KADDIE_CASE. */

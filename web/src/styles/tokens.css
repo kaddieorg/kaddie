@@ -1,0 +1,175 @@
+/* Kaddie — generated from tokens.json */
+:root, [data-theme="light"] {
+  --galactic-blue: #16205b; /* Primary brand colour: logo ink, wordmark, large brand fields, the app-icon tile. White on it is 15.1:1. Same value in both themes. */
+  --true-blue: #0073cf; /* Secondary brand colour: the cube's top face, primary buttons, brand graphics. White text on it 4.8:1; as text only on pure white (4.8:1). On galactic-blue it is a graphic colour only (3.1:1), never text. */
+  --magenta-pink: #cc338b; /* Accent: the flag and the dashed 'proposed' line. One highlight or call to action per view. White text on it 4.8:1; as text only on pure white (4.8:1). On galactic-blue, graphics only (3.2:1). */
+  --surface: #ffffff; /* Page background. */
+  --surface-subtle: #f3f4fa; /* Cards, panels and alternate page bands on surface. */
+  --ink: #16205b; /* Headings and body text on surface, surface-subtle and both soft tints (13.0:1 or more in both themes). */
+  --ink-muted: #4b5275; /* Secondary text and captions on surface and surface-subtle (6.9:1+ light, 8.5:1+ dark) and on the soft tints (5.8:1+). Also input borders (3:1+). */
+  --line: #dde0ee; /* Decorative hairlines and dividers only (below 3:1): never the only edge of a control; inputs use ink-muted. */
+  --link: #005ba6; /* Links and interactive text on surface and surface-subtle (6.3:1+ light, 5.9:1+ dark), and on the soft tints in light (6.0:1+). In dark, not on the soft tints: use ink there. */
+  --highlight: #a8216e; /* Magenta text: 'proposed' labels and emphasis on surface and surface-subtle (6.2:1+ light, 5.0:1+ dark), and on the soft tints in light (5.9:1+). In dark, not on the soft tints. */
+  --true-blue-soft: #e6f1fb; /* Tinted fill behind true-blue content: callouts, selected rows. Text on it: ink or ink-muted. */
+  --magenta-soft: #fbeaf3; /* Tinted fill for 'proposed' or pending states. Text on it: ink or ink-muted. */
+  --on-brand: #ffffff; /* Text and icons on galactic-blue (15.1:1), true-blue (4.8:1) and magenta-pink (4.8:1) fills. */
+}
+[data-theme="dark"] {
+  --galactic-blue: #16205b;
+  --true-blue: #0073cf;
+  --magenta-pink: #cc338b;
+  --surface: #0e1543;
+  --surface-subtle: #16205b;
+  --ink: #ffffff;
+  --ink-muted: #b9c0e8;
+  --line: #2a3470;
+  --link: #5aa7f0;
+  --highlight: #e36bae;
+  --true-blue-soft: #1c3b86;
+  --magenta-soft: #4a1e5e;
+  --on-brand: #ffffff;
+}
+:root {
+  --space-1: 4px; /* Icon-to-label gaps, tight inline spacing. */
+  --space-2: 8px; /* Gaps inside small controls and chips. */
+  --space-3: 12px; /* Gaps between related items in a row. */
+  --space-4: 16px; /* Card padding, form field spacing. */
+  --space-6: 24px; /* Gaps between cards; page gutter on mobile. */
+  --space-8: 32px; /* Section padding; page gutter on desktop. */
+  --space-12: 48px; /* Space between page sections. */
+  --radius-sm: 6px; /* Chips, inputs, small buttons. */
+  --radius-md: 10px; /* Buttons, cards, panels. */
+  --radius-lg: 16px; /* Large cards, dialogs, image frames. */
+  --radius-icon: 22.5%; /* App-icon tile corner (22.5% of the tile's side). Matches the shipped app icon. */
+  --font-display: "Lexend", system-ui, sans-serif;
+  --font-sans: "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --text-display-xl: 600 64px/68px var(--font-display);
+  --text-display-l: 600 44px/50px var(--font-display);
+  --text-heading: 600 28px/34px var(--font-display);
+  --text-title: 600 20px/28px var(--font-display);
+  --text-body-l: 400 18px/28px var(--font-sans);
+  --text-body: 400 16px/24px var(--font-sans);
+  --text-body-s: 400 14px/20px var(--font-sans);
+  --text-label: 500 13px/16px var(--font-sans);
+  --text-code: 400 14px/20px var(--font-mono);
+}
+.display-xl {
+  font-family: var(--font-display);
+  font-size: 64px;
+  line-height: 68px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.display-l {
+  font-family: var(--font-display);
+  font-size: 44px;
+  line-height: 50px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.heading {
+  font-family: var(--font-display);
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.title {
+  font-family: var(--font-display);
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.body-l {
+  font-family: var(--font-sans);
+  font-size: 18px;
+  line-height: 28px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.body {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.body-s {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.label {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.code {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+@font-face {
+  font-family: "Lexend";
+  src: url("fonts/lexend-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Lexend";
+  src: url("fonts/lexend-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Lexend";
+  src: url("fonts/lexend-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("fonts/inter-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("fonts/inter-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("fonts/inter-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("fonts/jetbrains-mono-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}

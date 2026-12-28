@@ -157,19 +157,10 @@ func TestT24_T26_T47_UT12_UT25_ReadProposals(t *testing.T) {
 		st.playwrightCase(t, "e2e/scope.spec.ts", "S3", nil, caseEnv(t, map[string]string{"group": e2eCRDGroup, "resource": widgets}))
 	})
 
-	t.Run("S2 UT12 the editor flags a rule on secrets", func(t *testing.T) {
-		before := agentReadRules(t)
-		st.playwrightCase(t, "e2e/scope.spec.ts", "S2", nil)
-		if after := agentReadRules(t); !slices.EqualFunc(before, after, ruleEqual) {
-			t.Errorf("the dry run changed kaddie-agent-read: %+v, was %+v", after, before)
-		}
-	})
-
-	t.Run("S1 T24 UT12 executing it in kaddie-ui makes the type readable with no restart", func(t *testing.T) {
+	t.Run("S1 T24 UT12 executing it through kaddie-ui makes the type readable with no restart", func(t *testing.T) {
 		pods := toolsPodRestarts(t)
 		before := agentReadRules(t)
-		st.playwrightCase(t, "e2e/scope.spec.ts", "S1", nil,
-			caseEnv(t, map[string]string{"name": widgetProposal, "group": e2eCRDGroup, "resource": widgets}))
+		st.execute(t, operator, widgetProposal, confirmed(st.preview(t, operator, widgetProposal), true))
 		want := rbacv1.PolicyRule{APIGroups: []string{e2eCRDGroup}, Resources: []string{widgets}, Verbs: []string{"get", "list", "watch"}}
 		if after := agentReadRules(t); !slices.EqualFunc(append(before, want), after, ruleEqual) {
 			t.Errorf("kaddie-agent-read rules = %+v, want the old rules and %+v", after, want)

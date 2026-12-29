@@ -215,6 +215,15 @@ func (s *session) buildGitPreview(ctx context.Context, p *v1alpha1.SREProposal, 
 // viewer's permission.
 func decisionRefusals(cfg *v1alpha1.SREConfig, p *v1alpha1.SREProposal, expiry time.Duration, now time.Time, allowed bool) []Refusal {
 	out := refusalsOf(proposal.CanAct(cfg, p, expiry, now))
+	for i, r := range out {
+		// proposal.CanAct speaks of executing, which nothing does to a Git proposal.
+		switch proposal.RefusalReason(r.Reason) {
+		case proposal.ExecutionPaused:
+			out[i].Explanation = "Changes are paused. No pull request is opened and no change is dismissed until an operator sets mode Enabled."
+		case proposal.Halted:
+			out[i].Explanation = "Kaddie is halted, or its SREConfig is missing. No pull request is opened until an operator sets mode Enabled."
+		}
+	}
 	if a := p.Status.Approval; a != nil && a.Phase != v1alpha1.ApprovalPhaseDismissed {
 		out = append(out, Refusal{ReasonAlreadyApproved, "The change is already approved for a pull request. A decision is never changed."})
 	}

@@ -556,6 +556,11 @@ code.multiline { white-space: pre-wrap; }
 .tlist code span, .ghead code span { margin: 0; color: inherit; font: inherit; }
 .prop b span { color: inherit; }
 
+/* Settings, what Kaddie can be asked to do with a trigger: only the icon is coloured, after where the button leads, and the hover tint follows it. */
+.btn.t-ok .i { color: var(--ok); } .btn.t-info .i { color: var(--link); } .btn.t-bad .i { color: var(--bad); }
+.btn.t-ok:hover:not(:disabled) { background: var(--ok-soft); border-color: var(--ok); } .btn.t-bad:hover:not(:disabled) { background: var(--bad-soft); border-color: var(--bad); }
+.tbody .acts .btn .i { width: 18px; height: 18px; }
+
 /* Signing in, and a sign-in that failed. One narrow column in the middle of the window, over the whole of the page’s grid. */
 .signin { grid-area: 1 / 1 / -1 / -1; place-self: center; display: grid; justify-items: start; gap: var(--space-4); width: min(100% - 2 * var(--space-6), 420px); }
 .signin .readfail { justify-self: stretch; }

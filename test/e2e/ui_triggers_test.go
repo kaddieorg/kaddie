@@ -93,13 +93,19 @@ func TestUT21_TriggerWorkbench(t *testing.T) {
 		st.playwrightCase(t, "e2e/triggers.spec.ts", "W3", nil)
 	})
 
-	t.Run("W1 UT21 instances, the promote dialog and the sessions each instance started", func(t *testing.T) {
+	t.Run("W1 UT21 instances, the mode the page follows and the sessions each instance started", func(t *testing.T) {
 		var before v1.SRETrigger
 		if err := admin.Get(ctx, client.ObjectKey{Name: good.Name}, &before); err != nil {
 			t.Fatal(err)
 		}
 		st.mock.push(t, textStep("Both config maps look fine."), textStep("Both config maps look fine."))
-		st.playwrightCase(t, "e2e/triggers.spec.ts", "W1", nil,
+		st.playwrightCase(t, "e2e/triggers.spec.ts", "W1", func(string) {
+			active := before.DeepCopy()
+			active.Spec.Mode = v1.TriggerModeActive
+			if err := admin.Patch(ctx, active, client.MergeFrom(&before)); err != nil {
+				t.Error(err)
+			}
+		},
 			caseEnv(t, map[string]string{"name": good.Name, "instances": fmt.Sprint(instances)}))
 		var live v1.SRETrigger
 		if err := admin.Get(ctx, client.ObjectKey{Name: good.Name}, &live); err != nil {

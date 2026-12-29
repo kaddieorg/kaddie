@@ -1,7 +1,7 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { apiError, defaultBackend, json, kubeForbidden, renderApp, sreConfig, SRECONFIG_PATH, type FakeBackend } from '../test/harness';
+import { apiError, defaultBackend, json, kubeNotFound, renderApp, sreConfig, SRECONFIG_PATH } from '../test/harness';
 
 const TRIGGERS_PATH = '/api/k8s/apis/kaddie.org/v1alpha1/sretriggers';
 
@@ -27,13 +27,6 @@ const trigger = (name: string, mode: 'Shadow' | 'Active') => ({
 });
 
 const withTriggers = (...items: ReturnType<typeof trigger>[]) => defaultBackend().on('GET', TRIGGERS_PATH, { items }).on('GET', '/api/proposals', { items: [] });
-
-/** A response the test sends when it chooses to. */
-function later() {
-  let send!: (r: Response) => void;
-  const response = new Promise<Response>((resolve) => (send = resolve));
-  return { handler: () => response, send: (r: Response) => act(async () => send(r)) };
-}
 
 async function pickMode(mode: string, reason: string) {
   fireEvent.click(await find(`modepick:${mode}`));
@@ -107,67 +100,77 @@ describe('the mode pill', () => {
   });
 });
 
-describe('Triggers, the mode', () => {
-  const open = async (backend: FakeBackend) => {
+describe('Triggers, asking Kaddie', () => {
+  const box = () => document.getElementById('msg') as HTMLTextAreaElement | null;
+  const invalid = { status: { conditions: [{ type: 'Valid', status: 'False', reason: 'InvalidExpression', message: 'watch.when: undeclared reference to nope' }] } };
+  const inGit = <T extends { metadata: { name: string } }>(kind: string, object: T) => ({
+    ...object,
+    metadata: { ...object.metadata, annotations: { 'argocd.argoproj.io/tracking-id': `kaddie:kaddie.org/${kind}:kaddie-system/${object.metadata.name}` } },
+  });
+  const open = async (item: ReturnType<typeof trigger>, config: object = sreConfig('Enabled')) => {
+    const backend = withTriggers(item).on('GET', SRECONFIG_PATH, config);
     renderApp({ path: '/settings/triggers', backend });
-    fireEvent.click(await find('trig:pod-restarts'));
-    return (mode: 'Shadow' | 'Active') => button(`trigmode:pod-restarts:${mode}`);
+    fireEvent.click(await find(`trig:${item.metadata.name}`));
+    return backend;
   };
+  const GIT = 'It is deployed from git, so propose the change to its manifest.';
 
-  it('moves only when the server has accepted the write', async () => {
-    const answer = later();
-    const backend = withTriggers(trigger('pod-restarts', 'Shadow')).on('PATCH', `${TRIGGERS_PATH}/pod-restarts`, answer.handler);
-    const mode = await open(backend);
-
-    fireEvent.click(mode('Active'));
-    await waitFor(() => expect(mode('Active').disabled).toBe(true));
-    expect(mode('Active').getAttribute('aria-busy')).toBe('true');
-    expect(mode('Active').getAttribute('aria-pressed')).toBe('false');
-    expect(mode('Shadow').getAttribute('aria-pressed')).toBe('true');
-
-    backend.on('GET', TRIGGERS_PATH, { items: [trigger('pod-restarts', 'Active')] });
-    await answer.send(json(trigger('pod-restarts', 'Active')));
-    await waitFor(() => expect(mode('Active').getAttribute('aria-pressed')).toBe('true'));
-    expect(backend.callsTo('PATCH', `${TRIGGERS_PATH}/pod-restarts`)[0]?.body).toEqual({ spec: { mode: 'Active' } });
-    expect(toast().textContent).toContain('pod-restarts is active.');
+  it.each([
+    ['Edit trigger', trigger('pods', 'Shadow'), 'Change the trigger pods: '],
+    ['Fix trigger', { ...trigger('pods', 'Shadow'), ...invalid }, 'Fix the trigger pods: '],
+    ['Make active', trigger('pods', 'Shadow'), 'Activate the trigger pods.'],
+    ['Make active', inGit('SRETrigger', trigger('pods', 'Shadow')), `Activate the trigger pods. ${GIT}`],
+    ['Move to shadow mode', trigger('pods', 'Active'), 'Move the trigger pods to shadow mode.'],
+    ['Move to shadow mode', { ...trigger('pods', 'Active'), ...invalid }, 'Move the trigger pods to shadow mode.'],
+    ['Move to shadow mode', inGit('SRETrigger', trigger('pods', 'Active')), `Move the trigger pods to shadow mode. ${GIT}`],
+    ['Delete trigger', trigger('pods', 'Shadow'), 'Delete the trigger pods.'],
+    ['Delete trigger', inGit('SRETrigger', trigger('pods', 'Shadow')), `Delete the trigger pods. ${GIT}`],
+  ])('%s writes the request into a conversation', async (name, item, message) => {
+    await open(item);
+    fireEvent.click(within(document.querySelector<HTMLElement>('.tbody')!).getByRole('button', { name }));
+    await waitFor(() => expect(box()?.value).toBe(message));
   });
 
-  it('can’t be made Active while the trigger is not valid, and the reason it gives is the one on screen', async () => {
-    const notValid = (m: 'Shadow' | 'Active') => ({
-      ...trigger('pod-restarts', m),
-      status: { conditions: [{ type: 'Valid', status: 'False', reason: 'InvalidExpression', message: 'watch.when: undeclared reference to nope' }] },
-    });
-    const backend = withTriggers(notValid('Shadow')).on('PATCH', `${TRIGGERS_PATH}/pod-restarts`, () => json(notValid('Active')));
-    const mode = await open(backend);
-
-    expect(mode('Active').disabled).toBe(true);
-    const why = document.getElementById(mode('Active').getAttribute('aria-describedby') ?? '');
-    expect(why?.textContent).toBe('It can’t run until this is fixed: watch.when: undeclared reference to nope');
-    fireEvent.click(mode('Active'));
-    expect(backend.callsTo('PATCH', `${TRIGGERS_PATH}/pod-restarts`)).toHaveLength(0);
-    expect(mode('Shadow').getAttribute('aria-pressed')).toBe('true');
+  it.each([
+    ['Pause automatic sessions', sreConfig('Enabled'), 'Pause automatic sessions.'],
+    ['Turn on automatic sessions', sreConfig('Enabled', { triggersPaused: true }), 'Turn automatic sessions on.'],
+    [
+      'Pause automatic sessions',
+      inGit('SREConfig', sreConfig('Enabled')),
+      'Pause automatic sessions. SREConfig default is deployed from git, so propose the change to its manifest.',
+    ],
+  ])('%s writes the request into a conversation', async (name, config, message) => {
+    renderApp({ path: '/settings/triggers', backend: withTriggers().on('GET', SRECONFIG_PATH, config) });
+    fireEvent.click(await screen.findByRole('button', { name }));
+    await waitFor(() => expect(box()?.value).toBe(message));
   });
 
-  it('can still be set back to Shadow when a trigger that is Active stops being valid', async () => {
-    const live = { ...trigger('pod-restarts', 'Active'), status: { conditions: [{ type: 'Valid', status: 'False', reason: 'InvalidExpression', message: 'bad' }] } };
-    const backend = withTriggers(live).on('PATCH', `${TRIGGERS_PATH}/pod-restarts`, () => json({ ...live, spec: { ...live.spec, mode: 'Shadow' } }));
-    const mode = await open(backend);
-
-    expect(mode('Shadow').disabled).toBe(false);
-    fireEvent.click(mode('Shadow'));
-    await waitFor(() => expect(backend.callsTo('PATCH', `${TRIGGERS_PATH}/pod-restarts`)[0]?.body).toEqual({ spec: { mode: 'Shadow' } }));
+  it.each([
+    ['Enabled', sreConfig('Enabled'), false],
+    ['ExecutionPaused', sreConfig('ExecutionPaused'), false],
+    ['Halted', sreConfig('Halted'), true],
+    ['not set up', kubeNotFound('sreconfigs "default"'), true],
+  ])('writes nothing to the cluster: %s', async (_, config, off) => {
+    const backend = await open(trigger('pods', 'Shadow'), config);
+    await waitFor(() => expect(button('trigdelask:pods').disabled).toBe(off));
+    for (const b of document.querySelectorAll<HTMLButtonElement>('.setrow button, .tbody .acts button')) {
+      expect(b.disabled).toBe(off);
+      fireEvent.click(b);
+    }
+    expect(backend.calls.filter((c) => c.method === 'PATCH' || c.method === 'DELETE')).toEqual([]);
   });
 
-  it('stays where it was and says why when the write is refused', async () => {
-    const backend = withTriggers(trigger('pod-restarts', 'Shadow')).on('PATCH', `${TRIGGERS_PATH}/pod-restarts`, () => kubeForbidden('patch', 'sretriggers', 'kaddie.org'));
-    const mode = await open(backend);
+  it('can’t make a trigger that is not valid active, and gives the reason on screen', async () => {
+    await open({ ...trigger('pods', 'Shadow'), ...invalid });
+    const active = screen.getByRole<HTMLButtonElement>('button', { name: 'Make active' });
+    expect(active.disabled).toBe(true);
+    expect(document.getElementById(active.getAttribute('aria-describedby')!)?.textContent).toBe('It can’t run until this is fixed: watch.when: undeclared reference to nope');
+  });
 
-    fireEvent.click(mode('Active'));
-    const said = await refusal();
-    expect(said).toContain('Not saved.');
-    expect(said).toContain('sretriggers');
-    expect(mode('Shadow').getAttribute('aria-pressed')).toBe('true');
-    expect(mode('Active').disabled).toBe(false);
+  it('offers no delete for the trigger Kaddie installs itself', async () => {
+    await open(trigger('proposal-outcome', 'Active'));
+    expect(button('trigask:proposal-outcome')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Delete trigger' })).toBeNull();
   });
 });
 
@@ -176,49 +179,6 @@ describe('Triggers, the address', () => {
     renderApp({ path: '/settings/triggers?trigger=volume-waiting', backend: withTriggers(trigger('pod-restarts', 'Shadow'), trigger('volume-waiting', 'Active')) });
     await waitFor(() => expect(button('trig:volume-waiting')?.getAttribute('aria-expanded')).toBe('true'));
     expect(button('trig:pod-restarts').getAttribute('aria-expanded')).toBe('false');
-  });
-});
-
-describe('Triggers, delete', () => {
-  const PATH = `${TRIGGERS_PATH}/pod-restarts`;
-  const ask = async (backend: FakeBackend) => {
-    renderApp({ path: '/settings/triggers', backend });
-    fireEvent.click(await find('trig:pod-restarts'));
-    fireEvent.click(button('trigdel:pod-restarts'));
-  };
-
-  it('asks first, and Cancel deletes nothing', async () => {
-    const backend = withTriggers(trigger('pod-restarts', 'Shadow'));
-    await ask(backend);
-
-    expect(screen.getByText('It stops watching at once. Sessions it already started are kept.', { exact: false })).toBeTruthy();
-    fireEvent.click(button('trigdel:'));
-    expect(button('trigdelyes:pod-restarts')).toBeNull();
-    expect(backend.callsTo('DELETE', PATH)).toHaveLength(0);
-  });
-
-  it('deletes once confirmed', async () => {
-    const backend = withTriggers(trigger('pod-restarts', 'Shadow'), trigger('volume-waiting', 'Shadow')).on('DELETE', PATH, () => {
-      backend.on('GET', TRIGGERS_PATH, { items: [trigger('volume-waiting', 'Shadow')] });
-      return {};
-    });
-    await ask(backend);
-
-    fireEvent.click(button('trigdelyes:pod-restarts'));
-    await waitFor(() => expect(button('trig:pod-restarts')).toBeNull());
-    expect(button('trig:volume-waiting')).toBeTruthy();
-    expect(backend.callsTo('DELETE', PATH)).toHaveLength(1);
-    expect(toast().textContent).toContain('Deleted the trigger pod-restarts.');
-  });
-
-  it('keeps the trigger and says why when the delete is refused', async () => {
-    const backend = withTriggers(trigger('pod-restarts', 'Shadow')).on('DELETE', PATH, () => apiError(500, 'Internal', 'etcd is not answering'));
-    await ask(backend);
-
-    fireEvent.click(button('trigdelyes:pod-restarts'));
-    expect(await refusal()).toBe('Not saved. etcd is not answering');
-    expect(button('trig:pod-restarts')).toBeTruthy();
-    expect(button('trigdelyes:pod-restarts').disabled).toBe(false);
   });
 });
 

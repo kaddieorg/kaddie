@@ -1,19 +1,20 @@
-/* Settings, Triggers: the switch for automatic sessions, the box that drafts a trigger, the waiting changes and the
-   triggers. */
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+/* Settings, Triggers: automatic sessions, the box that drafts a trigger, the waiting changes and the triggers. The page
+   writes nothing itself: each button hands a request to Kaddie. */
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { useAccess } from '../api/access';
-import type { TriggerItem } from '../api/k8s';
-import { runStateOf, type RunState } from '../data';
+import { Text } from '../components/Text';
+import type { RunState } from '../data';
+import { markWords } from '../data/ownership';
 import { useFeedActions } from '../feed/actions';
 import { routes, TRIGGER_PARAM } from '../routes';
 import { useData, useServices } from '../services';
 import { useResource } from '../state/resource';
 import { say } from '../state/ui';
 import { ChangeDeck } from './ChangeDeck';
-import { CAN_CONFIG, CAN_TRIGGERS, Gate, PageHeader, Read, Refused, Switch, useWrite } from './parts';
-import { inOrder } from './trigger';
+import { CAN_CONFIG, CAN_TRIGGERS, Gate, PageHeader, Read, stopOf, WhyOff } from './parts';
+import { automaticAsk, inOrder } from './trigger';
 import { TriggerRow } from './TriggerRow';
 
 export interface TriggersPageProps {
@@ -41,32 +42,48 @@ export function TriggersPage({ open, onOpen }: TriggersPageProps) {
 }
 
 function Automatic({ state }: { state: RunState }) {
-  const data = useData();
-  const { k8s, ui } = useServices();
+  const { compose } = useFeedActions();
   const access = useAccess(CAN_CONFIG);
-  const write = useWrite();
-  const paused = state.triggersPaused;
+  const why = useId();
+  const { triggersPaused: paused, mark } = state;
+  const stop = stopOf(state);
 
-  const toggle = () =>
-    void write
-      .run(async () => {
-        const written = await k8s.patchSreConfig({ spec: { triggersPaused: !paused } });
-        data.runState.set(runStateOf(written));
-        void data.runState.refresh();
-      })
-      .then((ok) => ok && say(ui, paused ? 'Automatic sessions are on again.' : 'Automatic sessions are paused.'));
-
+  if (state.missing) {
+    return (
+      <div className="setrow">
+        <span className="it">
+          <b>Automatic sessions</b>
+          <span className="meta">Kaddie isn’t set up yet, so no trigger starts a session. Settings, General says how to start it.</span>
+        </span>
+      </div>
+    );
+  }
   return (
     <>
       <div className="setrow">
         <span className="it">
           <b>Automatic sessions</b>
           <span className="meta">{paused ? 'Paused. No trigger starts or resumes a session. People still can.' : 'On. Active triggers start sessions when they fire.'}</span>
+          {mark && (
+            <span className="meta">
+              <Text value={`Deployed from git by ${markWords(mark)}.`} />
+            </span>
+          )}
+          <WhyOff cant="change this" paused inline id={why} />
         </span>
-        <Switch on={!paused} act="pause" label="Automatic sessions" disabled={access.status === 'denied'} busy={write.busy} onClick={toggle} />
+        <button
+          type="button"
+          className="btn small"
+          data-do="pauseask"
+          aria-label={paused ? 'Turn on automatic sessions' : 'Pause automatic sessions'}
+          aria-describedby={stop ? why : undefined}
+          disabled={!!stop || (!mark && access.status === 'denied')}
+          onClick={() => compose(automaticAsk(state))}
+        >
+          {paused ? 'Turn on' : 'Pause'}
+        </button>
       </div>
-      <Refused error={write.error} />
-      <Gate access={access} what="change Kaddie’s settings (patch sreconfigs)" />
+      {!mark && <Gate access={access} what="change Kaddie’s settings (patch sreconfigs)" />}
     </>
   );
 }
@@ -84,8 +101,9 @@ function Asker() {
     e.preventDefault();
     const typed = text.trim();
     if (!typed) return box.current?.focus();
-    if (run.value?.mode === 'Halted') {
-      return say(ui, 'Kaddie is halted, so it can’t take a message. Resume it in Settings.', { label: 'Open', run: () => navigate(routes.settings('general')) });
+    const stop = stopOf(run.value);
+    if (stop) {
+      return say(ui, `${stop}, so it can’t take a message. Settings says how to start it${run.value?.missing ? '' : ' again'}.`, { label: 'Open', run: () => navigate(routes.settings('general')) });
     }
     setText('');
     explain(`Add a trigger: ${typed}`);
@@ -140,7 +158,7 @@ function Triggers({ open, onOpen }: TriggersPageProps) {
           items.length ? (
             <ul className="trigs" ref={list}>
               {inOrder(items).map((item) => (
-                <Row key={item.metadata.name} item={item} open={open === item.metadata.name} denied={access.status === 'denied'} onOpen={onOpen} />
+                <TriggerRow key={item.metadata.name} item={item} open={open === item.metadata.name} onOpen={onOpen} />
               ))}
             </ul>
           ) : (
@@ -150,63 +168,5 @@ function Triggers({ open, onOpen }: TriggersPageProps) {
       </Read>
       <Gate access={access} what="change triggers (update sretriggers)" />
     </div>
-  );
-}
-
-/** One row with its writes: the mode and the delete of one trigger. */
-function Row({ item, open, denied, onOpen }: { item: TriggerItem; open: boolean; denied: boolean; onOpen: (name: string) => void }) {
-  const data = useData();
-  const { k8s, ui } = useServices();
-  const { compose } = useFeedActions();
-  const write = useWrite();
-  const [writing, setWriting] = useState<'Shadow' | 'Active' | null>(null);
-  const [confirming, setConfirming] = useState(false);
-  const { name } = item.metadata;
-  const resumes = item.spec?.session?.resume === 'ProposalSession';
-
-  /* The list as the write leaves it, then as the server has it. */
-  const put = (change: (items: TriggerItem[]) => TriggerItem[]) => {
-    data.triggers.set(change(data.triggers.get().value ?? []));
-    void data.triggers.refresh();
-  };
-
-  const setMode = async (mode: 'Shadow' | 'Active') => {
-    setWriting(mode);
-    const ok = await write.run(async () => {
-      const written = await k8s.patchTriggerMode(name, mode);
-      put((items) => items.map((t) => (t.metadata.name === name ? written : t)));
-    });
-    setWriting(null);
-    if (!ok) return;
-    say(ui, mode === 'Active' ? `${name} is active. It ${resumes ? 'resumes' : 'starts'} a session the next time it fires.` : `${name} is in shadow mode. It records and starts nothing.`);
-  };
-
-  const remove = async () => {
-    const ok = await write.run(async () => {
-      await k8s.deleteTrigger(name);
-      put((items) => items.filter((t) => t.metadata.name !== name));
-    });
-    if (!ok) return;
-    onOpen('');
-    say(ui, `Deleted the trigger ${name}.`);
-  };
-
-  return (
-    <TriggerRow
-      item={item}
-      open={open}
-      confirming={confirming}
-      denied={denied}
-      write={write}
-      writing={writing}
-      onToggle={() => {
-        setConfirming(false);
-        onOpen(open ? '' : name);
-      }}
-      onMode={(mode) => void setMode(mode)}
-      onAsk={compose}
-      onConfirm={setConfirming}
-      onDelete={() => void remove()}
-    />
   );
 }

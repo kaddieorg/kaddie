@@ -99,17 +99,25 @@ type Repo struct {
 	Dir string
 }
 
-// Repo makes an empty repository on branch main.
+// Repo makes an empty repository on branch main. name can have an owner:
+// "acme/infra.git".
 func (h *Host) Repo(t *testing.T, name string) Repo {
 	t.Helper()
 	r := Repo{T: t, Dir: filepath.Join(h.root, name)}
-	if err := os.Mkdir(r.Dir, 0o755); err != nil {
+	if err := os.MkdirAll(r.Dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	r.Git("init", "-q")
 	r.Git("symbolic-ref", "HEAD", "refs/heads/main")
 	r.Git("config", "http.receivepack", "true")
 	return r
+}
+
+// ServeAnyCommit makes the host serve commits that no branch points to, as
+// Gitea does.
+func (r Repo) ServeAnyCommit() {
+	r.T.Helper()
+	r.Git("config", "uploadpack.allowAnySHA1InWant", "true")
 }
 
 func (r Repo) Git(args ...string) string {

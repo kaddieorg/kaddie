@@ -34,7 +34,7 @@ func Status(status v1alpha1.RenderStatus, outcomes []Outcome, limits Limits) (v1
 	status.Phase, status.Reason, status.DeployPaths, status.Requests = v1alpha1.RenderPhaseRendered, "", nil, nil
 	failed := ""
 	for _, o := range outcomes {
-		d := v1alpha1.RenderedDeployPath{Name: o.DeployPath.Name, Tool: o.DeployPath.Tool, Namespace: o.DeployPath.Namespace}
+		d := unrendered(o.DeployPath)
 		var unrenderable *render.UnrenderableError
 		var limit *render.LimitError
 		switch {
@@ -82,4 +82,18 @@ func Status(status v1alpha1.RenderStatus, outcomes []Outcome, limits Limits) (v1
 		}
 	}
 	return status, nil
+}
+
+// Failed completes status for a render that stopped for reason before it got
+// to the affected deploy paths.
+func Failed(status v1alpha1.RenderStatus, reason string, affected []v1alpha1.DeployPath) v1alpha1.RenderStatus {
+	status.Phase, status.Reason, status.DeployPaths, status.Requests = v1alpha1.RenderPhaseFailed, reason, nil, nil
+	for _, d := range affected[:min(len(affected), maxDeployPaths)] {
+		status.DeployPaths = append(status.DeployPaths, unrendered(d))
+	}
+	return status
+}
+
+func unrendered(d v1alpha1.DeployPath) v1alpha1.RenderedDeployPath {
+	return v1alpha1.RenderedDeployPath{Name: d.Name, Tool: d.Tool, Namespace: d.Namespace}
 }

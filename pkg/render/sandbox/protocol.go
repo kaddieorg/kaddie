@@ -38,7 +38,8 @@ type Limits struct {
 // container to run out of memory, the kernel would kill both.
 const serverMemoryBytes = 64 << 20
 
-func (l Limits) validate() error {
+// Validate says why no render could run within the limits, or returns nil.
+func (l Limits) Validate() error {
 	if l.Timeout <= 0 || l.OutputBytes <= 0 || l.Objects <= 0 {
 		return errors.New("the limits must be above zero")
 	}
@@ -88,5 +89,5 @@ func decodeRequest(b []byte) (Request, error) {
 	if err := dec.Decode(&req); err != nil {
 		return Request{}, err
 	}
-	return req, req.Limits.validate()
+	return req, req.Limits.Validate()
 }

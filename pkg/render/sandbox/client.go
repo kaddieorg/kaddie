@@ -46,7 +46,7 @@ func NewClient(socket string) *Client {
 // and would come back. Any other error, ErrInterrupted included, is about the
 // sandbox. The answer is not trusted: it is held to the limits again.
 func (c *Client) Render(ctx context.Context, req Request) ([]unstructured.Unstructured, error) {
-	if err := req.Limits.validate(); err != nil {
+	if err := req.Limits.Validate(); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(req)

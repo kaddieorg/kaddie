@@ -226,7 +226,7 @@ func New(cfg Config) (*App, error) {
 	builtins = append(builtins, protections.Tools()...)
 	builtins = append(builtins, repos.Tools(repos.Deps{Repositories: registered, Git: gitRepos, Redactor: red, Log: log})...)
 	builtins = append(builtins, propose.Tools(propose.Deps{
-		Cluster: control, Namespace: cfg.Namespace, Redactor: red, Schemas: proposalschema.Vendored(), Types: svc, Git: gitRepos, Expiry: file.Config.Proposals.Expiry,
+		Cluster: control, Namespace: cfg.Namespace, Redactor: red, Schemas: proposalschema.Vendored(), Types: svc, Dynamic: dyn, Git: gitRepos, Expiry: file.Config.Proposals.Expiry,
 	})...)
 
 	types := maps.Clone(SourceTypes)

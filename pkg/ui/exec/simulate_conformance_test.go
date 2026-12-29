@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/discovery"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
@@ -22,6 +23,7 @@ import (
 	proposalschema "github.com/kaddieorg/kaddie/pkg/proposal/schema"
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
+	kubediscovery "github.com/kaddieorg/kaddie/pkg/tools/kube/discovery"
 	"github.com/kaddieorg/kaddie/pkg/tools/propose"
 )
 
@@ -100,7 +102,7 @@ func toolsPreCheck(t *testing.T, p *v1alpha1.SREProposal) []proposal.Finding {
 	}
 	cfg := &v1alpha1.SREConfig{ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.SREConfigName}, Spec: v1alpha1.SREConfigSpec{Mode: v1alpha1.ModeEnabled}}
 	d := propose.Deps{Cluster: fake.NewClientBuilder().WithScheme(scheme).WithObjects(cfg).Build(), Namespace: "kaddie-system",
-		Redactor: noRedactor{}, Schemas: proposalschema.Vendored()}
+		Redactor: noRedactor{}, Schemas: proposalschema.Vendored(), Types: nothingReadable{}, Dynamic: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())}
 	args, err := json.Marshal(map[string]any{"requests": p.Spec.API.Requests, "justification": "a conformance vector"})
 	if err != nil {
 		t.Fatal(err)
@@ -120,6 +122,12 @@ func toolsPreCheck(t *testing.T, p *v1alpha1.SREProposal) []proposal.Finding {
 	}
 	t.Fatalf("propose neither created the proposal nor reported findings: %v", err)
 	return nil
+}
+
+type nothingReadable struct{ propose.Types }
+
+func (nothingReadable) ResolveReadable(context.Context, string, *string) (kubediscovery.Type, error) {
+	return kubediscovery.Type{}, errors.New("not readable")
 }
 
 type noRedactor struct{}

@@ -169,13 +169,12 @@ func notServedYet(req v1alpha1.RequestFields, crd int, created bool) string {
 }
 
 func (s *session) dryRunAll(ctx context.Context, p *v1alpha1.SREProposal, pv *Preview) ([][]Finding, error) {
-	reqs := p.Spec.API.Requests
 	var observed []proposal.Observed
-	for i, req := range reqs {
+	for i := range pv.Requests {
 		if pv.Requests[i].DryRun.Reason != reasonNotPreviewed {
 			continue
 		}
-		rp, obs, err := s.previewRequest(ctx, i, req.RequestFields)
+		rp, obs, err := s.previewRequest(ctx, p, i)
 		if err != nil {
 			return nil, err
 		}
@@ -186,15 +185,17 @@ func (s *session) dryRunAll(ctx context.Context, p *v1alpha1.SREProposal, pv *Pr
 		}
 	}
 	perRequest := exactFindings(p, observed, s.schemas)
-	for i := range pv.Requests {
-		if perRequest[i] != nil {
-			pv.Requests[i].Findings = perRequest[i]
-		}
+	for i, exact := range perRequest {
+		pv.Requests[i].Findings = append(pv.Requests[i].Findings, exact...)
+		perRequest[i] = pv.Requests[i].Findings
 	}
 	return perRequest, nil
 }
 
-func (s *session) previewRequest(ctx context.Context, i int, req v1alpha1.RequestFields) (RequestPreview, *proposal.Observed, error) {
+// previewRequest leaves the exact findings to the caller, who evaluates them
+// from the returned observation.
+func (s *session) previewRequest(ctx context.Context, p *v1alpha1.SREProposal, i int) (RequestPreview, *proposal.Observed, error) {
+	req := p.Spec.API.Requests[i].RequestFields
 	rp := RequestPreview{Index: i, Diff: []FieldChange{}, Findings: []Finding{}}
 	secret := isSecret(req)
 	if secret {
@@ -205,6 +206,11 @@ func (s *session) previewRequest(ctx context.Context, i int, req v1alpha1.Reques
 	if err != nil {
 		return rp, nil, err
 	}
+	managed, err := s.managedFindings(ctx, p, i, live)
+	if err != nil {
+		return rp, nil, err
+	}
+	rp.Findings = append(rp.Findings, managed...)
 	if !r.ok() {
 		code, reason, msg := statusFailure(r)
 		rp.DryRun = DryRun{Status: code, Reason: reason, Message: cleanMessage(msg), Forbidden: code == http.StatusForbidden}

@@ -11,6 +11,10 @@ const (
 	Malformed Reason = "Malformed"
 	// ProposalNamespace: the proposal lives outside kaddie-system.
 	ProposalNamespace Reason = "ProposalNamespace"
+	// ReconcilerManaged: a patch or delete targets an object that a reconciler
+	// deploys from git, which will undo the change (GitOps §7.4). It takes a
+	// read of the live object, so no evaluation here reports it.
+	ReconcilerManaged Reason = "ReconcilerManaged"
 )
 
 // Body hygiene (base §6.2), per request.

@@ -176,7 +176,7 @@ func TestUT12_PreviewOfAReadRolePatchCarriesTheResultingRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rp, _, err := s.previewRequest(context.Background(), 0, req.RequestFields)
+	rp, _, err := s.previewRequest(context.Background(), simulatedProposal(req), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,10 +191,10 @@ func TestUT12_PreviewOfAReadRolePatchCarriesTheResultingRole(t *testing.T) {
 		t.Error("the role keeps managedFields")
 	}
 
-	other, _, err := s.previewRequest(context.Background(), 0, v1alpha1.RequestFields{
+	other, _, err := s.previewRequest(context.Background(), simulatedProposal(v1alpha1.APIRequest{RequestFields: v1alpha1.RequestFields{
 		Verb: v1alpha1.RequestVerbPatch, APIVersion: "rbac.authorization.k8s.io/v1", Resource: "clusterroles", Name: "view",
 		PatchType: v1alpha1.PatchTypeMergePatch, Body: `{}`,
-	})
+	}}), 0)
 	if err == nil && other.Role != nil {
 		t.Error("a patch of another role carries a role")
 	}

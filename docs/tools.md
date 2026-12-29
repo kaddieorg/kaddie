@@ -363,6 +363,32 @@ kaddie-tools refuses to return:
 
 Symlinks and submodules are listed and never followed.
 
+### Objects that a reconciler deploys
+
+Argo CD and Flux undo a direct change to an object that they deploy from git.
+kaddie-tools finds such an object by the marks they leave:
+
+- **Argo CD.** The annotation `argocd.argoproj.io/tracking-id`, when it names
+  the object itself. Argo CD must use annotation tracking.
+- **Flux.** Both labels of `kustomize.toolkit.fluxcd.io/` or
+  `helm.toolkit.fluxcd.io/`: `name` and `namespace`.
+
+It checks the object and then its controller owners, so a pod counts as
+deployed when its Deployment is. The label `app.kubernetes.io/instance` is not
+a mark.
+
+- `list_resources` and `get_resource` add `managedBy` to each object they
+  return, with the `reconciler` and the `application`.
+- `propose` refuses to patch or delete such an object, with the reason
+  `ReconcilerManaged`. The agent then uses `propose_git`. `propose_read` is
+  refused in the same way when a reconciler deploys the ClusterRole
+  `kaddie-agent-read`.
+- kaddie-ui flags a proposal for such an object as high risk in its preview.
+  An operator can still execute it.
+
+An object or owner that kaddie-tools can't read isn't checked. By default it
+can't read `kaddie-agent-read`.
+
 ### Limits on a repository
 
 - **Size.** kaddie-tools fetches all the files of one commit at once. One

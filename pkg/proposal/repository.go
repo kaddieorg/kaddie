@@ -173,6 +173,12 @@ func RepositoryOf(p *v1alpha1.SREProposal) (RepositoryChange, bool) {
 	return parseRepositoryPatch(req.PatchType, req.Body)
 }
 
+// TargetsSREConfig reports whether req is about SREConfig/default.
+func TargetsSREConfig(req v1alpha1.RequestFields) bool {
+	t, err := targetOf(req)
+	return err == nil && t.group == v1alpha1.Group && t.resource == "sreconfigs" && slices.Equal(t.names, []string{v1alpha1.SREConfigName})
+}
+
 // targetsConfig reports whether t is a patch of SREConfig/default.
 func targetsConfig(t target) bool {
 	return t.group == v1alpha1.Group && t.resource == "sreconfigs" && t.subresource == "" &&

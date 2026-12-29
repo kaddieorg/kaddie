@@ -23,7 +23,10 @@ func (f fakeTypes) Snapshot() *discovery.Snapshot {
 }
 
 var clusterTypes = fakeTypes{
-	{Group: "", Resource: "pods", Kind: "Pod", Status: discovery.Readable},
+	{Group: "", Version: "v1", Resource: "pods", Kind: "Pod", Namespaced: true, Status: discovery.Readable},
+	{Group: "", Version: "v1", Resource: "configmaps", Kind: "ConfigMap", Namespaced: true, Status: discovery.Readable},
+	{Group: "apps", Version: "v1", Resource: "replicasets", Kind: "ReplicaSet", Namespaced: true, Status: discovery.Readable},
+	{Group: "apps", Version: "v1", Resource: "deployments", Kind: "Deployment", Namespaced: true, Status: discovery.Readable},
 	{Group: "", Resource: "secrets", Kind: "Secret", Status: discovery.TypeOnly},
 	{Group: "cert-manager.io", Resource: "certificates", Kind: "Certificate", Status: discovery.TypeOnly},
 	{Group: "widgets.example.com", Resource: "widgets", Kind: "Widget", Status: discovery.ReadProposed},

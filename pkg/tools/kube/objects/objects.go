@@ -1,7 +1,8 @@
 // Package objects serves list_resources and get_resource (base §10.2): live
 // reads through the dynamic client on kaddie-tools' own identity, limited to
 // kinds discovery calls readable, shaped to summaries (design L12) or to one
-// object without managedFields, and redacted before they leave (base §10.3).
+// object without managedFields, marked with the reconciler that deploys them
+// from git (GitOps §7.4), and redacted before they leave (base §10.3).
 package objects
 
 import (
@@ -10,6 +11,7 @@ import (
 	"fmt"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/tools/attribution"
 	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
 	"github.com/kaddieorg/kaddie/pkg/tools/kube/discovery"
+	"github.com/kaddieorg/kaddie/pkg/tools/kube/owners"
 	"github.com/kaddieorg/kaddie/pkg/tools/kube/readable"
 )
 
@@ -42,13 +45,18 @@ const (
 
 	listDescription = "List objects of one kind and return redacted summaries: apiVersion, kind, " +
 		"metadata (name, namespace, labels, ownerReferences, creationTimestamp, deletionTimestamp) and status. " +
+		managedByDescription + " " +
 		"`kind` is a Kind or a plural resource name, in any case (see list_api_resources); pass `group` when the name " +
 		"exists in several groups. The kind must be `readable`. Omit `namespace` to list a namespaced kind across all " +
 		"namespaces. `limit` is at most 100. Use get_resource for a whole object."
 
 	getDescription = "Return one object, redacted, without managedFields. `kind` is a Kind or a plural resource name, " +
 		"in any case; pass `group` when the name exists in several groups. The kind must be `readable`. " +
-		"`namespace` is required for a namespaced kind and must be omitted for a cluster-scoped one."
+		"`namespace` is required for a namespaced kind and must be omitted for a cluster-scoped one. " +
+		managedByDescription
+
+	managedByDescription = "`managedBy` (`reconciler`, `application`) is on an object that a reconciler deploys from git, directly or through its owner: " +
+		"change such an object with propose_git, not propose."
 
 	nsPattern   = `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	namePattern = `^[A-Za-z0-9][-A-Za-z0-9_.:]*$`
@@ -142,8 +150,11 @@ func (d Deps) list(ctx context.Context, c catalog.Call) (catalog.Result, error) 
 		}
 	}
 	items := make([]map[string]any, 0, len(list.Items))
+	lookup := owners.New(d.Dynamic, d.Types)
 	for i := range list.Items {
-		summary, err := d.Redactor.RedactObject(ctx, t.GVK(), summarize(t, list.Items[i].Object))
+		shown := summarize(t, list.Items[i].Object)
+		setManagedBy(ctx, lookup, t, &list.Items[i], shown)
+		summary, err := d.Redactor.RedactObject(ctx, t.GVK(), shown)
 		if err != nil {
 			return catalog.Result{}, err
 		}
@@ -188,6 +199,7 @@ func (d Deps) get(ctx context.Context, c catalog.Call) (catalog.Result, error) {
 		delete(md, "managedFields")
 	}
 	body["apiVersion"], body["kind"] = apiVersion(t), t.Kind
+	setManagedBy(ctx, owners.New(d.Dynamic, d.Types), t, obj, body)
 	redacted, err := d.Redactor.RedactObject(ctx, t.GVK(), body)
 	if err != nil {
 		return catalog.Result{}, err
@@ -198,6 +210,17 @@ func (d Deps) get(ctx context.Context, c catalog.Call) (catalog.Result, error) {
 	}
 	ref := session.ObjectRef{APIGroup: t.Group, Kind: t.Kind, Namespace: a.Namespace, Name: a.Name}
 	return catalog.Result{ContentType: contentJSON, Content: content, Attribution: attribution.Object(ref, t.Namespaced)}, nil
+}
+
+// setManagedBy puts who deploys obj on shown, what the model sees of it. The
+// field is kaddie-tools' own: one that obj itself has, as a custom resource
+// may, never shows.
+func setManagedBy(ctx context.Context, lookup *owners.Lookup, t discovery.Type, obj *unstructured.Unstructured, shown map[string]any) {
+	owner, ok := lookup.Of(ctx, obj, t.GVK())
+	delete(shown, "managedBy")
+	if ok {
+		shown["managedBy"] = map[string]any{"reconciler": owner.Reconciler, "application": owner.Application}
+	}
 }
 
 func apiVersion(t discovery.Type) string {

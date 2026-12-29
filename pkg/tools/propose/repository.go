@@ -152,20 +152,18 @@ func (d Deps) sameRepositoryChange(ctx context.Context, draft *v1alpha1.SREPropo
 	}), nil
 }
 
+var sreConfigKind = v1alpha1.GroupVersion.WithKind("SREConfig")
+
 // markNote tells the model who else writes the SREConfig, which its role can't
 // read.
 func markNote(live *v1alpha1.SREConfig, repository string) []string {
-	owner, ok := ownership.Of(live, v1alpha1.GroupVersion.WithKind("SREConfig"))
+	owner, ok := ownership.Of(live, sreConfigKind)
 	if !ok {
 		return nil
-	}
-	who := owner.Reconciler
-	if owner.Reconciler == ownership.ArgoCD {
-		who += " application"
 	}
 	effect := "remove this entry"
 	if slices.ContainsFunc(live.Spec.Repositories, func(r v1alpha1.Repository) bool { return r.Name == repository }) {
 		effect = "undo this change"
 	}
-	return []string{fmt.Sprintf("%s `%s` deploys SREConfig/default from git, so a sync may %s.", who, owner.Application, effect)}
+	return []string{fmt.Sprintf("%s deploys SREConfig/default from git, so a sync may %s.", owner, effect)}
 }

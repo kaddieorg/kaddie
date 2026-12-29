@@ -46,7 +46,7 @@ func BuildReadProposal(group, resource string) (v1alpha1.APIRequest, error) {
 		Verb:       v1alpha1.RequestVerbPatch,
 		APIVersion: rbacv1.SchemeGroupVersion.String(),
 		Resource:   "clusterroles",
-		Name:       agentReadRole,
+		Name:       AgentReadRole,
 		PatchType:  v1alpha1.PatchTypeJSONPatch,
 		Body:       string(body),
 	}}, nil

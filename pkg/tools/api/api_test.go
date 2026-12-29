@@ -29,3 +29,9 @@ func TestCatalogEncodesEmptyListsAsArraysAndCarriesNoHash(t *testing.T) {
 		t.Errorf("catalog = %s", got)
 	}
 }
+
+func TestReconcilerManagedIs422AndNotRetryable(t *testing.T) {
+	if status, retryable := api.Status(api.ReasonReconcilerManaged); status != http.StatusUnprocessableEntity || retryable {
+		t.Errorf("ReconcilerManaged = %d, retryable %v", status, retryable)
+	}
+}

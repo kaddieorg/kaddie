@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 
@@ -36,6 +37,8 @@ func (f *fakeTypes) ResolveReadable(_ context.Context, kind string, _ *string) (
 		return podType, nil
 	case "node", "nodes":
 		return nodeType, nil
+	case "replicaset":
+		return replicaSetType, nil
 	case "secrets":
 		return discovery.Type{}, api.NewError(api.ReasonForbidden, "secrets is type-only")
 	}
@@ -379,5 +382,68 @@ func TestSchemasRejectBadArguments(t *testing.T) {
 		if (err == nil) != tt.ok {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+var replicaSetType = discovery.Type{Group: "apps", Version: "v1", Resource: "replicasets", Kind: "ReplicaSet", Namespaced: true, Status: discovery.Readable}
+
+func fluxReplicaSet(name string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "apps/v1", "kind": "ReplicaSet", "metadata": map[string]any{
+		"name": name, "namespace": "payments", "uid": "u-" + name,
+		"labels": map[string]any{"kustomize.toolkit.fluxcd.io/name": "apps", "kustomize.toolkit.fluxcd.io/namespace": "flux-system"}}}}
+}
+
+func podOf(name, replicaSet string) *unstructured.Unstructured {
+	p := pod("payments", name, nil)
+	_ = unstructured.SetNestedSlice(p.Object, []any{map[string]any{
+		"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": replicaSet, "uid": "u-" + replicaSet, "controller": true}}, "metadata", "ownerReferences")
+	return p
+}
+
+func TestGT14_ReadsShowWhoDeploysAnObject(t *testing.T) {
+	spoofed := pod("payments", "spoofed", map[string]any{"managedBy": map[string]any{"reconciler": "Argo CD", "application": "none"}})
+	r := newRig(t, fluxReplicaSet("rs-1"), podOf("a", "rs-1"), podOf("b", "rs-1"), podOf("c", "gone"), podOf("d", "gone"), spoofed)
+
+	const want = `{"application":"flux-system/apps","reconciler":"Flux Kustomization"}`
+	managedBy := func(obj map[string]any) string {
+		v, ok := obj["managedBy"]
+		if !ok {
+			return ""
+		}
+		b, _ := json.Marshal(v)
+		return string(b)
+	}
+	for name, want := range map[string]string{"a": want, "c": "", "spoofed": ""} {
+		res, err := r.call("get_resource", `{"kind":"Pod","namespace":"payments","name":"`+name+`"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(res.Content), &obj); err != nil {
+			t.Fatal(err)
+		}
+		if got := managedBy(obj); got != want {
+			t.Errorf("get_resource %s: managedBy = %q, want %q", name, got, want)
+		}
+	}
+
+	r.dyn.ClearActions()
+	res, err := r.call("list_resources", `{"kind":"Pod","namespace":"payments"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct{ Items []map[string]any }
+	if err := json.Unmarshal([]byte(res.Content), &out); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, item := range out.Items {
+		got[item["metadata"].(map[string]any)["name"].(string)] = managedBy(item)
+	}
+	if wantAll := map[string]string{"a": want, "b": want, "c": "", "d": "", "spoofed": ""}; !maps.Equal(got, wantAll) {
+		t.Errorf("list_resources: managedBy = %v, want %v", got, wantAll)
+	}
+	if n := len(r.dyn.Actions()); n != 3 {
+		t.Errorf("the list made %d calls, want 3: the list and one read of each owner, found or not", n)
 	}
 }

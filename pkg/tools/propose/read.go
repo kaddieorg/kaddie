@@ -13,11 +13,13 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
 	"github.com/kaddieorg/kaddie/pkg/tools/kube/discovery"
+	"github.com/kaddieorg/kaddie/pkg/tools/kube/readable"
 )
 
 // Types is discovery's view of the cluster's API types, which says whether
 // the agent can already read one.
 type Types interface {
+	readable.Types
 	Snapshot() *discovery.Snapshot
 }
 
@@ -27,7 +29,8 @@ const proposeReadDescription = "Ask a person to let you read one API type that l
 	"Nothing changes until a person executes it; once they do, the type becomes readable without a restart. " +
 	"Refused for a type that is already readable, one an open read proposal already names (you get that proposal's name), " +
 	"one a person declined, and types the read-role rule forbids: Secrets, RBAC, service account tokens, exec, attach, portforward " +
-	"and proxy subresources, and kaddie.org types other than sreproposals. Read proposals have their own budget."
+	"and proxy subresources, and kaddie.org types other than sreproposals. " +
+	"Refused with ReconcilerManaged when a reconciler deploys the role from git: the refusal says what to propose with propose_git instead. Read proposals have their own budget."
 
 func proposeReadTool(d Deps) catalog.Builtin {
 	return catalog.Builtin{
@@ -74,6 +77,9 @@ func (d Deps) proposeRead(ctx context.Context, c catalog.Call) (catalog.Result, 
 	}
 	if err := d.checkTypeOnly(typ); err != nil {
 		return catalog.Result{}, err
+	}
+	if e := d.readRoleManaged(ctx, typ); e != nil {
+		return catalog.Result{}, e
 	}
 	open, err := d.openReadProposal(ctx, typ)
 	if err != nil {

@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -46,6 +47,7 @@ type rig struct {
 	c     client.Client
 	d     propose.Deps
 	tools map[string]catalog.Builtin
+	dyn   *dynamicfake.FakeDynamicClient
 }
 
 type option func(*rigConfig)
@@ -59,6 +61,8 @@ type rigConfig struct {
 	mode     v1alpha1.Mode
 	types    propose.Types
 	repos    []v1alpha1.Repository
+	live     []runtime.Object
+	mark     map[string]string
 }
 
 func withObjects(o ...client.Object) option {
@@ -68,6 +72,14 @@ func withMode(m v1alpha1.Mode) option { return func(c *rigConfig) { c.mode = m }
 func withoutConfig() option           { return func(c *rigConfig) { c.noConfig = true } }
 func withInterceptor(f interceptor.Funcs) option {
 	return func(c *rigConfig) { c.funcs = f }
+}
+
+// withLive sets the objects that propose looks for ownership marks on.
+func withLive(o ...runtime.Object) option { return func(c *rigConfig) { c.live = o } }
+
+// withConfigMark puts an Argo CD tracking id on the SREConfig.
+func withConfigMark(id string) option {
+	return func(c *rigConfig) { c.mark = map[string]string{"argocd.argoproj.io/tracking-id": id} }
 }
 func withTypes(t propose.Types) option { return func(c *rigConfig) { c.types = t } }
 func withExpiry(d time.Duration, now time.Time) option {
@@ -86,15 +98,16 @@ func newRig(t *testing.T, opts ...option) *rig {
 	}
 	objs := rc.objs
 	if !rc.noConfig {
-		cfg := &v1alpha1.SREConfig{ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.SREConfigName}, Spec: v1alpha1.SREConfigSpec{Mode: rc.mode, Repositories: rc.repos}}
+		cfg := &v1alpha1.SREConfig{ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.SREConfigName, Annotations: rc.mark}, Spec: v1alpha1.SREConfigSpec{Mode: rc.mode, Repositories: rc.repos}}
 		objs = append(objs, cfg)
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).WithInterceptorFuncs(rc.funcs).Build()
-	d := propose.Deps{Cluster: c, Namespace: ns, Redactor: redactor{}, Schemas: proposalschema.Vendored(), Types: rc.types, Expiry: rc.expiry}
+	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), rc.live...)
+	d := propose.Deps{Cluster: c, Namespace: ns, Redactor: redactor{}, Schemas: proposalschema.Vendored(), Types: rc.types, Dynamic: dyn, Expiry: rc.expiry}
 	if !rc.now.IsZero() {
 		d.Now = func() time.Time { return rc.now }
 	}
-	r := &rig{t: t, c: c, d: d, tools: map[string]catalog.Builtin{}}
+	r := &rig{t: t, c: c, d: d, dyn: dyn, tools: map[string]catalog.Builtin{}}
 	for _, b := range propose.Tools(d) {
 		r.tools[b.Def.WireName] = b
 	}

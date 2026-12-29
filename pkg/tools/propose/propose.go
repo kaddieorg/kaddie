@@ -12,11 +12,14 @@
 //  1. A live read of SREConfig/default, never the kill-switch cache: a missing
 //     or Halted config refuses.
 //  2. pkg/proposal.EvaluateStatic. A draft that can't be carried out is refused:
-//     one with a connect subresource, or one that breaks a format rule. Any
-//     other finding is never a refusal by itself: the call must carry a
-//     riskExplanation that names every finding's reason (see unaddressed).
-//  3. The duplicate check against open and declined proposals (dedupe.go).
-//  4. The create, with generateName proposal-, the session and run from the
+//     one with a connect subresource, or one that breaks a format rule.
+//  3. The ownership marks on the live objects it patches or deletes: one that a
+//     reconciler deploys from git refuses (managed.go).
+//  4. The riskExplanation. Any other finding of step 2 is never a refusal by
+//     itself: the call must carry a riskExplanation that names every finding's
+//     reason (see unaddressed).
+//  5. The duplicate check against open and declined proposals (dedupe.go).
+//  6. The create, with generateName proposal-, the session and run from the
 //     call's headers, and an API-server rejection returned at once.
 package propose
 
@@ -32,6 +35,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
@@ -56,9 +60,11 @@ type Deps struct {
 	Namespace string
 	Redactor  Redactor
 	Schemas   schema.Provider
-	// Types says which API types the agent can already read, for
-	// propose_read.
+	// Types says which API types the agent can already read.
 	Types Types
+	// Dynamic reads the live objects a proposal changes, for their ownership
+	// marks.
+	Dynamic dynamic.Interface
 	// Git reads the registered repositories, for propose_git, and says which
 	// ones it could read, for propose_repository.
 	Git Git
@@ -90,6 +96,8 @@ const (
 		"It is not refused for that, but the call is refused until `riskExplanation` names each flagged reason code " +
 		"and says, for each, why the change can't be avoided and which lower-risk alternatives you ruled out. " +
 		"A request on an exec, attach, portforward or proxy subresource is always refused: a proposal can't carry one out. " +
+		"A patch or delete of an object that a reconciler deploys from git, which reads show with `managedBy`, or of an object such a one owns, " +
+		"is refused with ReconcilerManaged: make that change with propose_git. " +
 		"A proposal identical to one that is open, or that a person dismissed, is refused as a duplicate: don't resubmit it. " +
 		"Session and run are recorded by kaddie-tools."
 
@@ -192,7 +200,8 @@ func (d Deps) propose(ctx context.Context, c catalog.Call) (catalog.Result, erro
 	}
 	draft := &v1alpha1.SREProposal{ObjectMeta: metav1.ObjectMeta{Namespace: d.Namespace}, Spec: spec}
 
-	if _, err := d.preCheck(ctx); err != nil {
+	live, err := d.preCheck(ctx)
+	if err != nil {
 		return catalog.Result{}, err
 	}
 	findings := proposal.EvaluateStatic(draft, d.Schemas)
@@ -200,6 +209,9 @@ func (d Deps) propose(ctx context.Context, c catalog.Call) (catalog.Result, erro
 		return catalog.Result{}, e
 	}
 	if e := malformed(findings); e != nil {
+		return catalog.Result{}, e
+	}
+	if e := d.reconcilerManaged(ctx, live, draft); e != nil {
 		return catalog.Result{}, e
 	}
 	risks := make([]risk, len(findings))

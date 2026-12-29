@@ -19,10 +19,10 @@ import (
 // (T26). Everything else touching RBAC stays an RBAC finding, and a patch of
 // that role that breaks the read-role rule is a ReadRoleRule finding.
 
-const (
-	rbacGroup     = "rbac.authorization.k8s.io"
-	agentReadRole = "kaddie-agent-read"
-)
+const rbacGroup = "rbac.authorization.k8s.io"
+
+// AgentReadRole is the ClusterRole that decides what the agent can read.
+const AgentReadRole = "kaddie-agent-read"
 
 const readRoleExplanation = "The request patches the kaddie-agent-read ClusterRole in a way that is not just adding read-only rules. It could give the agent write access, access to Secrets or exec, or control over RBAC."
 
@@ -32,7 +32,7 @@ const readRoleExplanation = "The request patches the kaddie-agent-read ClusterRo
 func targetsAgentReadRole(t target) bool {
 	return t.group == rbacGroup && t.resource == "clusterroles" && t.subresource == "" &&
 		t.verb == v1alpha1.RequestVerbPatch && len(t.namespaces) == 0 &&
-		len(t.names) == 1 && t.names[0] == agentReadRole
+		len(t.names) == 1 && t.names[0] == AgentReadRole
 }
 
 // IsAgentReadRolePatch reports whether req patches the ClusterRole

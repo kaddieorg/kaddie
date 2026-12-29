@@ -152,6 +152,9 @@ const (
 	ReasonDuplicate               = "Duplicate"
 	ReasonRiskExplanationRequired = "RiskExplanationRequired"
 	ReasonRepositoryNotRegistered = "RepositoryNotRegistered"
+	// ReasonReconcilerManaged: a reconciler deploys the target from git and
+	// would undo the change (GitOps §7.4).
+	ReasonReconcilerManaged = "ReconcilerManaged"
 	// ReasonNoGitCredential: kaddie-git-credentials has no key for the
 	// repository's host.
 	ReasonNoGitCredential    = "NoGitCredential" //nolint:gosec // G101: the name of a reason, not a credential.
@@ -232,6 +235,7 @@ var statusTable = map[string]statusRule{
 	ReasonDuplicate:               {http.StatusUnprocessableEntity, false},
 	ReasonRiskExplanationRequired: {http.StatusUnprocessableEntity, false},
 	ReasonRepositoryNotRegistered: {http.StatusUnprocessableEntity, false},
+	ReasonReconcilerManaged:       {http.StatusUnprocessableEntity, false},
 	ReasonNoGitCredential:         {http.StatusUnprocessableEntity, false},
 	ReasonReadAlreadyGranted:      {http.StatusUnprocessableEntity, false},
 	ReasonEditsDontApply:          {http.StatusUnprocessableEntity, false},

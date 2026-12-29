@@ -1,7 +1,6 @@
 package render
 
 import (
-	"bytes"
 	"cmp"
 	"fmt"
 	"slices"
@@ -11,9 +10,10 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
+	"github.com/kaddieorg/kaddie/pkg/render/internal/capped"
 )
 
-func helm(dir string, d v1alpha1.DeployPath, caps Capabilities) ([]unstructured.Unstructured, error) {
+func helm(dir string, d v1alpha1.DeployPath, caps Capabilities, limits Limits) ([]unstructured.Unstructured, error) {
 	kube, err := common.ParseKubeVersion(caps.KubeVersion)
 	if err != nil {
 		return nil, fmt.Errorf("the Kubernetes version %q: %w", caps.KubeVersion, err)
@@ -33,7 +33,7 @@ func helm(dir string, d v1alpha1.DeployPath, caps Capabilities) ([]unstructured.
 	// Without a namespace, helm would look for one in the kubeconfig and in
 	// the pod's ServiceAccount.
 	args := append([]string{"template", ".", "--namespace", cmp.Or(d.Namespace, "default")}, d.ExtraArgs...)
-	var out bytes.Buffer
+	out := capped.Buffer{Max: limits.OutputBytes}
 	err = inDir(dir, func() error {
 		root, err := helmcmd.NewRootCmd(&out, args, func(bool) {})
 		if err != nil {
@@ -46,7 +46,7 @@ func helm(dir string, d v1alpha1.DeployPath, caps Capabilities) ([]unstructured.
 		return execute(root, template, args, "output-dir")
 	})
 	if err != nil {
-		return nil, unrenderable(err)
+		return nil, Unrenderable(err)
 	}
-	return objects("the output", out.Bytes())
+	return outputObjects(&out, limits)
 }

@@ -295,6 +295,13 @@ type RequestResult struct {
 // +kubebuilder:validation:Enum=Rendered;Unrenderable;Failed
 type RenderPhase string
 
+const (
+	RenderPhaseRendered RenderPhase = "Rendered"
+	// RenderPhaseUnrenderable: a tool couldn't render a deploy path.
+	RenderPhaseUnrenderable RenderPhase = "Unrenderable"
+	RenderPhaseFailed       RenderPhase = "Failed"
+)
+
 // RenderTool says how a deploy path is rendered.
 // +kubebuilder:validation:Enum=Plain;Helm;Kustomize
 type RenderTool string

@@ -1,7 +1,6 @@
 package render
 
 import (
-	"bytes"
 	"errors"
 	"net/http"
 	"os"
@@ -13,25 +12,27 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/kustomize/kustomize/v5/commands/build"
 	"sigs.k8s.io/kustomize/kyaml/filesys"
+
+	"github.com/kaddieorg/kaddie/pkg/render/internal/capped"
 )
 
-func kustomize(dir string, extraArgs []string) ([]unstructured.Unstructured, error) {
+func kustomize(dir string, extraArgs []string, limits Limits) ([]unstructured.Unstructured, error) {
 	restore, err := refuseRemoteSources()
 	if err != nil {
 		return nil, err
 	}
 	defer restore()
 
-	var out bytes.Buffer
+	out := capped.Buffer{Max: limits.OutputBytes}
 	err = inDir(dir, func() error {
 		// kubectl kustomize is this command with other help text.
 		cmd := build.NewCmdBuild(filesys.MakeFsOnDisk(), build.MakeHelp("kubectl", "kustomize"), &out)
 		return execute(cmd, cmd, append([]string{"."}, extraArgs...), "output")
 	})
 	if err != nil {
-		return nil, unrenderable(err)
+		return nil, Unrenderable(err)
 	}
-	return objects("the output", out.Bytes())
+	return outputObjects(&out, limits)
 }
 
 type refuseRequests struct{}

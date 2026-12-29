@@ -43,7 +43,13 @@ func (e *UnrenderableError) Error() string { return e.Message }
 
 const maxMessageBytes = 1024
 
-func unrenderable(err error) error {
+// Unrenderable returns an UnrenderableError with err's message, or err itself
+// if that is a LimitError.
+func Unrenderable(err error) error {
+	var limit *LimitError
+	if errors.As(err, &limit) {
+		return limit
+	}
 	const cut = " [...] "
 	msg := strings.Map(func(r rune) rune {
 		if !unicode.IsPrint(r) {
@@ -67,15 +73,16 @@ var process sync.Mutex
 // the directory of d.Path in a checkout. An object without a namespace is
 // returned without one.
 //
-// The error is an *UnrenderableError when the tool fails, and wraps
-// fs.ErrNotExist when dir doesn't exist.
+// The error is an *UnrenderableError when the tool fails, a *LimitError when
+// the result is over one of limits, and wraps fs.ErrNotExist when dir doesn't
+// exist.
 //
 // Host each render in a process of its own. Render changes the working
 // directory, PATH, http.DefaultTransport and Helm's defaults of the process
 // while it runs, and calls take turns. Helm also keeps the values of its
 // global flags for the next render, holds on to SIGTERM, and can exit the
 // process. Only killing the process stops a render early.
-func Render(dir string, d v1alpha1.DeployPath, caps Capabilities) ([]unstructured.Unstructured, error) {
+func Render(dir string, d v1alpha1.DeployPath, caps Capabilities, limits Limits) ([]unstructured.Unstructured, error) {
 	process.Lock()
 	defer process.Unlock()
 	info, err := os.Stat(dir)
@@ -83,17 +90,17 @@ func Render(dir string, d v1alpha1.DeployPath, caps Capabilities) ([]unstructure
 		return nil, err
 	}
 	if !info.IsDir() {
-		return nil, unrenderable(errors.New("the deploy path is a file, not a directory"))
+		return nil, Unrenderable(errors.New("the deploy path is a file, not a directory"))
 	}
 	switch d.Tool {
 	case "Plain":
-		return plain(dir, d.ExtraArgs)
+		return plain(dir, d.ExtraArgs, limits)
 	case "Helm":
-		return helm(dir, d, caps)
+		return helm(dir, d, caps, limits)
 	case "Kustomize":
-		return kustomize(dir, d.ExtraArgs)
+		return kustomize(dir, d.ExtraArgs, limits)
 	}
-	return nil, unrenderable(fmt.Errorf("unknown tool %q", d.Tool))
+	return nil, Unrenderable(fmt.Errorf("unknown tool %q", d.Tool))
 }
 
 // inDir runs f with dir as the working directory.

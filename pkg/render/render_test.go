@@ -38,13 +38,15 @@ func TestMain(m *testing.M) {
 
 var cluster = render.Capabilities{KubeVersion: "v1.31.4-eks-1", APIVersions: []string{"v1", "apps/v1", "policy/v1"}}
 
+var unlimited = render.Limits{OutputBytes: 10 << 20, Objects: 5000}
+
 func deployPath(tool v1alpha1.RenderTool, extraArgs ...string) v1alpha1.DeployPath {
 	return v1alpha1.DeployPath{Name: "web", Path: "apps/web", Tool: tool, Namespace: "shop", ExtraArgs: extraArgs}
 }
 
 func mustRender(t *testing.T, dir string, d v1alpha1.DeployPath) []unstructured.Unstructured {
 	t.Helper()
-	got, err := render.Render(dir, d, cluster)
+	got, err := render.Render(dir, d, cluster, unlimited)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +101,7 @@ func write(t *testing.T, files map[string]string) string {
 
 func expectUnrenderable(t *testing.T, dir string, d v1alpha1.DeployPath, message string) {
 	t.Helper()
-	got, err := render.Render(dir, d, cluster)
+	got, err := render.Render(dir, d, cluster, unlimited)
 	var unrenderable *render.UnrenderableError
 	if !errors.As(err, &unrenderable) {
 		t.Fatalf("got %q and error %v, want an UnrenderableError", ids(got), err)
@@ -161,7 +163,7 @@ func TestHelmCapabilitiesAreTheClusters(t *testing.T) {
 		"kube": "v1.30.0", "policy": "true", "policyBeta": "false", "gateway": "true",
 	})
 
-	_, err := render.Render("testdata/helm", deployPath("Helm"), render.Capabilities{})
+	_, err := render.Render("testdata/helm", deployPath("Helm"), render.Capabilities{}, unlimited)
 	var unrenderable *render.UnrenderableError
 	if err == nil || errors.As(err, &unrenderable) {
 		t.Errorf("without a Kubernetes version: %v", err)
@@ -243,7 +245,7 @@ func TestUnrenderable(t *testing.T) {
 
 func TestADeployPathThatIsNoDirectory(t *testing.T) {
 	dir := write(t, map[string]string{"a.yaml": ""})
-	if _, err := render.Render(filepath.Join(dir, "nope"), deployPath("Plain"), cluster); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := render.Render(filepath.Join(dir, "nope"), deployPath("Plain"), cluster, unlimited); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a missing directory: %v", err)
 	}
 	expectUnrenderable(t, filepath.Join(dir, "a.yaml"), deployPath("Plain"), "not a directory")

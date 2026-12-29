@@ -1,0 +1,85 @@
+package preview
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
+	"github.com/kaddieorg/kaddie/pkg/render"
+)
+
+// Reasons of a Failed render (GitOps §5.1, §8.3).
+const (
+	ReasonTooLarge     = "TooLarge"
+	reasonSandboxLimit = "SandboxLimit"
+)
+
+// Outcome is what came of one affected deploy path: Requests, or Err from
+// rendering or from Diff.
+type Outcome struct {
+	DeployPath v1alpha1.DeployPath
+	Requests   []v1alpha1.RenderedRequest
+	Err        error
+}
+
+// Status completes status, which holds the head tree, the renderer version and
+// the time, with the outcomes of all affected deploy paths in order.
+//
+// A limit makes the whole render Failed, so a caller can stop at the first and
+// leave the remaining outcomes without Requests and Err. An Err that says
+// nothing about the proposal, such as a sandbox that is down, is returned:
+// there is no status to record.
+func Status(status v1alpha1.RenderStatus, outcomes []Outcome, limits Limits) (v1alpha1.RenderStatus, error) {
+	status.Phase, status.Reason, status.DeployPaths, status.Requests = v1alpha1.RenderPhaseRendered, "", nil, nil
+	failed := ""
+	for _, o := range outcomes {
+		d := v1alpha1.RenderedDeployPath{Name: o.DeployPath.Name, Tool: o.DeployPath.Tool, Namespace: o.DeployPath.Namespace}
+		var unrenderable *render.UnrenderableError
+		var limit *render.LimitError
+		switch {
+		case o.Err == nil:
+			d.Rendered = new(true)
+			for _, r := range o.Requests {
+				d.RequestIndexes = append(d.RequestIndexes, int64(len(status.Requests)))
+				status.Requests = append(status.Requests, r)
+			}
+		case errors.As(o.Err, &unrenderable):
+			status.Phase = v1alpha1.RenderPhaseUnrenderable
+			d.Rendered, d.Reason = new(false), unrenderable.Message
+		case errors.As(o.Err, &limit):
+			failed = reasonSandboxLimit
+			d.Rendered, d.Reason = new(false), limit.Error()
+		case errors.Is(o.Err, ErrTooLarge):
+			if failed == "" {
+				failed = ReasonTooLarge
+			}
+		default:
+			return v1alpha1.RenderStatus{}, fmt.Errorf("deploy path %q: %w", o.DeployPath.Name, o.Err)
+		}
+		status.DeployPaths = append(status.DeployPaths, d)
+	}
+	if failed == "" {
+		encoded, err := json.Marshal(status)
+		if err != nil {
+			return v1alpha1.RenderStatus{}, err
+		}
+		if len(status.Requests) > limits.Requests || len(status.DeployPaths) > maxDeployPaths || len(encoded) > limits.Bytes {
+			failed = ReasonTooLarge
+		}
+	}
+	if failed == "" {
+		return status, nil
+	}
+	status.Phase, status.Reason, status.Requests = v1alpha1.RenderPhaseFailed, failed, nil
+	status.DeployPaths = status.DeployPaths[:min(len(status.DeployPaths), maxDeployPaths)]
+	for i := range status.DeployPaths {
+		d := &status.DeployPaths[i]
+		d.RequestIndexes = nil
+		// The path may not have been rendered at all.
+		if d.Reason == "" {
+			d.Rendered = nil
+		}
+	}
+	return status, nil
+}

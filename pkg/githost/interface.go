@@ -1,5 +1,5 @@
 // Package githost writes to a git host: one new branch with one commit, its
-// pull request, and commit statuses. Each supported host has a package below
+// pull request, and commit statuses. It reads back what became of them. Each supported host has a package below
 // this one that implements Repository.
 //
 // Reading and credentials are pkg/gitrepo's. No package here builds an HTTP
@@ -8,6 +8,7 @@ package githost
 
 import (
 	"context"
+	"time"
 
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
@@ -26,15 +27,26 @@ type Repository interface {
 	Distance(ctx context.Context, base, tip plumbing.Hash) (commits int, ancestor bool, err error)
 	// Push makes branch, which must not exist, at commit. See the function Push.
 	Push(ctx context.Context, branch string, commit *object.Commit, objects []plumbing.EncodedObject) (plumbing.Hash, error)
-	// OpenPullRequest can be repeated: it returns the open pull request with
-	// the same branch, target and title, and gives it the body, which an
-	// earlier version of the caller may have written differently. One with
-	// another title fails with ErrPullRequestExists.
+	// OpenPullRequest fails with ErrPullRequestExists when one is open from the
+	// branch.
 	OpenPullRequest(ctx context.Context, pr NewPullRequest) (PullRequest, error)
+	// PullRequest fails with ErrNoPullRequest when the host shows none with
+	// the number, as when it doesn't show the repository.
+	PullRequest(ctx context.Context, number int64) (PullRequest, error)
+	// PullRequestFrom returns the pull request from branch to target in any
+	// state, also when the branch is gone. It fails with ErrNoPullRequest.
+	PullRequestFrom(ctx context.Context, branch, target string) (PullRequest, error)
+	SetPullRequestBody(ctx context.Context, pullRequest int64, body string) error
 	Comment(ctx context.Context, pullRequest int64, body string) error
+	// CommentsSince returns the comments made at or after since, which has the
+	// host's clock.
+	CommentsSince(ctx context.Context, pullRequest int64, since time.Time) ([]Comment, error)
 	// ClosePullRequest does nothing to a closed pull request, and fails with
 	// ErrMerged for a merged one.
 	ClosePullRequest(ctx context.Context, pullRequest int64) error
 	// SetStatus sets the commit status named status.Context on commit sha.
 	SetStatus(ctx context.Context, sha plumbing.Hash, status Status) error
+	// Status returns the newest commit status named name on commit sha, or the
+	// zero Status.
+	Status(ctx context.Context, sha plumbing.Hash, name string) (Status, error)
 }

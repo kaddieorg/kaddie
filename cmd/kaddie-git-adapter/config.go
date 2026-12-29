@@ -34,8 +34,7 @@ type config struct {
 	MaxRenderBytes         int    `json:"maxRenderBytes"`
 	RerenderOnConfigChange bool   `json:"rerenderOnConfigChange"`
 	SandboxSocket          string `json:"sandboxSocket"`
-	// RecheckIntervalMinutes is for the push step.
-	RecheckIntervalMinutes int `json:"recheckIntervalMinutes"`
+	RecheckIntervalMinutes int    `json:"recheckIntervalMinutes"`
 	Proposals              struct {
 		ExpirySeconds int `json:"expirySeconds"`
 	} `json:"proposals"`
@@ -58,8 +57,9 @@ func defaultConfig() *config {
 }
 
 type settings struct {
-	Render        renderstep.Settings
-	SandboxSocket string
+	Render          renderstep.Settings
+	SandboxSocket   string
+	RecheckInterval time.Duration
 }
 
 func bad(key, format string, args ...any) error {
@@ -108,7 +108,8 @@ func (c *config) resolve() (*settings, error) {
 		return nil, bad("proposals.expirySeconds", "must not be negative, got %d", c.Proposals.ExpirySeconds)
 	}
 	return &settings{
-		SandboxSocket: c.SandboxSocket,
+		SandboxSocket:   c.SandboxSocket,
+		RecheckInterval: time.Duration(c.RecheckIntervalMinutes) * time.Minute,
 		Render: renderstep.Settings{
 			Limits: limits, RepoBytes: c.Limits.RepoBytes, RepoFiles: c.Limits.RepoFiles,
 			Status:                 preview.Limits{Requests: c.MaxRequests, Bytes: c.MaxRenderBytes},

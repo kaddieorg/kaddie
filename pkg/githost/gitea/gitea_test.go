@@ -10,11 +10,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/kaddieorg/kaddie/pkg/githost"
 	"github.com/kaddieorg/kaddie/pkg/githost/gitea"
@@ -80,11 +81,11 @@ func TestOpenPullRequest_ReusesALabelOnALaterPage(t *testing.T) {
 	repo, asked := serve(t, map[string]string{
 		"GET labels?limit=50&page=1": `200 [{"id":1,"name":"bug"}]`,
 		"GET labels?limit=50&page=2": `200 [{"id":7,"name":"kaddie-generated"}]`,
-		"POST pulls":                 `201 {"number":3,"html_url":"https://git.example.com/owner/app/pulls/3"}`,
+		"POST pulls":                 `201 {"number":3,"state":"open","html_url":"https://git.example.com/owner/app/pulls/3"}`,
 	})
 	got, err := repo.OpenPullRequest(context.Background(), ask)
-	if want := (githost.PullRequest{Number: 3, URL: "https://git.example.com/owner/app/pulls/3"}); err != nil || got != want {
-		t.Fatalf("OpenPullRequest = %+v, %v, want %+v", got, err, want)
+	if err != nil || got.Number != 3 || got.URL != "https://git.example.com/owner/app/pulls/3" {
+		t.Fatalf("OpenPullRequest = %+v, %v", got, err)
 	}
 	if last := (*asked)[len(*asked)-1]; !strings.Contains(last, `"labels":[7]`) {
 		t.Errorf("sent %s", last)
@@ -92,32 +93,98 @@ func TestOpenPullRequest_ReusesALabelOnALaterPage(t *testing.T) {
 }
 
 func TestOpenPullRequest_WhenOneIsOpenAlready(t *testing.T) {
-	const correct = "PATCH pulls/3"
+	repo, _ := serve(t, map[string]string{
+		"GET labels?limit=50&page=1": `200 [{"id":7,"name":"kaddie-generated"}]`,
+		"POST pulls":                 `409 {"message":"pull request already exists"}`,
+	})
+	if got, err := repo.OpenPullRequest(context.Background(), ask); !errors.Is(err, githost.ErrPullRequestExists) {
+		t.Errorf("OpenPullRequest = %+v, %v, want ErrPullRequestExists", got, err)
+	}
+}
+
+// The answers are Gitea 1.27.3's, cut to what is read.
+func TestPullRequest(t *testing.T) {
+	const (
+		sha   = "4377e0fc836d0686d1c687726fc9a20b84e19e47"
+		pull  = `200 {"number":3,"html_url":"https://git.example.com/3","user":{"login":"kaddie"},"title":"a title","body":"a body","head":{"label":"kaddie/0b5c","ref":"refs/pull/3/head","sha":"` + sha + `"},`
+		none  = "200 null"
+		since = "&since=2026-12-29T18%3A18%3A01Z"
+	)
+	want := githost.PullRequest{Number: 3, URL: "https://git.example.com/3", Author: "kaddie", Title: "a title", Body: "a body", Branch: "kaddie/0b5c", Head: plumbing.NewHash(sha)}
 	for _, tc := range []struct {
-		name, state, title, body string
-		corrected                bool
-		want                     error
+		name    string
+		answers map[string]string
+		want    func(*githost.PullRequest)
 	}{
-		{"from an earlier attempt", "open", ask.Title, ask.Body, false, nil},
-		{"from an earlier version", "open", ask.Title, "approved!", true, nil},
-		{"with another title", "open", "mine", ask.Body, false, githost.ErrPullRequestExists},
-		{"besides a closed one", "closed", ask.Title, ask.Body, false, githost.ErrPullRequestExists},
+		{"open", map[string]string{
+			"GET pulls/3": pull + `"state":"open","merged":false,"merge_commit_sha":null,"merged_by":null,"closed_at":null}`,
+		}, func(p *githost.PullRequest) { p.State = githost.PullRequestOpen }},
+		{"closed, reopened and closed", map[string]string{
+			"GET pulls/3": pull + `"state":"closed","merged":false,"merge_commit_sha":null,"merged_by":null,"closed_at":"2026-12-29T18:18:01Z"}`,
+			"GET issues/3/timeline?limit=50&page=1" + since: `200 [{"type":"close","user":{"login":"kaddie"}},{"type":"reopen","user":{"login":"erin"}},{"type":"close","user":{"login":"dave"}},{"type":"delete_branch","user":{"login":"erin"}}]`,
+			"GET issues/3/timeline?limit=50&page=2" + since: none,
+		}, func(p *githost.PullRequest) { p.State, p.ClosedBy = githost.PullRequestClosed, "dave" }},
+		{"merged", map[string]string{
+			"GET pulls/3": pull + `"state":"closed","merged":true,"merge_commit_sha":"478762dc","merged_by":{"login":"dave"},"closed_at":"2026-12-29T18:18:01Z"}`,
+			"GET pulls/3/reviews?limit=50&page=1": `200 [{"user":{"login":"erin"},"state":"APPROVED","official":false,"dismissed":false},` +
+				`{"user":{"login":"dave"},"state":"APPROVED","official":false,"dismissed":true},{"user":{"login":"frank"},"state":"APPROVED","official":true,"dismissed":true},` +
+				`{"user":{"login":"grace"},"state":"REQUEST_CHANGES","official":true,"dismissed":false},{"user":{"login":"dave"},"state":"APPROVED","official":true,"dismissed":false}]`,
+			"GET pulls/3/reviews?limit=50&page=2": `200 [{"user":{"login":"heidi"},"state":"APPROVED","official":true,"dismissed":false}]`,
+			"GET pulls/3/reviews?limit=50&page=3": none,
+		}, func(p *githost.PullRequest) {
+			p.State, p.MergeCommit, p.MergedBy, p.ApprovedBy = githost.PullRequestMerged, "478762dc", "dave", []string{"dave", "heidi"}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			repo, asked := serve(t, map[string]string{
-				correct:                        "201 {}",
-				"GET labels?limit=50&page=1":   `200 [{"id":7,"name":"kaddie-generated"}]`,
-				"POST pulls":                   `409 {"message":"pull request already exists"}`,
-				"GET pulls/main/kaddie%2F0b5c": fmt.Sprintf(`200 {"number":3,"html_url":"https://git.example.com/3","state":%q,"title":%q,"body":%q}`, tc.state, tc.title, tc.body),
-			})
-			got, err := repo.OpenPullRequest(context.Background(), ask)
-			if !errors.Is(err, tc.want) || (tc.want == nil && got.Number != 3) {
-				t.Errorf("OpenPullRequest = %+v, %v, want %v", got, err, tc.want)
+			tc.answers["GET pulls/main/kaddie%2F0b5c"] = tc.answers["GET pulls/3"]
+			repo, _ := serve(t, tc.answers)
+			want := want
+			tc.want(&want)
+			got, err := repo.PullRequest(context.Background(), 3)
+			if diff := cmp.Diff(want, got); err != nil || diff != "" {
+				t.Errorf("PullRequest: %v (-want +got):\n%s", err, diff)
 			}
-			if corrected := slices.Contains(*asked, correct+` {"body":"a body"}`); corrected != tc.corrected {
-				t.Errorf("corrected the body: %v, want %v; asked %q", corrected, tc.corrected, *asked)
+			got, err = repo.PullRequestFrom(context.Background(), "kaddie/0b5c", "main")
+			if diff := cmp.Diff(want, got); err != nil || diff != "" {
+				t.Errorf("PullRequestFrom: %v (-want +got):\n%s", err, diff)
 			}
 		})
+	}
+	repo, _ := serve(t, map[string]string{"GET pulls/3": "404 {}", "GET pulls/4": "500 {}"})
+	if _, err := repo.PullRequest(context.Background(), 3); !errors.Is(err, githost.ErrNoPullRequest) {
+		t.Errorf("a missing pull request: %v, want ErrNoPullRequest", err)
+	}
+	if _, err := repo.PullRequest(context.Background(), 4); err == nil || errors.Is(err, githost.ErrNoPullRequest) {
+		t.Errorf("HTTP 500: %v, want another error", err)
+	}
+}
+
+func TestStatus_FindsTheNameAmongOthers(t *testing.T) {
+	sha := plumbing.NewHash(strings.Repeat("a", 40))
+	path := "GET commits/" + sha.String() + "/status?limit=50&page="
+	repo, _ := serve(t, map[string]string{
+		path + "1": `200 {"statuses":[{"context":"ci","status":"pending"}]}`,
+		path + "2": `200 {"statuses":[{"context":"kaddie/static-checks","status":"failure","description":"d","created_at":"2026-12-29T18:18:06Z"}]}`,
+		path + "3": `200 {"statuses":null}`,
+	})
+	want := githost.Status{Context: "kaddie/static-checks", State: githost.StatusFailure, Description: "d", At: time.Date(2026, 12, 29, 18, 18, 6, 0, time.UTC)}
+	if got, err := repo.Status(context.Background(), sha, want.Context); err != nil || got != want {
+		t.Errorf("Status = %+v, %v, want %+v", got, err, want)
+	}
+	if got, err := repo.Status(context.Background(), sha, "other"); err != nil || got != (githost.Status{}) {
+		t.Errorf("Status of a missing name = %+v, %v", got, err)
+	}
+}
+
+// Gitea also sends an older comment that was edited since.
+func TestCommentsSince(t *testing.T) {
+	repo, _ := serve(t, map[string]string{
+		"GET issues/3/comments?since=2026-12-29T18%3A18%3A06Z": `200 [{"user":{"login":"kaddie"},"body":"old","created_at":"2026-12-29T18:18:05Z"},{"user":{"login":"dave"},"body":"new","created_at":"2026-12-29T18:18:06Z"}]`,
+	})
+	since := time.Date(2026, 12, 29, 18, 18, 6, 0, time.UTC)
+	got, err := repo.CommentsSince(context.Background(), 3, since)
+	if diff := cmp.Diff([]githost.Comment{{Author: "dave", Body: "new", At: since}}, got); err != nil || diff != "" {
+		t.Errorf("CommentsSince: %v (-want +got):\n%s", err, diff)
 	}
 }
 

@@ -94,7 +94,8 @@ func newAdapterRig(t *testing.T) *adapterRig {
 			Limits:    sandbox.Limits{Timeout: time.Minute, MemoryBytes: 512 << 20, OutputBytes: 10 << 20, Objects: 5000},
 			RepoBytes: 16 << 20, RepoFiles: 1000, Status: preview.Limits{Requests: 200, Bytes: 512 << 10}, RerenderOnConfigChange: true,
 		},
-		SandboxSocket: serveSandbox(t), GitCredentialsDir: r.credentials, GitCredentialsSecret: "kaddie-git-credentials",
+		RecheckInterval: time.Hour,
+		SandboxSocket:   serveSandbox(t), GitCredentialsDir: r.credentials, GitCredentialsSecret: "kaddie-git-credentials",
 		RenderDir: filepath.Join(t.TempDir(), "render"), PushDir: filepath.Join(t.TempDir(), "push"),
 		GitClient: func(u *url.URL) (*egress.Client, error) {
 			return egress.New(egress.Config{URL: u, CA: r.host.CA(), AllowLoopback: true})

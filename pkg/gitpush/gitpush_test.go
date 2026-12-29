@@ -95,7 +95,7 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	r.config = gitpush.Config{
-		RepoBytes: 1 << 20, RepoFiles: 100, Cached: r.kube, Live: r.kube,
+		RepoBytes: 1 << 20, RepoFiles: 100, RecheckInterval: time.Hour, Cached: r.kube, Live: r.kube,
 		Hosts: source.NewHosts(gitrepo.NewCredentials(r.credentials, "kaddie-git-credentials"), func(u *url.URL) (*egress.Client, error) {
 			return egress.New(egress.Config{URL: u, CA: r.host.CA(), AllowLoopback: true})
 		}, 1<<20),
@@ -219,18 +219,25 @@ func (r *rig) failures(reason string) float64 {
 
 func (r *rig) count(metric, label string) float64 {
 	r.t.Helper()
+	return r.metric(metric, label).GetCounter().GetValue()
+}
+
+// metric is the one of the family name whose label has the value label, if it
+// has labels.
+func (r *rig) metric(name, label string) *dto.Metric {
+	r.t.Helper()
 	families, err := r.registry.Gather()
 	if err != nil {
 		r.t.Fatal(err)
 	}
 	for _, f := range families {
 		for _, m := range f.GetMetric() {
-			if f.GetName() == metric && f.GetType() == dto.MetricType_COUNTER && m.GetLabel()[0].GetValue() == label {
-				return m.GetCounter().GetValue()
+			if l := m.GetLabel(); f.GetName() == name && (len(l) == 0 || l[0].GetValue() == label) {
+				return m
 			}
 		}
 	}
-	return 0
+	return nil
 }
 
 // branches are the names of the repository's branches but main.
@@ -338,11 +345,6 @@ func TestGT10_GT16_GT17_AnApprovedProposalBecomesOneCommitAndOnePullRequest(t *t
 		t.Error("the pull request or its finding isn't counted")
 	}
 
-	before := len(r.host.Requests())
-	r.pushed()
-	if after := len(r.host.Requests()); after != before {
-		t.Errorf("the pushed proposal caused %d more requests to the git host", after-before)
-	}
 	if entries, err := os.ReadDir(r.config.WorkDir); err != nil || len(entries) != 0 {
 		t.Errorf("the work directory holds %v (%v)", entries, err)
 	}
@@ -420,9 +422,7 @@ func TestGT16_OnlyWhatMayBePushedIsPushed(t *testing.T) {
 			if diff := cmp.Diff(before, r.stored()); diff != "" {
 				t.Errorf("the proposal changed:\n%s", diff)
 			}
-			if got := r.host.Requests(); len(got) != 0 {
-				t.Errorf("%d requests went to the git host", len(got))
-			}
+			r.expectNothingPushed()
 		})
 	}
 }

@@ -114,6 +114,30 @@ func ChecksPassed(findings []gitproposal.Finding) string {
 	return s
 }
 
+// ChecksFailed describes the commit status of an open pull request that no
+// longer passes the checks.
+func ChecksFailed(reason string) string {
+	return "Checked again. The change no longer passes: " + reason + "."
+}
+
+// PausedStatus describes the commit status while the mode is ExecutionPaused,
+// and ForeignCommitStatus that of a commit that kaddie-git-adapter didn't push.
+const (
+	PausedStatus        = "kaddie is paused. This check runs again when the mode returns to Enabled."
+	ForeignCommitStatus = "kaddie-git-adapter didn't push this commit."
+)
+
+// PausedComment explains PausedStatus.
+func PausedComment() string {
+	return "kaddie is paused: `SREConfig` has the mode `ExecutionPaused`. The check `kaddie/static-checks` fails until an operator sets the mode back to `Enabled`, and this pull request stays open until then.\n"
+}
+
+// ForeignCommitComment explains why a pull request is closed whose branch is
+// at found instead of pushed.
+func ForeignCommitComment(pushed, found string) string {
+	return fmt.Sprintf("kaddie-git-adapter closed this pull request. It pushed only the commit %s, and the branch is now at %s, so the content no longer matches the proposal that an operator approved.\n", code(pushed), code(found))
+}
+
 // oneLine replaces what could end the line or hide in it.
 func oneLine(s string) string {
 	return strings.Map(func(r rune) rune {

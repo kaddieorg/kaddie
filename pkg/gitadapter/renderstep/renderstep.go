@@ -100,6 +100,9 @@ func (s *Step) Pending(p *v1alpha1.SREProposal) bool {
 		p.DeletionTimestamp == nil && !p.Expired(s.Expiry, time.Now())
 }
 
+// Next returns 0: only a change makes a proposal due.
+func (s *Step) Next(types.NamespacedName) time.Duration { return 0 }
+
 // Reconcile renders the proposal if it needs it. An error means that it is
 // worth trying again later.
 func (s *Step) Reconcile(ctx context.Context, key types.NamespacedName) (err error) {

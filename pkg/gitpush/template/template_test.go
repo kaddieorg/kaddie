@@ -239,3 +239,19 @@ func TestGT18_TheLargestProposalFits(t *testing.T) {
 		t.Errorf("the status description has %d characters, want at most 140: %s", len(got), got)
 	}
 }
+
+func TestTheStatusDescriptionsFitAndTheCommentsNameTheCommits(t *testing.T) {
+	pushed, found := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	if got := template.ForeignCommitComment(pushed, found); !strings.Contains(got, "`"+pushed+"`") || !strings.Contains(got, "`"+found+"`") {
+		t.Errorf("the comment doesn't name both commits: %s", got)
+	}
+	if got := template.PausedComment(); !strings.Contains(got, "`ExecutionPaused`") || !strings.Contains(got, "`Enabled`") {
+		t.Errorf("the comment doesn't name the modes: %s", got)
+	}
+	// Longer descriptions are cut off by some hosts.
+	for _, d := range []string{template.PausedStatus, template.ForeignCommitStatus, template.ChecksFailed(string(gitproposal.UnregisteredRepository)), template.ChecksPassed(findings())} {
+		if len(d) > 140 {
+			t.Errorf("a description of %d characters: %s", len(d), d)
+		}
+	}
+}

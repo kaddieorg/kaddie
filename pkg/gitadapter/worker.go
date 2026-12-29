@@ -30,6 +30,9 @@ type step interface {
 	// Reconcile acts on the proposal if it is due. An error means that it is
 	// worth trying again later.
 	Reconcile(context.Context, types.NamespacedName) error
+	// Next returns how long after a Reconcile without an error the proposal is
+	// due again if nothing changes, or 0.
+	Next(types.NamespacedName) time.Duration
 }
 
 // worker takes proposals through the steps, one proposal at a time: the work
@@ -101,6 +104,11 @@ func (w *worker) Run(ctx context.Context) error {
 			queue.AddRateLimited(key)
 		} else {
 			queue.Forget(key)
+			for _, s := range w.steps {
+				if next := s.Next(key); next > 0 {
+					queue.AddAfter(key, next)
+				}
+			}
 		}
 		queue.Done(key)
 	}

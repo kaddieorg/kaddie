@@ -3,6 +3,9 @@ package githost
 import (
 	"errors"
 	"fmt"
+	"time"
+
+	"github.com/go-git/go-git/v5/plumbing"
 
 	"github.com/kaddieorg/kaddie/pkg/gitrepo"
 )
@@ -22,6 +25,8 @@ var (
 	ErrOtherHost = errors.New("the git host is of another kind")
 	// ErrPullRequestExists: another pull request is open from the branch.
 	ErrPullRequestExists = errors.New("another pull request is open from the branch")
+	// ErrNoPullRequest: the host shows no such pull request.
+	ErrNoPullRequest = errors.New("the git host shows no such pull request")
 	// ErrMerged: the pull request is merged, so it can't be closed.
 	ErrMerged = errors.New("the pull request is merged")
 )
@@ -41,9 +46,41 @@ type NewPullRequest struct {
 	Label string
 }
 
+type PullRequestState string
+
+const (
+	PullRequestOpen   PullRequestState = "open"
+	PullRequestMerged PullRequestState = "merged"
+	// PullRequestClosed is closed without a merge.
+	PullRequestClosed PullRequestState = "closed"
+)
+
+// PullRequest names users by their login.
 type PullRequest struct {
 	Number int64
 	URL    string
+	Author string
+	Title  string
+	Body   string
+	State  PullRequestState
+	Branch string
+	// Head is the commit at the tip of Branch, whoever pushed it.
+	Head plumbing.Hash
+
+	// ClosedBy is who closed a PullRequestClosed last.
+	ClosedBy string
+
+	// These are of a PullRequestMerged. ApprovedBy are the users whose approval
+	// counts on the host and stands.
+	MergeCommit string
+	MergedBy    string
+	ApprovedBy  []string
+}
+
+type Comment struct {
+	Author string
+	Body   string
+	At     time.Time
 }
 
 type StatusState string
@@ -57,4 +94,6 @@ type Status struct {
 	Context     string
 	State       StatusState
 	Description string
+	// At is when the host recorded it. SetStatus ignores it.
+	At time.Time
 }

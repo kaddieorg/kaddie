@@ -44,6 +44,34 @@ func newCommit(p *v1alpha1.SREProposal, head plumbing.Hash, signer *Signer) (*ob
 	return c, nil
 }
 
+// opened is status.pr of a pull request that was opened for p from the commit
+// head.
+func opened(p *v1alpha1.SREProposal, pr githost.PullRequest, head plumbing.Hash) *v1alpha1.PRStatus {
+	st := &v1alpha1.PRStatus{
+		URL: pr.URL, Number: &pr.Number, Branch: branchOf(p), HeadSHA: head.String(),
+		BaseSHA: p.Spec.Git.BaseSHA, HeadTreeSHA: p.Status.Approval.HeadTreeSHA, State: v1alpha1.PRStateOpen,
+	}
+	if r := p.Status.Render; r != nil {
+		for _, d := range r.DeployPaths {
+			st.DeployPaths = append(st.DeployPaths, v1alpha1.PRDeployPath{Name: d.Name, Namespace: d.Namespace})
+		}
+	}
+	return st
+}
+
+// approvedCommit is the hash of the commit that an approval of p leads to.
+func approvedCommit(p *v1alpha1.SREProposal, signer *Signer) (plumbing.Hash, error) {
+	c, err := newCommit(p, plumbing.NewHash(p.Status.Approval.HeadTreeSHA), signer)
+	if err != nil {
+		return plumbing.ZeroHash, err
+	}
+	encoded := &plumbing.MemoryObject{}
+	if err := c.Encode(encoded); err != nil {
+		return plumbing.ZeroHash, err
+	}
+	return encoded.Hash(), nil
+}
+
 // push makes the branch at the commit, unless an earlier attempt did, and
 // reads it back over git. It returns the commit's hash.
 func (s *Step) push(ctx context.Context, host githost.Repository, branch string, made *checked, log *slog.Logger) (head plumbing.Hash, err error) {

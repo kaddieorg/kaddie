@@ -57,6 +57,8 @@ type Config struct {
 	// RenderDir and PushDir are emptied. The sandbox sees RenderDir at the same
 	// path.
 	RenderDir, PushDir string
+	// RecheckInterval is how often an open pull request is looked at.
+	RecheckInterval time.Duration
 	// GitClient builds the client of a git host's origin. nil means one with
 	// kaddie-tools' address rules.
 	GitClient func(*url.URL) (*egress.Client, error)
@@ -127,7 +129,7 @@ func New(cfg Config) (*App, error) {
 			Hosts:   hosts, WorkDir: cfg.RenderDir, Metrics: renders, Log: cfg.Log,
 		}),
 		gitpush.New(gitpush.Config{
-			RepoBytes: cfg.Render.RepoBytes, RepoFiles: cfg.Render.RepoFiles, Expiry: cfg.Render.Expiry,
+			RepoBytes: cfg.Render.RepoBytes, RepoFiles: cfg.Render.RepoFiles, Expiry: cfg.Render.Expiry, RecheckInterval: cfg.RecheckInterval,
 			Cached: a.cache, Live: live, Hosts: hosts, Signer: cfg.Signer,
 			WorkDir: cfg.PushDir, Metrics: pushes, Log: cfg.Log,
 		}))

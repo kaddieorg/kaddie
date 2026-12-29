@@ -437,7 +437,61 @@ each time. The log line `no pull request yet, will try again` and the metric
 | `GitCredentialRefused` | Check the token's scopes and its user's access. |
 | `PushRejected` | Check that the branch rules let kaddie's user push to `kaddie/**`. |
 | `ForeignBranch` | The proposal's branch holds a commit that kaddie-git-adapter didn't make. Delete the branch. |
-| `PullRequestExists` | Someone opened a pull request from the proposal's branch, or renamed the one that kaddie-git-adapter opened. Close it. |
+| `PullRequestExists` | The branch has a pull request with another title than kaddie-git-adapter gives. Restore the title if kaddie-git-adapter opened it. |
+
+### What happens to an open pull request
+
+kaddie-git-adapter follows each pull request until it is merged or closed, and
+records the outcome in `status.pr` of the proposal. It never reopens or merges
+one.
+
+| Event | On the git host | `status.pr` |
+|---|---|---|
+| Someone merges it | Nothing | `Merged`, with the merge commit, who merged it and who approved it |
+| Someone closes it, or deletes its branch | Nothing | `Closed`, `ClosedByReviewer` |
+| Someone else pushes to its branch | The status fails, a comment names the commit, and the pull request is closed | `Closed`, `ForeignCommit` |
+| The proposal is older than `proposals.expirySeconds` | The pull request is closed | `Closed`, `Expired` |
+| The mode is `Halted`, or `SREConfig/default` is missing | The pull request is closed | `Closed`, `Halted` |
+| The mode is `ExecutionPaused` | The status fails, and one comment for each pause says why. The status recovers when the mode is `Enabled` again. | `Open` |
+
+The approvers are those whose approval counts on the git host. An approval that
+was dismissed, or that a user without write access gave, isn't recorded.
+
+A pull request is checked again when its repository's entry in `SREConfig`
+changes, when the mode returns to `Enabled`, and every
+`gitAdapter.recheckIntervalMinutes` (15 by default, 60 at most). The check also
+corrects the pull request's text, so an edit of the text by hand doesn't last.
+A change that no longer passes gets the failing status with the reason, and the
+pull request stays open.
+
+The git host doesn't notify kaddie. A merge, a close or a foreign commit is
+noticed at the next check, so up to `recheckIntervalMinutes` later.
+
+The log lines `pull request merged` and `pull request closed` hold the
+proposal, the session, the number of the pull request and the reason. The metric
+`kaddie_git_adapter_prs_open` is the number of open pull requests, and
+`kaddie_git_adapter_prs_total` counts those opened, merged and closed.
+
+These settings of the git host make the lifecycle hold:
+
+- Require the status `kaddie/static-checks` to merge into the target branch.
+  Without this rule, neither a pause nor a commit by someone else stops a
+  merge.
+- Make new commits dismiss earlier approvals.
+- Use kaddie's user for nothing else. A pull request that this user closes by
+  hand is recorded as closed by kaddie-git-adapter.
+
+The branch stays on the git host after its pull request is closed.
+kaddie-git-adapter deletes no branches, not even one whose pull request
+could never be opened. For that one it logs `the branch stays on the git host
+without a pull request`. Delete such branches yourself.
+
+When an open pull request can't be read or changed, the log line `the pull
+request is not up to date, will try again` gives the reason. `PullRequestNotFound`
+means that the git host shows no such pull request, for example because someone
+deleted it. Delete the proposal if the pull request is gone for good. Deleting a
+proposal whose pull request is open leaves that pull request open, and kaddie no
+longer closes it.
 
 ### Limits
 

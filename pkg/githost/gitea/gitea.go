@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
@@ -27,7 +28,7 @@ import (
 const (
 	maxResponseBytes = 4 << 20
 	labelColor       = "#5319e7"
-	labelsPerPage    = 50
+	perPage          = 50
 )
 
 // Repository reads through the embedded Remote.
@@ -132,12 +133,47 @@ func (r *Repository) Push(ctx context.Context, branch string, commit *object.Com
 	return githost.Push(ctx, r.Remote, branch, commit, objects)
 }
 
+type user struct {
+	Login string `json:"login"`
+}
+
 type pullRequest struct {
-	Number int64  `json:"number"`
-	URL    string `json:"html_url"`
-	State  string `json:"state"`
-	Title  string `json:"title"`
-	Body   string `json:"body"`
+	Number      int64     `json:"number"`
+	URL         string    `json:"html_url"`
+	User        user      `json:"user"`
+	State       string    `json:"state"`
+	Title       string    `json:"title"`
+	Body        string    `json:"body"`
+	Merged      bool      `json:"merged"`
+	MergeCommit string    `json:"merge_commit_sha"`
+	MergedBy    user      `json:"merged_by"`
+	ClosedAt    time.Time `json:"closed_at"`
+	Head        struct {
+		// Label stays the branch's name when the branch is gone, unlike ref.
+		Label string `json:"label"`
+		SHA   string `json:"sha"`
+	} `json:"head"`
+}
+
+func (p pullRequest) checked(doing string) (githost.PullRequest, error) {
+	if u, err := url.Parse(p.URL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || p.Number <= 0 {
+		return githost.PullRequest{}, errors.New(doing + ": the git host's answer has no valid number and URL")
+	}
+	out := githost.PullRequest{
+		Number: p.Number, URL: p.URL, Author: p.User.Login, Title: p.Title, Body: p.Body,
+		Branch: p.Head.Label, Head: plumbing.NewHash(p.Head.SHA),
+	}
+	switch {
+	case p.Merged:
+		out.State, out.MergeCommit, out.MergedBy = githost.PullRequestMerged, p.MergeCommit, p.MergedBy.Login
+	case p.State == "closed":
+		out.State = githost.PullRequestClosed
+	case p.State == "open":
+		out.State = githost.PullRequestOpen
+	default:
+		return githost.PullRequest{}, errors.New(doing + ": the git host's answer has no known state")
+	}
+	return out, nil
 }
 
 func (r *Repository) OpenPullRequest(ctx context.Context, pr githost.NewPullRequest) (githost.PullRequest, error) {
@@ -156,24 +192,100 @@ func (r *Repository) OpenPullRequest(ctx context.Context, pr githost.NewPullRequ
 	var out pullRequest
 	err = r.call(ctx, doing, http.MethodPost, r.path("pulls"), in, &out)
 	if answered(err, http.StatusConflict) {
-		if err := r.call(ctx, "read the open pull request", http.MethodGet, r.path("pulls", pr.Target, pr.Branch), nil, &out); err != nil {
-			return githost.PullRequest{}, err
-		}
-		if out.State != "open" || out.Title != pr.Title {
-			return githost.PullRequest{}, githost.ErrPullRequestExists
-		}
-		if out.Body != pr.Body {
-			if err := r.call(ctx, "correct the pull request", http.MethodPatch, r.path("pulls", strconv.FormatInt(out.Number, 10)), map[string]string{"body": pr.Body}, nil); err != nil {
-				return githost.PullRequest{}, err
-			}
-		}
-	} else if err != nil {
+		return githost.PullRequest{}, githost.ErrPullRequestExists
+	}
+	if err != nil {
 		return githost.PullRequest{}, err
 	}
-	if u, err := url.Parse(out.URL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || out.Number <= 0 {
-		return githost.PullRequest{}, errors.New(doing + ": the git host's answer has no valid number and URL")
+	return out.checked(doing)
+}
+
+func (r *Repository) PullRequest(ctx context.Context, number int64) (githost.PullRequest, error) {
+	return r.pullRequest(ctx, r.path("pulls", strconv.FormatInt(number, 10)))
+}
+
+func (r *Repository) PullRequestFrom(ctx context.Context, branch, target string) (githost.PullRequest, error) {
+	return r.pullRequest(ctx, r.path("pulls", target, branch))
+}
+
+func (r *Repository) pullRequest(ctx context.Context, u *url.URL) (githost.PullRequest, error) {
+	const doing = "read the pull request"
+	var in pullRequest
+	err := r.call(ctx, doing, http.MethodGet, u, nil, &in)
+	if answered(err, http.StatusNotFound) {
+		return githost.PullRequest{}, githost.ErrNoPullRequest
 	}
-	return githost.PullRequest{Number: out.Number, URL: out.URL}, nil
+	if err != nil {
+		return githost.PullRequest{}, err
+	}
+	out, err := in.checked(doing)
+	if err != nil {
+		return githost.PullRequest{}, err
+	}
+	switch out.State {
+	case githost.PullRequestMerged:
+		out.ApprovedBy, err = r.approvers(ctx, out.Number)
+	case githost.PullRequestClosed:
+		out.ClosedBy, err = r.closer(ctx, out.Number, in.ClosedAt)
+	}
+	return out, err
+}
+
+// approvers leaves out an approval that Gitea doesn't count: one that was
+// dismissed or replaced, or that a user without write access gave.
+func (r *Repository) approvers(ctx context.Context, number int64) (out []string, err error) {
+	type review struct {
+		User      user   `json:"user"`
+		State     string `json:"state"`
+		Official  bool   `json:"official"`
+		Dismissed bool   `json:"dismissed"`
+	}
+	err = pages(ctx, r, "list the reviews", r.path("pulls", strconv.FormatInt(number, 10), "reviews"), nil, func(page []review) bool {
+		for _, v := range page {
+			if v.State == "APPROVED" && v.Official && !v.Dismissed && !slices.Contains(out, v.User.Login) {
+				out = append(out, v.User.Login)
+			}
+		}
+		return false
+	})
+	return out, err
+}
+
+// closer is who closed the pull request at closedAt, which only its timeline
+// says.
+func (r *Repository) closer(ctx context.Context, number int64, closedAt time.Time) (login string, err error) {
+	type event struct {
+		Type string `json:"type"`
+		User user   `json:"user"`
+	}
+	err = pages(ctx, r, "read the timeline", r.path("issues", strconv.FormatInt(number, 10), "timeline"), url.Values{"since": {closedAt.Format(time.RFC3339)}}, func(page []event) bool {
+		for _, e := range page {
+			if e.Type == "close" {
+				login = e.User.Login
+			}
+		}
+		return false
+	})
+	return login, err
+}
+
+// pages gives each page of a list to use, until use returns true. The host may
+// cap a page below the limit asked for, so only an empty one is the last.
+func pages[T any](ctx context.Context, r *Repository, doing string, u *url.URL, query url.Values, use func([]T) bool) error {
+	for number := 1; ; number++ {
+		q := url.Values{"page": {strconv.Itoa(number)}, "limit": {strconv.Itoa(perPage)}}
+		for k, v := range query {
+			q[k] = v
+		}
+		u.RawQuery = q.Encode()
+		var page []T
+		if err := r.call(ctx, doing, http.MethodGet, u, nil, &page); err != nil {
+			return err
+		}
+		if len(page) == 0 || use(page) {
+			return nil
+		}
+	}
 }
 
 // label returns the ID of the repository's label name. Gitea takes only IDs
@@ -183,29 +295,49 @@ func (r *Repository) label(ctx context.Context, name string) (int64, error) {
 		ID   int64  `json:"id"`
 		Name string `json:"name"`
 	}
-	for page := 1; ; page++ {
-		u := r.path("labels")
-		u.RawQuery = url.Values{"page": {strconv.Itoa(page)}, "limit": {strconv.Itoa(labelsPerPage)}}.Encode()
-		var labels []label
-		if err := r.call(ctx, "list the labels", http.MethodGet, u, nil, &labels); err != nil {
-			return 0, err
+	var found int64
+	if err := pages(ctx, r, "list the labels", r.path("labels"), nil, func(page []label) bool {
+		i := slices.IndexFunc(page, func(l label) bool { return l.Name == name })
+		if i >= 0 {
+			found = page[i].ID
 		}
-		if i := slices.IndexFunc(labels, func(l label) bool { return l.Name == name }); i >= 0 {
-			return labels[i].ID, nil
-		}
-		// The host may cap a page below the limit asked for.
-		if len(labels) == 0 {
-			break
-		}
+		return i >= 0
+	}); err != nil || found != 0 {
+		return found, err
 	}
 	var made label
 	err := r.call(ctx, "create the label", http.MethodPost, r.path("labels"), map[string]string{"name": name, "color": labelColor}, &made)
 	return made.ID, err
 }
 
+func (r *Repository) SetPullRequestBody(ctx context.Context, pullRequest int64, body string) error {
+	return r.call(ctx, "correct the pull request", http.MethodPatch,
+		r.path("pulls", strconv.FormatInt(pullRequest, 10)), map[string]string{"body": body}, nil)
+}
+
 func (r *Repository) Comment(ctx context.Context, pullRequest int64, body string) error {
 	return r.call(ctx, "comment on the pull request", http.MethodPost,
 		r.path("issues", strconv.FormatInt(pullRequest, 10), "comments"), map[string]string{"body": body}, nil)
+}
+
+// CommentsSince asks once: Gitea sends all comments that changed since then.
+func (r *Repository) CommentsSince(ctx context.Context, pullRequest int64, since time.Time) (out []githost.Comment, err error) {
+	var comments []struct {
+		User    user      `json:"user"`
+		Body    string    `json:"body"`
+		Created time.Time `json:"created_at"`
+	}
+	u := r.path("issues", strconv.FormatInt(pullRequest, 10), "comments")
+	u.RawQuery = url.Values{"since": {since.Format(time.RFC3339)}}.Encode()
+	if err := r.call(ctx, "list the comments", http.MethodGet, u, nil, &comments); err != nil {
+		return nil, err
+	}
+	for _, c := range comments {
+		if !c.Created.Before(since) {
+			out = append(out, githost.Comment{Author: c.User.Login, Body: c.Body, At: c.Created})
+		}
+	}
+	return out, nil
 }
 
 func (r *Repository) ClosePullRequest(ctx context.Context, pullRequest int64) error {
@@ -220,6 +352,33 @@ func (r *Repository) ClosePullRequest(ctx context.Context, pullRequest int64) er
 func (r *Repository) SetStatus(ctx context.Context, sha plumbing.Hash, status githost.Status) error {
 	return r.call(ctx, "set the commit status", http.MethodPost, r.path("statuses", sha.String()),
 		map[string]string{"context": status.Context, "state": string(status.State), "description": status.Description}, nil)
+}
+
+func (r *Repository) Status(ctx context.Context, sha plumbing.Hash, name string) (githost.Status, error) {
+	for page := 1; ; page++ {
+		u := r.path("commits", sha.String(), "status")
+		u.RawQuery = url.Values{"page": {strconv.Itoa(page)}, "limit": {strconv.Itoa(perPage)}}.Encode()
+		// The newest status of each name.
+		var combined struct {
+			Statuses []struct {
+				Context     string    `json:"context"`
+				State       string    `json:"status"`
+				Description string    `json:"description"`
+				Created     time.Time `json:"created_at"`
+			} `json:"statuses"`
+		}
+		if err := r.call(ctx, "read the commit status", http.MethodGet, u, nil, &combined); err != nil {
+			return githost.Status{}, err
+		}
+		for _, s := range combined.Statuses {
+			if s.Context == name {
+				return githost.Status{Context: name, State: githost.StatusState(s.State), Description: s.Description, At: s.Created}, nil
+			}
+		}
+		if len(combined.Statuses) == 0 {
+			return githost.Status{}, nil
+		}
+	}
 }
 
 func (r *Repository) path(segments ...string) *url.URL { return join(r.api, segments...) }

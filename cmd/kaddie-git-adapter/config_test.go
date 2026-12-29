@@ -37,7 +37,7 @@ func TestConfig_TheSampleIsTheDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := settings{
-		SandboxSocket: "/run/render/sock",
+		SandboxSocket: "/run/render/sock", RecheckInterval: 15 * time.Minute,
 		Render: renderstep.Settings{
 			Limits:    sandbox.Limits{Timeout: time.Minute, MemoryBytes: 512 << 20, OutputBytes: 10 << 20, Objects: 5000},
 			RepoBytes: 256 << 20, RepoFiles: 50000,

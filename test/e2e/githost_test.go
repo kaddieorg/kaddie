@@ -197,22 +197,23 @@ func TestGithost_OneBranchAndOnePullRequest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenPullRequest: %v", err)
 	}
-	if again, err := r.OpenPullRequest(ctx, ask); err != nil || again != pr {
-		t.Errorf("opening it again = %+v, %v, want %+v", again, err, pr)
+	for _, title := range []string{ask.Title, "other"} {
+		again := ask
+		again.Title = title
+		if _, err := r.OpenPullRequest(ctx, again); !errors.Is(err, githost.ErrPullRequestExists) {
+			t.Errorf("opening another from the branch: %v, want ErrPullRequestExists", err)
+		}
 	}
 	// The template's largest body, sent to a new pull request and to an open one.
 	large := ask
 	large.Branch, large.Body = "kaddie/race", strings.Repeat("<b>x</b>\n", 1<<20/9)
-	for range 2 {
-		if opened, err := r.OpenPullRequest(ctx, large); err != nil || g.pull(t, repo, opened.Number).Body != large.Body {
-			t.Fatalf("opening a pull request with a body of %d bytes = %+v, %v", len(large.Body), opened, err)
-		}
-		large.Body += "corrected"
+	opened, err := r.OpenPullRequest(ctx, large)
+	if err != nil || g.pull(t, repo, opened.Number).Body != large.Body {
+		t.Fatalf("opening a pull request with a body of %d bytes: %v", len(large.Body), err)
 	}
-	renamed := ask
-	renamed.Title = "other"
-	if _, err := r.OpenPullRequest(ctx, renamed); !errors.Is(err, githost.ErrPullRequestExists) {
-		t.Errorf("opening another from the branch: %v, want ErrPullRequestExists", err)
+	large.Body += "corrected"
+	if err := r.SetPullRequestBody(ctx, opened.Number, large.Body); err != nil || g.pull(t, repo, opened.Number).Body != large.Body {
+		t.Errorf("SetPullRequestBody: %v", err)
 	}
 	if err := r.Comment(ctx, pr.Number, "paused"); err != nil {
 		t.Errorf("Comment: %v", err)

@@ -2,11 +2,17 @@ package gitpush
 
 import "github.com/prometheus/client_golang/prometheus"
 
-const actionOpened = "opened"
+// Values of the label action.
+const (
+	actionOpened = "opened"
+	actionMerged = "merged"
+	actionClosed = "closed"
+)
 
 // Metrics are the push step's collectors (GitOps §12.4).
 type Metrics struct {
 	prs      *prometheus.CounterVec
+	open     prometheus.Gauge
 	failures *prometheus.CounterVec
 	findings *prometheus.CounterVec
 	duration prometheus.Histogram
@@ -16,8 +22,12 @@ func NewMetrics() *Metrics {
 	return &Metrics{
 		prs: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "kaddie_git_adapter_prs_total",
-			Help: "Pull requests by what kaddie-git-adapter did to them.",
+			Help: "Pull requests recorded as opened, merged or closed.",
 		}, []string{"action"}),
+		open: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "kaddie_git_adapter_prs_open",
+			Help: "Pull requests recorded as open. 0 in a replica that doesn't lead.",
+		}),
 		failures: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "kaddie_git_adapter_push_failures_total",
 			Help: "Attempts that opened no pull request for an approved proposal. BaseTooOld, EditsDontApply, TreeMismatch and TooLarge close the proposal; an attempt with any other reason is repeated.",
@@ -35,7 +45,7 @@ func NewMetrics() *Metrics {
 }
 
 func (m *Metrics) Register(r prometheus.Registerer) error {
-	for _, c := range []prometheus.Collector{m.prs, m.failures, m.findings, m.duration} {
+	for _, c := range []prometheus.Collector{m.prs, m.open, m.failures, m.findings, m.duration} {
 		if err := r.Register(c); err != nil {
 			return err
 		}

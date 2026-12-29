@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/go-git/go-git/v5/plumbing"
 )
@@ -40,6 +41,9 @@ type Host struct {
 	labels   []string
 	pulls    []PullRequest
 	statuses []Status
+	// statusTimes are when the statuses were set.
+	statusTimes []time.Time
+	clock       int64
 }
 
 type Request struct {

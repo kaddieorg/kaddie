@@ -36,6 +36,7 @@ const (
 	reasonPushRejected      = "PushRejected"
 	reasonForeignBranch     = "ForeignBranch"
 	reasonPullRequestExists = "PullRequestExists"
+	reasonNoPullRequest     = "PullRequestNotFound"
 )
 
 // failure is a push precondition that the proposal fails.
@@ -81,6 +82,7 @@ func pushError(err error) error {
 		{githost.ErrOtherHost, reasonHostNotSupported},
 		{githost.ErrPushRejected, reasonPushRejected},
 		{githost.ErrPullRequestExists, reasonPullRequestExists},
+		{githost.ErrNoPullRequest, reasonNoPullRequest},
 	} {
 		if errors.Is(err, known.err) {
 			return &source.Retry{Reason: known.reason, Detail: known.err.Error()}
@@ -132,7 +134,7 @@ func (s *Step) check(ctx context.Context, host githost.Repository, in *inputs, t
 		return nil, checkError(err)
 	}
 	// An approval that names no tree approved none.
-	if head.String() != in.proposal.Status.Approval.HeadTreeSHA {
+	if a := in.proposal.Status.Approval; a == nil || head.String() != a.HeadTreeSHA {
 		return nil, &failure{reason: reasonTreeMismatch}
 	}
 	commit, err := newCommit(in.proposal, head, s.Signer)

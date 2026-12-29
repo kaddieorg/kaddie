@@ -1,7 +1,8 @@
 // Package gitpush opens the pull request of each Git proposal that an operator
-// approved (GitOps §9.2). It fetches the repository again, rebuilds the
-// approved tree, pushes it as one commit on the base to a new branch, and
-// records status.pr, or status.pushFailure when it may not push.
+// approved (GitOps §9.2) and follows it until it is merged or closed (§9.4). It
+// fetches the repository again, rebuilds the approved tree, pushes it as one
+// commit on the base to a new branch, and records status.pr, or
+// status.pushFailure when it may not push.
 //
 // It takes nothing from the render step but what the proposal records.
 package gitpush
@@ -25,6 +26,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/githost"
 	"github.com/kaddieorg/kaddie/pkg/gitproposal"
 	"github.com/kaddieorg/kaddie/pkg/gitpush/template"
+	"github.com/kaddieorg/kaddie/pkg/gitrepo"
 )
 
 const (
@@ -46,6 +48,9 @@ type Config struct {
 	RepoFiles int
 	// Expiry is proposals.expirySeconds; zero never expires.
 	Expiry time.Duration
+	// RecheckInterval is how often an open pull request is looked at when
+	// nothing changes in the cluster.
+	RecheckInterval time.Duration
 	// Cached says which proposals are worth a look. Live decides.
 	Cached client.Reader
 	Live   client.Client
@@ -59,21 +64,48 @@ type Config struct {
 }
 
 // Step pushes one proposal at a time.
-type Step struct{ Config }
-
-func New(cfg Config) *Step { return &Step{cfg} }
-
-// Pending reports whether p is approved and has no outcome yet.
-func (s *Step) Pending(p *v1alpha1.SREProposal) bool {
-	return p.Spec.Type == v1alpha1.ProposalTypeGit && p.Spec.Git != nil && p.DeletionTimestamp == nil &&
-		p.Status.Approval != nil && p.Status.Approval.Phase == v1alpha1.ApprovalPhaseReadyForPR &&
-		p.Status.PR == nil && p.Status.PushFailure == nil && !p.Expired(s.Expiry, time.Now())
+type Step struct {
+	Config
+	known map[types.NamespacedName]*progress
 }
 
-// Reconcile opens the proposal's pull request if it is due. An error means
-// that it is worth trying again later.
+func New(cfg Config) *Step { return &Step{cfg, map[types.NamespacedName]*progress{}} }
+
+// Pending reports whether p is approved and has no outcome yet, or has an open
+// pull request.
+func (s *Step) Pending(p *v1alpha1.SREProposal) bool {
+	if p.Spec.Type != v1alpha1.ProposalTypeGit || p.Spec.Git == nil || p.DeletionTimestamp != nil {
+		return false
+	}
+	if p.Status.PR != nil {
+		return p.Status.PR.State == v1alpha1.PRStateOpen && p.Status.PR.Number != nil
+	}
+	return p.Status.PushFailure == nil && p.Status.Approval != nil && p.Status.Approval.Phase == v1alpha1.ApprovalPhaseReadyForPR
+}
+
+// Next returns how long the proposal can wait for its next Reconcile when
+// nothing changes, or 0 when it can wait forever.
+func (s *Step) Next(key types.NamespacedName) time.Duration {
+	k := s.known[key]
+	if k == nil || !k.settled || k.next.IsZero() {
+		return 0
+	}
+	return max(time.Until(k.next), time.Millisecond)
+}
+
+// due reports whether p has to be looked at. now is the situation of p.
+func (k *progress) due(now situation) bool {
+	if !k.open && now.mode == v1alpha1.ModeEnabled && !now.expired {
+		return true
+	}
+	return !k.settled || !k.seen.equal(now) || !k.next.IsZero() && !time.Now().Before(k.next)
+}
+
+// Reconcile opens the proposal's pull request if it is due, and brings an open
+// one up to date. An error means that it is worth trying again later.
 func (s *Step) Reconcile(ctx context.Context, key types.NamespacedName) (err error) {
 	log := s.Log.With("proposal", key.Name)
+	var k *progress
 	defer func() {
 		// The step parses what a git host sends.
 		if p := recover(); p != nil {
@@ -83,92 +115,240 @@ func (s *Step) Reconcile(ctx context.Context, key types.NamespacedName) (err err
 		if err != nil && ctx.Err() == nil {
 			retry := &source.Retry{Reason: source.Internal}
 			errors.As(err, &retry)
-			s.Metrics.failures.WithLabelValues(retry.Reason).Inc()
-			log.Warn("no pull request yet, will try again", "reason", retry.Reason, "detail", retry.Detail)
+			if k != nil && k.open {
+				log.Warn("the pull request is not up to date, will try again", "reason", retry.Reason, "detail", retry.Detail)
+			} else {
+				s.Metrics.failures.WithLabelValues(retry.Reason).Inc()
+				log.Warn("no pull request yet, will try again", "reason", retry.Reason, "detail", retry.Detail)
+			}
 		}
+		open := 0
+		for _, k := range s.known {
+			if k.open {
+				open++
+			}
+		}
+		s.Metrics.open.Set(float64(open))
 	}()
 
 	var cached v1alpha1.SREProposal
-	if err := s.Cached.Get(ctx, key, &cached); apierrors.IsNotFound(err) {
-		return nil
-	} else if err != nil {
+	if err := s.Cached.Get(ctx, key, &cached); client.IgnoreNotFound(err) != nil {
 		return source.KubeError(err)
-	}
-	if !s.Pending(&cached) {
+	} else if err != nil || !s.Pending(&cached) {
+		delete(s.known, key)
 		return nil
 	}
 	log = log.With("proposalUID", string(cached.UID), "sessionId", cached.Spec.SessionID, "repository", cached.Spec.Git.Repository)
+	if k = s.known[key]; k == nil || k.uid != cached.UID {
+		k = &progress{uid: cached.UID}
+		s.known[key] = k
+	}
+	k.open = k.open || cached.Status.PR != nil
+	cfg, err := configOf(ctx, s.Cached)
+	if err != nil {
+		return err
+	}
+	if !k.due(s.situationOf(cfg, &cached)) {
+		return nil
+	}
+
+	k.settled = false
 	for range maxChecks {
-		if done, err := s.attempt(ctx, key, log); done || err != nil {
+		in, err := s.read(ctx, key)
+		if err != nil || in == nil {
 			return err
+		}
+		done, err := s.attempt(ctx, in, k, log)
+		if err != nil {
+			return err
+		}
+		if done {
+			k.settled, k.seen, k.next = true, in.situation, time.Time{}
+			if k.open {
+				k.next = time.Now().Add(s.RecheckInterval)
+				if at := in.proposal.CreationTimestamp.Add(s.Expiry); s.Expiry > 0 && !in.expired && at.Before(k.next) {
+					k.next = at
+				}
+			}
+			return nil
 		}
 	}
 	return &source.Retry{Reason: reasonInputsChanged}
 }
 
-// inputs are what a push is decided on.
-type inputs struct {
-	proposal *v1alpha1.SREProposal
-	repo     v1alpha1.Repository
+func configOf(ctx context.Context, from client.Reader) (*v1alpha1.SREConfig, error) {
+	cfg := &v1alpha1.SREConfig{}
+	if err := from.Get(ctx, client.ObjectKey{Name: v1alpha1.SREConfigName}, cfg); apierrors.IsNotFound(err) {
+		return nil, nil
+	} else if err != nil {
+		return nil, source.KubeError(err)
+	}
+	return cfg, nil
 }
 
-// read returns the inputs as they are now, or nil when the proposal may not be
-// pushed. A later change that allows it brings the proposal here again, except
-// for a git credential, which is an error to try again.
+// inputs are what an attempt is decided on.
+type inputs struct {
+	situation
+	proposal *v1alpha1.SREProposal
+	cfg      *v1alpha1.SREConfig
+	// registered: entry is where the pull request is.
+	registered bool
+}
+
+// read returns the inputs as they are now, or nil when nothing is left to do
+// for the proposal.
 func (s *Step) read(ctx context.Context, key types.NamespacedName) (*inputs, error) {
-	p, cfg := &v1alpha1.SREProposal{}, &v1alpha1.SREConfig{}
+	p := &v1alpha1.SREProposal{}
 	if err := s.Live.Get(ctx, key, p); apierrors.IsNotFound(err) {
 		return nil, nil
 	} else if err != nil {
 		return nil, source.KubeError(err)
 	}
-	if err := s.Live.Get(ctx, client.ObjectKey{Name: v1alpha1.SREConfigName}, cfg); apierrors.IsNotFound(err) {
-		cfg = nil
-	} else if err != nil {
-		return nil, source.KubeError(err)
+	cfg, err := configOf(ctx, s.Live)
+	if err != nil || !s.Pending(p) {
+		return nil, err
 	}
-	var credential error
-	refusals := gitproposal.CanPush(cfg, p, s.Expiry, time.Now(), func(url string) bool {
-		credential = s.Hosts.Credential(url)
-		return credential == nil
-	})
-	if len(refusals) == 1 && refusals[0] == gitproposal.NoGitCredential {
-		return nil, credential
-	}
-	if len(refusals) > 0 || p.DeletionTimestamp != nil {
-		return nil, nil
-	}
-	repo, _ := gitproposal.RepositoryNamed(cfg.Spec.Repositories, p.Spec.Git.Repository)
-	return &inputs{p, repo}, nil
+	return &inputs{situation: s.situationOf(cfg, p), proposal: p, cfg: cfg}, nil
 }
 
 // unchanged reports whether read would return in again.
 func (s *Step) unchanged(ctx context.Context, in *inputs) (bool, error) {
 	now, err := s.read(ctx, client.ObjectKeyFromObject(in.proposal))
 	return now != nil && now.proposal.UID == in.proposal.UID && now.proposal.ResourceVersion == in.proposal.ResourceVersion &&
-		equality.Semantic.DeepEqual(now.repo, in.repo), err
+		now.equal(in.situation), err
 }
 
-// attempt takes the proposal from its live inputs to a recorded outcome. It is
-// not done when the inputs changed on the way, and starts over then (G13).
+// attempt takes the proposal from its live inputs to a recorded outcome, or its
+// open pull request to where it should be. It is not done when the inputs
+// changed on the way, and starts over then (G13).
 //
-// An earlier attempt may have ended anywhere. The commit depends on the
-// proposal alone, so this one builds the same commit, finds it on the branch,
-// and goes on from there.
-func (s *Step) attempt(ctx context.Context, key types.NamespacedName, log *slog.Logger) (done bool, err error) {
-	in, err := s.read(ctx, key)
-	if err != nil || in == nil {
+// An earlier attempt may have ended anywhere, even after it opened the pull
+// request and before it recorded that. So the pull request is looked for
+// first, also when none may be opened now: an open one is still subject to the
+// kill switch and to expiry.
+func (s *Step) attempt(ctx context.Context, in *inputs, k *progress, log *slog.Logger) (done bool, err error) {
+	p := in.proposal
+	if st := p.Status.PR; st != nil {
+		var home v1alpha1.Repository
+		home, in.registered = k.locate(in.cfg, p)
+		host, err := s.open(ctx, home)
+		if err != nil {
+			return false, err
+		}
+		found, err := pullRequest(ctx, func(ctx context.Context) (githost.PullRequest, error) { return host.PullRequest(ctx, *st.Number) })
+		if err == nil && found.Branch != st.Branch {
+			err = githost.ErrNoPullRequest
+		}
+		if err != nil {
+			return false, pushError(err)
+		}
+		return s.track(ctx, host, in, st, found, k, log)
+	}
+
+	refusal, err := s.mayPush(in, k)
+	if err != nil || refusal != "" && !stops(refusal) || k.home.URL == "" {
 		return true, err
 	}
-	host, err := s.Hosts.Open(in.repo)
+	in.registered = true
+	host, err := s.open(ctx, k.home)
 	if err != nil {
+		var retry *source.Retry
+		if refusal != "" && errors.As(err, &retry) && retry.Reason == reasonHostNotSupported {
+			// No pull request was opened there.
+			return true, nil
+		}
 		return false, err
 	}
-	// Before anything that sends the credential to the host's API.
-	if err := within(ctx, host.Recognize); err != nil {
+	branch := branchOf(p)
+	found, err := pullRequest(ctx, func(ctx context.Context) (githost.PullRequest, error) {
+		return host.PullRequestFrom(ctx, branch, k.home.TargetBranch)
+	})
+	switch {
+	case err == nil:
+		return s.adopt(ctx, host, in, found, k, log)
+	case !errors.Is(err, githost.ErrNoPullRequest):
 		return false, pushError(err)
+	case refusal != "":
+		return true, s.warnOfBranch(ctx, host, branch, string(refusal), log)
 	}
-	tip, err := tipOf(ctx, host, in.repo.TargetBranch)
+	return s.pushAndOpen(ctx, host, in, k, log)
+}
+
+// stops reports whether refusal leaves an open pull request of the proposal
+// subject to the kill switch or to expiry.
+func stops(refusal gitproposal.Refusal) bool {
+	return refusal == gitproposal.Halted || refusal == gitproposal.ExecutionPaused || refusal == gitproposal.Expired
+}
+
+// mayPush returns why the proposal may not be pushed now, or "". It returns an
+// error for a missing git credential, whose arrival nothing announces.
+func (s *Step) mayPush(in *inputs, k *progress) (gitproposal.Refusal, error) {
+	if in.cfg != nil {
+		if entry, ok := gitproposal.RepositoryNamed(in.cfg.Spec.Repositories, in.proposal.Spec.Git.Repository); ok {
+			k.home = entry
+		}
+	}
+	var credential error
+	refusals := gitproposal.CanPush(in.cfg, in.proposal, s.Expiry, time.Now(), func(url string) bool {
+		credential = s.Hosts.Credential(url)
+		return credential == nil
+	})
+	for _, r := range refusals {
+		// k.home still says where a pull request would be.
+		unregistered := r == gitproposal.RepositoryNotRegistered && k.home.URL != ""
+		if r != gitproposal.NoGitCredential && !stops(r) && !unregistered {
+			return r, nil
+		}
+	}
+	if credential != nil || len(refusals) == 0 {
+		return "", credential
+	}
+	return refusals[0], nil
+}
+
+// open returns the git host of repo once it is known to have the API that the
+// credential is for.
+func (s *Step) open(ctx context.Context, repo v1alpha1.Repository) (githost.Repository, error) {
+	host, err := s.Hosts.Open(repo)
+	if err != nil {
+		return nil, err
+	}
+	if err := within(ctx, host.Recognize); err != nil {
+		return nil, pushError(err)
+	}
+	return host, nil
+}
+
+// adopt goes on with a pull request that an earlier attempt opened and didn't
+// record.
+func (s *Step) adopt(ctx context.Context, host githost.Repository, in *inputs, found githost.PullRequest, k *progress, log *slog.Logger) (done bool, err error) {
+	if title, _ := template.PullRequest(in.proposal, nil); found.Title != title {
+		return false, pushError(githost.ErrPullRequestExists)
+	}
+	head, err := approvedCommit(in.proposal, s.Signer)
+	if err != nil {
+		return false, checkError(err)
+	}
+	return s.track(ctx, host, in, opened(in.proposal, found, head), found, k, log)
+}
+
+// warnOfBranch logs that the branch exists and has no pull request, if so.
+// kaddie-git-adapter deletes no branch: the credential needn't allow it.
+func (s *Step) warnOfBranch(ctx context.Context, host githost.Repository, branch, reason string, log *slog.Logger) error {
+	head, err := tipOf(ctx, host, branch)
+	if errors.Is(err, gitrepo.ErrBranchNotFound) {
+		return nil
+	}
+	if err != nil {
+		return pushError(err)
+	}
+	log.Warn("the branch stays on the git host without a pull request", "reason", reason, "branch", branch, "headSHA", head.String())
+	return nil
+}
+
+func (s *Step) pushAndOpen(ctx context.Context, host githost.Repository, in *inputs, k *progress, log *slog.Logger) (done bool, err error) {
+	branch := branchOf(in.proposal)
+	tip, err := tipOf(ctx, host, in.entry.TargetBranch)
 	if err != nil {
 		return false, pushError(err)
 	}
@@ -181,15 +361,17 @@ func (s *Step) attempt(ctx context.Context, key types.NamespacedName, log *slog.
 	if same, err := s.unchanged(ctx, in); err != nil || !same {
 		return false, err
 	}
-	if now, err := tipOf(ctx, host, in.repo.TargetBranch); err != nil {
+	if now, err := tipOf(ctx, host, in.entry.TargetBranch); err != nil {
 		return false, pushError(err)
 	} else if now != tip {
 		return false, nil
 	}
 	if failed != nil {
+		if err := s.warnOfBranch(ctx, host, branch, failed.reason, log); err != nil {
+			return false, err
+		}
 		return s.recordFailure(ctx, in.proposal, failed, log)
 	}
-	branch := branchPrefix + string(in.proposal.UID)
 	head, err := s.push(ctx, host, branch, made, log)
 	if err != nil {
 		return false, err
@@ -199,11 +381,10 @@ func (s *Step) attempt(ctx context.Context, key types.NamespacedName, log *slog.
 		return false, err
 	}
 	title, body := template.PullRequest(in.proposal, made.findings)
-	var pr githost.PullRequest
-	if err := within(ctx, func(ctx context.Context) (err error) {
-		pr, err = host.OpenPullRequest(ctx, githost.NewPullRequest{Branch: branch, Target: in.repo.TargetBranch, Title: title, Body: body, Label: label})
-		return err
-	}); err != nil {
+	pr, err := pullRequest(ctx, func(ctx context.Context) (githost.PullRequest, error) {
+		return host.OpenPullRequest(ctx, githost.NewPullRequest{Branch: branch, Target: in.entry.TargetBranch, Title: title, Body: body, Label: label})
+	})
+	if err != nil {
 		return false, pushError(err)
 	}
 	if err := within(ctx, func(ctx context.Context) error {
@@ -211,21 +392,24 @@ func (s *Step) attempt(ctx context.Context, key types.NamespacedName, log *slog.
 	}); err != nil {
 		return false, pushError(err)
 	}
-	return true, s.recordPR(ctx, in.proposal, &v1alpha1.PRStatus{
-		URL: pr.URL, Number: &pr.Number, Branch: branch, HeadSHA: head.String(),
-		BaseSHA: in.proposal.Spec.Git.BaseSHA, HeadTreeSHA: made.commit.TreeHash.String(), State: v1alpha1.PRStateOpen,
-		DeployPaths: deployPaths(in.proposal.Status.Render),
-	}, made.findings, log)
+	log = log.With("prNumber", pr.Number, "branch", branch, "headSHA", head.String())
+	if err := s.recordPR(ctx, in.proposal, opened(in.proposal, pr, head), k, log); err != nil {
+		return false, err
+	}
+	for _, f := range made.findings {
+		s.Metrics.findings.WithLabelValues(string(f.Reason)).Inc()
+	}
+	return true, nil
 }
 
-func deployPaths(r *v1alpha1.RenderStatus) (out []v1alpha1.PRDeployPath) {
-	if r == nil {
-		return nil
-	}
-	for _, d := range r.DeployPaths {
-		out = append(out, v1alpha1.PRDeployPath{Name: d.Name, Namespace: d.Namespace})
-	}
-	return out
+func branchOf(p *v1alpha1.SREProposal) string { return branchPrefix + string(p.UID) }
+
+func pullRequest(ctx context.Context, exchange func(context.Context) (githost.PullRequest, error)) (pr githost.PullRequest, err error) {
+	err = within(ctx, func(ctx context.Context) (err error) {
+		pr, err = exchange(ctx)
+		return err
+	})
+	return pr, err
 }
 
 func tipOf(ctx context.Context, host githost.Repository, branch string) (tip plumbing.Hash, err error) {
@@ -260,21 +444,20 @@ func (s *Step) recordFailure(ctx context.Context, p *v1alpha1.SREProposal, faile
 	return true, nil
 }
 
-// recordPR writes status.pr. The pull request is open, so nothing that
+// recordPR makes st status.pr. It says what is on the git host, so nothing that
 // happened to the proposal meanwhile, other than its deletion, stops that.
-func (s *Step) recordPR(ctx context.Context, p *v1alpha1.SREProposal, pr *v1alpha1.PRStatus, findings []gitproposal.Finding, log *slog.Logger) error {
-	log = log.With("prNumber", *pr.Number, "branch", pr.Branch, "headSHA", pr.HeadSHA, "headTreeSHA", pr.HeadTreeSHA)
-	uid := p.UID
+func (s *Step) recordPR(ctx context.Context, p *v1alpha1.SREProposal, st *v1alpha1.PRStatus, k *progress, log *slog.Logger) error {
 	for range writeAttempts {
+		if equality.Semantic.DeepEqual(p.Status.PR, st) {
+			k.open = st.State == v1alpha1.PRStateOpen
+			return nil
+		}
 		next := p.DeepCopy()
-		next.Status.PR = pr
+		next.Status.PR = st
 		err := s.patchStatus(ctx, p, next)
 		if err == nil {
-			s.Metrics.prs.WithLabelValues(actionOpened).Inc()
-			for _, f := range findings {
-				s.Metrics.findings.WithLabelValues(string(f.Reason)).Inc()
-			}
-			log.Info("pull request opened", "riskFindings", len(findings))
+			k.open = st.State == v1alpha1.PRStateOpen
+			s.announce(p.Status.PR, st, log)
 			return nil
 		}
 		if !apierrors.IsConflict(err) && !apierrors.IsNotFound(err) {
@@ -284,16 +467,34 @@ func (s *Step) recordPR(ctx context.Context, p *v1alpha1.SREProposal, pr *v1alph
 		if err := s.Live.Get(ctx, client.ObjectKeyFromObject(p), fresh); err != nil && !apierrors.IsNotFound(err) {
 			return source.KubeError(err)
 		}
-		if fresh.UID != uid {
-			log.Warn("the proposal was deleted while its pull request was opened")
+		if fresh.UID != p.UID {
+			k.open = false
+			log.Warn("the proposal was deleted before its pull request was recorded", "state", string(st.State))
 			return nil
 		}
-		if fresh.Status.PR != nil {
+		if pr := fresh.Status.PR; pr != nil && pr.State != v1alpha1.PRStateOpen {
+			k.open = false
 			return nil
 		}
 		p = fresh
 	}
 	return &source.Retry{Reason: source.APIServer, Detail: string(metav1.StatusReasonConflict)}
+}
+
+// announce counts and logs the change of status.pr from before to after.
+func (s *Step) announce(before, after *v1alpha1.PRStatus, log *slog.Logger) {
+	if before == nil {
+		s.Metrics.prs.WithLabelValues(actionOpened).Inc()
+		log.Info("pull request opened", "headTreeSHA", after.HeadTreeSHA)
+	}
+	switch after.State {
+	case v1alpha1.PRStateMerged:
+		s.Metrics.prs.WithLabelValues(actionMerged).Inc()
+		log.Info("pull request merged", "mergeCommitSHA", after.MergeCommitSHA)
+	case v1alpha1.PRStateClosed:
+		s.Metrics.prs.WithLabelValues(actionClosed).Inc()
+		log.Info("pull request closed", "reason", after.ClosedReason)
+	}
 }
 
 func (s *Step) patchStatus(ctx context.Context, p, next *v1alpha1.SREProposal) error {

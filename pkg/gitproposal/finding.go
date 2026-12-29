@@ -66,6 +66,9 @@ const (
 	NoLongerParses Reason = "NoLongerParses"
 )
 
+// Item 9.
+const UnconsumedPath Reason = "UnconsumedPath"
+
 // NoEdit is Finding.Edit for a finding about the whole proposal.
 const NoEdit = -1
 

@@ -1,0 +1,120 @@
+- name: "a file no deploy path consumes"
+  tests: [GT11]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "docs/a.yaml", operation: Create, content: "a: 1\n"}
+  deployPaths:
+    - {name: web, path: "apps/web", tool: Plain}
+  unconsumed:
+    - {reason: UnconsumedPath, edit: 0}
+
+- name: "one of two files is not consumed"
+  tests: [GT11]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "apps/web/a.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "docs/b.yaml", operation: Create, content: "a: 1\n"}
+  deployPaths:
+    - {name: web, path: "apps/web", tool: Plain}
+    - {name: api, path: "apps/api", tool: Plain}
+  affected: [web]
+  unconsumed:
+    - {reason: UnconsumedPath, edit: 1}
+
+- name: "the root deploy path consumes every file"
+  tests: [GT11]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "docs/a.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "b.yaml", operation: Create, content: "a: 1\n"}
+  deployPaths:
+    - {name: root, path: ".", tool: Plain}
+  affected: [root]
+
+- name: "nested deploy paths both consume a file below them"
+  tests: [GT11]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "apps/web/prod/a.yaml", operation: Create, content: "a: 1\n"}
+  deployPaths:
+    - {name: web, path: "apps/web", tool: Plain}
+    - {name: prod, path: "apps/web/prod", tool: Plain}
+  affected: [web, prod]
+
+- name: "a file above a nested deploy path is not in it"
+  tests: [GT11]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "apps/web/a.yaml", operation: Create, content: "a: 1\n"}
+  deployPaths:
+    - {name: web, path: "apps/web", tool: Plain}
+    - {name: prod, path: "apps/web/prod", tool: Plain}
+  affected: [web]
+
+- name: "a directory whose name starts with the deploy path's is another one"
+  tests: [GT11]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "apps/web2/a.yaml", operation: Create, content: "a: 1\n"}
+  deployPaths:
+    - {name: web, path: "apps/web", tool: Plain}
+  unconsumed:
+    - {reason: UnconsumedPath, edit: 0}
+
+- name: "a file at the deploy path itself"
+  tests: [GT11]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "apps/web.yaml", operation: Create, content: "a: 1\n"}
+  deployPaths:
+    - {name: web, path: "apps/web.yaml", tool: Plain}
+  affected: [web]
+
+- name: "a deploy path is compared in canonical form"
+  tests: [GT11]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "apps/web/a.yaml", operation: Create, content: "a: 1\n"}
+  deployPaths:
+    - {name: web, path: "./apps//web/", tool: Plain}
+  affected: [web]
+
+- name: "deploy paths are case-sensitive"
+  tests: [GT11]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "apps/web/a.yaml", operation: Create, content: "a: 1\n"}
+  deployPaths:
+    - {name: web, path: "Apps/web", tool: Plain}
+  unconsumed:
+    - {reason: UnconsumedPath, edit: 0}
+
+- name: "an overlay does not consume a file of its base"
+  tests: [GT11]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "apps/web/base/a.yaml", operation: Create, content: "a: 1\n"}
+  deployPaths:
+    - {name: prod, path: "apps/web/overlays/prod", tool: Plain}
+  unconsumed:
+    - {reason: UnconsumedPath, edit: 0}

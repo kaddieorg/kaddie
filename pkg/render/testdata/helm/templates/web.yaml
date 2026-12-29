@@ -1,0 +1,24 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: {{ .Values.replicas }}
+  template:
+    spec:
+      containers:
+        - {name: web, image: {{ .Values.image | quote }}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: facts
+data:
+  arg: {{ .Values.arg | quote }}
+  helm: {{ .Capabilities.HelmVersion.Version }}
+  kube: {{ .Capabilities.KubeVersion.Version }}
+  policy: {{ .Capabilities.APIVersions.Has "policy/v1" | quote }}
+  policyBeta: {{ .Capabilities.APIVersions.Has "policy/v1beta1" | quote }}
+  gateway: {{ .Capabilities.APIVersions.Has "gateway.networking.k8s.io/v1" | quote }}
+  lookup: {{ lookup "v1" "Namespace" "" "default" | toJson | quote }}

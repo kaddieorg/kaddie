@@ -31,6 +31,14 @@ func engine() conformance.Engine {
 			}
 			return proposal.EvaluateDeclared(manifests, schemas)
 		},
+		Unconsumed: gitproposal.EvaluateDeployPaths,
+		Affected: func(deployPaths []v1alpha1.DeployPath, edits []v1alpha1.GitEdit) []string {
+			var names []string
+			for _, d := range gitproposal.AffectedDeployPaths(deployPaths, edits) {
+				names = append(names, d.Name)
+			}
+			return names
+		},
 	}
 }
 
@@ -66,6 +74,8 @@ func TestGT7_PathAndTextVectors(t *testing.T) { runVectors(t, "GT7") }
 func TestGT9_DeclaredManifestVectors(t *testing.T) { runVectors(t, "GT9") }
 
 func TestGT10_HighRiskPathVectors(t *testing.T) { runVectors(t, "GT10") }
+
+func TestGT11_DeployPathVectors(t *testing.T) { runVectors(t, "GT11") }
 
 func TestGT13_EditMatchVectors(t *testing.T) { runVectors(t, "GT13") }
 

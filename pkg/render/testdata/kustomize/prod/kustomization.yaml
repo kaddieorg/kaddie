@@ -1,0 +1,9 @@
+resources: [../base]
+namePrefix: prod-
+replicas:
+  - {name: web, count: 3}
+configMapGenerator:
+  - name: settings
+    literals: [mode=prod]
+generatorOptions:
+  disableNameSuffixHash: true

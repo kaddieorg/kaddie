@@ -1,6 +1,7 @@
 package gitproposal_test
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 
@@ -32,5 +33,18 @@ func TestConsumingNamespaces(t *testing.T) {
 	root := []v1alpha1.DeployPath{{Path: ".", Namespace: "default"}}
 	if got := gitproposal.ConsumingNamespaces(root, "a/b.yaml"); !slices.Equal(got, []string{"default"}) {
 		t.Errorf("the root: %q", got)
+	}
+}
+
+func TestAffectedDeployPathsKeepTheirRegisteredOrder(t *testing.T) {
+	deployPaths := []v1alpha1.DeployPath{
+		{Name: "prod", Path: "apps/web/prod"},
+		{Name: "other", Path: "infra"},
+		{Name: "web", Path: "apps/web", Namespace: "web"},
+	}
+	edits := []v1alpha1.GitEdit{{Path: "apps/web/a.yaml"}, {Path: "apps/web/prod/b.yaml"}}
+	got := gitproposal.AffectedDeployPaths(deployPaths, edits)
+	if want := []v1alpha1.DeployPath{deployPaths[0], deployPaths[2]}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
 	}
 }

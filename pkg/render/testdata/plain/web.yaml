@@ -1,0 +1,14 @@
+# A comment-only document comes first.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+--- # and a comment on the separator
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: other
+spec:
+  replicas: 3

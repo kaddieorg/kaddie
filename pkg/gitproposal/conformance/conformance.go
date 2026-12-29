@@ -33,6 +33,11 @@ type Vector struct {
 	Base       Base                 `json:"base,omitempty"`
 	// Namespaces are those of the deploy paths that consume every file.
 	Namespaces []string `json:"namespaces,omitempty"`
+	// DeployPaths are those of the repository. A vector that has some lists
+	// the names of the Affected ones, and the Unconsumed findings.
+	DeployPaths []v1alpha1.DeployPath `json:"deployPaths,omitempty"`
+	Affected    []string              `json:"affected,omitempty"`
+	Unconsumed  []Expect              `json:"unconsumed,omitempty"`
 
 	// Findings are what the proposal shows by itself, and TreeFindings what
 	// the base commit adds to them.
@@ -110,6 +115,10 @@ type Engine struct {
 	Apply func(*v1alpha1.GitProposal, []v1alpha1.Repository, gitproposal.Base) ([]gitproposal.Change, []gitproposal.Finding, error)
 	// Declared evaluates what the changes declare: item 8.
 	Declared func(changes []gitproposal.Change, namespaces []string) []proposal.DeclaredFinding
+	// Unconsumed evaluates item 9, and Affected names the deploy paths to
+	// render.
+	Unconsumed func([]v1alpha1.DeployPath, []v1alpha1.GitEdit) []gitproposal.Finding
+	Affected   func([]v1alpha1.DeployPath, []v1alpha1.GitEdit) []string
 }
 
 // Load reads every *.yaml file in dir. An unknown field, an unnamed vector
@@ -156,6 +165,12 @@ func Check(v Vector, e Engine) []string {
 	var diffs []string
 	if e.Findings != nil {
 		diffs = append(diffs, compare("findings", v.Findings, expects(e.Findings(&v.Git, registered)))...)
+	}
+	if e.Unconsumed != nil && len(v.DeployPaths) > 0 {
+		diffs = append(diffs, compare("unconsumed", v.Unconsumed, expects(e.Unconsumed(v.DeployPaths, v.Git.Edits)))...)
+	}
+	if e.Affected != nil {
+		diffs = append(diffs, compare("affected", v.Affected, e.Affected(v.DeployPaths, v.Git.Edits))...)
 	}
 	if e.Apply == nil {
 		return diffs

@@ -22,7 +22,8 @@ and kaddie-ui run the same corpus through their own engines.
 `pkg/gitproposal/conformance`. A vector has the proposal's `git` block and the
 `base` files it applies to. It lists the `findings` the proposal gives by
 itself, the `treeFindings` the base commit adds, the edit that is `refused` or
-else the edited `files`, and the findings on `declared` manifests. A consumer
+else the edited `files`, and the findings on `declared` manifests. A vector with `deployPaths` lists
+the names of the `affected` ones and the `unconsumed` findings. A consumer
 checks the parts it runs, by leaving the others out of its engine:
 kaddie-ui has no base, and kaddie-git-adapter doesn't evaluate declared
 manifests.

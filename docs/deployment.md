@@ -578,6 +578,7 @@ one.
 | Event | On the git host | `status.pr` |
 |---|---|---|
 | Someone merges it | Nothing | `Merged`, with the merge commit, who merged it and who approved it |
+| Someone else pushes to its branch, and it is merged before the next check | The status fails on that commit, and a comment names it and the commit that kaddie pushed | `Merged`, as for any merge |
 | Someone closes it, or deletes its branch | Nothing | `Closed`, `ClosedByReviewer` |
 | Someone else pushes to its branch | The status fails, a comment names the commit, and the pull request is closed | `Closed`, `ForeignCommit` |
 | The proposal is older than `proposals.expirySeconds` | The pull request is closed | `Closed`, `Expired` |
@@ -616,12 +617,34 @@ kaddie-git-adapter deletes no branches, not even one whose pull request
 could never be opened. For that one it logs `the branch stays on the git host
 without a pull request`. Delete such branches yourself.
 
-When an open pull request can't be read or changed, the log line `the pull
-request is not up to date, will try again` gives the reason. `PullRequestNotFound`
-means that the git host shows no such pull request, for example because someone
-deleted it. Delete the proposal if the pull request is gone for good. Deleting a
-proposal whose pull request is open leaves that pull request open, and kaddie no
-longer closes it.
+kaddie-git-adapter acts only on the pull request that the approval leads to.
+From `status.pr` it takes the number and nothing else. The branch must be
+`kaddie/<UID of the proposal>` in the registered repository, and the recorded
+commit must be the one that the approved files give. A proposal without an
+approval gets no call to the git host. When the record doesn't match, the log
+line `the recorded pull request is left alone` gives the reason, and nothing on
+the git host changes:
+
+| Reason | Meaning |
+|---|---|
+| `PullRequestOfAnotherCommit` | `status.pr.headSHA` is not the commit that the approval leads to |
+| `PullRequestNotFound` | The registered repository shows no pull request with that number from the proposal's branch, for example because someone deleted it |
+| `UnregisteredRepository` | No entry of `SREConfig` says where the pull request is |
+
+Each reason counts once in `kaddie_git_adapter_push_failures_total` while it
+lasts, and the pull request is looked at again every `recheckIntervalMinutes`.
+Check who wrote the proposal's status (GD1). Delete the proposal if the pull
+request is gone for good. Deleting a proposal whose pull request is open leaves
+that pull request open, and kaddie no longer closes it.
+
+If you remove a repository's entry while it has open pull requests,
+kaddie-git-adapter still closes them on `Halted` or expiry, but only until it
+restarts. After a restart it no longer knows where they are. Close them yourself
+before you remove the entry.
+
+When an open pull request can't be read or changed for another reason, such as
+a git host that is down, the log line `the pull request is not up to date, will
+try again` gives the reason, and the same metric counts each attempt.
 
 ### Limits
 

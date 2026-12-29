@@ -73,6 +73,10 @@ request merges, ask Kaddie to register the repository again.
 
 Nothing in Kaddie removes or renames an entry. You do it by hand.
 
+First merge or close the open pull requests in that repository. Once the entry
+is gone and kaddie-git-adapter has restarted, it no longer closes them. See
+[What happens to an open pull request](../deployment.md#what-happens-to-an-open-pull-request).
+
 **If a reconciler deploys `SREConfig/default`**, delete the entry from the
 manifest in git, then merge and sync. An entry deleted only in the cluster
 comes back at the next sync.

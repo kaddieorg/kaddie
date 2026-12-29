@@ -277,7 +277,7 @@ There is no GD7.
 | GD5 | A merged pull request isn't the change that was approved | Medium | Compare the merge with the proposal, and [revert it](runbook.md#gl6-revert-a-merged-commit) if needed |
 | GD6 | A pull request was merged while its status was failing or pending | Medium | Require the status `kaddie/static-checks` on the target branch |
 | GD8 | A `ReadyForPR` didn't come through kaddie-ui, or an operator approved a high-risk proposal | High | Review the pull request before anyone merges it |
-| GD9 | The files of an approved proposal aren't the files that kaddie-git-adapter computed | High | Nothing was pushed. Find who wrote the proposal's status in the audit log |
+| GD9 | The files of an approved proposal aren't the files that kaddie-git-adapter computed | High | Nothing was pushed, or the open pull request now fails its status: close that one. Find who wrote the proposal's status in the audit log |
 | GD10 | Renders hit a limit of the sandbox above baseline | Medium | Read the proposals. A chart may be built to use up the sandbox |
 
 A new or changed repository entry in `SREConfig` fires D12.
@@ -329,7 +329,9 @@ these is true:
 
 The log line `merged with a commit that kaddie-git-adapter didn't push` reports
 one case of this by itself. Someone pushed to the branch, and the pull request
-was merged before kaddie-git-adapter could close it.
+was merged before kaddie-git-adapter could close it. The pull request then has a
+comment that names both commits, and the commit that was merged has a failing
+status. `status.pr` says `Merged` as for any merge.
 
 ### GD6 A pull request was merged without a passing status
 

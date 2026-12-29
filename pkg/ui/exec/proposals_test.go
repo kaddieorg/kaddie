@@ -160,6 +160,56 @@ func TestT11_GetFlagsOneProposalAndDoesNotCountTheMetric(t *testing.T) {
 	}
 }
 
+func TestListSaysWhichChangesAreRepositoryRequests(t *testing.T) {
+	const (
+		shopPath = `{"name":"shop","path":"apps/shop","tool":"Helm","namespace":"shop","extraArgs":["--values","prod.yaml"]}`
+		docsPath = `{"name":"docs","path":".","tool":"Plain"}`
+		add      = `{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[` + shopPath + `,` + docsPath + `]}}`
+		test     = `{"op":"test","path":"/spec/repositories/1/name","value":"shop"}`
+		set      = `{"op":"replace","path":"/spec/repositories/1/deployPaths","value":[` + shopPath + `]}`
+		pause    = `{"op":"replace","path":"/spec/mode","value":"ExecutionPaused"}`
+	)
+	tests := []struct {
+		name, patchType, body string
+		want                  string // the JSON of repository, or "" for none
+	}{
+		{"adds an entry", "json-patch", `[` + add + `]`,
+			`{"action":"Add","name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[` + shopPath + `,` + docsPath + `]}`},
+		{"sets the deploy paths of an entry", "json-patch", `[` + test + `,` + set + `]`,
+			`{"action":"Set","name":"shop","deployPaths":[` + shopPath + `]}`},
+		{"removes every deploy path of an entry", "json-patch", `[` + test + `,{"op":"replace","path":"/spec/repositories/1/deployPaths","value":[]}]`,
+			`{"action":"Set","name":"shop","deployPaths":[]}`},
+		{"changes the mode", "json-patch", `[` + pause + `]`, ""},
+		{"adds an entry and changes the mode", "json-patch", `[` + add + `,` + pause + `]`, ""},
+		{"adds two entries", "json-patch", `[` + add + `,` + add + `]`, ""},
+		{"removes an entry", "json-patch", `[{"op":"remove","path":"/spec/repositories/1"}]`, ""},
+		{"changes the target branch of an entry", "json-patch", `[` + test + `,{"op":"replace","path":"/spec/repositories/1/targetBranch","value":"prod"}]`, ""},
+		{"sets deploy paths without testing the name", "json-patch", `[` + set + `]`, ""},
+		{"replaces the list with a merge patch", "merge-patch", `{"spec":{"repositories":[{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main"}]}}`, ""},
+	}
+	f := &fakeKube{}
+	for _, tt := range tests {
+		p := named("change", "")
+		p.Spec.API.Requests = []v1alpha1.APIRequest{{RequestFields: v1alpha1.RequestFields{
+			Verb: v1alpha1.RequestVerbPatch, APIVersion: "kaddie.org/v1alpha1", Resource: "sreconfigs", Name: "default",
+			PatchType: v1alpha1.PatchType("application/" + tt.patchType + "+json"), Body: tt.body,
+		}}}
+		f.list.Items = append(f.list.Items, *p)
+	}
+	_, _, h := newFakeEngine(f)
+	var got struct {
+		Items []struct{ Repository json.RawMessage }
+	}
+	if rr := serve(h, "/api/proposals", "t"); json.Unmarshal(rr.Body.Bytes(), &got) != nil || len(got.Items) != len(tests) {
+		t.Fatalf("status %d: %s", rr.Code, rr.Body)
+	}
+	for i, tt := range tests {
+		if repository := string(got.Items[i].Repository); repository != tt.want {
+			t.Errorf("a change that %s: repository = %s, want %s", tt.name, repository, tt.want)
+		}
+	}
+}
+
 func TestT11_ListCachesNothingAcrossRequests(t *testing.T) {
 	f := &fakeKube{list: v1alpha1.SREProposalList{Items: []v1alpha1.SREProposal{*named("a", secretCreate)}}}
 	_, _, h := newFakeEngine(f)

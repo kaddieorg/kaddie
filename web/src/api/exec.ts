@@ -1,6 +1,6 @@
 import type { ApiClient } from './client';
 import { ApiError, PermissionError } from './errors';
-import type { ApprovalStatus, LiveProposal, RenderStatus } from './k8s';
+import type { ApprovalStatus, DeployPath, LiveProposal, RenderStatus } from './k8s';
 
 export interface Finding {
   reason: string;
@@ -115,7 +115,19 @@ export interface ProposalView {
   highRisk: boolean;
   /** The type a read proposal asks the agent to read; absent for any other proposal. */
   readType?: ReadType;
+  /** What a repository proposal asks for; absent for any other proposal. */
+  repository?: RepositoryRequest;
 }
+
+export type RepositoryRequest = {
+  name: string;
+  /** All those the repository has afterwards. */
+  deployPaths: (DeployPath & { extraArgs?: string[] })[];
+} & (
+  | { action: 'Add'; url: string; targetBranch: string }
+  /** The repository is registered, and only its deploy paths change. */
+  | { action: 'Set' }
+);
 
 export interface ReadType {
   group: string;

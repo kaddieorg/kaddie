@@ -217,6 +217,30 @@ type ProposalView struct {
 	// §5.4.3), from proposal.ReadProposalType; absent for any other
 	// proposal.
 	ReadType *proposal.ReadType `json:"readType,omitempty"`
+	// Repository is what a repository proposal asks for (GitOps §13.5), from
+	// proposal.RepositoryOf; absent for any other proposal.
+	Repository *RepositoryRequest `json:"repository,omitempty"`
+}
+
+// RepositoryAction says what a repository proposal does to SREConfig.
+type RepositoryAction string
+
+const (
+	// RepositoryAdd registers the repository.
+	RepositoryAdd RepositoryAction = "Add"
+	// RepositorySet replaces the deploy paths of a registered repository.
+	RepositorySet RepositoryAction = "Set"
+)
+
+// RepositoryRequest is what a repository proposal asks for. URL and
+// TargetBranch are absent for Set, whose patch doesn't hold them. DeployPaths
+// are all those the repository has afterwards.
+type RepositoryRequest struct {
+	Action       RepositoryAction      `json:"action"`
+	Name         string                `json:"name"`
+	URL          string                `json:"url,omitempty"`
+	TargetBranch string                `json:"targetBranch,omitempty"`
+	DeployPaths  []v1alpha1.DeployPath `json:"deployPaths"`
 }
 
 // ProposalListResponse is the answer to GET /api/proposals: one page, in the

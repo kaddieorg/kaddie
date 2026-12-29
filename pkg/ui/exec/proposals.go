@@ -91,7 +91,21 @@ func (s *session) viewOf(p *v1alpha1.SREProposal, reg registrations) ProposalVie
 	if t, ok := proposal.ReadProposalType(p); ok {
 		v.ReadType = &t
 	}
+	if c, ok := proposal.RepositoryOf(p); ok {
+		v.Repository = repositoryRequest(c)
+	}
 	return v
+}
+
+func repositoryRequest(c proposal.RepositoryChange) *RepositoryRequest {
+	r := RepositoryRequest{Action: RepositorySet, Name: c.Name, DeployPaths: c.DeployPaths}
+	if c.Add != nil {
+		r.Action, r.URL, r.TargetBranch, r.DeployPaths = RepositoryAdd, c.Add.URL, c.Add.TargetBranch, c.Add.DeployPaths
+	}
+	if r.DeployPaths == nil {
+		r.DeployPaths = []v1alpha1.DeployPath{}
+	}
+	return &r
 }
 
 func hasRenderFailed(p *v1alpha1.SREProposal) bool {

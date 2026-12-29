@@ -380,7 +380,8 @@ func TestTT13_EveryDialRefusalIsReportedOnce(t *testing.T) {
 	}{
 		"an allowed address that refuses the connection, then a refused one": {closed, []string{"127.0.0.1", "169.254.169.254"}, "",
 			[]string{"169.254.169.254:" + closed}, []bool{false}},
-		"two refused addresses": {closed, []string{"169.254.169.254", "0.0.0.0"}, api.ReasonDestination,
+		// Not 0.0.0.0: on Windows, Go dials 127.0.0.1 in its place.
+		"two refused addresses": {closed, []string{"169.254.169.254", "169.254.0.1"}, api.ReasonDestination,
 			nil, []bool{true, false}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -409,35 +410,20 @@ func TestTT13_EveryDialRefusalIsReportedOnce(t *testing.T) {
 }
 
 // A refused address is reported even when the dial goes on to an allowed
-// one and the request succeeds. The server listens on a non-loopback
-// address of this host, so that loopback, refused here, sorts first.
+// one and the request succeeds. Both addresses are loopback, so the resolver
+// keeps their order and the refused one is dialled first.
 func TestTT13_ARefusalBeforeAnAddressThatAnswersIsReported(t *testing.T) {
-	var local string
-	addrs, _ := net.InterfaceAddrs()
-	for _, a := range addrs {
-		if p, ok := a.(*net.IPNet); ok && p.IP.To4() != nil && !p.IP.IsLoopback() && !p.IP.IsLinkLocalUnicast() {
-			local = p.IP.String()
-			break
-		}
-	}
-	if local == "" {
-		t.Skip("this host has no non-loopback IPv4 address")
-	}
 	var hits atomic.Int32
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
-	l, err := net.Listen("tcp", net.JoinHostPort(local, "0"))
-	if err != nil {
-		t.Skipf("can't listen on %s: %v", local, err)
-	}
-	srv.Listener = l
-	srv.StartTLS()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
 	defer srv.Close()
-	_, port, _ := net.SplitHostPort(l.Addr().String())
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	const refused = "127.0.0.2"
+	egress.AlsoRefuse(t, refused)
 
 	var r refusals
 	target := "https://example.com:" + port
-	cfg := egress.Config{URL: mustURL(t, target), CA: caOf(srv), OnRefused: r.record}
-	c, err := egress.New(egress.WithResolver(cfg, fakeDNS("127.0.0.1", local)))
+	cfg := egress.Config{URL: mustURL(t, target), CA: caOf(srv), OnRefused: r.record, AllowLoopback: true}
+	c, err := egress.New(egress.WithResolver(cfg, fakeDNS(refused, "127.0.0.1")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,8 +432,8 @@ func TestTT13_ARefusalBeforeAnAddressThatAnswersIsReported(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if got, returned := r.seen(); fmt.Sprint(got, returned) != fmt.Sprint([]string{"127.0.0.1:" + port}, []bool{false}) {
-		t.Errorf("OnRefused saw %v %v, want 127.0.0.1 once, not returned", got, returned)
+	if got, returned := r.seen(); fmt.Sprint(got, returned) != fmt.Sprint([]string{refused + ":" + port}, []bool{false}) {
+		t.Errorf("OnRefused saw %v %v, want %s once, not returned", got, returned, refused)
 	}
 	if hits.Load() != 1 {
 		t.Errorf("the server saw %d requests", hits.Load())

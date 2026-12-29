@@ -122,7 +122,7 @@ export interface ProposalView {
 export type RepositoryRequest = {
   name: string;
   /** All those the repository has afterwards. */
-  deployPaths: (DeployPath & { extraArgs?: string[] })[];
+  deployPaths: DeployPath[];
 } & (
   | { action: 'Add'; url: string; targetBranch: string }
   /** The repository is registered, and only its deploy paths change. */

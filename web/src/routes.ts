@@ -38,7 +38,7 @@ export function parseObjectKey(key: string | null | undefined): ObjectParts | nu
   return kind && name ? { group, kind, namespace, name } : null;
 }
 
-export const SETTINGS_PAGES = ['general', 'triggers', 'scope', 'tools', 'limits', 'system'] as const;
+export const SETTINGS_PAGES = ['general', 'triggers', 'scope', 'repos', 'tools', 'limits', 'system'] as const;
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 export const isSettingsPage = (s: string | undefined): s is SettingsPage => SETTINGS_PAGES.includes(s as SettingsPage);
 

@@ -78,6 +78,8 @@ export interface DeployPath {
   path: string;
   tool?: string;
   namespace?: string;
+  /** Passed to the tool one by one, never through a shell. */
+  extraArgs?: string[];
 }
 
 /** One registered git repository (pkg/apis/v1alpha1 Repository), as far as the UI shows it. */

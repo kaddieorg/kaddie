@@ -7,7 +7,7 @@ export interface Place {
   view: View;
   /** On Sessions: the session in the address, if any. */
   session: string | null;
-  /** On Settings: which of the six pages. */
+  /** On Settings: which of the seven pages. */
   settings: SettingsPage | null;
 }
 
@@ -23,6 +23,7 @@ export const SETTINGS_TITLES: Record<SettingsPage, string> = {
   general: 'General',
   triggers: 'Triggers',
   scope: 'Read access',
+  repos: 'Repositories',
   tools: 'Tools',
   limits: 'Limits',
   system: 'System',

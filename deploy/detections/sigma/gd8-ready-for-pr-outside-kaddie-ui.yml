@@ -2,7 +2,7 @@ title: GD8 ReadyForPR recorded outside kaddie-ui
 id: 2bb3d9e6-4634-4379-8479-a5fb76d3fae5
 status: stable
 description: >-
-  A write that approves a Git proposal from a client other than kaddie-ui (GitOps §12.3 GD8). kaddie-git-adapter pushes the proposal and opens its pull request. An approval through kaddie-ui of a proposal shown as high risk is the Prometheus alert KaddieGitHighRiskApproved.
+  A write that approves a Git proposal from a client other than kaddie-ui (GitOps §12.3 GD8). kaddie-git-adapter pushes the proposal and opens its pull request. The client chooses its User-Agent, so this rule misses a person who sets kaddie-ui's; kaddie-ui's log has a line for each approval it recorded, and none for that one. A ServiceAccount matches with any User-Agent. An approval through kaddie-ui of a proposal shown as high risk is the Prometheus alert KaddieGitHighRiskApproved.
 references:
   - docs/audit-policy.md
 tags:
@@ -24,7 +24,9 @@ detection:
       requestObject.value: ReadyForPR
   filter_ui:
     userAgent|startswith: 'kaddie-ui/'
-  condition: selection and ready and not filter_ui
+  serviceaccount:
+    user.username|startswith: 'system:serviceaccount:'
+  condition: selection and ready and (serviceaccount or not filter_ui)
 falsepositives:
   - >-
     A person approving with kubectl. Review the pull request before it is merged.

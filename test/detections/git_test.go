@@ -46,7 +46,8 @@ func TestSigma_GitRulesFireOnStatusBlocksOfAnotherWriter(t *testing.T) {
 		{"a person approves with a JSON Patch", person, "kubectl/v1.33.0", "patch", `[{"op":"add","path":"/status/approval","value":{"phase":"ReadyForPR"}}]`, []string{"GD1", "GD8"}},
 		{"a person dismisses with kubectl", person, "kubectl/v1.33.0", "patch", status(dismissed), []string{"GD1"}},
 		{"the adapter approves", adapterUser, adapterAgent, "patch", status(approved), []string{"GD1", "GD8"}},
-		{"another ServiceAccount approves as kaddie-ui", "system:serviceaccount:kaddie-system:kaddie-tools", uiAgent, "update", status(approved), []string{"D1", "GD1"}},
+		{"another ServiceAccount approves as kaddie-ui", "system:serviceaccount:kaddie-system:kaddie-tools", uiAgent, "update", status(approved), []string{"D1", "GD1", "GD8"}},
+		{"another ServiceAccount writes a pull request as kaddie-ui", "system:serviceaccount:kaddie-system:kaddie-tools", uiAgent, "update", status(`"pr":{"state":"Open","number":7}`), []string{"D1", "GD1"}},
 	} {
 		raw := fmt.Sprintf(`{"kind":"Event","stage":"ResponseComplete","level":"RequestResponse","verb":%q,"user":{"username":%q},"userAgent":%q,
 			"objectRef":{"apiGroup":"kaddie.org","resource":"sreproposals","subresource":"status","namespace":"kaddie-system","name":"p"},"requestObject":%s}`,

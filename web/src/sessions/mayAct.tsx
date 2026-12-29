@@ -6,7 +6,7 @@ import type { AccessCheck } from '../api/k8s';
 /* Apply and Dismiss both end in kaddie-ui recording the outcome with the person's own token, a PUT of
    sreproposals/{name}/status. Apply sends the change's requests first, so someone who may not record would
    change the cluster and leave the change looking open. */
-const CAN_ACT: AccessCheck = { verb: 'update', group: 'kaddie.org', resource: 'sreproposals', subresource: 'status', namespace: 'kaddie-system' };
+export const CAN_ACT: AccessCheck = { verb: 'update', group: 'kaddie.org', resource: 'sreproposals', subresource: 'status', namespace: 'kaddie-system' };
 
 /**
  * Apply and Dismiss are off for someone who may not record a change's outcome. `denied` is true only when the

@@ -44,7 +44,8 @@ export function triggerOf(item: TriggerItem) {
 
 export type Trigger = ReturnType<typeof triggerOf>;
 
-const inGit = (what: string, mark: Mark | null) => (mark ? ` ${what} is deployed from git, so propose the change to its manifest.` : '');
+/** Follows a request about an object that is deployed from git, or '' when it is not. */
+export const inGit = (what: string, mark: Mark | null) => (mark ? ` ${what} is deployed from git, so propose the change to its manifest.` : '');
 
 /** Left open, for the person to say what should change. */
 export const editAsk = (t: Trigger) => `${t.invalid ? 'Fix' : 'Change'} the trigger ${t.name}: `;

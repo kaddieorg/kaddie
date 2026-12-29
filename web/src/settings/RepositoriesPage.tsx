@@ -12,7 +12,7 @@ import { useResource } from '../state/resource';
 import { say } from '../state/ui';
 import { Icon } from '../ui/Icon';
 import { plural } from '../ui/words';
-import { AskKaddie, CopyBlock, PageHeader, Read, stopOf, WhyOff } from './parts';
+import { AskKaddie, CopyBlock, Field, PageHeader, Read, stopOf, WhyOff } from './parts';
 import {
   BLANK_REPOSITORY,
   createSecret,
@@ -281,42 +281,6 @@ function AddRepository({ form, onForm, onClose, registered }: AddRepositoryProps
         {isComplete(form, registered) ? <Steps form={form} /> : <p className="soft">Fill in the address, the name and the target branch to get next steps.</p>}
       </div>
     </section>
-  );
-}
-
-interface FieldProps {
-  id: string;
-  label: string;
-  value: string;
-  placeholder: string;
-  error: string;
-  hint?: string;
-  onChange: (value: string) => void;
-}
-
-function Field({ id, label, value, placeholder, error, hint, onChange }: FieldProps) {
-  return (
-    <div className={error ? 'fld bad' : 'fld'}>
-      <label htmlFor={id}>{label}</label>
-      <input
-        id={id}
-        className="inp"
-        value={value}
-        placeholder={placeholder}
-        autoComplete="off"
-        spellCheck={false}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? `e-${id}` : undefined}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      {error ? (
-        <p className="err" id={`e-${id}`}>
-          {error}
-        </p>
-      ) : hint ? (
-        <p className="soft">{hint}</p>
-      ) : null}
-    </div>
   );
 }
 

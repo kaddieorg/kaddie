@@ -220,11 +220,6 @@ export const k8sApi = (api: ApiClient) => ({
 
   getTrigger: (name: string, signal?: AbortSignal) => api.get<TriggerItem>(`${TRIGGERS_PATH}/${seg(name)}`, signal ? { signal } : {}),
 
-  patchTriggerMode: (name: string, mode: 'Shadow' | 'Active') =>
-    api.patch<TriggerItem>(`${TRIGGERS_PATH}/${seg(name)}`, { spec: { mode } }, MERGE_PATCH),
-
-  deleteTrigger: (name: string) => api.request<unknown>('DELETE', `${TRIGGERS_PATH}/${seg(name)}`),
-
   getSystemConfigMap: (name: string, signal?: AbortSignal) =>
     api.get<ConfigMapItem>(`/api/k8s/api/v1/namespaces/${SYSTEM_NAMESPACE}/configmaps/${seg(name)}`, signal ? { signal } : {}),
 

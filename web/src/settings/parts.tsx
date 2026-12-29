@@ -10,7 +10,7 @@ import type { RunState } from '../data';
 import { useFeedActions } from '../feed/actions';
 import type { SettingsPage } from '../routes';
 import { useData, useServices } from '../services';
-import { Failure, failureText, Spin, Stale } from '../sessions/parts';
+import { Failure, failureText, Stale } from '../sessions/parts';
 import { NOT_SET_UP } from '../shell/Band';
 import { toApiError, useResource, type ReadView } from '../state/resource';
 import { say } from '../state/ui';
@@ -151,6 +151,44 @@ export function CopyBlock({ name, text }: { name: string; text: string }) {
   );
 }
 
+interface FieldProps {
+  id: string;
+  label: string;
+  value: string;
+  placeholder: string;
+  /** What is wrong with the value, drawn in place of the hint. */
+  error?: string | undefined;
+  hint?: string;
+  onChange: (value: string) => void;
+}
+
+/** A labelled text field. */
+export function Field({ id, label, value, placeholder, error, hint, onChange }: FieldProps) {
+  return (
+    <div className={error ? 'fld bad' : 'fld'}>
+      <label htmlFor={id}>{label}</label>
+      <input
+        id={id}
+        className="inp"
+        value={value}
+        placeholder={placeholder}
+        autoComplete="off"
+        spellCheck={false}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `e-${id}` : undefined}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      {error ? (
+        <p className="err" id={`e-${id}`}>
+          {error}
+        </p>
+      ) : hint ? (
+        <p className="soft">{hint}</p>
+      ) : null}
+    </div>
+  );
+}
+
 /** The server's message about a write it refused, beside the control that asked. */
 export function Refused({ error }: { error: string }) {
   return error ? (
@@ -165,7 +203,7 @@ function refusal(e: unknown): string {
   return `Not saved. ${error instanceof PermissionError ? failureText(error, '') : error.message}`;
 }
 
-export interface Write {
+interface Write {
   busy: boolean;
   error: string;
   /** Sends one write. True once the server has accepted it. */
@@ -194,13 +232,4 @@ export function useWrite(): Write {
     return !error;
   };
   return { ...state, run };
-}
-
-/** An on/off switch. It says what it switches in its label, and the words beside it say what each side means. */
-export function Switch({ on, act, label, disabled, busy, onClick }: { on: boolean; act: string; label: string; disabled: boolean; busy: boolean; onClick: () => void }) {
-  return (
-    <button type="button" className="sw" role="switch" aria-checked={on} aria-label={label} data-do={act} disabled={disabled || busy} aria-busy={busy || undefined} onClick={onClick}>
-      <i>{busy ? <Spin /> : null}</i>
-    </button>
-  );
 }

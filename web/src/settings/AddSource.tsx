@@ -7,7 +7,7 @@ import { Text } from '../components/Text';
 import { useServices } from '../services';
 import { say } from '../state/ui';
 import { Icon } from '../ui/Icon';
-import { AskKaddie, CopyBlock } from './parts';
+import { AskKaddie, CopyBlock, Field } from './parts';
 import { aboutInput, addAsk, BLANK_TOOL, sourceOutput, sourceProblems, toolInputs, type InputAbout, type SourceForm, type SourceOutput, type SourceTool } from './source';
 
 export interface AddSourceProps {
@@ -28,32 +28,6 @@ const AUTHS = [
   ['basic', 'User name and password'],
   ['none', 'Nothing'],
 ] as const;
-
-function Field({ id, label, value, placeholder, error, hint, onChange }: { id: string; label: string; value: string; placeholder: string; error?: string | undefined; hint?: string; onChange: (value: string) => void }) {
-  return (
-    <div className={error ? 'fld bad' : 'fld'}>
-      <label htmlFor={`src-${id}`}>{label}</label>
-      <input
-        id={`src-${id}`}
-        className="inp"
-        value={value}
-        placeholder={placeholder}
-        autoComplete="off"
-        spellCheck={false}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? `e-${id}` : undefined}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      {error ? (
-        <p className="err" id={`e-${id}`}>
-          {error}
-        </p>
-      ) : hint ? (
-        <p className="soft">{hint}</p>
-      ) : null}
-    </div>
-  );
-}
 
 function Choice<T extends string>({ label, field, options, value, onPick, hint }: { label: string; field: string; options: readonly (readonly [T, string])[]; value: T; onPick: (value: T) => void; hint: ReactNode }) {
   return (
@@ -98,7 +72,7 @@ export function AddSource({ form, onForm, onClose, taken }: AddSourceProps) {
       </div>
       <div className="grid2">
         <Field
-          id="name"
+          id="src-name"
           label="Name"
           value={form.name}
           placeholder="grafana"
@@ -116,7 +90,7 @@ export function AddSource({ form, onForm, onClose, taken }: AddSourceProps) {
         />
       </div>
       <Field
-        id="url"
+        id="src-url"
         label="Address"
         value={form.url}
         placeholder={form.type === 'mcp' ? 'http://grafana-mcp.monitoring.svc:8000/mcp' : 'https://catalog.internal/api'}
@@ -161,11 +135,11 @@ function HttpTools({ tools, errors, onTools }: { tools: readonly SourceTool[]; e
       {tools.map((tool, i) => (
         <div key={i} className="tool">
           <div className="grid2">
-            <Field id={`t${i}name`} label="Tool name" value={tool.name} placeholder="get_service_owner" error={errors[`t${i}name`]} onChange={(name) => set(i, { name })} />
-            <Field id={`t${i}path`} label="Path" value={tool.path} placeholder="/services/{service}" error={errors[`t${i}path`]} onChange={(path) => set(i, { path })} />
+            <Field id={`src-t${i}name`} label="Tool name" value={tool.name} placeholder="get_service_owner" error={errors[`t${i}name`]} onChange={(name) => set(i, { name })} />
+            <Field id={`src-t${i}path`} label="Path" value={tool.path} placeholder="/services/{service}" error={errors[`t${i}path`]} onChange={(path) => set(i, { path })} />
           </div>
           <Field
-            id={`t${i}desc`}
+            id={`src-t${i}desc`}
             label="What it returns"
             value={tool.desc}
             placeholder="Find the owning team and on-call rotation for a service."
@@ -174,7 +148,7 @@ function HttpTools({ tools, errors, onTools }: { tools: readonly SourceTool[]; e
             onChange={(desc) => set(i, { desc })}
           />
           <Field
-            id={`t${i}query`}
+            id={`src-t${i}query`}
             label="Query inputs, separated by commas"
             value={tool.query}
             placeholder="env, region"
@@ -226,14 +200,14 @@ function Inputs({ tool, at, onAbout }: { tool: SourceTool; at: number; onAbout: 
             </p>
             <div className="grid2">
               <Field
-                id={`t${at}in${k}meaning`}
+                id={`src-t${at}in${k}meaning`}
                 label="What it means"
                 value={about.meaning}
                 placeholder={MEANING_EXAMPLES.get(name) ?? 'What to put here, with an example'}
                 onChange={(meaning) => set(name, { meaning })}
               />
               <Field
-                id={`t${at}in${k}values`}
+                id={`src-t${at}in${k}values`}
                 label="Allowed values, separated by commas"
                 value={about.values}
                 placeholder={name === 'env' ? 'prod, staging' : 'Leave empty for any text'}

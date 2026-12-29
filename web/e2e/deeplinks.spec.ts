@@ -89,6 +89,7 @@ const routesOf = (c: Case): RouteCase[] => [
     denied: says('#view', 'list sretriggers.kaddie.org across the cluster'),
   },
   settings('/settings/scope', 'Read access', 'get clusterroles.rbac.authorization.k8s.io across the cluster'),
+  settings('/settings/repos', 'Repositories', 'get sreconfigs.kaddie.org across the cluster'),
   settings('/settings/tools', 'Tools'),
   settings('/settings/limits', 'Limits', 'get configmaps in the namespace kaddie-system'),
   settings('/settings/system', 'System', 'list deployments.apps in the namespace kaddie-system'),

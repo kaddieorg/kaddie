@@ -282,7 +282,7 @@ body { --slide: .45s; --glide: cubic-bezier(.4, 0, .2, 1); } body.ready { transi
 .asker label { display: block; font: 600 14px/20px var(--font-sans); margin-bottom: var(--space-2); } .asker div { display: flex; gap: var(--space-2); } .asker input { flex: 1 0 auto; box-sizing: border-box; height: 40px; padding: 0 12px; border: 1px solid var(--ink-muted); border-radius: var(--radius-sm); background: var(--surface); } .asker .btn { min-height: 40px; flex: none; }
 .trigs, .rows { border: 1px solid var(--line); border-radius: var(--radius-md); overflow: clip; } .trigs > li + li, .rows > li + li { border-top: 1px solid var(--line); } .rows li { display: flex; align-items: center; gap: var(--space-3); padding: 10px var(--space-4); } .rows .st { margin: 0; } .rows .it b { font: 500 14px/20px var(--font-sans); } .rows > li > .i { color: var(--ok); align-self: flex-start; } .rows .val { color: var(--ink-muted); text-align: end; max-width: 42%; } .err { color: var(--bad); }
 .mode { flex: none; width: 76px; margin-top: 1px; padding: 1px 0; text-align: center; border-radius: var(--radius-sm); font: 500 13px/20px var(--font-sans); } .mode.active { background: var(--ok-soft); color: var(--ok); } .mode.shadow { background: var(--true-blue-soft); color: var(--ink); } .mode.bad { background: var(--bad-soft); color: var(--bad); }
-.tbody { display: grid; gap: var(--space-4); padding: var(--space-1) var(--space-4) var(--space-4) 104px; } .tbody pre { overflow-x: auto; padding: var(--space-3) var(--space-4); border-radius: var(--radius-sm); background: var(--surface-subtle); } .fires + .soft { margin-top: var(--space-2); }
+.tbody { display: grid; gap: var(--space-4); padding: var(--space-1) var(--space-4) var(--space-4) 104px; } .tbody pre { overflow-x: auto; padding: var(--space-3) var(--space-4); border-radius: var(--radius-sm); background: var(--surface-subtle); }
 
 /* Reader */
 dialog { margin: 0 0 0 auto; width: min(820px, 100vw); height: 100dvh; max-width: none; max-height: none; padding: 0; border: 0; background: var(--surface); color: var(--ink); box-shadow: var(--shade); } dialog[open] { display: grid; grid-template-rows: auto auto minmax(0, 1fr); animation: slide .22s cubic-bezier(.2, .8, .2, 1); } @keyframes slide { from { transform: translateX(32px); opacity: 0; } } dialog::backdrop { background: rgb(14 21 67 / .45); }
@@ -438,13 +438,9 @@ dialog > header { display: flex; align-items: center; gap: var(--space-4); paddi
 .opts + .confirm, .opts + .soft { margin-top: var(--space-3); }
 .confirm { display: grid; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-subtle); } .confirm label { font: 600 14px/20px var(--font-sans); } .confirm p { max-width: 68ch; }
 .confirm textarea, .inp { box-sizing: border-box; width: 100%; padding: 8px 12px; border: 1px solid var(--ink-muted); border-radius: var(--radius-sm); background: var(--surface); font: 400 14px/20px var(--font-sans); } .inp { height: 40px; padding-block: 0; } .confirm textarea { resize: vertical; min-height: 60px; }
-/* A switch, and the row it sits in. */
-.sw { flex: none; width: 44px; height: 26px; padding: 3px; border-radius: 999px; background: var(--ink-muted); transition: background-color .15s; } .sw i { display: block; width: 20px; height: 20px; border-radius: 50%; background: var(--surface); transition: translate .15s; }
-.sw[aria-checked=true] { background: var(--true-blue); } .sw[aria-checked=true] i { translate: 18px 0; } .sw:disabled { opacity: .5; cursor: not-allowed; } .sw:focus-visible { outline-offset: 2px; }
 .setrow { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); } .setrow + .setrow { margin-top: var(--space-2); } .setrow .it b { font: 500 15px/22px var(--font-sans); }
 /* Facts about one trigger, or the model. */
 .kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px var(--space-4); } .kv dt { color: var(--ink-muted); } .kv dd { margin: 0; overflow-wrap: anywhere; } .kv dd .obj { margin-right: var(--space-2); }
-.pickmode { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
 .tbody .err { display: flex; gap: var(--space-2); } .tbody .err .i { flex: none; }
 /* Read access */
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); } .filters .inp { flex: 1 1 220px; width: auto; }
@@ -545,12 +541,9 @@ dialog > header { display: flex; align-items: center; gap: var(--space-4); paddi
 .holds { display: grid; gap: var(--space-2); }
 .holdval { display: block; width: 96px; height: 14px; border-radius: var(--radius-sm); background: var(--surface-subtle); }
 
-/* Settings, a write under way: the spinner in the switch's knob. */
-.sw i .i { display: block; width: 16px; height: 16px; margin: 2px; color: var(--ink); }
-
 /* Settings, a write the server refused: its message under the control. */
-.setrow + .sendfail, .tbody > .sendfail, .confirm > .sendfail { margin-top: var(--space-2); }
-.trigs + .soft, .setrow + .soft, .setrow + .sendfail + .soft { margin-top: var(--space-3); }
+.confirm > .sendfail { margin-top: var(--space-2); }
+.trigs + .soft, .setrow + .soft { margin-top: var(--space-3); }
 
 /* State: the changed lines of a file a ConfigMap holds, each on its own line. */
 code.multiline { white-space: pre-wrap; }

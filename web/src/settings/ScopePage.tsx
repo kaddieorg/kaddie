@@ -4,7 +4,6 @@ import { useMemo } from 'react';
 
 import { useAccess } from '../api/access';
 import { PermissionError } from '../api/errors';
-import type { AccessCheck } from '../api/k8s';
 import { DocsLink } from '../components/AppLink';
 import { Text } from '../components/Text';
 import type { Discovery, ReadRole } from '../data';
@@ -12,6 +11,7 @@ import { markWords, type Mark } from '../data/ownership';
 import { useFeedActions } from '../feed/actions';
 import { useData, useServices } from '../services';
 import { isOpenChange } from '../sessions/change';
+import { CAN_ACT } from '../sessions/mayAct';
 import { Btn, failureText } from '../sessions/parts';
 import { useResource, type ReadView } from '../state/resource';
 import { say } from '../state/ui';
@@ -30,9 +30,6 @@ export interface ScopeView {
 }
 
 export const SCOPE_VIEW: ScopeView = { query: '', tab: 'all', shut: [] };
-
-/** What sending a change to a pull request writes. */
-const CAN_SEND: AccessCheck = { verb: 'update', group: 'kaddie.org', resource: 'sreproposals', subresource: 'status', namespace: 'kaddie-system' };
 
 export interface ScopePageProps {
   view: ScopeView;
@@ -60,7 +57,7 @@ export function ScopePage({ view, onView }: ScopePageProps) {
   const proposals = useResource(data.proposals).value;
   const expiry = useResource(data.config).value?.proposalExpirySeconds ?? 0;
   const mark = role.value?.mark ?? null;
-  const access = useAccess(mark ? CAN_SEND : CAN_ROLE);
+  const access = useAccess(mark ? CAN_ACT : CAN_ROLE);
   useReadAgainWhenApplied('scope', () => void role.refresh());
 
   const rows = useMemo(

@@ -1,6 +1,8 @@
 /* How the run state is changed from Settings, General, and the texts the page hands over for it. Pure. */
 import type { RunMode, RunState } from '../data';
+import type { Mark } from '../data/ownership';
 import { MODE } from '../shell/Band';
+import { inGit } from './trigger';
 
 /**
  * Who changes the run state. While changes are paused nothing Kaddie drafts can be carried out, so the page writes it
@@ -16,9 +18,8 @@ export function wayOf({ mode, mark }: RunState): Way {
 }
 
 /** Asks Kaddie to move to `to`. */
-export function modeMessage(to: RunMode, reason: string, marked: boolean): string {
-  const git = marked ? ' SREConfig default is deployed from git, so propose the change to its manifest.' : '';
-  return `${MODE[to].act}.${git} Reason: ${reason}`;
+export function modeMessage(to: RunMode, reason: string, mark: Mark | null): string {
+  return `${MODE[to].act}.${inGit('SREConfig default', mark)} Reason: ${reason}`;
 }
 
 /** The lines to set in the manifest of SREConfig/default. */

@@ -11,6 +11,7 @@ import { markWords } from '../data/ownership';
 import { useFeedActions } from '../feed/actions';
 import { readTheme, saveTheme, type ThemeChoice } from '../prefs/theme';
 import { useData, useServices } from '../services';
+import { CAN_ACT } from '../sessions/mayAct';
 import { Failure, Spin } from '../sessions/parts';
 import { useMe } from '../sessions/useChange';
 import { MODE } from '../shell/Band';
@@ -21,9 +22,6 @@ import { plural } from '../ui/words';
 import { Halted } from './Halted';
 import { CAN_CONFIG, CAN_ROLE, CAN_TRIGGERS, CopyBlock, Gate, PageHeader, Read, Refused, useWrite } from './parts';
 import { modeMessage, modeYaml, wayOf } from './runState';
-
-/** What sending a Git change to a pull request writes. */
-const CAN_SEND: AccessCheck = { verb: 'update', group: 'kaddie.org', resource: 'sreproposals', subresource: 'status', namespace: 'kaddie-system' };
 
 export function GeneralPage() {
   return (
@@ -56,7 +54,7 @@ function RunStates({ state }: { state: RunState }) {
   const { compose } = useFeedActions();
   const me = useMe();
   const config = useAccess(CAN_CONFIG);
-  const send = useAccess(CAN_SEND);
+  const send = useAccess(CAN_ACT);
   const write = useWrite();
   const [picked, setPicked] = useState<RunMode | null>(null);
   const [reason, setReason] = useState('');
@@ -79,7 +77,7 @@ function RunStates({ state }: { state: RunState }) {
     if (!pick || !text) return why.current?.focus();
     if (way === 'kaddie') {
       choose(null);
-      return compose(modeMessage(pick, text, !!mark));
+      return compose(modeMessage(pick, text, mark));
     }
     const ok = await write.run(async () => {
       try {
@@ -234,7 +232,7 @@ const MINE: readonly [AccessCheck, string][] = [
   [CAN_CONFIG, 'Change the run state and settings'],
   [CAN_TRIGGERS, 'Add, change and delete triggers'],
   [CAN_ROLE, 'Change what Kaddie can read'],
-  [CAN_SEND, 'Send changes to a pull request'],
+  [CAN_ACT, 'Send changes to a pull request'],
 ];
 
 function YourAccess() {

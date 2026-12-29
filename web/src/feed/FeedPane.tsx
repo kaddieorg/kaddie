@@ -13,7 +13,7 @@ import { useStore } from '../state/store';
 import { isNarrow } from '../state/ui';
 import { useFeedActions } from './actions';
 import { Card, cardId } from './Card';
-import { FEED_FILTERS, feedView, type FeedFilter, type FeedItem, type FeedView } from './feed';
+import { canDismiss, FEED_FILTERS, feedView, type FeedFilter, type FeedItem, type FeedView } from './feed';
 import { useFeed } from './useFeed';
 
 /** The words of a list: "a", "a and b", "a, b and c". */
@@ -31,7 +31,7 @@ export function FeedPane() {
   const view = feedView(feed.items, namespaces, filter, feed.now);
   const may = useMayAct();
   // Said once, above the cards, however many changes wait: each Dismiss points at it.
-  const cant = may.denied && [...view.waiting, ...view.days.flatMap((d) => d.items)].some((i) => i.kind === 'review' || i.kind === 'access') ? may.whyId : null;
+  const cant = may.denied && [...view.waiting, ...view.days.flatMap((d) => d.items)].some(canDismiss) ? may.whyId : null;
 
   const stream = useRef<HTMLDivElement>(null);
   // The Feed keeps its place while Ask Kaddie is in front. A new namespace choice starts at the top.

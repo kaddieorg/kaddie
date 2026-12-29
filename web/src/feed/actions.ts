@@ -11,7 +11,7 @@ import { useFill } from '../sessions/Composer';
 import { useNamespaces } from '../shell/useNamespaces';
 import { say } from '../state/ui';
 import { faceOf, inNamespaces, type ChangeItem, type FeedItem } from './feed';
-import { askText } from './words';
+import { askText, REDO_PULL_REQUEST } from './words';
 
 export interface FeedActions {
   /** Picks a card: what it names is ringed on the Cluster page. Picking it again clears it. */
@@ -92,7 +92,7 @@ export function useFeedActions(): FeedActions {
         feed.ui.set((s) => ({ ...s, pin: null, send: { session: null, text } }));
       },
       redo: (change) => {
-        if (openAt(change)) feed.ui.set((s) => ({ ...s, send: { session: change.session, text: REDO_MESSAGE } }));
+        if (openAt(change)) feed.ui.set((s) => ({ ...s, send: { session: change.session, text: change.stage === null ? REDO_MESSAGE : REDO_PULL_REQUEST } }));
       },
       ask: (item) => {
         openChat(item.kind === 'warning' ? (item.looked?.session ?? null) : null);

@@ -1,28 +1,33 @@
 /* One Feed card: the colour strip, the headline, what it says on the left and the facts on the right, where it came
    from and what can be done. */
-import { useState, type MouseEvent, type ReactNode } from 'react';
+import { useId, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { arr } from '../api/decode';
-import type { Refusal } from '../api/exec';
+import type { Refusal, RepositoryRequest } from '../api/exec';
+import type { LiveProposal, PRStatus } from '../api/k8s';
 import { Text } from '../components/Text/Text';
 import { routes } from '../routes';
 import { useData, useExecApi, useServices } from '../services';
-import { changeBlock } from '../sessions/change';
-import { AccessTable, ChangeTable, type Folds } from '../sessions/ChangeTable';
+import { changeBlock, gitEdits, type OpenBlock } from '../sessions/change';
+import { AccessTable, ChangeTable, Warned, type Folds } from '../sessions/ChangeTable';
 import { dismissChange } from '../sessions/dismiss';
-import { changeRequest } from '../sessions/fields';
+import { changeRequest, type LiveRead } from '../sessions/fields';
+import { GitEdits } from '../sessions/GitEdits';
 import { Btn, ObjectName } from '../sessions/parts';
+import { pullRequestLink } from '../sessions/prLink';
 import { CannotAct, refusesDismiss } from '../sessions/serverStates';
 import { when } from '../sessions/time';
 import { useLiveObjects, useMe } from '../sessions/useChange';
+import { renderCommand } from '../settings/repositories';
+import { useResource } from '../state/resource';
 import { useStore } from '../state/store';
 import { isNarrow } from '../state/ui';
 import { Icon } from '../ui/Icon';
 import type { FeedActions } from './actions';
-import { faceOf, type ChangeItem, type FeedItem } from './feed';
+import { canDismiss, faceOf, type ChangeItem, type FeedItem, type Signal } from './feed';
 import type { Feed } from './useFeed';
-import { brokenLine, lookedLine, times } from './words';
+import { brokenLine, lookedLine, pushFailedLine, times } from './words';
 
 /** The id of a card's element: how the card pinned above a conversation finds it again. */
 export const cardId = (key: string): string => `fi-${key.replace(/[/:]/g, '-')}`;
@@ -45,7 +50,7 @@ export function Card(props: CardProps) {
   const { item } = props;
   if (item.kind === 'warning') return <WarningCard {...props} item={item} />;
   if (item.kind === 'broken') return <BrokenCard {...props} item={item} />;
-  return <ChangeCard {...props} item={item} />;
+  return item.stage === null ? <ChangeCard {...props} item={item} /> : <GitCard {...props} item={item} />;
 }
 
 /* ---------- The frame every card shares ---------- */
@@ -146,110 +151,340 @@ function useCardFolds(): Folds {
   };
 }
 
-function ChangeCard(props: CardProps & { item: ChangeItem }) {
-  const { item, feed, actions } = props;
+interface Dismissing {
+  send: (label: OpenBlock['dismissLabel']) => Promise<void>;
+  writing: boolean;
+  refused: readonly Refusal[];
+  failure: string | null;
+}
+
+function useDismiss({ item, actions }: { item: ChangeItem; actions: FeedActions }): Dismissing {
   const data = useData();
   const exec = useExecApi();
   const { ui } = useServices();
-  const me = useMe();
-  const folds = useCardFolds();
   const [writing, setWriting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [refused, setRefused] = useState<readonly Refusal[]>([]);
 
-  const p = item.view.proposal;
-  const open = item.kind !== 'failed';
-  const requests = arr(p.spec.api?.requests).map(changeRequest);
-  const { live } = useLiveObjects(item.name, p.metadata.resourceVersion ?? '', requests, open);
-  // The Feed asks for no dry run: the conversation that drafted the change does, when it is reviewed.
-  const block = changeBlock({ name: item.name, view: item.view, preview: null, ran: null, live, kindOf: feed.kindOf, siblings: feed.siblings, me, expirySeconds: feed.expirySeconds, now: feed.now });
-  if (block.state !== 'open' && block.state !== 'closed') return null;
-
-  const dismiss = async () => {
-    const uid = p.metadata.uid;
-    if (!uid || block.state !== 'open') return;
+  const send = async (label: OpenBlock['dismissLabel']) => {
+    const uid = item.view.proposal.metadata.uid;
+    if (!uid) return;
     setWriting(true);
     setFailure(null);
     setRefused([]);
-    const done = await dismissChange({ exec, ui, name: item.name, uid, headline: item.head, label: block.dismissLabel });
+    const done = await dismissChange({ exec, ui, name: item.name, uid, headline: item.head, label });
     if (done.kind === 'refused') setRefused(done.refusals);
     if (done.kind === 'failed') setFailure(done.message);
     if (done.kind === 'done' || (done.kind === 'failed' && done.gone)) actions.dropPick(item.key);
     if (done.kind !== 'failed' || done.gone) await data.proposals.refresh();
     setWriting(false);
   };
+  return { send, writing, refused, failure };
+}
 
-  const warned = item.kind === 'failed' ? null : item.warned;
+function ChangeFoot({ item, actions, dismissing, children }: { item: ChangeItem; actions: FeedActions; dismissing: Dismissing; children?: ReactNode }) {
+  const { refused, failure } = dismissing;
+  const redo = item.kind === 'failed';
+  const words = { review: 'Review change', access: 'Review request', repo: 'Review request', pr: 'Open change', failed: 'Open change' }[item.kind];
+  return (
+    <>
+      {refused.length > 0 && <CannotAct refusals={refused} />}
+      <div className="acts">
+        {redo && (
+          <Btn act={`redo:${item.name}`} pri onClick={() => actions.redo(item)}>
+            Ask Kaddie for a new change
+          </Btn>
+        )}
+        <Btn act={`prop:${item.name}`} pri={!redo && item.kind !== 'pr'} onClick={() => actions.review(item)}>
+          {words}
+        </Btn>
+        {children}
+      </div>
+      {failure && (
+        <p className="sendfail" role="alert">
+          <Text value={failure} />
+        </p>
+      )}
+    </>
+  );
+}
+
+function Justification({ text }: { text: string }) {
+  return text ? (
+    <p className="words">
+      <Text value={text} />
+    </p>
+  ) : null;
+}
+
+function Risk({ text }: { text: string | null }) {
+  return text ? (
+    <p className="risk">
+      <Icon name="bad" />
+      <span>
+        <b>High risk.</b>{' '}
+        <Text value={text} />
+      </span>
+    </p>
+  ) : null;
+}
+
+function Covered({ warned, now, actions }: { warned: Signal | null; now: number; actions: FeedActions }) {
+  if (!warned) return null;
+  return (
+    <Warned>
+      {warned.source === 'shadow' ? (
+        <>
+          The trigger <TriggerLink name={warned.trigger} actions={actions} /> matched
+        </>
+      ) : (
+        <>
+          Kubernetes reported{' '}
+          <b>
+            <Text value={warned.reason} />
+          </b>
+        </>
+      )}{' '}
+      {times(warned.count)}, last {when(warned.last, now).toLowerCase()}
+    </Warned>
+  );
+}
+
+function ChangeCard(props: CardProps & { item: ChangeItem }) {
+  const { item, feed, actions } = props;
+  const me = useMe();
+  const folds = useCardFolds();
+  const dismissing = useDismiss(props);
+
+  const p = item.view.proposal;
+  const requests = arr(p.spec.api?.requests).map(changeRequest);
+  const { live } = useLiveObjects(item.name, p.metadata.resourceVersion ?? '', requests, item.kind !== 'failed');
+  // The Feed asks for no dry run: the conversation that drafted the change does, when it is reviewed.
+  const block = changeBlock({ name: item.name, view: item.view, preview: null, ran: null, live, kindOf: feed.kindOf, siblings: feed.siblings, me, expirySeconds: feed.expirySeconds, now: feed.now });
+  if (block.state !== 'open' && block.state !== 'closed') return null;
+
+  const { repository } = item.view;
   return (
     <Frame
       {...props}
       left={
         <>
           {block.state === 'closed' && <p className="by">{block.by}</p>}
-          {block.justification && (
-            <p className="words">
-              <Text value={block.justification} />
-            </p>
-          )}
-          {warned && (
-            <p className="kube">
-              <Icon name="bad" />
-              <span>
-                {warned.source === 'shadow' ? (
-                  <>
-                    The trigger <TriggerLink name={warned.trigger} actions={actions} /> matched
-                  </>
-                ) : (
-                  <>
-                    Kubernetes reported{' '}
-                    <b>
-                      <Text value={warned.reason} />
-                    </b>
-                  </>
-                )}{' '}
-                {times(warned.count)}, last {when(warned.last, feed.now).toLowerCase()}
-              </span>
-            </p>
-          )}
-          {block.state === 'open' && block.risk && (
-            <p className="risk">
-              <Icon name="bad" />
-              <span>
-                <b>High risk.</b>{' '}
-                <Text value={block.risk} />
-              </span>
-            </p>
-          )}
+          <Justification text={block.justification} />
+          <Covered warned={item.warned} now={feed.now} actions={actions} />
+          {block.state === 'open' && <Risk text={block.risk} />}
         </>
       }
-      right={block.access ? <AccessTable access={block.access} /> : <ChangeTable block={block} folds={folds} cut />}
+      right={block.access ? <AccessTable access={block.access} /> : repository ? <RepositoryTable request={repository} /> : <ChangeTable block={block} folds={folds} cut />}
       origin={<OriginLine item={item} actions={actions} />}
       foot={
-        <>
-          {refused.length > 0 && <CannotAct refusals={refused} />}
-          <div className="acts">
-            {!open && (
-              <Btn act={`redo:${item.name}`} pri onClick={() => actions.redo(item)}>
-                Ask Kaddie for a new change
-              </Btn>
-            )}
-            <Btn act={`prop:${item.name}`} pri={open} onClick={() => actions.review(item)}>
-              {item.kind === 'access' ? 'Review request' : open ? 'Review change' : 'Open change'}
+        <ChangeFoot item={item} actions={actions} dismissing={dismissing}>
+          {block.state === 'open' && (
+            <Btn
+              act={`dismiss:${item.name}`}
+              quiet
+              busy={dismissing.writing}
+              disabled={refusesDismiss(dismissing.refused) || props.cant !== null}
+              why={props.cant ?? undefined}
+              onClick={() => void dismissing.send(block.dismissLabel)}
+            >
+              {block.dismissLabel}
             </Btn>
-            {block.state === 'open' && (
-              <Btn act={`dismiss:${item.name}`} quiet busy={writing} disabled={refusesDismiss(refused) || props.cant !== null} why={props.cant ?? undefined} onClick={() => void dismiss()}>
-                {block.dismissLabel}
-              </Btn>
-            )}
-          </div>
-          {failure && (
-            <p className="sendfail" role="alert">
-              <Text value={failure} />
-            </p>
           )}
-        </>
+        </ChangeFoot>
       }
     />
+  );
+}
+
+/** What a repository request asks for, in place of its patch. */
+function RepositoryTable({ request }: { request: RepositoryRequest }) {
+  const { name, deployPaths } = request;
+  const paths = deployPaths.length ? (
+    <ul className="dpaths">
+      {deployPaths.map((d) => {
+        const command = renderCommand(d);
+        return (
+          <li key={d.name}>
+            <b>
+              <Code value={d.name} />
+            </b>
+            <span className="soft">
+              Folder <Code value={d.path} />
+              {d.namespace && (
+                <>
+                  , namespace <Code value={d.namespace} />
+                </>
+              )}
+            </span>
+            {command ? (
+              <code className="cmd">
+                <Text value={command} />
+              </code>
+            ) : (
+              <span className="soft">Plain YAML files, read as they are</span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  ) : request.action === 'Add' ? (
+    'None yet'
+  ) : (
+    'None'
+  );
+  return (
+    <Rows
+      rows={[
+        ['Name', <Code key="n" value={name} />],
+        ...(request.action === 'Add'
+          ? ([
+              ['Address', <Code key="a" value={request.url} />],
+              ['Target branch', <Code key="b" value={request.targetBranch} />],
+            ] satisfies Row[])
+          : []),
+        ['Deploy paths', paths],
+      ]}
+    />
+  );
+}
+
+/* ---------- A change that goes through a pull request ---------- */
+
+const LOADING = (): LiveRead => ({ state: 'loading' });
+
+function GitCard(props: CardProps & { item: ChangeItem }) {
+  const { item, feed, actions } = props;
+  const me = useMe();
+  const folds = useCardFolds();
+  const dismissing = useDismiss(props);
+  const pausedId = useId();
+
+  const p = item.view.proposal;
+  const { repository: repositoryName = '', edits: rawEdits } = p.spec.git ?? {};
+  const run = useResource(useData().runState);
+  const repository = run.value?.repositories.find((r) => r.name === repositoryName);
+  const pr = p.status?.pr ?? {};
+  const link = pullRequestLink(pr.url, repository?.url);
+  const edits = useMemo(() => gitEdits(rawEdits), [rawEdits]);
+  const blockOf = (live: (index: number) => LiveRead) =>
+    changeBlock({ name: item.name, view: item.view, preview: null, ran: null, live, kindOf: feed.kindOf, siblings: feed.siblings, me, expirySeconds: feed.expirySeconds, now: feed.now });
+
+  // A render holds up to 200 requests, so only the objects of the open rows are read.
+  const rendered = arr(p.status?.render?.requests).map(changeRequest);
+  const closed = blockOf(LOADING);
+  const open = item.kind === 'review' && 'requests' in closed ? closed.requests.filter((r) => folds.get(`req:${item.name}:${r.index}`) ?? r.startsOpen).map((r) => r.index) : [];
+  const { live } = useLiveObjects(
+    item.name,
+    p.metadata.resourceVersion ?? '',
+    open.flatMap((i) => rendered[i] ?? []),
+    item.kind === 'review',
+  );
+  const block = blockOf((index) => (open.includes(index) ? live(open.indexOf(index)) : LOADING()));
+  if (block.state !== 'git') return null;
+
+  const paused = run.value?.mode === 'ExecutionPaused';
+  const { readType } = item.view;
+  const branch = repository?.targetBranch;
+  return (
+    <Frame
+      {...props}
+      left={
+        <>
+          {item.kind === 'failed' && <NotOpened proposal={p} paths={edits.map((e) => e.path)} />}
+          <Justification text={block.justification} />
+          <Covered warned={item.warned} now={feed.now} actions={actions} />
+          <Risk text={block.risk} />
+          {item.kind === 'pr' && paused && <Warned>Changes are paused. Kaddie marks this pull request as failing until someone resumes.</Warned>}
+        </>
+      }
+      right={
+        item.kind === 'pr' ? (
+          <>
+            <PullRequestTable pr={pr} repository={repositoryName} branch={branch} />
+            {pr.url && link === null && (run.value || run.error) && <Warned>This address isn’t on the host of the registered repository, so it isn’t a link.</Warned>}
+          </>
+        ) : (
+          <>
+            <p className="by">
+              Pull request to <Code value={repositoryName} />
+              {branch && (
+                <>
+                  , into <Code value={branch} />
+                </>
+              )}
+            </p>
+            {readType ? (
+              <AccessTable access={{ resource: readType.resource, allows: 'get, list, watch', where: 'Every namespace' }} />
+            ) : block.requests.length > 0 ? (
+              <ChangeTable block={block} folds={folds} cut />
+            ) : (
+              <GitEdits name={item.name} edits={edits} folds={folds} cut />
+            )}
+          </>
+        )
+      }
+      origin={<OriginLine item={item} actions={actions} />}
+      foot={
+        <ChangeFoot item={item} actions={actions} dismissing={dismissing}>
+          {canDismiss(item) && run.value?.mode !== 'Halted' && (
+            <>
+              <Btn
+                act={`dismiss:${item.name}`}
+                quiet
+                busy={dismissing.writing}
+                disabled={refusesDismiss(dismissing.refused) || props.cant !== null || paused}
+                why={props.cant ?? (paused ? pausedId : undefined)}
+                onClick={() => void dismissing.send('Dismiss')}
+              >
+                Dismiss
+              </Btn>
+              {paused && (
+                <p className="soft" id={pausedId}>
+                  Changes are paused, so this can’t be dismissed.
+                </p>
+              )}
+            </>
+          )}
+        </ChangeFoot>
+      }
+    />
+  );
+}
+
+/** Why no pull request was opened, and which check each edit failed. */
+function NotOpened({ proposal, paths }: { proposal: LiveProposal; paths: readonly string[] }) {
+  const { reason = '', details = [] } = proposal.status?.pushFailure ?? {};
+  const lines = details.map(({ edit, check = '' }) => (edit === undefined ? check : `${paths[edit] ?? `edit ${edit + 1}`}: ${check}`));
+  return (
+    <>
+      <p className="by">
+        <Text value={pushFailedLine(reason)} />
+      </p>
+      {lines.length > 0 && (
+        <pre>
+          <Text value={lines.join('\n')} />
+        </pre>
+      )}
+    </>
+  );
+}
+
+function PullRequestTable({ pr, repository, branch }: { pr: PRStatus; repository: string; branch: string | undefined }) {
+  const rows: Row[] = [];
+  if (pr.number !== undefined) rows.push(['Pull request', `#${pr.number}`]);
+  if (pr.url) rows.push(['Address', <Code key="u" value={pr.url} />]);
+  rows.push(['Repository', <Code key="r" value={repository} />]);
+  if (branch) rows.push(['Target branch', <Code key="t" value={branch} />]);
+  if (pr.branch) rows.push(['Branch', <Code key="b" value={pr.branch} />]);
+  return <Rows rows={rows} />;
+}
+
+function Code({ value }: { value: string }) {
+  return (
+    <code>
+      <Text value={value} />
+    </code>
   );
 }
 
@@ -273,7 +508,9 @@ function OriginLine({ item, actions }: { item: ChangeItem; actions: FeedActions 
 
 /* ---------- A warning ---------- */
 
-function Rows({ rows }: { rows: [string, ReactNode][] }) {
+type Row = [string, ReactNode];
+
+function Rows({ rows }: { rows: Row[] }) {
   return (
     <div className="req">
       <table>
@@ -298,7 +535,7 @@ function WarningCard(props: CardProps & { item: Extract<FeedItem, { kind: 'warni
       <Text value={w.owner.kind} /> <ObjectName object={w.owner} />
     </>
   );
-  const rows: [string, ReactNode][] =
+  const rows: Row[] =
     w.source === 'shadow'
       ? [
           ['Object', named],
@@ -319,7 +556,7 @@ function WarningCard(props: CardProps & { item: Extract<FeedItem, { kind: 'warni
                     </code>
                   </>,
                 ],
-              ] as [string, ReactNode][])),
+              ] as Row[])),
           [
             'Reason',
             <code key="r">

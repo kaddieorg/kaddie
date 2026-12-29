@@ -248,7 +248,11 @@ export function ChangeBlockItem({ name, drafted = '', actions, focus }: { name: 
           <h3 aria-level={2}>
             <Text value={block.headline} />
           </h3>
-          {by && <p className="by">{by}</p>}
+          {by && (
+            <p className="by">
+              <Text value={by} />
+            </p>
+          )}
           {block.justification && (
             <p className="words all">
               <Text value={block.justification} />

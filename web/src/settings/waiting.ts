@@ -6,8 +6,6 @@ import type { SettingsPage } from '../routes';
 import { openStage, type OpenStage } from '../sessions/change';
 import { patchesReadRole, requestsOf, setsConfig } from '../sessions/changeWords';
 import { requestFields, type ChangeRequest } from '../sessions/fields';
-import { gitStage } from '../sessions/gitStage';
-import { lineDiff } from '../sessions/lineDiff';
 
 const SYSTEM = 'kaddie-system';
 
@@ -22,6 +20,14 @@ const CONFIG_KEYS: ReadonlyMap<string, string> = new Map([
   ['deployPaths', 'repositories'],
 ]);
 
+/** The lines that one text has more often than the other. A line that only moved is not one, so the texts need no diff. */
+function changedLines(before: string, after: string): string[] {
+  const extra = new Map<string, number>();
+  for (const line of before.split('\n')) extra.set(line, (extra.get(line) ?? 0) + 1);
+  for (const line of after.split('\n')) extra.set(line, (extra.get(line) ?? 0) - 1);
+  return [...extra].flatMap(([line, n]) => (n === 0 ? [] : line));
+}
+
 /** The fields of the SREConfig that the edits of a change set, as far as their text shows it. */
 function editedFields({ spec }: LiveProposal): string[] {
   return arr(spec.git?.edits)
@@ -30,17 +36,24 @@ function editedFields({ spec }: LiveProposal): string[] {
       const after = str(e.newText) || str(e.content);
       const kind = /^kind:\s*(\w+)/m.exec(after)?.[1];
       if (kind && kind !== 'SREConfig') return [];
-      return lineDiff(str(e.oldText), after)
-        .filter((line) => line.mark !== ' ')
-        .flatMap((line) => {
-          const key = /^[\s-]*(\w+):/.exec(line.text)?.[1] ?? '';
-          return CONFIG_KEYS.get(key) ?? (kind ? key : []);
-        });
+      return changedLines(str(e.oldText), after).flatMap((line) => {
+        const key = /^[\s-]*(\w+):/.exec(line)?.[1] ?? '';
+        return CONFIG_KEYS.get(key) ?? (kind ? key : []);
+      });
     });
 }
 
+/* A page asks about every change each time it is drawn. A change that is read again is another object. */
+const known = new WeakMap<LiveProposal, ReadonlySet<string>>();
+
 /** The fields of the SREConfig's spec that a change sets. Until a Git change is rendered, its edits say so. */
 function configFields(p: LiveProposal, requests: readonly ChangeRequest[]): ReadonlySet<string> {
+  let fields = known.get(p);
+  if (!fields) known.set(p, (fields = readConfigFields(p, requests)));
+  return fields;
+}
+
+function readConfigFields(p: LiveProposal, requests: readonly ChangeRequest[]): ReadonlySet<string> {
   if (p.spec.type === 'Git' && requests.length === 0) return new Set(editedFields(p));
   return new Set(requests.filter(setsConfig).flatMap((r) => requestFields(r, null).flatMap((f) => /^spec\.(\w+)/.exec(f.path)?.[1] ?? [])));
 }
@@ -93,13 +106,3 @@ export function waitingChanges(proposals: readonly ProposalView[], page: Setting
     return stage && isAbout(view, page) ? [{ view, stage, rolling: false }] : [];
   });
 }
-
-/** How long after its approval a merged change can still be rolling out. The status has no time for the merge. */
-const JUST_MERGED_MS = 24 * 60 * 60 * 1000;
-
-/**
- * Whether a merged change may still be on its way to the cluster. One that something later overrode never matches the
- * cluster again, so an old one is not waited for.
- */
-export const justMerged = (p: LiveProposal, now: number): boolean =>
-  p.spec.type === 'Git' && gitStage(p, 0, now) === 'merged' && now - Date.parse(p.status?.approval?.actedAt ?? '') < JUST_MERGED_MS;

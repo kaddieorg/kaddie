@@ -64,7 +64,7 @@ const repository = (status: Status = {}) =>
     { repository: SHOP },
   );
 
-const ACCESS = ['Resource: nodes', 'Allows: get, list, watch', 'Where: Every namespace'];
+const ACCESS = ['API group: core', 'Resource: nodes', 'Allows: get, list, watch', 'Where: Every namespace'];
 const REPOSITORY = ['Name: shop', 'Address: https://git.example.com/shop.git', 'Target branch: main', 'Deploy paths: webFolder charts/web, namespace shophelm template . --namespace shop'];
 const REFUSAL = 'admission webhook "policy.example.com" denied the request';
 const failed: Status = { execution: { phase: 'Failed', actedBy: 'sam', actedAt: new Date().toISOString(), results: [{ outcome: 'Failed', message: REFUSAL }] } };
@@ -129,13 +129,18 @@ const approval = { phase: 'ReadyForPR', actedBy: 'sam', actedAt: new Date().toIS
 it.each([
   ['open', [PODS], { approval, pr: { state: 'Open', number: 7 } }],
   ['merged', [PODS], { approval, pr: { state: 'Merged', number: 7 } }],
-  ['merged and synced', [PODS, NODES], { approval, pr: { state: 'Merged', number: 7 } }],
 ])('a Git access request keeps its name once its pull request is %s', async (_, live, status) => {
   show(gitAccess(status), { live });
   expect(text(await drawn(`[data-pr="${NAME}"]`), 'h3')).toBe('Let Kaddie read nodes');
   const c = await card();
   expect(text(c, 'h3')).toBe('Let Kaddie read nodes');
   expect(rows(c)).toEqual(ACCESS);
+});
+
+it('names a merged change by its object once the live role no longer says what it added', async () => {
+  show(gitAccess({ approval, pr: { state: 'Merged', number: 7 } }), { live: [PODS, NODES] });
+  expect(text(await drawn(`[data-pr="${NAME}"]`), 'h3')).toBe('Change clusterroles kaddie-agent-read');
+  expect(text(await card(), 'h3')).toBe('Change clusterroles kaddie-agent-read');
 });
 
 it.each([

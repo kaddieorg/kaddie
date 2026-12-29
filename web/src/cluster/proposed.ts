@@ -1,4 +1,4 @@
-/* The objects open changes would create, which are not in the cluster yet. Pure. */
+/* The objects that changes are still to create. One that is already in the cluster is drawn as it is there. Pure. */
 import type { ProposalView } from '../api/exec';
 import type { LiveProposal } from '../api/k8s';
 import { obj, splitApiVersion, str } from '../api/decode';
@@ -6,12 +6,13 @@ import { isOpenChange } from '../sessions/change';
 import { requestsOf } from '../sessions/changeWords';
 import { parsedBody } from '../sessions/fields';
 import { GIT_STAGES, gitStage } from '../sessions/gitStage';
+import { justMerged } from '../sessions/merged';
 import type { ProposedObject } from './model';
 import type { KindInfo } from './types';
 
-/** Whether what a change creates may still come: it waits for someone, or for its pull request to be merged. */
+/** Whether what a change creates may still come: it waits for someone, for its pull request to be merged, or for the sync. */
 const mayCreate = (p: LiveProposal, expirySeconds: number, now: number): boolean =>
-  p.spec.type === 'Git' ? GIT_STAGES[gitStage(p, expirySeconds, now)].held : isOpenChange(p, expirySeconds, now);
+  p.spec.type === 'Git' ? GIT_STAGES[gitStage(p, expirySeconds, now)].held || justMerged(p, now) : isOpenChange(p, expirySeconds, now);
 
 export function proposedObjects(views: readonly ProposalView[], kinds: readonly KindInfo[], expirySeconds: number, now: number): ProposedObject[] {
   return views.flatMap((view) => {

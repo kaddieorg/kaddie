@@ -1,5 +1,6 @@
 /* Settings, Repositories: the rules of the form, what the page asks Kaddie for. Pure. */
 import type { Repository } from '../api/k8s';
+import { quotedName } from '../components/Text/escape';
 
 export interface RepositoryForm {
   url: string;
@@ -63,10 +64,10 @@ export const patchSecret = (host: string): string =>
   `kubectl -n kaddie-system patch secret kaddie-git-credentials --type merge \\\n  -p "{\\"stringData\\":{\\"${host}\\":\\"$TOKEN\\"}}"`;
 
 export const registerAsk = ({ name, url, branch }: RepositoryForm): string =>
-  `Register the git repository ${name} (${url}, target branch ${branch}). The token for ${hostOf(url)} is in the Secret kaddie-git-credentials. Find what deploys from it to this cluster and include its deploy paths.`;
+  `Register the git repository ${quotedName(name)} (${url}, target branch ${quotedName(branch)}). The token for ${hostOf(url)} is in the Secret kaddie-git-credentials. Find what deploys from it to this cluster and include its deploy paths.`;
 
 export const deployPathsAsk = (name: string): string =>
-  `Check the deploy paths of the repository ${name} against what deploys from it to this cluster, and propose a change if they differ.`;
+  `Check the deploy paths of the repository ${quotedName(name)} against what deploys from it to this cluster, and propose a change if they differ.`;
 
 /** What is known of whether Kaddie can read a repository. */
 export interface Health {

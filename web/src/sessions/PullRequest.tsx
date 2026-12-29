@@ -65,19 +65,20 @@ function Details({ pr, repository, linked }: { pr: PRStatus; repository: string;
   const registered = run.value?.repositories.find((r) => r.name === repository);
   const href = linked ? pullRequestLink(pr.url, registered?.url) : null;
   const known = run.value !== undefined || run.error !== null;
-  const inert = linked && known && href === null && pr.url ? pr.url : null;
+  const inert = linked && known && href === null && !!pr.url;
+  const address = href ?? (inert ? pr.url : null);
   const number = pr.number === undefined ? null : `#${pr.number}`;
   const why = !run.value
     ? 'the registered repositories couldn’t be read, so this address can’t be checked.'
     : !registered
       ? `${repository} is no longer registered, so this address can’t be checked.`
-      : `this address isn’t https on the host of ${repository}.`;
+      : `this address isn’t a page of the registered repository ${repository}.`;
   return (
     <>
       <div className="req">
         <table>
           <tbody>
-            {(number || href || inert) && (
+            {(number || address) && (
               <Row name="Pull request">
                 {href ? (
                   <HostLink href={href} className="obj">
@@ -86,10 +87,10 @@ function Details({ pr, repository, linked }: { pr: PRStatus; repository: string;
                 ) : (
                   number
                 )}
-                {inert && (
+                {address && (number || !href) && (
                   <>
                     {number && ' '}
-                    <Code value={inert} />
+                    <Code value={address} />
                   </>
                 )}
               </Row>
@@ -135,18 +136,31 @@ function Opening({ repository, approvedAt }: { repository: string; approvedAt: s
   );
 }
 
-function Landing({ after: { waiting, rollout } }: { after: AfterMerge }) {
-  if (rollout) {
-    return (
-      <p className="roll">
-        <Spin />
-        <span>
-          Rolling out: {rollout.updated} of {plural(rollout.wanted, 'pod')} updated
-        </span>
-      </p>
-    );
-  }
-  return waiting ? <p className="by">The cluster changes at the next sync.</p> : null;
+const SYNC = {
+  waiting: 'The cluster changes at the next sync.',
+  late: 'The cluster doesn’t hold all of this change. It was approved more than a day ago, so a later change may have replaced it.',
+} as const;
+
+function Landing({ after: { sync, rollout, synced } }: { after: AfterMerge }) {
+  return (
+    <>
+      {rollout && (
+        <p className="roll">
+          <Spin />
+          <span>
+            Rolling out: {rollout.updated} of {plural(rollout.wanted, 'pod')} updated
+          </span>
+        </p>
+      )}
+      {sync && <p className="by">{SYNC[sync]}</p>}
+      {!!synced?.uncompared && (
+        <p className="by">
+          {synced.uncompared} of {plural(synced.count, 'request')} can’t be compared with the cluster from here.
+        </p>
+      )}
+      {synced?.partial && <p className="by">Part of this change wasn’t rendered, so that part can’t be compared with the cluster.</p>}
+    </>
+  );
 }
 
 /** The pull request of an approved change, from the request to open it until it is merged and live, or closed. */
@@ -160,7 +174,7 @@ export function PullRequest({ name, actions }: { name: string; actions: BlockAct
   const stage = p && gitStage(p, 0, 0);
   const li = useRef<HTMLLIElement>(null);
   const [pointed, setPointed] = useState(false);
-  const after = useAfterMerge(stage === 'merged' ? name : null);
+  const after = useAfterMerge(p && stage === 'merged' ? p : null);
   if (!p || !stage || !isApproved(stage) || !known || (kinds.value === undefined && !kinds.error)) return null;
 
   const kindOf = kinds.value ?? (() => undefined);
@@ -173,7 +187,7 @@ export function PullRequest({ name, actions }: { name: string; actions: BlockAct
   const outcome = outcomeOf(stage, p.status ?? {});
   const checks = stage === 'notopened' ? failedChecks(p) : '';
   // An object the change creates is on the Cluster page once it is synced.
-  const workload = [...arr(render?.requests).map(changeRequest).filter((r) => r.verb === 'patch'), ...after.held.filter((r) => r.verb === 'create')]
+  const workload = [...arr(render?.requests).map(changeRequest).filter((r) => r.verb === 'patch'), ...(after.synced?.held ?? []).filter((r) => r.verb === 'create')]
     .map((r) => target(r, kindOf))
     .find(isWorkload);
   const again =

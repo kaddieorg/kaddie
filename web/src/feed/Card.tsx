@@ -16,7 +16,7 @@ import { Warned, type Folds } from '../sessions/ChangeTable';
 import { notOpenedLine } from '../sessions/changeWords';
 import { dismissChange } from '../sessions/dismiss';
 import { changeRequest, type LiveRead } from '../sessions/fields';
-import { Repository } from '../sessions/GitChange';
+import { RenderProblem, Repository } from '../sessions/GitChange';
 import { GitEdits } from '../sessions/GitEdits';
 import { Btn, Code, ObjectName, Rows, type Row } from '../sessions/parts';
 import { pullRequestLink } from '../sessions/prLink';
@@ -272,7 +272,11 @@ function ChangeCard(props: CardProps & { item: ChangeItem }) {
       {...props}
       left={
         <>
-          {block.state === 'closed' && <p className="by">{block.by}</p>}
+          {block.state === 'closed' && (
+            <p className="by">
+              <Text value={block.by} />
+            </p>
+          )}
           <Justification text={block.justification} />
           <Covered warned={item.warned} now={feed.now} actions={actions} />
           {block.state === 'open' && <Risk text={block.risk} />}
@@ -350,12 +354,13 @@ function GitCard(props: CardProps & { item: ChangeItem }) {
       right={
         item.kind === 'pr' ? (
           <>
-            <PullRequestTable pr={pr} repository={repositoryName} branch={repository?.targetBranch} />
-            {pr.url && link === null && (run.value || run.error) && <Warned>This address isn’t on the host of the registered repository, so it isn’t a link.</Warned>}
+            <PullRequestTable pr={pr} link={link} repository={repositoryName} branch={repository?.targetBranch} />
+            {pr.url && link === null && (run.value || run.error) && <Warned>This address isn’t a page of the registered repository, so it isn’t a link.</Warned>}
           </>
         ) : (
           <>
             <Repository name={repositoryName} />
+            <RenderProblem render={block.render} />
             {block.requests.length > 0 ? <Asked block={block} folds={folds} cut /> : <GitEdits name={item.name} edits={edits} folds={folds} cut />}
           </>
         )
@@ -417,10 +422,10 @@ function NotOpened({ proposal }: { proposal: LiveProposal }) {
   );
 }
 
-function PullRequestTable({ pr, repository, branch }: { pr: PRStatus; repository: string; branch: string | undefined }) {
+function PullRequestTable({ pr, link, repository, branch }: { pr: PRStatus; link: string | null; repository: string; branch: string | undefined }) {
   const rows: Row[] = [];
   if (pr.number !== undefined) rows.push(['Pull request', `#${pr.number}`]);
-  if (pr.url) rows.push(['Address', <Code key="u" value={pr.url} />]);
+  if (pr.url) rows.push(['Address', <Code key="u" value={link ?? pr.url} />]);
   rows.push(['Repository', <Code key="r" value={repository} />]);
   if (branch) rows.push(['Target branch', <Code key="t" value={branch} />]);
   if (pr.branch) rows.push(['Branch', <Code key="b" value={pr.branch} />]);

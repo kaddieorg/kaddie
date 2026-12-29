@@ -7,8 +7,6 @@ import type { ObjectRefData } from '../api/types';
 import { plural } from '../ui/words';
 import type { RequestResult } from './change';
 import { changeRequest, parsedBody, requestFields, type ChangeRequest, type Field } from './fields';
-import { gitStage } from './gitStage';
-import { lineDiff } from './lineDiff';
 
 /** The requests of a change. Those of a Git change are the rendered ones: none until it is rendered. */
 export const requestsOf = ({ spec, status }: LiveProposal): ChangeRequest[] =>
@@ -240,28 +238,29 @@ const ruleKey = (rule: unknown): string => {
   return JSON.stringify([r.apiGroups, r.resources, r.verbs, r.resourceNames, r.nonResourceURLs].map((list) => strings(list).sort()));
 };
 
+/** Whether the requests of a Git change are all that it does to the cluster. */
+const isFullyRendered = ({ spec, status }: LiveProposal): boolean => spec.type === 'Git' && status?.render?.phase === 'Rendered';
+
 /**
  * How a Git change differs from `live`, the rules of the read role in the cluster. Its rendered patch holds every rule
- * of the role. Null for a change that does anything else as well.
+ * of the role. Null for a change that does anything else as well, or that may: part of it was not rendered.
  */
 function roleChange(p: LiveProposal, live: readonly RbacRule[]) {
-  const [request, more] = p.spec.type === 'Git' ? requestsOf(p) : [];
+  const [request, more] = isFullyRendered(p) ? requestsOf(p) : [];
   if (!request || more || !patchesReadRole(request)) return null;
   const { rules, ...rest } = obj(parsedBody(request));
   if (Object.keys(rest).length > 0) return null;
   const all = arr(rules);
   const had = new Set(live.map(ruleKey));
   const has = new Set(all.map(ruleKey));
-  return { all, added: all.filter((r) => !had.has(ruleKey(r))), dropped: live.filter((r) => !has.has(ruleKey(r))) };
+  return { added: all.filter((r) => !had.has(ruleKey(r))), dropped: live.filter((r) => !has.has(ruleKey(r))) };
 }
 
 /** The one type a Git change lets Kaddie read. `useReadTypes` puts it on a view. */
 export function addedReadType(p: LiveProposal, live: readonly RbacRule[]): ReadType | undefined {
   const change = roleChange(p, live);
   if (!change || change.dropped.length > 0) return undefined;
-  const { all, added } = change;
-  if (added.length === 0 && gitStage(p, 0, 0) === 'merged') return mergedReadType(p, all);
-  return added.length === 1 ? readRuleType(added[0]) : undefined;
+  return change.added.length === 1 ? readRuleType(change.added[0]) : undefined;
 }
 
 /** The one type a Git change stops Kaddie reading. `useReadTypes` puts it on a view. */
@@ -274,20 +273,9 @@ export function droppedReadType(p: LiveProposal, live: readonly RbacRule[]): Rea
 function readRuleType(rule: unknown): ReadType | undefined {
   const [group] = strings(obj(rule).apiGroups);
   const [resource] = strings(obj(rule).resources);
-  if (group === undefined || !resource) return undefined;
+  if (group === undefined || !resource || group === '*' || resource === '*') return undefined;
   const read: RbacRule = { apiGroups: [group], resources: [resource], verbs: ['get', 'list', 'watch'] };
   return ruleKey(rule) === ruleKey(read) ? { group, resource } : undefined;
-}
-
-/** Once a merged change is synced the live role lacks nothing. The rule it added is then the one its edits name in agentRead.extraResources. */
-function mergedReadType(p: LiveProposal, rules: readonly unknown[]): ReadType | undefined {
-  const written = arr(p.spec.git?.edits)
-    .map(obj)
-    .flatMap((e) => lineDiff(str(e.oldText), str(e.newText)))
-    .filter((line) => line.mark === '+')
-    .map((line) => /^[\s-]*resource:\s*["']?([\w./-]+)/.exec(line.text)?.[1]);
-  const named = rules.flatMap((r) => readRuleType(r) ?? []).filter((t) => written.includes(t.resource));
-  return named.length === 1 ? named[0] : undefined;
 }
 
 function headlineOf(requests: readonly Named[], readType: string | undefined, removedType?: string): string {
@@ -342,7 +330,7 @@ export function headline(view: NamedView, kindOf: KindOf): string {
     const edits = arr(spec.git?.edits);
     return edits.length === 1 ? `Edit ${str(obj(edits[0]).path)}` : `Edit ${edits.length} files in ${spec.git?.repository ?? ''}`;
   }
-  const settings = spec.type === 'Git' && configHead(requests);
+  const settings = isFullyRendered(view.proposal) && configHead(requests);
   if (settings) return settings;
   return headlineOf(
     requests.map((r) => ({ verb: r.verb, object: target(r, kindOf), paths: requestFields(r, null).map((f) => f.path) })),

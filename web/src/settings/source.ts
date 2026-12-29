@@ -3,6 +3,7 @@
    it loads the values.
 
    No field takes a credential. The Secret is named, and the person creates it by hand. */
+import { quotedName } from '../components/Text/escape';
 
 /** What the person wrote about one input of a tool. Both are optional. */
 export interface InputAbout {
@@ -155,7 +156,7 @@ export function sourceOutput(form: SourceForm, taken: readonly string[]): Source
 export const addAsk = (name: string, out: SourceOutput): string =>
   `Add the tool source ${name}.${out.secret ? ` The Secret tools-${name} already exists.` : ''}\n\n${out.yaml}`;
 
-/** The person finishes this one. */
-export const editAsk = (name: string): string => `Change the tool source ${name}: `;
+/** The person finishes this one. A source that isn't valid is listed under the name it was given, whatever that holds. */
+export const editAsk = (name: string): string => `Change the tool source ${quotedName(name)}: `;
 
-export const removeAsk = (name: string): string => `Remove the tool source ${name}.`;
+export const removeAsk = (name: string): string => `Remove the tool source ${quotedName(name)}.`;

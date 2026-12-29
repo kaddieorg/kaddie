@@ -3,8 +3,8 @@ import type { Obj } from '../api/decode';
 import { ApiError } from '../api/errors';
 import type { EventsApi, WarningEvent } from '../api/events';
 import type { ExecApi, Preview, ProposalView } from '../api/exec';
-import type { DeploymentItem, K8sApi, QuotaItem, RbacRule, Repository, SreConfig, TriggerItem } from '../api/k8s';
-import { objectApiPath, type KubeObject, type ResourceAddress, type ResourcesApi, type ResourceType } from '../api/resources';
+import type { DeploymentItem, K8sApi, LiveProposal, QuotaItem, RbacRule, Repository, SreConfig, TriggerItem } from '../api/k8s';
+import type { KubeObject, ResourceAddress, ResourcesApi, ResourceType } from '../api/resources';
 import type { SessionsApi } from '../api/sessions';
 import type { ToolCatalog, ToolsApi } from '../api/tools';
 import type { PublicConfig, SessionSummary, TriggerInstance } from '../api/types';
@@ -14,6 +14,7 @@ import { createClusterStore, type ClusterStore } from '../cluster/store';
 import { kindLookup, type KindOf } from '../sessions/changeWords';
 import type { LiveRead } from '../sessions/fields';
 import type { ListFilter } from '../sessions/list';
+import { isFollowed, syncedOf, type Synced } from '../sessions/merged';
 import { Resource, resourceFamily } from '../state/resource';
 import type { LanguageModel } from './languageModel';
 import { markOf, type Mark } from './ownership';
@@ -64,6 +65,8 @@ export interface Data {
   proposals: Resource<ProposalView[]>;
   proposal: (name: string) => Resource<ProposalView | null>;
   preview: (name: string, resourceVersion: string) => Resource<Preview>;
+  /** What the cluster holds of a merged change. It is compared again until that settles or the change is too old to follow. */
+  merged: (proposal: LiveProposal) => Resource<Synced>;
   liveObject: (address: ResourceAddress, version: string) => Resource<LiveRead>;
   workload: (address: ResourceAddress) => Resource<KubeObject | null>;
   kinds: Resource<KindOf>;
@@ -189,6 +192,13 @@ export function createData(deps: DataDeps): Data {
     const name = key.slice(0, key.indexOf('\n'));
     return new Resource<Preview>((signal) => deps.exec.preview(name, signal), { keep: true });
   });
+  const merges = resourceFamily((key: string) => {
+    const [name = '', approvedAt] = key.split('\n');
+    const r: Resource<Synced> = new Resource<Synced>((signal) => deps.exec.preview(name, signal).then(syncedOf), {
+      pollMs: () => (r.get().value?.settled || !isFollowed(approvedAt, Date.now()) ? 0 : pollMs()),
+    });
+    return r;
+  });
 
   const addresses = new Map<string, ResourceAddress>();
   const objects = resourceFamily((key: string) => {
@@ -203,7 +213,7 @@ export function createData(deps: DataDeps): Data {
     );
   });
   const liveObject = (address: ResourceAddress, version: string) => {
-    const key = `${version}\n${objectApiPath(address)}`;
+    const key = `${version}\n${JSON.stringify(address)}`;
     addresses.set(key, address);
     return objects(key);
   };
@@ -217,7 +227,7 @@ export function createData(deps: DataDeps): Data {
     return r;
   });
   const workload = (address: ResourceAddress) => {
-    const key = objectApiPath(address);
+    const key = JSON.stringify(address);
     addresses.set(key, address);
     return workloads(key);
   };
@@ -342,6 +352,7 @@ export function createData(deps: DataDeps): Data {
     proposals,
     proposal,
     preview: (name, resourceVersion) => previews(`${name}\n${resourceVersion}`),
+    merged: ({ metadata, status }) => merges(`${metadata.name}\n${status?.approval?.actedAt ?? ''}`),
     liveObject,
     workload,
     kinds,

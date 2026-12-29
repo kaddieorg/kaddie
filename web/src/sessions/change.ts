@@ -5,8 +5,9 @@
    permissions, and execute pauses before a later step whose dry run had not passed, leaving the change open for the
    person to continue or stop. */
 import { arr, obj, str } from '../api/decode';
-import type { ApproveRequest, ExecuteResponse, Finding, Preview, ProposalView, Refusal } from '../api/exec';
+import type { ApproveRequest, ExecuteResponse, Finding, Preview, ProposalView, Refusal, StaticFinding } from '../api/exec';
 import type { LiveProposal } from '../api/k8s';
+import { objectLabel } from '../components/ObjectRef/resource';
 import type { IconName } from '../ui/icons';
 import { plural } from '../ui/words';
 import {
@@ -105,7 +106,7 @@ export function openStage(p: LiveProposal, expirySeconds: number, now: number): 
 /** Whether a person still has to decide on it in the session. */
 export const isUndecided = (stage: OpenStage): boolean => stage === 'api' || !isApproved(stage);
 
-const accessOf = ({ readType }: ProposalView): Base['access'] => (readType ? { resource: readType.resource, allows: 'get, list, watch', where: 'Every namespace' } : null);
+const accessOf = ({ readType }: ProposalView): Base['access'] => (readType ? { group: readType.group || 'core', resource: readType.resource, allows: 'get, list, watch', where: 'Every namespace' } : null);
 
 /** What an open change says it is. */
 const openStrip = (view: ProposalView) =>
@@ -132,13 +133,21 @@ interface Base {
   tone: 'ask' | 'ok' | 'calm' | 'bad';
   time: Moment | null;
   justification: string;
-  access: { resource: string; allows: 'get, list, watch'; where: 'Every namespace' } | null;
+  access: { group: string; resource: string; allows: 'get, list, watch'; where: 'Every namespace' } | null;
   requests: RequestView[];
   /** Above a list of more than three: "13 steps · 68 fields", with a button that opens or closes every row. */
   count: string | null;
 }
 
-/** What a person may decide about a Git change in review. */
+/** Something to confirm, with everything that it holds for. */
+export interface Reason {
+  text: string;
+  about: 'object' | 'file';
+  /** One for each request or edit. Empty for a reason about the whole change. */
+  names: string[];
+}
+
+/** What a person may decide about a Git change that nobody decided on. */
 export interface GitReview {
   uid: string;
   /** Why no pull request may be opened. */
@@ -146,8 +155,8 @@ export interface GitReview {
   /** Why it may not be dismissed. */
   cannotDismiss: Refusal[];
   /** What to confirm before a pull request is opened, each once, whether or not its request is on screen. */
-  reasons: string[];
-  /** Approves what the preview shows, and confirms only what `reasons` lists. Null while there is nothing to approve. */
+  reasons: Reason[];
+  /** Approves what is shown, and confirms only what `reasons` lists. Null while there is nothing to approve. */
   approval: ApproveRequest | null;
 }
 
@@ -294,17 +303,48 @@ export function failedChecks({ spec, status }: LiveProposal): string {
     .join('\n');
 }
 
+/** Whether a person may still decide on a Git change at this stage. */
+const isWaiting = (stage: GitStage): boolean => stage === 'rendering' || stage === 'review';
+
 /** Whether a change at this stage is drawn beside what the cluster holds now. */
 export const comparesLive = (stage: GitStage): boolean => stage === 'review' || stage === 'opening' || stage === 'open';
 
-function gitReview(uid: string, preview: Preview | null, notes: readonly string[], problem: { text: string } | null): GitReview {
+/** Whether the preview of a change at this stage is read: for the comparison, or for who may dismiss the change. */
+export const isPreviewed = (stage: GitStage): boolean => comparesLive(stage) || isWaiting(stage);
+
+/** What each finding and note is about, with those that say the same as one reason. */
+function reasonsOf(findings: readonly StaticFinding[], views: readonly RequestView[], edits: readonly GitEdit[]): Reason[] {
+  const objects = views.map(({ object }) => `${object.kind} ${objectLabel(object)}`);
+  const said = [
+    ...findings.map(({ explanation: text, edit, request }) =>
+      edit === undefined ? { text, about: 'object' as const, index: request, name: objects[request] } : { text, about: 'file' as const, index: edit, name: edits[edit]?.path },
+    ),
+    ...views.flatMap(({ index, notes }) => notes.map((text) => ({ text, about: 'object' as const, index, name: objects[index] }))),
+  ];
+  const reasons = new Map<string, Reason>();
+  const listed = new Set<string>();
+  for (const { text, about, index, name } of said) {
+    const key = `${about}\n${text}`;
+    const reason = reasons.get(key) ?? { text, about, names: [] };
+    reasons.set(key, reason);
+    const place = `${index}\n${key}`;
+    if (name !== undefined && !listed.has(place)) reason.names.push(name);
+    listed.add(place);
+  }
+  return [...reasons.values()];
+}
+
+function gitReview(p: LiveProposal, stage: GitStage, preview: Preview | null, views: readonly RequestView[], problem: { text: string } | null): GitReview {
+  const uid = p.metadata.uid;
+  const cannotDismiss = preview?.git?.canDismiss ?? [];
+  if (stage === 'rendering') return { uid, refusals: cannotDismiss, cannotDismiss, reasons: [], approval: null };
   const refusals = preview?.canAct ?? [];
-  const risks = (preview?.reasons ?? []).map((f) => f.explanation);
+  const risks = preview?.reasons ?? [];
   return {
     uid,
     refusals,
-    cannotDismiss: preview?.git?.canDismiss ?? [],
-    reasons: distinct([...risks, ...notes, ...(problem ? [problem.text] : [])]),
+    cannotDismiss,
+    reasons: [...reasonsOf(risks, views, gitEdits(p.spec.git?.edits)), ...(problem ? [{ text: problem.text, about: 'object' as const, names: [] }] : [])],
     approval:
       preview?.git && refusals.length === 0
         ? {
@@ -323,9 +363,9 @@ function gitBlock(input: ChangeInput, view: ProposalView): GitBlock {
   const { proposal: p } = view;
   const stage = gitStage(p, input.expirySeconds, input.now);
   const compares = comparesLive(stage);
-  const preview = compares ? input.preview : null;
-  // The preview's own copy of the render is the one that its comparisons are about.
-  const render = preview?.git?.render ?? p.status?.render;
+  // One version of the change is drawn and approved, so the preview of another one is left out until the two agree.
+  const preview = isPreviewed(stage) && input.preview?.resourceVersion === p.metadata.resourceVersion ? input.preview : null;
+  const render = p.status?.render;
 
   const requests = arr(render?.requests).map(changeRequest);
   const single = requests.length === 1;
@@ -356,7 +396,7 @@ function gitBlock(input: ChangeInput, view: ProposalView): GitBlock {
   const who = approval?.actedBy === input.me ? 'you' : approval?.actedBy;
   const approved = isApproved(stage);
   const by = stage === 'expired' ? EXPIRED : !who ? null : approved ? `Approved by ${who} for a pull request.` : stage === 'dismissed' ? dismissedBy(who) : null;
-  const waiting = stage === 'rendering' || stage === 'review';
+  const waiting = isWaiting(stage);
   const { strip, icon, tone } = approved ? ({ strip: 'Change approved', icon: 'check', tone: 'ok' } as const) : waiting ? openStrip(view) : GIT_STAGES[stage];
   const problem = render?.phase ? renderProblem(render) : null;
   return {
@@ -376,7 +416,7 @@ function gitBlock(input: ChangeInput, view: ProposalView): GitBlock {
     render: problem ? { state: 'problem', ...problem } : render?.phase ? { state: 'done' } : stage === 'rendering' ? { state: 'working' } : null,
     requests: views,
     count: countOf(views),
-    review: stage === 'review' ? gitReview(p.metadata.uid ?? '', preview, views.flatMap((v) => v.notes), problem) : null,
+    review: waiting ? gitReview(p, stage, preview, views, problem) : null,
   };
 }
 

@@ -40,15 +40,15 @@ describe('the objects open changes would create', () => {
     ['pull request being opened', { render, approval }, ['search-cache']],
     ['pull request open', { render, approval, pr: { state: 'Open' } }, ['search-cache']],
     ['pull request not opened', { render, approval, pushFailure: { reason: 'BaseTooOld' } }, []],
-    ['merged', { render, approval, pr: { state: 'Merged' } }, []],
+    ['merged', { render, approval, pr: { state: 'Merged' } }, ['search-cache']],
     ['closed', { render, approval, pr: { state: 'Closed' } }, []],
     ['dismissed', { render, approval: { ...approval, phase: 'Dismissed' } }, []],
-  ])('draws what a rendered Git change creates while it may still be merged: %s', (_, status, want) => {
+  ])('draws what a rendered Git change creates while it may still come: %s', (_, status, want) => {
     const { proposal, ...view } = open([]);
     const git: ProposalView = { ...view, proposal: { ...proposal, spec: { type: 'Git', git: { repository: 'platform', edits: [] } }, status } };
     const drawn = (now: number) => proposedObjects([git], kinds, 86_400, now).map((o) => o.name);
     expect(drawn(NOW)).toEqual(want);
-    // Only a change nobody approved expires.
-    expect(drawn(NOW + 2 * 86_400_000)).toEqual(status?.approval ? want : []);
+    // Two days later a change nobody approved has expired, and a merged one is no longer waited for.
+    expect(drawn(NOW + 2 * 86_400_000)).toEqual(status?.approval && status.pr?.state !== 'Merged' ? want : []);
   });
 });

@@ -30,6 +30,16 @@ export function segments(value: string): Segment[] {
   return out;
 }
 
+/**
+ * A name inside a message that a person sends to Kaddie. One that could read as more of the message is put in quotes, on
+ * one line, with what `Text` escapes shown the same way.
+ */
+export function quotedName(name: string): string {
+  if (/^[\w./-]+$/.test(name)) return name;
+  const inner = escaped(name.replace(/["\\]/g, '\\$&')).replace(/[\n\t]/g, (c) => escapeCodePoint(c.charCodeAt(0)));
+  return `"${inner}"`;
+}
+
 export function escaped(value: string): string {
   return segments(value)
     .map((s) => s.text)

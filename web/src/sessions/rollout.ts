@@ -1,13 +1,12 @@
-import { useMemo } from 'react';
-
-import { arr, splitApiVersion } from '../api/decode';
-import type { LiveComparison, Preview } from '../api/exec';
+import { splitApiVersion } from '../api/decode';
+import type { LiveProposal } from '../api/k8s';
 import type { ResourceAddress } from '../api/resources';
 import { rolloutOf, type Rollout } from '../data';
-import { useData, useExecApi } from '../services';
-import { Resource, resourceFamily, useResource, useResources } from '../state/resource';
+import { useData } from '../services';
+import { useResource, useResources } from '../state/resource';
 import type { ClosedBlock } from './change';
-import { changeRequest, type ChangeRequest } from './fields';
+import type { ChangeRequest } from './fields';
+import { isFollowed, type Synced } from './merged';
 
 /** How long after a change was applied its workload's rollout is still shown as the change's. */
 const JUST_APPLIED_MS = 60 * 60 * 1000;
@@ -36,64 +35,36 @@ export function useRollout(block: ClosedBlock | null, requests: readonly ChangeR
   return address ? rolloutOf(object.value) : null;
 }
 
-/** Whether the cluster already is what a rendered request would make it. A create is not compared beyond the object being there. */
-function holds(verb: ChangeRequest['verb'], live: LiveComparison | undefined): boolean {
-  if (verb === 'create') return live?.state === 'AlreadyExists';
-  if (verb === 'delete') return live?.state === 'Missing';
-  return live?.state === 'AsExpected' && live.noEffect;
-}
-
-interface Synced {
-  /** Every request of a full render holds. */
-  all: boolean;
-  /** The requests that hold. */
-  held: ChangeRequest[];
-}
-
-function syncedOf(preview: Preview): Synced {
-  const requests = arr(preview.git?.render?.requests).map(changeRequest);
-  const held = requests.filter((r, i) => holds(r.verb, preview.git?.requests[i]?.live));
-  return { all: preview.git?.render?.phase === 'Rendered' && held.length === requests.length, held };
-}
-
 export interface AfterMerge {
-  /** The cluster does not hold the change yet, as far as the viewer can read. */
-  waiting: boolean;
+  /** Whether a request does not hold yet, as far as the viewer can read. `late`: the change is too old to be followed. */
+  sync: 'waiting' | 'late' | null;
   rollout: Rollout | null;
-  /** The requests the cluster holds. */
-  held: readonly ChangeRequest[];
+  /** What the cluster holds of the change. Undefined until it is compared. */
+  synced: Synced | undefined;
 }
 
-/** What the cluster made of each merged change, by name. One is compared again until the cluster holds every request. */
-export function useAfterMerges(names: readonly string[]): AfterMerge[] {
+/** What the cluster made of each merged change, in order. */
+export function useAfterMerges(proposals: readonly LiveProposal[]): AfterMerge[] {
   const data = useData();
-  const exec = useExecApi();
-  const comparison = useMemo(
-    () =>
-      resourceFamily((name: string) => {
-        const read: Resource<Synced> = new Resource<Synced>((signal) => exec.preview(name, signal).then(syncedOf), {
-          pollMs: () => (read.get().value?.all ? 0 : data.pollMs()),
-        });
-        return read;
-      }),
-    [exec, data],
-  );
-  const reads = useResources(names.map(comparison));
-  const held = reads.map((read) => read?.value?.held ?? []);
+  const now = Date.now();
+  const reads = useResources(proposals.map(data.merged));
+  const followed = proposals.map((p) => isFollowed(p.status?.approval?.actedAt, now));
   const workloads = useResources(
-    held.map((requests) => {
-      const address = workloadOf(requests);
+    reads.map((read, i) => {
+      const address = followed[i] ? workloadOf(read?.value?.held ?? []) : null;
       return address ? data.workload(address) : null;
     }),
   );
-  return names.map((_, i) => {
-    const { value, error } = reads[i] ?? { value: undefined, error: null };
+  return reads.map((read, i) => {
+    const synced = read?.value;
     const rollout = rolloutOf(workloads[i]?.value);
-    return { waiting: !rollout && (value ? !value.all : error !== null), rollout, held: held[i] ?? [] };
+    if (rollout) return { sync: null, rollout, synced };
+    if (!followed[i]) return { sync: synced?.waits ? 'late' : null, rollout, synced };
+    return { sync: (synced ? synced.waits : read?.error) ? 'waiting' : null, rollout, synced };
   });
 }
 
-const NOT_MERGED: AfterMerge = { waiting: false, rollout: null, held: [] };
+const NOT_MERGED: AfterMerge = { sync: null, rollout: null, synced: undefined };
 
-/** The same for one change. `name` is null for a change that is not merged. */
-export const useAfterMerge = (name: string | null): AfterMerge => useAfterMerges(name === null ? [] : [name])[0] ?? NOT_MERGED;
+/** The same for one change. It is null for a change that is not merged. */
+export const useAfterMerge = (p: LiveProposal | null): AfterMerge => useAfterMerges(p ? [p] : [])[0] ?? NOT_MERGED;

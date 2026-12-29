@@ -353,7 +353,9 @@ describe('a change that goes through a pull request', () => {
   const buttons = () => [...card().querySelectorAll<HTMLButtonElement>('.acts .btn')].map((b) => `${b.textContent}${b.disabled ? ' (off)' : ''}`);
 
   it.each<[string, object, string | undefined, string[]]>([
-    ['not rendered yet', {}, undefined, ['Review change']],
+    ['not rendered yet', {}, undefined, ['Review change', 'Dismiss']],
+    ['not rendered yet while changes are paused', {}, 'ExecutionPaused', ['Review change', 'Dismiss (off)']],
+    ['not rendered yet while Kaddie is halted', {}, 'Halted', ['Review change']],
     ['in review', { render }, undefined, ['Review change', 'Dismiss']],
     ['in review while changes are paused', { render }, 'ExecutionPaused', ['Review change', 'Dismiss (off)']],
     ['in review while Kaddie is halted', { render }, 'Halted', ['Review change']],
@@ -381,6 +383,15 @@ describe('a change that goes through a pull request', () => {
     expect(card().querySelector('pre.diff')).toBeNull();
   });
 
+  it.each([
+    [{ phase: 'Unrenderable', requests: [PATCH], deployPaths: [{ name: 'eu', rendered: false, reason: 'no such chart' }] }, 'Kaddie couldn’t render this change. eu: no such chart'],
+    [{ phase: 'Failed', reason: 'TooLarge' }, 'TooLarge The rendered result is too large to show.'],
+  ])('says why there is no full render: %o', async (partly, line) => {
+    renderApp({ backend: serving({ render: partly }) });
+    await read();
+    await waitFor(() => expect(card().querySelector('.cright .kube')?.textContent).toBe(line));
+  });
+
   it('reads no object of a long list until its row is opened', async () => {
     const names = ['a', 'b', 'c', 'd'];
     const b = serving({ render: { phase: 'Rendered', requests: names.map((name) => ({ ...PATCH, name })) } });
@@ -398,6 +409,7 @@ describe('a change that goes through a pull request', () => {
   it.each([
     ['https://git.example.com/ops/platform/pulls/12', false],
     ['https://git.example.net/ops/platform/pulls/12', true],
+    ['https://git.example.com/evil/platform/pulls/12', true],
     ['javascript:alert(1)', true],
   ])('an open pull request says its number and address %s, links to it, or warns when the address is not the repository’s: %s', async (url, warns) => {
     renderApp({ backend: serving(pr(url)) });
@@ -430,7 +442,7 @@ describe('a change that goes through a pull request', () => {
     await read();
     expect(card().querySelector('.strip b')!.textContent).toBe('Access request');
     expect(card().querySelector('h3')!.textContent).toBe('Let Kaddie read nodes');
-    expect([...card().querySelectorAll('tr')].map((r) => r.textContent)).toEqual(['Resourcenodes', 'Allowsget, list, watch', 'WhereEvery namespace']);
+    expect([...card().querySelectorAll('tr')].map((r) => r.textContent)).toEqual(['API groupcore', 'Resourcenodes', 'Allowsget, list, watch', 'WhereEvery namespace']);
   });
 
   it('moves the pick to its card when its button is pressed, and lets go of it once dismissed', async () => {

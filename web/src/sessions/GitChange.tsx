@@ -1,19 +1,37 @@
-import { useId, useState } from 'react';
+import { Fragment, useId, useState } from 'react';
 
 import { isApiError } from '../api/errors';
 import type { ApproveRequest, Preview, Refusal } from '../api/exec';
 import { Text } from '../components/Text/Text';
 import { useData, useExecApi, useUiStore } from '../services';
 import { useResource, type ReadView, type Resource } from '../state/resource';
+import { plural } from '../ui/words';
 import { Asked } from './Asked';
-import type { GitBlock } from './change';
+import { comparesLive, type GitBlock, type Reason } from './change';
 import { Warned, type Folds } from './ChangeTable';
 import { dismissChange } from './dismiss';
 import { GitEdits, type GitEdit } from './GitEdits';
 import { GIT_STAGES } from './gitStage';
 import { NotAllowed, useMayAct } from './mayAct';
-import { Btn, Failure, Spin } from './parts';
-import { CannotAct } from './serverStates';
+import { Btn, Code, Failure, Spin } from './parts';
+import { CannotAct, Moved } from './serverStates';
+
+/** Why the render doesn't say everything that the change does. */
+export function RenderProblem({ render }: Pick<GitBlock, 'render'>) {
+  if (render?.state !== 'problem') return null;
+  return (
+    <Warned>
+      {render.lead && (
+        <>
+          <b>
+            <Text value={render.lead} />
+          </b>{' '}
+        </>
+      )}
+      <Text value={render.text} />
+    </Warned>
+  );
+}
 
 function InCluster({ block, folds }: { block: GitBlock; folds: Folds }) {
   const { render, requests } = block;
@@ -27,18 +45,7 @@ function InCluster({ block, folds }: { block: GitBlock; folds: Folds }) {
   }
   return (
     <>
-      {render?.state === 'problem' && (
-        <Warned>
-          {render.lead && (
-            <>
-              <b>
-                <Text value={render.lead} />
-              </b>{' '}
-            </>
-          )}
-          <Text value={render.text} />
-        </Warned>
-      )}
+      <RenderProblem render={render} />
       {requests.length > 0 && <Asked block={block} folds={folds} />}
       {render?.state === 'done' && requests.length === 0 && <p className="soft">Nothing changes in the cluster.</p>}
     </>
@@ -84,7 +91,7 @@ export function GitParts({ block, edits, folds, preview }: { block: GitBlock; ed
             {GIT_STAGES[block.stage].ahead && <p className="by">Once the pull request is merged and synced</p>}
           </div>
           <InCluster block={block} folds={folds} />
-          {preview.error && preview.value === undefined && <Failure error={preview.error} what="what the cluster holds now" retry={preview.refresh} />}
+          {comparesLive(block.stage) && preview.error && preview.value === undefined && <Failure error={preview.error} what="what the cluster holds now" retry={preview.refresh} />}
         </section>
       )}
     </>
@@ -94,7 +101,27 @@ export function GitParts({ block, edits, folds, preview }: { block: GitBlock; ed
 /** A pause ends, so its buttons stay in place, off. Any other refusal takes the button away. */
 const onlyPaused = (refusals: readonly Refusal[]): boolean => refusals.every((r) => r.reason === 'ExecutionPaused');
 
-/** Opens a pull request for a change in review, or dismisses it. */
+const MOVED = {
+  cluster: 'The cluster changed since you read this. Nothing was sent. Check the change, then open a pull request again.',
+  change: 'This change was updated since you read it. Nothing was sent. Check it, then open a pull request again.',
+} as const;
+
+function ReasonLine({ reason: { text, about, names } }: { reason: Reason }) {
+  return (
+    <li>
+      <Text value={text} />
+      {names.length > 1 && ` ${plural(names.length, about)}:`}
+      {names.map((name, i) => (
+        <Fragment key={i}>
+          {i > 0 ? ', ' : ' '}
+          <Code value={name} />
+        </Fragment>
+      ))}
+    </li>
+  );
+}
+
+/** Opens a pull request for a change in review, or dismisses it. One that is not rendered yet can only be dismissed. */
 export function GitActs({
   block,
   preview,
@@ -122,21 +149,34 @@ export function GitActs({
   const [failure, setFailure] = useState<string | null>(null);
   /* What the server answered instead of recording the last decision. It holds until the run state changes. */
   const [answered, setAnswered] = useState<{ refusals: readonly Refusal[]; run: string | undefined } | null>(null);
+  /* What the last press found different from the screen. */
+  const [moved, setMoved] = useState<keyof typeof MOVED | null>(null);
 
-  const decide = async (what: 'open' | 'dismiss', send: () => Promise<void>) => {
+  /** `send` returns the preview to confirm when it sent nothing for want of a confirmation. */
+  const decide = async (what: 'open' | 'dismiss', send: () => Promise<Preview | void>) => {
     setWriting(what);
     setFailure(null);
     setAnswered(null);
-    await send();
-    setSure(null);
+    setMoved(null);
+    const unconfirmed = (await send()) ?? null;
+    setSure(unconfirmed);
     // Also after a failure: the server may have recorded the decision before its answer was lost.
-    await reread();
+    if (!unconfirmed) await reread();
     setWriting(null);
   };
 
-  const open = (request: ApproveRequest) =>
+  const open = (shown: Preview, request: ApproveRequest, confirmed: boolean) =>
     decide('open', async () => {
       try {
+        // previewHash says nothing of the live values, so what is approved is compared with the screen here.
+        const fresh = await exec.preview(name);
+        if (JSON.stringify(fresh) !== JSON.stringify(shown)) {
+          previewResource?.set(fresh);
+          // A refusal is said from this preview.
+          if (fresh.canAct.length === 0) setMoved(fresh.resourceVersion === shown.resourceVersion ? 'cluster' : 'change');
+          return;
+        }
+        if (!confirmed) return shown;
         const answer = await exec.approve(name, request);
         if (answer.result === 'ReadyForPR') {
           const stored = data.proposal(name);
@@ -174,26 +214,26 @@ export function GitActs({
 
   const { uid, approval, reasons, cannotDismiss } = review;
   const refusals = review.refusals.length > 0 ? review.refusals : said;
-  const canOpen = !may.denied && onlyPaused(review.refusals);
+  const rendered = block.stage === 'review';
+  const canOpen = rendered && !may.denied && onlyPaused(review.refusals);
   const canDismiss = !may.denied && onlyPaused(cannotDismiss);
   return (
     <div className="cfoot">
       {refusals.length > 0 && <CannotAct refusals={refusals} id={cantId} />}
-      {may.denied && !refusals.some((r) => r.reason === 'NotPermitted') && <NotAllowed id={may.whyId} to="open a pull request or dismiss this change" />}
-      {approval && canOpen && sure === preview ? (
+      {may.denied && !refusals.some((r) => r.reason === 'NotPermitted') && <NotAllowed id={may.whyId} to={rendered ? 'open a pull request or dismiss this change' : 'dismiss this change'} />}
+      {moved && <Moved>{MOVED[moved]}</Moved>}
+      {preview && approval && canOpen && sure === preview ? (
         <div className="sure">
           <p>
             <b>Open a pull request anyway?</b>
           </p>
           <ul className="pts">
-            {reasons.map((reason) => (
-              <li key={reason}>
-                <Text value={reason} />
-              </li>
+            {reasons.map((reason, i) => (
+              <ReasonLine key={i} reason={reason} />
             ))}
           </ul>
           <div className="acts">
-            <Btn act={`propen:${name}`} pri busy={writing === 'open'} onClick={() => void open(approval)}>
+            <Btn act={`propen:${name}`} pri busy={writing === 'open'} onClick={() => void open(preview, approval, true)}>
               Open it anyway
             </Btn>
             <Btn act="unsure" disabled={writing !== null} onClick={() => setSure(null)}>
@@ -211,11 +251,7 @@ export function GitActs({
                 busy={writing === 'open'}
                 disabled={!approval || writing !== null}
                 why={review.refusals.length > 0 ? cantId : undefined}
-                onClick={() => {
-                  if (!approval || !preview) return;
-                  if (reasons.length > 0) setSure(preview);
-                  else void open(approval);
-                }}
+                onClick={() => preview && approval && void open(preview, approval, reasons.length === 0)}
               >
                 Open a pull request
               </Btn>

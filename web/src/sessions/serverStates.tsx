@@ -86,11 +86,11 @@ export function CannotAct({ refusals, id }: { refusals: readonly Refusal[]; id?:
 /** The reasons under which the server refuses Dismiss as well as Apply (pkg/ui/exec dismissRefusals). */
 export const refusesDismiss = (refusals: readonly Refusal[]): boolean => refusals.some((r) => ['Halted', 'NotOpen', 'Expired'].includes(r.reason));
 
-/** After a press of Apply that found the change no longer what was on screen. The table above is read again. */
-export function Moved() {
+/** After a press that found the change no longer what was on screen. The table above is read again. */
+export function Moved({ children = 'The cluster changed since this was tested. Nothing was sent. Check the table, then apply again.' }: { children?: string }) {
   return (
     <p className="moved" role="status">
-      The cluster changed since this was tested. Nothing was sent. Check the table, then apply again.
+      {children}
     </p>
   );
 }

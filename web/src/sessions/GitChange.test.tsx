@@ -2,7 +2,7 @@ import { fireEvent, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import type { ApproveRequest, LiveComparison, Preview, ProposalView, Refusal, RenderedPreview } from '../api/exec';
-import type { LiveProposal } from '../api/k8s';
+import { AGENT_READ_ROLE_PATH, type LiveProposal } from '../api/k8s';
 import { basicRecords, defaultBackend, json, rec, renderApp, serveSession, SESSION_ID, sreConfig, SRECONFIG_PATH, SSAR_PATH, sseStream, summary } from '../test/harness';
 
 type Status = NonNullable<LiveProposal['status']>;
@@ -43,15 +43,19 @@ interface Served {
   config?: object;
   /** How many of `requests` differ from the live object. */
   liveDiffers?: number;
+  /** The proposal version that the preview is of. */
+  previewed?: string;
   /** Why it may be neither approved nor dismissed. */
   refusals?: Refusal[];
   /** Why it may not be approved, though it may be dismissed. */
   unapprovable?: Refusal[];
   mayAct?: boolean;
+  /** The rules of the read role in the cluster. */
+  role?: object[];
 }
 
 /** Opens the session that drafted the change, and returns the change's card. */
-async function review({ status, requests = [], reasons = [], edits = [EDIT], justification = 'It runs out of memory.', failsOnce = false, config = sreConfig('Enabled'), liveDiffers = 0, refusals = [], unapprovable = [], mayAct = true }: Served) {
+async function review({ status, requests = [], reasons = [], edits = [EDIT], justification = 'It runs out of memory.', failsOnce = false, config = sreConfig('Enabled'), liveDiffers = 0, previewed = '1', refusals = [], unapprovable = [], mayAct = true, role = [] }: Served) {
   const view: ProposalView = {
     proposal: {
       metadata: { name: NAME, uid: 'uid-g', resourceVersion: '1', creationTimestamp: new Date().toISOString() },
@@ -65,7 +69,7 @@ async function review({ status, requests = [], reasons = [], edits = [EDIT], jus
   const preview: Preview = {
     name: NAME,
     uid: 'uid-g',
-    resourceVersion: '1',
+    resourceVersion: previewed,
     canAct: [...refusals, ...unapprovable],
     static: [],
     requests: [],
@@ -82,6 +86,7 @@ async function review({ status, requests = [], reasons = [], edits = [EDIT], jus
     .on('GET', '/api/proposals', () => ({ items: [view] }))
     .on('GET', `/api/proposals/${NAME}`, view)
     .on('POST', PREVIEW, () => (failsOnce && b.callsTo('POST', PREVIEW).length === 1 ? json({ error: { code: 'PreviewUnavailable', message: 'api down' } }, 502) : preview))
+    .on('GET', AGENT_READ_ROLE_PATH, { metadata: { name: 'kaddie-agent-read' }, rules: role })
     .on('GET', '/api/k8s/api/v1', { resources: [] })
     .on('GET', '/api/k8s/apis', { groups: [] });
   renderApp({ path: `/sessions/${SESSION_ID}`, backend: b });
@@ -108,12 +113,27 @@ it('shows the file edits beside the values the cluster holds now, with the risk'
   expect(card.textContent).toContain('High risk. It replaces every pod.');
 });
 
-it('waits for the render with nothing to act on', async () => {
-  const { b, card } = await review({});
+it('waits for the render with nothing to approve', async () => {
+  const { card } = await review({});
   expect(within(card).getByRole('status').textContent).toBe('Working out what this changes in the cluster');
   expect(within(card).getByRole('heading', { name: 'Edit apps/api/values.yaml' })).toBeTruthy();
-  expect(within(card).queryByRole('button')).toBeNull();
-  expect(b.callsTo('POST', PREVIEW)).toHaveLength(0);
+  expect(within(card).getAllByRole('button').map((b) => b.textContent)).toEqual(['Dismiss']);
+});
+
+it('is no access request when part of it was not rendered', async () => {
+  const pods = { apiGroups: [''], resources: ['pods'], verbs: ['get', 'list', 'watch'] };
+  const role = request({
+    apiVersion: 'rbac.authorization.k8s.io/v1',
+    resource: 'clusterroles',
+    namespace: '',
+    name: 'kaddie-agent-read',
+    body: JSON.stringify({ rules: [pods, { ...pods, resources: ['nodes'] }] }),
+  });
+  const { b, card } = await review({ status: { render: { phase: 'Unrenderable', deployPaths, requests: [role] } }, role: [pods] });
+  await waitFor(() => expect(b.callsTo('GET', AGENT_READ_ROLE_PATH).length).toBeGreaterThan(0));
+  expect(card.querySelector('.strip b')?.textContent).toBe('Change to review');
+  expect(card.querySelector('h3')?.textContent).toBe('Change clusterroles kaddie-agent-read');
+  expect(card.textContent).toContain('Kaddie couldn’t render this change.');
 });
 
 const deployPaths = [
@@ -232,6 +252,12 @@ it('says when the comparison failed, keeps the proposed values, and asks again',
   expect(b.callsTo('POST', PREVIEW)).toHaveLength(2);
 });
 
+it('shows who approved it with their name’s direction marks written out', async () => {
+  const approval = { phase: 'ReadyForPR', actedBy: 'sam\u202Ecba', actedAt: new Date().toISOString() };
+  const { card } = await review({ status: { ...rendered(request()), approval }, requests: [compared()] });
+  expect(within(card).getByText(/^Approved by sam/).textContent).toBe('Approved by sam\\u{202E}cba for a pull request.');
+});
+
 describe('after a decision', () => {
   const approval = { phase: 'ReadyForPR', actedBy: 'sam@example.com', actedAt: new Date().toISOString() };
 
@@ -262,6 +288,7 @@ describe('deciding on a change', () => {
     fireEvent.click(button(card, name)!);
   };
   const listed = (card: HTMLElement) => [...card.querySelectorAll('.sure li')].map((li) => li.textContent);
+  const asked = (card: HTMLElement, reasons: string[]) => waitFor(() => expect(listed(card)).toEqual(reasons));
   const sent = (b: Awaited<ReturnType<typeof review>>['b'], path: string) => b.callsTo('POST', path).map((c) => c.body);
 
   it('opens a pull request at once when there is nothing to confirm, and applies nothing', async () => {
@@ -283,23 +310,24 @@ describe('deciding on a change', () => {
   const bad = { phase: 'Unrenderable', deployPaths: [{ name: 'eu', rendered: false, reason: 'no such chart' }] };
   const BAD = 'Kaddie couldn’t render this change. eu: no such chart';
   const NO_EFFECT = 'This change has no effect: the cluster already holds every value.';
+  const API = 'deployments prod/api';
 
   it.each<[string, Served, string[], Partial<ApproveRequest>]>([
-    ['a risk', { status: ready(), reasons: [riskOf('It replaces every pod.'), riskOf('It replaces every pod.')] }, ['It replaces every pod.'], { confirmHighRisk: true }],
+    ['a risk', { status: ready(), reasons: [riskOf('It replaces every pod.'), riskOf('It replaces every pod.')] }, [`It replaces every pod. ${API}`], { confirmHighRisk: true }],
     ['a deploy path not rendered', { status: ready(bad) }, [BAD], { confirmUnrenderable: true }],
-    ['a difference from the cluster', { status: ready(), requests: [compared({ noEffect: true })], liveDiffers: 1 }, [NO_EFFECT], { confirmLiveDiffers: true }],
-    ['an object not compared', { status: ready(), requests: [compared({ state: 'NotCompared', reason: 'Forbidden' })] }, ['Not compared: you can’t read this object.'], {}],
+    ['a difference from the cluster', { status: ready(), requests: [compared({ noEffect: true })], liveDiffers: 1 }, [`${NO_EFFECT} ${API}`], { confirmLiveDiffers: true }],
+    ['an object not compared', { status: ready(), requests: [compared({ state: 'NotCompared', reason: 'Forbidden' })] }, [`Not compared: you can’t read this object. ${API}`], {}],
     [
       'all of them',
       { status: ready(bad), reasons: [riskOf('It replaces every pod.')], requests: [compared({ noEffect: true })], liveDiffers: 1 },
-      ['It replaces every pod.', NO_EFFECT, BAD],
+      [`It replaces every pod. ${API}`, `${NO_EFFECT} ${API}`, BAD],
       { confirmHighRisk: true, confirmUnrenderable: true, confirmLiveDiffers: true },
     ],
   ])('asks once with the reasons, and confirms only those: %s', async (_, served, reasons, confirmed) => {
     const { b, card } = await review(served);
     b.on('POST', APPROVE, { result: 'ReadyForPR', approval: approval('ReadyForPR') });
     await press(card, OPEN);
-    expect(listed(card)).toEqual(reasons);
+    await asked(card, reasons);
     fireEvent.click(button(card, 'Cancel')!);
     expect(sent(b, APPROVE)).toEqual([]);
     await press(card, OPEN);
@@ -311,23 +339,31 @@ describe('deciding on a change', () => {
     );
   });
 
-  it('lists the reason of a request that the cut hides', async () => {
+  it('names every object and file that a reason holds for, also those that the cut hides', async () => {
     const names = Array.from({ length: 30 }, (_, i) => `api-${i}`);
     const { card } = await review({
       status: ready({ requests: names.map((name) => request({ name })) }),
-      requests: names.map((_, index) => compared({ noEffect: index === 25 }, { index })),
-      liveDiffers: 1,
+      requests: names.map((_, index) => compared({ noEffect: index === 3 || index >= 28 }, { index })),
+      liveDiffers: 3,
+      reasons: [
+        { ...riskOf('It replaces every pod.'), request: 25 },
+        { ...riskOf('It has a secret.'), request: -1, edit: 0 },
+      ],
     });
     await press(card, OPEN);
-    expect(card.querySelectorAll('ol > li')).toHaveLength(20);
-    expect(listed(card)).toEqual([NO_EFFECT]);
+    expect(card.querySelectorAll('ol.steps > li')).toHaveLength(20);
+    await asked(card, [
+      'It replaces every pod. deployments prod/api-25',
+      'It has a secret. apps/api/values.yaml',
+      `${NO_EFFECT} 3 objects: deployments prod/api-3, deployments prod/api-28, deployments prod/api-29`,
+    ]);
   });
 
   it('draws a change that moved again, and asks again before anything is approved', async () => {
     const { b, card, preview } = await review({ status: ready(), requests: [compared()], reasons: [riskOf('It replaces every pod.')] });
     const MOVED = 'The proposal, its risks or the live objects changed since you looked at it. Review it again.';
     const next: Preview = { ...preview, previewHash: 'h2', git: { ...preview.git!, requests: [compared({ noEffect: true })], liveDiffers: 1 } };
-    b.on('POST', APPROVE, { result: 'Changed', refusals: [{ reason: 'ProposalChanged', explanation: MOVED }], preview: next });
+    b.on('POST', APPROVE, () => (b.on('POST', PREVIEW, next), { result: 'Changed', refusals: [{ reason: 'ProposalChanged', explanation: MOVED }], preview: next }));
     await press(card, OPEN);
     await press(card, 'Open it anyway');
     await within(card).findByText(MOVED);
@@ -336,9 +372,68 @@ describe('deciding on a change', () => {
     expect(sent(b, APPROVE)).toHaveLength(1);
 
     await press(card, OPEN);
-    expect(listed(card)).toEqual(['It replaces every pod.', NO_EFFECT]);
+    await asked(card, [`It replaces every pod. ${API}`, `${NO_EFFECT} ${API}`]);
     await press(card, 'Open it anyway');
     await waitFor(() => expect(sent(b, APPROVE)[1]).toMatchObject({ previewHash: 'h2', confirmHighRisk: true, confirmLiveDiffers: true }));
+  });
+
+  const MOVED = 'The cluster changed since you read this. Nothing was sent. Check the change, then open a pull request again.';
+  const holding = (preview: Preview, before: number): Preview => ({
+    ...preview,
+    git: { ...preview.git!, requests: [compared({}, { diff: [{ path: 'spec.replicas', before, after: 3, admission: false }] })] },
+  });
+
+  it('sends nothing when a value in the cluster moved since it was read, and draws it again', async () => {
+    const { b, card, preview } = await review({ status: ready(), requests: [compared()] });
+    b.on('POST', APPROVE, { result: 'ReadyForPR', approval: approval('ReadyForPR') });
+    await waitFor(() => expect(cells(card)).toEqual(['2', '3']));
+    b.on('POST', PREVIEW, holding(preview, 50));
+    await press(card, OPEN);
+    await within(card).findByText(MOVED);
+    expect(cells(card)).toEqual(['50', '3']);
+    expect(sent(b, APPROVE)).toEqual([]);
+
+    await press(card, OPEN);
+    await waitFor(() => expect(sent(b, APPROVE)).toHaveLength(1));
+  });
+
+  it('reads the cluster again after the confirmation too', async () => {
+    const { b, card, preview } = await review({ status: ready(), requests: [compared()], reasons: [riskOf('It replaces every pod.')] });
+    await press(card, OPEN);
+    await asked(card, [`It replaces every pod. ${API}`]);
+    b.on('POST', PREVIEW, holding(preview, 50));
+    await press(card, 'Open it anyway');
+    await within(card).findByText(MOVED);
+    expect(listed(card)).toEqual([]);
+    expect(sent(b, APPROVE)).toEqual([]);
+  });
+
+  it('sends nothing when the change was updated since it was read', async () => {
+    const { b, card, view, preview } = await review({ status: ready(), requests: [compared()] });
+    await waitFor(() => expect(button(card, OPEN)?.disabled).toBe(false));
+    const metadata = { ...view.proposal.metadata, resourceVersion: '2' };
+    b.on('GET', `/api/proposals/${NAME}`, { ...view, proposal: { ...view.proposal, metadata } }).on('POST', PREVIEW, { ...preview, resourceVersion: '2', previewHash: 'h2' });
+    fireEvent.click(button(card, OPEN)!);
+    await within(card).findByText(/^This change was updated since you read it\. Nothing was sent\./);
+    expect(sent(b, APPROVE)).toEqual([]);
+  });
+
+  it('approves nothing while the preview is of another version than the change on screen, and reads the change again', async () => {
+    const newer = ready({ headTreeSHA: 'tree-2', requests: [request({ name: 'web' })] });
+    const { b, card, view, preview } = await review({ status: ready(), requests: [compared()], previewed: '2' });
+    b.on('POST', PREVIEW, { ...preview, git: { ...preview.git!, render: newer.render! } }).on('POST', APPROVE, { result: 'ReadyForPR', approval: approval('ReadyForPR') });
+    // The first read and the one that the preview asks for.
+    await waitFor(() => expect(b.callsTo('GET', `/api/proposals/${NAME}`)).toHaveLength(2));
+    expect(card.querySelector('h3')?.textContent).toBe('Change the number of pods of api');
+    expect(cells(card)).toEqual(['Checking…', '3']);
+    expect(button(card, OPEN)?.disabled).toBe(true);
+
+    view.proposal.metadata.resourceVersion = '2';
+    view.proposal.status = newer;
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(card.querySelector('h3')?.textContent).toBe('Change the number of pods of web'));
+    await press(card, OPEN);
+    await waitFor(() => expect(sent(b, APPROVE)).toMatchObject([{ headTreeSHA: 'tree-2' }]));
   });
 
   it.each([
@@ -377,6 +472,17 @@ describe('deciding on a change', () => {
     expect(within(card).queryByRole('button')).toBeNull();
   });
 
+  it('dismisses a change that is never rendered', async () => {
+    const { b, card, view } = await review({});
+    b.on('POST', DISMISS, () => {
+      view.proposal.status = { approval: approval('Dismissed') };
+      return { result: 'Dismissed' };
+    });
+    await press(card, 'Dismiss');
+    expect(await within(card).findByText('Dismissed by you. Nothing was changed.')).toBeTruthy();
+    expect(sent(b, DISMISS)).toEqual([{ uid: 'uid-g' }]);
+  });
+
   const said = (reason: string): Refusal => ({ reason, explanation: `The server says ${reason}.` });
 
   /* null: the button is not drawn. */
@@ -386,6 +492,9 @@ describe('deciding on a change', () => {
     ['halted', { refusals: [said('Halted')] }, 'The server says Halted.', null, null],
     ['not permitted, by the server', { refusals: [said('NotPermitted')], mayAct: false }, 'The server says NotPermitted.', null, null],
     ['not permitted, by the access review', { mayAct: false }, 'You aren’t allowed to open a pull request or dismiss this change (update sreproposals/status).', null, null],
+    ['paused, not rendered yet', { status: {}, refusals: [said('ExecutionPaused')] }, 'The server says ExecutionPaused.', null, false],
+    ['halted, not rendered yet', { status: {}, refusals: [said('Halted')] }, 'The server says Halted.', null, null],
+    ['not permitted, not rendered yet', { status: {}, mayAct: false }, 'You aren’t allowed to dismiss this change (update sreproposals/status).', null, null],
     ['the render failed', { status: { render: { phase: 'Failed', reason: 'TooLarge' } }, unapprovable: [said('RenderFailed')] }, 'The server says RenderFailed.', null, true],
   ])('offers only what the server takes, and says why: %s', async (_, served, line, open, dismiss) => {
     const { card } = await review({ status: ready(), ...served });

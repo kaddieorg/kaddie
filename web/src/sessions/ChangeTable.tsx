@@ -185,6 +185,14 @@ export function AccessTable({ access }: { access: NonNullable<OpenBlock['access'
       <table>
         <tbody>
           <tr>
+            <th scope="row">API group</th>
+            <td>
+              <code>
+                <Text value={access.group} />
+              </code>
+            </td>
+          </tr>
+          <tr>
             <th scope="row">Resource</th>
             <td>
               <code>

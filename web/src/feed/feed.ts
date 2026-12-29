@@ -169,7 +169,7 @@ export const isWaiting = (item: FeedItem): boolean => KINDS[item.kind].waits;
 
 /** Whether the card has a Dismiss button. A pull request is closed on the git host. */
 export const canDismiss = (item: FeedItem): boolean =>
-  (item.kind === 'review' || item.kind === 'access' || item.kind === 'repo') && (item.stage === null || item.stage === 'review');
+  (item.kind === 'review' || item.kind === 'access' || item.kind === 'repo') && (item.stage === null || item.stage === 'review' || item.stage === 'rendering');
 
 /* ---------- Signals ---------- */
 

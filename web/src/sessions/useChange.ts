@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 
 import { arr, splitApiVersion } from '../api/decode';
 import type { Preview, ProposalView } from '../api/exec';
@@ -6,7 +6,7 @@ import type { ResourceAddress } from '../api/resources';
 import { useAuth } from '../auth/AuthProvider';
 import { useData } from '../services';
 import { useResource, useResources, type ReadView, type Resource } from '../state/resource';
-import { changeBlock, comparesLive, executionOf, gitEdits, isOpenChange, openStage, type AfterExecute, type ChangeBlock, type OpenStage } from './change';
+import { changeBlock, executionOf, gitEdits, isOpenChange, isPreviewed, openStage, type AfterExecute, type ChangeBlock, type OpenStage } from './change';
 import { changeRequest, type ChangeRequest, type LiveRead } from './fields';
 import type { GitEdit } from './GitEdits';
 import { gitStage } from './gitStage';
@@ -92,10 +92,17 @@ export function useChange(name: string, previewing: boolean, ran: Ran | null, dr
   const version = proposal?.metadata.resourceVersion ?? '';
   const applied = stillTrue(ran, view.value);
   const open = !!proposal && !applied?.execution.phase && isOpenChange(proposal, expirySeconds, now);
-  const previewed = proposal?.spec.type === 'Git' ? comparesLive(gitStage(proposal, expirySeconds, now)) : open;
+  const previewed = proposal?.spec.type === 'Git' ? isPreviewed(gitStage(proposal, expirySeconds, now)) : open;
   /* The run state is part of the key: what may be done with a change changes with it. */
   const previewResource = previewed && previewing && runKnown ? data.preview(name, `${version}\n${run.value?.resourceVersion ?? ''}`) : null;
   const preview = useResource(previewResource);
+
+  /* The server previews the change as it is now. One that moved since it was read here is read again. */
+  const { refresh } = view;
+  const moved = proposal?.spec.type === 'Git' && preview.value?.resourceVersion !== version ? preview.value : undefined;
+  useEffect(() => {
+    if (moved) void refresh();
+  }, [moved, refresh]);
 
   const requests = arr(proposal?.spec.api?.requests).map(changeRequest);
   const { live, reread: rereadObjects } = useLiveObjects(name, version, requests, open);

@@ -46,9 +46,11 @@ interface Served {
   newer?: boolean;
   /** Nobody approved it yet. */
   inReview?: boolean;
+  /** Starts on Settings, General in place of the conversation. */
+  onSettings?: boolean;
 }
 
-async function show({ status = {}, requests = [request()], phase = 'Rendered', compared = () => [live()], run = config(), integrity, age = 30, newer = false, inReview = false }: Served) {
+async function show({ status = {}, requests = [request()], phase = 'Rendered', compared = () => [live()], run = config(), integrity, age = 30, newer = false, inReview = false, onSettings = false }: Served) {
   const actedAt = new Date(Date.now() - age * 1000).toISOString();
   const render = { phase, headTreeSHA: 'tree-1', requests };
   const edits = [{ operation: 'Edit', path: 'apps/api/values.yaml', oldText: 'a\n', newText: 'b\n' }];
@@ -90,7 +92,7 @@ async function show({ status = {}, requests = [request()], phase = 'Rendered', c
     .on('GET', '/api/k8s/api/v1', { resources: [] })
     .on('GET', '/api/k8s/apis', { groups: [{ name: 'apps', versions: [{ groupVersion: 'apps/v1', version: 'v1' }], preferredVersion: { groupVersion: 'apps/v1', version: 'v1' } }] })
     .on('GET', '/api/k8s/apis/apps/v1', { resources: [{ name: 'deployments', kind: 'Deployment', namespaced: true, verbs: ['get', 'list'] }] });
-  renderApp({ path: `/sessions/${SESSION_ID}${inReview ? `?change=${NAME}` : ''}`, backend: b });
+  renderApp({ path: onSettings ? '/settings/general' : `/sessions/${SESSION_ID}${inReview ? `?change=${NAME}` : ''}`, backend: b });
   const drawn = () =>
     waitFor(() => {
       const found = document.querySelector<HTMLElement>(`.talk > [data-pr="${NAME}"]`);
@@ -112,7 +114,7 @@ it('is a second block, under the whole card of the change', async () => {
   expect(within(card).getByText('Change approved')).toBeTruthy();
   expect(within(card).getByRole('heading', { name: 'In git' })).toBeTruthy();
   expect(within(card).getByRole('heading', { name: 'In the cluster' })).toBeTruthy();
-  await waitFor(() => expect(rows(block)).toEqual(['Pull request: #41', 'Repository: platform-config', 'Target branch: release', 'Branch: kaddie/uid-g']));
+  await waitFor(() => expect(rows(block)).toEqual([`Pull request: #41 ${PR_URL}`, 'Repository: platform-config', 'Target branch: release', 'Branch: kaddie/uid-g']));
   expect(within(block).getByText('Kaddie picks this up again when the pull request is merged or closed.')).toBeTruthy();
 });
 
@@ -147,7 +149,8 @@ it('names the file of each check that failed', async () => {
 
 it.each<[string, PRStatus, object, string | null, string[]]>([
   ['on the registered host', {}, config(), PR_URL, []],
-  ['on another host', { url: 'https://evil.test/41' }, config(), null, ['Not a link: this address isn’t https on the host of platform-config.']],
+  ['on another host', { url: 'https://evil.test/41' }, config(), null, ['Not a link: this address isn’t a page of the registered repository platform-config.']],
+  ['in another repository', { url: 'https://git.example.com/evil/other/pulls/41' }, config(), null, ['Not a link: this address isn’t a page of the registered repository platform-config.']],
   ['no longer registered', {}, config('Enabled', 'other'), null, ['Not a link: platform-config is no longer registered, so this address can’t be checked.']],
   ['settings not read', {}, () => json({}, 500), null, ['Not a link: the registered repositories couldn’t be read, so this address can’t be checked.']],
 ])('links to the pull request only when its address was checked: %s', async (_, over, run, href, why) => {
@@ -155,7 +158,7 @@ it.each<[string, PRStatus, object, string | null, string[]]>([
   const block = await drawn();
   await waitFor(() => expect(warnings(block)).toEqual(why));
   await waitFor(() => expect(within(block).queryByRole('link')?.getAttribute('href') ?? null).toBe(href));
-  if (href === null) expect(rows(block)[0]).toBe(`Pull request: #41 ${over.url ?? PR_URL}`);
+  expect(rows(block)[0]).toBe(`Pull request: #41 ${over.url ?? PR_URL}`);
 });
 
 it('says that a pause fails an open pull request', async () => {
@@ -181,12 +184,13 @@ const remove = request({ verb: 'delete', apiVersion: 'v1', resource: 'configmaps
 it.each<[string, Served, boolean]>([
   ['nothing holds yet', { compared: () => [live()] }, true],
   ['one of two holds', { requests: [configMap, configMap], compared: () => [HELD, live()] }, true],
-  ['one was not compared', { requests: [configMap, configMap], compared: () => [HELD, live({ state: 'NotCompared', reason: 'Forbidden' })] }, true],
+  ['one was not compared', { requests: [configMap, configMap], compared: () => [HELD, live({ state: 'NotCompared', reason: 'Forbidden' })] }, false],
+  ['one can’t be compared and one doesn’t hold', { requests: [configMap, configMap], compared: () => [live(), live({ state: 'NotCompared', reason: 'Secret' })] }, true],
   ['all hold', { requests: [configMap, configMap], compared: () => [HELD, HELD] }, false],
   ['created and deleted', { requests: [create, remove], compared: () => [live({ state: 'AlreadyExists' }), live({ state: 'Missing' })] }, false],
   ['not created or deleted', { requests: [create, remove], compared: () => [live(), live()] }, true],
-  ['not all of it was rendered', { requests: [configMap], phase: 'Unrenderable', compared: () => [HELD] }, true],
-])('waits for the sync until the cluster holds every request: %s', async (_, served, waits) => {
+  ['not all of it was rendered', { requests: [configMap], phase: 'Unrenderable', compared: () => [HELD] }, false],
+])('waits for the sync until the cluster holds every request that can be compared: %s', async (_, served, waits) => {
   const { b, drawn } = await show({ status: pr({ state: 'Merged' }), ...served });
   const block = await drawn();
   await waitFor(() => expect(b.callsTo('POST', PREVIEW)).toHaveLength(1));
@@ -216,6 +220,58 @@ it('follows a merged change from the wait to its rollout, and then to nothing mo
     expect(within(block).queryByText(NEXT_SYNC)).toBeNull();
     const asked = b.callsTo('POST', PREVIEW).length;
     await act(() => vi.advanceTimersByTimeAsync(90_000));
+    expect(b.callsTo('POST', PREVIEW)).toHaveLength(asked);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+const uncompared = (reason: string) => live({ state: 'NotCompared', reason });
+const DAY = 24 * 3600;
+const LATE = 'The cluster doesn’t hold all of this change. It was approved more than a day ago, so a later change may have replaced it.';
+
+/* `again`: whether it is compared again after a poll. */
+it.each<[string, Served, string[], boolean]>([
+  ['a request that never can be compared', { requests: [configMap, configMap, configMap], compared: () => [HELD, uncompared('Secret'), uncompared('Unnamed')] }, ['2 of 3 requests can’t be compared with the cluster from here.'], false],
+  ['a read that failed', { requests: [configMap], compared: () => [uncompared('ReadFailed')] }, ['1 of 1 request can’t be compared with the cluster from here.'], true],
+  ['a part that was not rendered', { requests: [configMap], phase: 'Unrenderable', compared: () => [HELD] }, ['Part of this change wasn’t rendered, so that part can’t be compared with the cluster.'], false],
+  ['a value that something overrode', { requests: [configMap] }, [NEXT_SYNC], true],
+  ['the same a day later', { requests: [configMap], age: DAY + 60 }, [LATE], false],
+  ['an approval dated far ahead', { requests: [configMap], age: -365 * DAY }, [LATE], false],
+])('follows a merged change no longer than it can learn something: %s', async (_, served, lines, again) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const { b, drawn } = await show({ status: pr({ state: 'Merged' }), ...served });
+    const block = await drawn();
+    await waitFor(() => expect([...block.querySelectorAll('.cright .by')].map((p) => p.textContent)).toEqual(lines));
+    // The card of the change itself reads no preview once it is merged.
+    expect(b.callsTo('POST', PREVIEW)).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(95_000));
+    expect(b.callsTo('POST', PREVIEW).length > 1).toBe(again);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('compares a merged change once for its card in the conversation and the one on a Settings page', async () => {
+  const pause = request({ apiVersion: 'kaddie.org/v1alpha1', resource: 'sreconfigs', namespace: '', name: 'default', body: '{"spec":{"mode":"ExecutionPaused"}}' });
+  const { b, drawn } = await show({ status: pr({ state: 'Merged' }), requests: [pause], onSettings: true });
+  await waitFor(() => expect(document.querySelector('.pane .prop .tag')?.textContent).toBe('Merged, rolling out'));
+  fireEvent.click(document.querySelector(`.pane [data-do="prop:${NAME}"]`)!);
+  await within(await drawn()).findByText(NEXT_SYNC);
+  expect(b.callsTo('POST', PREVIEW)).toHaveLength(1);
+});
+
+it('stops following a merged change a day after it was approved, while it is on screen', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const { b, drawn } = await show({ status: pr({ state: 'Merged' }), requests: [configMap], age: DAY - 60 });
+    const block = await drawn();
+    await within(block).findByText(NEXT_SYNC);
+    await act(() => vi.advanceTimersByTimeAsync(130_000));
+    expect(within(block).getByText(LATE)).toBeTruthy();
+    const asked = b.callsTo('POST', PREVIEW).length;
+    await act(() => vi.advanceTimersByTimeAsync(300_000));
     expect(b.callsTo('POST', PREVIEW)).toHaveLength(asked);
   } finally {
     vi.useRealTimers();
@@ -273,7 +329,6 @@ it('comes into view when the change is approved, also after a link brought the p
   await waitFor(() => expect(open.disabled).toBe(false));
   fireEvent.click(open);
   await waitFor(() => expect(talk.lastElementChild?.getAttribute('data-pr')).toBe(NAME));
-  await waitFor(() => expect(b.callsTo('POST', PREVIEW)).toHaveLength(2));
   await act(async () => {});
   expect(top).toBe(talk.scrollHeight);
 });

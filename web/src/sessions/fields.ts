@@ -277,9 +277,14 @@ export function requestFields(request: ChangeRequest, live: LiveRead | null): Fi
   });
 }
 
+/** A create's own line already says the kind, the namespace and the name. */
+const SAID_BY_THE_LINE = new Set(['apiVersion', 'kind', 'metadata.name', 'metadata.namespace']);
+
 /** The rows of one request of a render, as the server compared it with the live object. */
-export function renderedFields(request: ChangeRequest, { diff, live, valuesWithheld }: RenderedPreview): Field[] {
+export function renderedFields(request: ChangeRequest, rendered: RenderedPreview): Field[] {
   const create = request.verb === 'create';
+  const { live, valuesWithheld } = rendered;
+  const diff = create ? rendered.diff.filter(({ path }) => !SAID_BY_THE_LINE.has(path)) : rendered.diff;
   if (valuesWithheld) return diff.map(({ path }) => ({ path, now: create ? null : { kind: 'withheld' }, proposed: { kind: 'withheld' } }));
   const unset: Cell = live.state === 'NotCompared' ? { kind: 'unknown' } : { kind: 'notSet' };
   return diff.map(({ path, before, after }) => {

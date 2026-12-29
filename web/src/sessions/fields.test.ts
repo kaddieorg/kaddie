@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { changeRequest, fieldTable, pathCell, requestFields, type Field, type LiveRead } from './fields';
+import { changeRequest, fieldTable, pathCell, renderedFields, requestFields, type Field, type LiveRead } from './fields';
 
 const STRATEGIC = 'application/strategic-merge-patch+json';
 const MERGE = 'application/merge-patch+json';
@@ -140,6 +140,26 @@ describe('the fields of a request', () => {
 });
 
 const field = (path: string): Field => ({ path, now: null, proposed: { kind: 'value', text: '1' } });
+
+describe('the rows of a rendered request', () => {
+  const diff = [
+    { path: 'apiVersion', after: '"apps/v1"' },
+    { path: 'kind', after: '"Deployment"' },
+    { path: 'metadata.name', after: '"x"' },
+    { path: 'metadata.namespace', after: '"n"' },
+    { path: 'metadata.labels.app', after: '"x"' },
+    { path: 'spec.replicas', after: '2' },
+  ];
+  const rendered = { diff, live: { state: 'Missing', noEffect: false, liveOnly: [] } } as unknown as Parameters<typeof renderedFields>[1];
+
+  it('leaves out what the line of a create already says', () => {
+    expect(renderedFields(request('create', {}), rendered).map((f) => f.path)).toEqual(['metadata.labels.app', 'spec.replicas']);
+  });
+
+  it('keeps every row of a patch', () => {
+    expect(renderedFields(request('patch', {}, MERGE), rendered)).toHaveLength(6);
+  });
+});
 
 describe('the table of a request', () => {
   const nine = Array.from({ length: 9 }, (_, i) => field(`spec.f${i}`));

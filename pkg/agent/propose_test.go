@@ -355,6 +355,46 @@ func TestProposalsCreatedWithFindingsAreCountedByTheirFirstReason(t *testing.T) 
 	}
 }
 
+func TestGitProposalsAndRepositoryReadsHaveTheirOwnCounters(t *testing.T) {
+	h := newMockHarness(t, nil,
+		mcalls("", 100, 10, call("r1", "git__read_repo_file", `{}`), call("r2", "get_resource", `{}`)),
+		mcalls("", 100, 10, call("p1", ToolPropose, `{}`), call("p2", ToolProposeGit, `{}`), call("p3", ToolProposeGit, `{}`)),
+		msay("done", 100, 10))
+	h.metrics = NewMetrics(prometheus.NewRegistry())
+	tool := func(name, source string) api.ToolDef {
+		return api.ToolDef{WireName: name, DisplayName: name, Source: source, InputSchema: json.RawMessage(`{"type":"object"}`)}
+	}
+	h.tools.catalog.Tools = append(h.tools.catalog.Tools, tool("git__read_repo_file", "git"), tool("get_resource", ""), tool(ToolPropose, ""), tool(ToolProposeGit, ""))
+	gitCalls := 0
+	h.tools.handler = func(name string, _ json.RawMessage) (api.CallResult, error) {
+		switch name {
+		case ToolPropose:
+			return h.acceptProposal("proposal-1"), nil
+		case ToolProposeGit:
+			if gitCalls++; gitCalls > 1 {
+				return api.CallResult{}, api.NewError(api.ReasonRiskExplanationRequired, "say why")
+			}
+			return h.acceptProposal("proposal-2"), nil
+		}
+		return api.CallResult{Tool: name, Content: "ok"}, nil
+	}
+	h.mustRun()
+
+	for name, tc := range map[string]struct {
+		counter prometheus.Counter
+		want    float64
+	}{
+		"git proposals created": {h.metrics.GitProposals.WithLabelValues("Created"), 1},
+		"git proposals refused": {h.metrics.GitProposals.WithLabelValues("Refused"), 1},
+		"proposals created":     {h.metrics.Proposals.WithLabelValues("Created"), 2},
+		"repository reads":      {h.metrics.RepoReads.WithLabelValues("Ok"), 1},
+	} {
+		if got := testutil.ToFloat64(tc.counter); got != tc.want {
+			t.Errorf("%s = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
 func TestAProposalCreatedWithoutFindingsIsNotCountedHighRisk(t *testing.T) {
 	h := newMockHarness(t, nil, mcalls("", 100, 10, call("p1", ToolPropose, proposeArgs)), msay("done", 100, 10))
 	h.metrics = NewMetrics(prometheus.NewRegistry())

@@ -654,7 +654,7 @@ func (r *Run) callTool(ctx context.Context, c session.ToolCallRef, wrap bool) er
 		}
 		if is, read := proposalTool(c.Name); is && !r.a.cfg.Budgets.ProposalAllowed(r.st.Counters, read) {
 			res = refused(proposalCapRefusal(r.a.cfg.Budgets, read))
-			r.a.Metrics.proposal("Refused", ProposalBudgetReason)
+			r.a.Metrics.proposal(c.Name, "Refused", ProposalBudgetReason)
 			break
 		}
 		var done bool
@@ -664,7 +664,7 @@ func (r *Run) callTool(ctx context.Context, c session.ToolCallRef, wrap bool) er
 	}
 	res.CallID, res.Tool = c.ID, call.Tool
 	res.Bytes = len(res.Content) + len(res.Error)
-	r.a.Metrics.tool(metricTool, res.Outcome)
+	r.a.Metrics.tool(entry, metricTool, res.Outcome)
 	r.log.Info("tool call", "tool", call.Tool, "outcome", res.Outcome, "bytes", res.Bytes)
 
 	recs := []Rec{{Type: session.TypeToolCall, Data: call}}
@@ -722,11 +722,11 @@ func (r *Run) execute(ctx context.Context, e *toolEntry, call *session.ToolCallD
 			if halted == nil {
 				var ok bool
 				if res, extra, ok, halted = r.reconcileProposal(ctx, cerr); ok {
-					r.a.Metrics.proposal("Created", "")
+					r.a.Metrics.proposal(e.def.Name, "Created", "")
 					return res, extra, true, nil
 				}
 			}
-			r.a.Metrics.proposalFailed(cerr)
+			r.a.Metrics.proposalFailed(e.def.Name, cerr)
 		}
 		return session.ToolResultData{Outcome: session.ToolOutcomeError, Error: toolError(cerr)}, nil, true, halted
 	}
@@ -741,7 +741,7 @@ func (r *Run) execute(ctx context.Context, e *toolEntry, call *session.ToolCallD
 	call.Objects = nonNilObjects(out.Objects)
 	if out.ContentType == api.ContentTypeProposalCreated {
 		res, extra := proposalRecords(out)
-		r.a.Metrics.proposal("Created", "")
+		r.a.Metrics.proposal(e.def.Name, "Created", "")
 		r.a.Metrics.highRisk(highRiskReason(out))
 		return res, extra, true, nil
 	}

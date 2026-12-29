@@ -1,0 +1,30 @@
+title: GD1 Approval of a Git proposal written outside kaddie-ui
+id: 082cedeb-d589-4207-b4e3-c8e31b16346d
+status: stable
+description: >-
+  Only kaddie-ui writes status.approval, as the person who decides (GitOps §7.2, §12.3 GD1). A ServiceAccount or another client that writes it can make kaddie-git-adapter push. The other half of GD1 compares status.approval.actedBy with the author of the write, which Sigma cannot express; see docs/audit-policy.md.
+references:
+  - docs/audit-policy.md
+tags:
+  - kaddie.gd1
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    verb: [update, patch]
+    objectRef.apiGroup: kaddie.org
+    objectRef.resource: sreproposals
+    objectRef.subresource: status
+  carries_approval:
+    - requestObject.status.approval|exists: true
+    - requestObject.path|startswith: '/status/approval'
+  filter_ui:
+    userAgent|startswith: 'kaddie-ui/'
+  serviceaccount:
+    user.username|startswith: 'system:serviceaccount:'
+  condition: selection and carries_approval and (serviceaccount or not filter_ui)
+falsepositives:
+  - >-
+    A person recording a decision with kubectl. The write is allowed, but nobody saw the review page.
+level: high

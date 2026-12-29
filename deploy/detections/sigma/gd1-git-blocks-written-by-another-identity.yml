@@ -1,0 +1,33 @@
+title: GD1 Render, pull request or push failure written by an identity other than kaddie-git-adapter
+id: 6a9b16dd-5118-4616-86ea-931c7d128e6f
+status: stable
+description: >-
+  Only kaddie-git-adapter writes status.render, status.pr and status.pushFailure of a Git proposal (GitOps §7.2, §12.3 GD1). kaddie-ui records an approval with an update that carries the whole object, these blocks included, so its updates are excluded.
+references:
+  - docs/audit-policy.md
+tags:
+  - kaddie.gd1
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    verb: [update, patch]
+    objectRef.apiGroup: kaddie.org
+    objectRef.resource: sreproposals
+    objectRef.subresource: status
+  carries_block:
+    - requestObject.status.render|exists: true
+    - requestObject.status.pr|exists: true
+    - requestObject.status.pushFailure|exists: true
+    - requestObject.path|startswith: ['/status/render', '/status/pr', '/status/pushFailure']
+  filter_adapter:
+    user.username: system:serviceaccount:kaddie-system:kaddie-git-adapter
+  filter_ui:
+    verb: update
+    userAgent|startswith: 'kaddie-ui/'
+  condition: selection and carries_block and not filter_adapter and not filter_ui
+falsepositives:
+  - >-
+    A person repairing a proposal's status with kubectl. An update by any other client carries the whole object, so it matches even when it changes another block. The namespace in the filter is the chart default, kaddie-system.
+level: high

@@ -45,17 +45,17 @@ func stat(title string, targets ...Target) Panel {
 	return Panel{Title: title, Stat: true, Targets: targets}
 }
 
-func quantile(q, metric, by string) string {
-	return fmt.Sprintf("histogram_quantile(%s, sum by (le, %s) (rate(%s_bucket[5m])))", q, by, metric)
+func p95(metric, by string) string {
+	return fmt.Sprintf("histogram_quantile(0.95, sum by (le, %s) (rate(%s_bucket[5m])))", by, metric)
 }
 
-func quantileAll(q, metric string) string {
-	return fmt.Sprintf("histogram_quantile(%s, sum by (le) (rate(%s_bucket[5m])))", q, metric)
+func p95All(metric string) string {
+	return fmt.Sprintf("histogram_quantile(0.95, sum by (le) (rate(%s_bucket[5m])))", metric)
 }
 
 // All is every dashboard.
 func All() []Dashboard {
-	return []Dashboard{overview(), agentAndTools(), sessions(), ui()}
+	return []Dashboard{overview(), agentAndTools(), sessions(), ui(), gitAdapter()}
 }
 
 func overview() Dashboard {
@@ -87,9 +87,11 @@ func agentAndTools() Dashboard {
 			p("Tool calls", "ops", t("sum by (tool, outcome) (rate(kaddie_agent_tool_calls_total[5m]))", "{{tool}} {{outcome}}")),
 			p("Proposal calls", "ops", t("sum by (outcome) (rate(kaddie_agent_proposals_total[5m]))", "{{outcome}}")),
 			p("Proposals refused", "ops", t("sum by (reason) (rate(kaddie_agent_proposals_refused_total[5m]))", "{{reason}}")),
+			p("Git proposal calls", "ops", t("sum by (outcome) (rate(kaddie_agent_git_proposals_total[5m]))", "{{outcome}}")),
+			p("Repository reads", "ops", t("sum by (outcome) (rate(kaddie_agent_repo_reads_total[5m]))", "{{outcome}}")),
 			p("kaddie-tools calls", "ops", t("sum by (tool, outcome) (rate(kaddie_tools_calls_total[5m]))", "{{tool}} {{outcome}}")),
 			p("kaddie-tools rejections", "ops", t("sum by (reason) (rate(kaddie_tools_rejected_total[5m]))", "{{reason}}")),
-			p("kaddie-tools call duration, p95", "s", t(quantile("0.95", "kaddie_tools_call_duration_seconds", "source"), "{{source}}")),
+			p("kaddie-tools call duration, p95", "s", t(p95("kaddie_tools_call_duration_seconds", "source"), "{{source}}")),
 			p("Results truncated", "ops", t("sum by (tool) (rate(kaddie_tools_results_truncated_total[5m]))", "{{tool}}")),
 			p("Redactions by class", "ops", t("sum by (class) (rate(kaddie_tools_redactions_total[5m]))", "{{class}}")),
 			p("Redaction failures and dropped payloads (D9, HD8)", "ops",
@@ -119,15 +121,15 @@ func sessions() Dashboard {
 			p("Visibility denials (HD6)", "ops", t("sum(rate(kaddie_sessions_visibility_denied_total[5m]))", "denied")),
 			p("Integrity failures (HD2)", "short", t("sum(increase(kaddie_sessions_integrity_failures_total[1h]))", "last hour")),
 			p("Store operations", "ops", t("sum by (op, outcome) (rate(kaddie_sessions_store_ops_total[5m]))", "{{op}} {{outcome}}")),
-			p("Store latency, p95", "s", t(quantile("0.95", "kaddie_sessions_store_latency_seconds", "op"), "{{op}}")),
+			p("Store latency, p95", "s", t(p95("kaddie_sessions_store_latency_seconds", "op"), "{{op}}")),
 			p("Proposals retired", "short", t("sum by (reason) (increase(kaddie_sessions_retention_deleted_total[1h]))", "{{reason}}")),
 			p("Time since the retention loop last ran (D6)", "s", t("time() - max(kaddie_sessions_retention_last_run_timestamp_seconds)", "age")),
 			p("Leader and transitions (SS16.4)", "short",
 				t("sum(kaddie_sessions_leader)", "leaders"), t("sum(increase(kaddie_sessions_leader_transitions_total[1h]))", "transitions in the last hour")),
-			p("State rebuild after restart, p95", "s", t(quantileAll("0.95", "kaddie_sessions_rebuild_seconds"), "p95")),
+			p("State rebuild after restart, p95", "s", t(p95All("kaddie_sessions_rebuild_seconds"), "p95")),
 			p("Sessions not yet synced to the store", "short", t("sum(kaddie_sessions_unsynced_sessions)", "unsynced")),
 			p("Open follow streams", "short", t("sum(kaddie_sessions_follow_streams)", "streams")),
-			p("Claim wait, p95", "s", t(quantileAll("0.95", "kaddie_sessions_claim_wait_seconds"), "p95")),
+			p("Claim wait, p95", "s", t(p95All("kaddie_sessions_claim_wait_seconds"), "p95")),
 			p("Trigger evaluations", "ops", t("sum by (trigger, outcome) (rate(kaddie_sessions_trigger_evaluations_total[5m]))", "{{trigger}} {{outcome}}")),
 			p("Trigger fires (HD7)", "ops", t("sum by (trigger, mode) (rate(kaddie_sessions_trigger_fired_total[5m]))", "{{trigger}} {{mode}}")),
 			p("Trigger suppressions (HD7)", "ops", t("sum by (trigger, reason) (rate(kaddie_sessions_trigger_suppressed_total[5m]))", "{{trigger}} {{reason}}")),
@@ -145,7 +147,7 @@ func ui() Dashboard {
 		File: "kaddie-ui.json", UID: "kaddie-ui", Title: "Kaddie / UI",
 		Panels: []Panel{
 			p("Requests by route", "ops", t("sum by (route, outcome) (rate(kaddie_ui_requests_total[5m]))", "{{route}} {{outcome}}")),
-			p("Upstream latency, p95", "s", t(quantile("0.95", "kaddie_ui_upstream_latency_seconds", "upstream"), "{{upstream}}")),
+			p("Upstream latency, p95", "s", t(p95("kaddie_ui_upstream_latency_seconds", "upstream"), "{{upstream}}")),
 			p("Sign-in outcomes", "ops", t("sum by (outcome) (rate(kaddie_ui_auth_total[5m]))", "{{outcome}}")),
 			p("Assertions sent to kaddie-sessions", "ops", t("sum(rate(kaddie_ui_assertions_total[5m]))", "assertions")),
 			p("High-risk proposals listed (D7)", "ops", t("sum by (type, reason) (rate(kaddie_ui_high_risk_total[5m]))", "{{type}} {{reason}}")),
@@ -154,10 +156,28 @@ func ui() Dashboard {
 			p("Executions", "ops", t("sum by (type, outcome) (rate(kaddie_ui_executions_total[5m]))", "{{type}} {{outcome}}")),
 			p("Executions refused", "ops", t("sum by (reason) (rate(kaddie_ui_execution_refused_total[5m]))", "{{reason}}")),
 			p("Preview hash mismatches (UD2)", "ops", t("sum(rate(kaddie_ui_execution_hash_mismatch_total[5m]))", "mismatches")),
+			p("Decisions on Git proposals (GD8)", "short", t("sum by (decision, risk) (increase(kaddie_ui_git_approvals_total[1h]))", "{{decision}} {{risk}}")),
 			p("Policy simulations", "ops", t("sum by (outcome) (rate(kaddie_ui_simulations_total[5m]))", "{{outcome}}")),
 			p("Open follow streams", "short", t("sum(kaddie_ui_follow_streams_active)", "streams")),
 			p("Kube reads denied for viewers", "ops", t("sum by (resource) (rate(kaddie_ui_rbac_denied_total[5m]))", "{{resource}}")),
 			stat("Running versions", t("kaddie_ui_build_info", "{{version}}")),
+		},
+	}
+}
+
+func gitAdapter() Dashboard {
+	return Dashboard{
+		File: "kaddie-git-adapter.json", UID: "kaddie-git-adapter", Title: "Kaddie / Git adapter",
+		Panels: []Panel{
+			p("Renders (GD2)", "short", t("sum by (phase, reason) (increase(kaddie_git_adapter_renders_total[1h]))", "{{phase}} {{reason}}")),
+			p("Render duration, p95", "s", t(p95("kaddie_git_adapter_render_duration_seconds", "tool"), "{{tool}}")),
+			p("Renders cut off by a sandbox limit (GD10)", "short", t("sum by (limit) (increase(kaddie_git_adapter_sandbox_limit_total[1h]))", "{{limit}}")),
+			p("Requests per render, p95", "short", t(p95All("kaddie_git_adapter_requests_per_render"), "p95")),
+			p("Pull requests", "short", t("sum by (action) (increase(kaddie_git_adapter_prs_total[1h]))", "{{action}}")),
+			p("Open pull requests", "short", t("sum(kaddie_git_adapter_prs_open)", "open")),
+			p("Push failures (GD2, GD9)", "short", t("sum by (reason) (increase(kaddie_git_adapter_push_failures_total[1h]))", "{{reason}}")),
+			p("Risk findings in the pull requests opened", "short", t("sum by (check) (increase(kaddie_git_adapter_risk_findings_total[1h]))", "{{check}}")),
+			p("Fetch and check duration, p95", "s", t(p95All("kaddie_git_adapter_check_duration_seconds"), "p95")),
 		},
 	}
 }

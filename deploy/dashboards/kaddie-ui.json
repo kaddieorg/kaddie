@@ -339,7 +339,7 @@
       "description": "",
       "fieldConfig": {
         "defaults": {
-          "unit": "ops"
+          "unit": "short"
         },
         "overrides": []
       },
@@ -350,6 +350,39 @@
         "y": 40
       },
       "id": 11,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (decision, risk) (increase(kaddie_ui_git_approvals_total[1h]))",
+          "legendFormat": "{{decision}} {{risk}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Decisions on Git proposals (GD8)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 40
+      },
+      "id": 12,
       "targets": [
         {
           "datasource": {
@@ -379,10 +412,10 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 12,
-        "y": 40
+        "x": 0,
+        "y": 48
       },
-      "id": 12,
+      "id": 13,
       "targets": [
         {
           "datasource": {
@@ -412,10 +445,10 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 0,
+        "x": 12,
         "y": 48
       },
-      "id": 13,
+      "id": 14,
       "targets": [
         {
           "datasource": {
@@ -445,10 +478,10 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 12,
-        "y": 48
+        "x": 0,
+        "y": 56
       },
-      "id": 14,
+      "id": 15,
       "targets": [
         {
           "datasource": {

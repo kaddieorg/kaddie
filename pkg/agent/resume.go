@@ -96,7 +96,8 @@ func (r *Run) runProposals(ctx context.Context) (views []api.ProposalView, err e
 func (r *Run) appendResolved(ctx context.Context, c session.ToolCallRef, res session.ToolResultData, extra ...Rec) error {
 	call := newCallData(c)
 	metricTool := "unknown"
-	if e := r.idx.byName[c.Name]; e != nil {
+	e := r.idx.byName[c.Name]
+	if e != nil {
 		metricTool = c.Name
 		if e.display != "" {
 			call.Tool, call.Source = e.display, e.source
@@ -104,7 +105,7 @@ func (r *Run) appendResolved(ctx context.Context, c session.ToolCallRef, res ses
 	}
 	res.CallID, res.Tool = c.ID, call.Tool
 	res.Bytes = len(res.Content) + len(res.Error)
-	r.a.Metrics.tool(metricTool, res.Outcome)
+	r.a.Metrics.tool(e, metricTool, res.Outcome)
 	recs := append([]Rec{{Type: session.TypeToolCall, Data: call}}, extra...)
 	return r.Append(ctx, append(recs, Rec{Type: session.TypeToolResult, Data: res})...)
 }

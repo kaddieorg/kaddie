@@ -224,6 +224,72 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
+          "expr": "sum by (outcome) (rate(kaddie_agent_git_proposals_total[5m]))",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Git proposal calls",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 24
+      },
+      "id": 8,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (outcome) (rate(kaddie_agent_repo_reads_total[5m]))",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Repository reads",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 32
+      },
+      "id": 9,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
           "expr": "sum by (tool, outcome) (rate(kaddie_tools_calls_total[5m]))",
           "legendFormat": "{{tool}} {{outcome}}",
           "refId": "A"
@@ -248,9 +314,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 24
+        "y": 32
       },
-      "id": 8,
+      "id": 10,
       "targets": [
         {
           "datasource": {
@@ -281,9 +347,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 32
+        "y": 40
       },
-      "id": 9,
+      "id": 11,
       "targets": [
         {
           "datasource": {
@@ -314,9 +380,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 32
+        "y": 40
       },
-      "id": 10,
+      "id": 12,
       "targets": [
         {
           "datasource": {
@@ -347,9 +413,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 40
+        "y": 48
       },
-      "id": 11,
+      "id": 13,
       "targets": [
         {
           "datasource": {
@@ -380,9 +446,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 40
+        "y": 48
       },
-      "id": 12,
+      "id": 14,
       "targets": [
         {
           "datasource": {
@@ -422,9 +488,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 48
+        "y": 56
       },
-      "id": 13,
+      "id": 15,
       "targets": [
         {
           "datasource": {
@@ -455,9 +521,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 48
+        "y": 56
       },
-      "id": 14,
+      "id": 16,
       "targets": [
         {
           "datasource": {
@@ -488,9 +554,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 56
+        "y": 64
       },
-      "id": 15,
+      "id": 17,
       "targets": [
         {
           "datasource": {
@@ -521,9 +587,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 56
+        "y": 64
       },
-      "id": 16,
+      "id": 18,
       "targets": [
         {
           "datasource": {
@@ -554,9 +620,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 64
+        "y": 72
       },
-      "id": 17,
+      "id": 19,
       "targets": [
         {
           "datasource": {
@@ -587,9 +653,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 64
+        "y": 72
       },
-      "id": 18,
+      "id": 20,
       "targets": [
         {
           "datasource": {
@@ -620,9 +686,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 72
+        "y": 80
       },
-      "id": 19,
+      "id": 21,
       "targets": [
         {
           "datasource": {
@@ -653,9 +719,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 72
+        "y": 80
       },
-      "id": 20,
+      "id": 22,
       "targets": [
         {
           "datasource": {

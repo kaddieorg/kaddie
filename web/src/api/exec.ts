@@ -1,6 +1,6 @@
 import type { ApiClient } from './client';
 import { ApiError, PermissionError } from './errors';
-import type { LiveProposal } from './k8s';
+import type { ApprovalStatus, LiveProposal, RenderStatus } from './k8s';
 
 export interface Finding {
   reason: string;
@@ -9,6 +9,14 @@ export interface Finding {
   changed?: string;
   source?: 'Request' | 'Admission';
   explanation: string;
+}
+
+/** A finding of a whole proposal. One about an edit of a Git proposal has `edit`; its `request` is then -1. */
+export interface StaticFinding extends Finding {
+  /** The index in spec.git.edits. */
+  edit?: number;
+  /** The position, in the edit's content, of the document that declares the object. */
+  document?: number;
 }
 
 export interface Refusal {
@@ -45,21 +53,64 @@ export interface RequestPreview {
   valuesWithheld?: string;
 }
 
+export interface ListEntry {
+  list: string;
+  name: string;
+}
+
+/** An entry of a list that only the cluster has. */
+export interface LiveOnlyEntry extends ListEntry {
+  path: string;
+  /** The list entries around it, outermost first. */
+  in: ListEntry[];
+}
+
+export interface LiveComparison {
+  state: 'AsExpected' | 'AlreadyExists' | 'Missing' | 'NotCompared';
+  /** Why it was not compared. */
+  reason?: string;
+  /** The live object already is what the patch would make it. */
+  noEffect: boolean;
+  liveOnly: LiveOnlyEntry[];
+}
+
+/** One request of a render, compared with the live object as the viewer reads it. */
+export interface RenderedPreview {
+  index: number;
+  diff: FieldChange[];
+  findings: Finding[];
+  live: LiveComparison;
+  valuesWithheld?: string;
+}
+
+export interface GitPreview {
+  /** Absent before the first render. */
+  render?: RenderStatus;
+  /** One for each of the render's requests. */
+  requests: RenderedPreview[];
+  /** How many of `requests` differ from the live object. */
+  liveDiffers: number;
+  /** Why Dismiss is refused. */
+  canDismiss: Refusal[];
+}
+
 export interface Preview {
   name: string;
   uid: string;
   resourceVersion: string;
   canAct: Refusal[];
-  static: Finding[];
+  static: StaticFinding[];
   requests: RequestPreview[];
   highRisk: boolean;
-  reasons: Finding[];
+  reasons: StaticFinding[];
   previewHash: string;
+  /** Present only for a Git proposal, whose `requests` above is empty. */
+  git?: GitPreview;
 }
 
 export interface ProposalView {
   proposal: LiveProposal;
-  static: Finding[];
+  static: StaticFinding[];
   renderFailed: boolean;
   highRisk: boolean;
   /** The type a read proposal asks the agent to read; absent for any other proposal. */
@@ -112,6 +163,21 @@ export type ExecuteResponse =
 
 export type DismissResponse = { result: 'Dismissed' | 'Stopped' } | { result: 'Refused'; refusals: Refusal[] };
 
+export interface ApproveRequest {
+  uid: string;
+  headTreeSHA: string;
+  previewHash: string;
+  confirmHighRisk: boolean;
+  confirmUnrenderable: boolean;
+  confirmLiveDiffers: boolean;
+}
+
+export type ApproveResponse =
+  | { result: 'ReadyForPR'; approval: ApprovalStatus }
+  /** `refusals` say what changed since the viewer's preview. */
+  | { result: 'Changed'; refusals: Refusal[]; preview: Preview }
+  | { result: 'Refused'; refusals: Refusal[] };
+
 const seg = encodeURIComponent;
 
 async function asViewer<T>(verb: 'get' | 'list', read: Promise<T>): Promise<T> {
@@ -144,5 +210,7 @@ export const execApi = (api: ApiClient) => ({
   execute: (name: string, req: ExecuteRequest) => api.post<ExecuteResponse>(`/api/proposals/${seg(name)}/execute`, req),
 
   dismiss: (name: string, uid: string) => api.post<DismissResponse>(`/api/proposals/${seg(name)}/dismiss`, { uid }),
+
+  approve: (name: string, req: ApproveRequest) => api.post<ApproveResponse>(`/api/proposals/${seg(name)}/approve`, req),
 });
 export type ExecApi = ReturnType<typeof execApi>;

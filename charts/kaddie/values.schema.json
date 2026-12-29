@@ -151,16 +151,24 @@
         "networkPolicy": {
           "type": "object",
           "additionalProperties": false,
+          "required": [
+            "kubeAPIServer"
+          ],
           "properties": {
             "kubeAPIServer": {
               "type": "object",
               "additionalProperties": false,
+              "required": [
+                "cidrs",
+                "ports"
+              ],
               "properties": {
                 "cidrs": {
                   "type": "array",
                   "items": {
                     "type": "string"
-                  }
+                  },
+                  "minItems": 1
                 },
                 "ports": {
                   "type": "array",
@@ -168,7 +176,8 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 65535
-                  }
+                  },
+                  "minItems": 1
                 }
               }
             },

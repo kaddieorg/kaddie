@@ -255,6 +255,16 @@ func TestSessionsNetworkPolicyIngressAndEgress(t *testing.T) {
 	}
 }
 
+// An empty list in a NetworkPolicy rule admits every address or port.
+func TestSessionsKubeAPIServerListsCannotBeEmpty(t *testing.T) {
+	const kubeAPIServer = "sessions.networkPolicy.kubeAPIServer"
+	for _, value := range []string{"=null", ".cidrs=null", ".cidrs=[]", ".ports=null", ".ports=[]"} {
+		if _, err := helmTemplate(chartDir, "--set-json", kubeAPIServer+value); err == nil {
+			t.Errorf("%s%s rendered", kubeAPIServer, value)
+		}
+	}
+}
+
 func TestHS12_DriverSidecarIsolation(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

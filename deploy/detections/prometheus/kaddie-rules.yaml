@@ -271,7 +271,7 @@ groups:
           severity: high
         annotations:
           summary: kaddie-git-adapter computed another tree than the one an operator approved.
-          description: Nothing was pushed. The "not pushed" log line names the proposal. Compare its status.render and status.approval, and check GD1 for a write by another identity.
+          description: The log line that names the proposal is "not pushed", or "the pull request no longer passes the checks" when the pull request is already open. Close that one. Compare its status.render and status.approval, and check GD1 for a write by another identity.
 
       - alert: KaddieGitHighRiskApproved
         expr: |

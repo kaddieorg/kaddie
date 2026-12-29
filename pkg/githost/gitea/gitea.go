@@ -150,9 +150,13 @@ type pullRequest struct {
 	ClosedAt    time.Time `json:"closed_at"`
 	Head        struct {
 		// Label stays the branch's name when the branch is gone, unlike ref.
-		Label string `json:"label"`
-		SHA   string `json:"sha"`
+		Label  string `json:"label"`
+		SHA    string `json:"sha"`
+		RepoID int64  `json:"repo_id"`
 	} `json:"head"`
+	Base struct {
+		RepoID int64 `json:"repo_id"`
+	} `json:"base"`
 }
 
 func (p pullRequest) checked(doing string) (githost.PullRequest, error) {
@@ -161,7 +165,10 @@ func (p pullRequest) checked(doing string) (githost.PullRequest, error) {
 	}
 	out := githost.PullRequest{
 		Number: p.Number, URL: p.URL, Author: p.User.Login, Title: p.Title, Body: p.Body,
-		Branch: p.Head.Label, Head: plumbing.NewHash(p.Head.SHA),
+		Head: plumbing.NewHash(p.Head.SHA),
+	}
+	if p.Head.RepoID == p.Base.RepoID {
+		out.Branch = p.Head.Label
 	}
 	switch {
 	case p.Merged:

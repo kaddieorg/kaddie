@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/url"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/go-git/go-git/v5/plumbing"
@@ -76,56 +74,53 @@ type progress struct {
 	settled bool
 	seen    situation
 	next    time.Time
-	// home is the repository entry that the pull request was opened with. It
-	// stays when the entry changes or goes away.
+	// stopped: the proposal may not be pushed in the situation seen.
+	stopped bool
+	// trouble is the reason, already counted, why the last look left the pull
+	// request without what the proposal calls for.
+	trouble string
+	// home is the repository entry that the pull request was opened with, or
+	// found with. It stays when the entry changes or goes away.
 	home v1alpha1.Repository
 	// told is when the commit got the status that a comment explains.
 	told time.Time
 }
 
-// locate returns where the pull request with the recorded URL is, and whether
-// the entry of its repository still names that place.
-func (k *progress) locate(cfg *v1alpha1.SREConfig, p *v1alpha1.SREProposal) (home v1alpha1.Repository, registered bool) {
-	var entry v1alpha1.Repository
+// place returns where the pull request of p is, or nothing when no repository
+// entry has said so, and whether the entry still names that place. status.pr has
+// a URL too, but whoever may write it would choose where the credential goes.
+func (k *progress) place(cfg *v1alpha1.SREConfig, p *v1alpha1.SREProposal) (home v1alpha1.Repository, registered bool) {
 	if cfg != nil {
-		entry, registered = gitproposal.RepositoryNamed(cfg.Spec.Repositories, p.Spec.Git.Repository)
+		home, registered = gitproposal.RepositoryNamed(cfg.Spec.Repositories, p.Spec.Git.Repository)
 	}
-	recorded, _, _ := strings.Cut(p.Status.PR.URL, "/pulls/")
-	switch {
-	case k.home.URL == "" && registered && ownerAndName(entry.URL) == ownerAndName(recorded):
-		// The git host can give its pages another origin than the entry has.
-		k.home = entry
-	case k.home.URL == "":
-		k.home = v1alpha1.Repository{Name: p.Spec.Git.Repository, URL: recorded}
+	if k.home.URL == "" {
+		return home, registered
 	}
-	return k.home, registered && entry.URL == k.home.URL
-}
-
-func ownerAndName(repositoryURL string) string {
-	u, err := url.Parse(repositoryURL)
-	if err != nil {
-		return ""
-	}
-	parts := strings.Split(strings.ToLower(strings.TrimSuffix(strings.Trim(u.Path, "/"), ".git")), "/")
-	return strings.Join(parts[max(0, len(parts)-2):], "/")
+	return k.home, registered && home.URL == k.home.URL
 }
 
 // track brings the pull request in line with the proposal and the mode, and
-// status.pr in line with the pull request. st is status.pr, or what it will be
-// for a pull request that isn't recorded yet. It is not done when the pull
-// request was merged on the way.
+// status.pr in line with the pull request. pushed is the commit that
+// kaddie-git-adapter pushed. It is not done when the pull request was merged on
+// the way.
 //
 // An earlier attempt may have ended anywhere, so each step reads the state on
 // the git host before it changes it.
-func (s *Step) track(ctx context.Context, host githost.Repository, in *inputs, st *v1alpha1.PRStatus, found githost.PullRequest, k *progress, log *slog.Logger) (done bool, err error) {
-	st = st.DeepCopy()
+func (s *Step) track(ctx context.Context, host githost.Repository, in *inputs, found githost.PullRequest, pushed plumbing.Hash, k *progress, log *slog.Logger) (done bool, err error) {
+	st := opened(in.proposal, found, pushed)
 	log = log.With("prNumber", found.Number, "branch", st.Branch, "headSHA", st.HeadSHA)
 	head := found.Head.String()
 	reason := in.closeReason(st.HeadSHA, head)
 	switch {
 	case found.State == githost.PullRequestMerged:
-		if head != st.HeadSHA {
+		if found.Head != pushed {
 			log.Warn("merged with a commit that kaddie-git-adapter didn't push", "foundSHA", head)
+			// The host may no longer know the head of a branch that is gone.
+			if !found.Head.IsZero() {
+				if err := s.tellOfForeignCommit(ctx, host, found, template.ForeignMergeComment(st.HeadSHA, head), k, log); err != nil {
+					return false, err
+				}
+			}
 		}
 		st.State, st.MergeCommitSHA, st.MergedBy, st.ApprovedBy = v1alpha1.PRStateMerged, found.MergeCommit, found.MergedBy, found.ApprovedBy
 		return true, s.recordPR(ctx, in.proposal, st, k, log)
@@ -137,7 +132,7 @@ func (s *Step) track(ctx context.Context, host githost.Repository, in *inputs, s
 		reason = closedHalted
 	case reason == "":
 		if in.mode == v1alpha1.ModeEnabled {
-			err = s.recheck(ctx, host, in, found, log)
+			err = s.recheck(ctx, host, in, found, k, log)
 		} else {
 			err = s.pause(ctx, host, found, k, log)
 		}
@@ -167,6 +162,16 @@ func (s *Step) track(ctx context.Context, host githost.Repository, in *inputs, s
 	}
 	st.State, st.ClosedReason = v1alpha1.PRStateClosed, reason
 	return true, s.recordPR(ctx, in.proposal, st, k, log)
+}
+
+// tellOfForeignCommit fails the status of the pull request's head and explains
+// it in a comment.
+func (s *Step) tellOfForeignCommit(ctx context.Context, host githost.Repository, found githost.PullRequest, comment string, k *progress, log *slog.Logger) error {
+	failedAt, err := s.setStatus(ctx, host, found.Head, githost.StatusFailure, template.ForeignCommitStatus, log)
+	if err != nil {
+		return err
+	}
+	return s.tell(ctx, host, found, failedAt, comment, k)
 }
 
 func (s *Step) pause(ctx context.Context, host githost.Repository, found githost.PullRequest, k *progress, log *slog.Logger) error {

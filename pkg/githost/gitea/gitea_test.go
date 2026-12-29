@@ -150,7 +150,12 @@ func TestPullRequest(t *testing.T) {
 			}
 		})
 	}
-	repo, _ := serve(t, map[string]string{"GET pulls/3": "404 {}", "GET pulls/4": "500 {}"})
+	repo, _ := serve(t, map[string]string{"GET pulls/3": `200 {"number":3,"html_url":"https://git.example.com/3","state":"open",` +
+		`"head":{"label":"kaddie/0b5c","sha":"` + sha + `","repo_id":8},"base":{"label":"main","repo_id":7}}`})
+	if got, err := repo.PullRequest(context.Background(), 3); err != nil || got.Branch != "" {
+		t.Errorf("a pull request from a fork: %+v, %v, want no branch", got, err)
+	}
+	repo, _ = serve(t, map[string]string{"GET pulls/3": "404 {}", "GET pulls/4": "500 {}"})
 	if _, err := repo.PullRequest(context.Background(), 3); !errors.Is(err, githost.ErrNoPullRequest) {
 		t.Errorf("a missing pull request: %v, want ErrNoPullRequest", err)
 	}

@@ -63,6 +63,7 @@ type PullRequest struct {
 	Title  string
 	Body   string
 	State  PullRequestState
+	// Branch is a branch of the repository, or empty for one of a fork.
 	Branch string
 	// Head is the commit at the tip of Branch, whoever pushed it.
 	Head plumbing.Hash

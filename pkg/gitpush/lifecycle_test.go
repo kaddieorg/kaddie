@@ -102,7 +102,6 @@ func TestGT20_GT24_GT26_GT27_EachEventOfAnOpenPullRequestHasOneOutcome(t *testin
 		"a foreign commit":    {func(r *rig) { r.commit() }, closed("ForeignCommit"), true},
 		"expiry":              {func(r *rig) { r.config.Expiry = time.Nanosecond }, closed("Expired"), false},
 		"Halted":              {func(r *rig) { r.setMode(v1alpha1.ModeHalted) }, closed("Halted"), false},
-		"no SREConfig":        {(*rig).deleteConfig, closed("Halted"), false},
 		"a merge":             {func(r *rig) { r.change(merge) }, merged, false},
 		"a close by a person": {func(r *rig) { r.change(closeAs("dave")) }, closed("ClosedByReviewer"), false},
 		"a merge before Halted": {func(r *rig) {
@@ -167,6 +166,246 @@ func TestGT20_GT24_GT26_GT27_EachEventOfAnOpenPullRequestHasOneOutcome(t *testin
 			})
 		}
 	}
+}
+
+// Without SREConfig, only a process that knew the entry knows where the pull
+// request is: status.pr.url is no place to send the credential to.
+func TestAMissingSREConfigClosesWhatThisProcessFollows(t *testing.T) {
+	r := newRig(t)
+	r.approveScale()
+	step := gitpush.New(r.config)
+	r.ok(step)
+	r.deleteConfig()
+
+	restarted := gitpush.New(r.config)
+	r.expectIdle(restarted)
+	if got := r.stored().Status.PR; got.State != v1alpha1.PRStateOpen {
+		t.Errorf("a restarted process recorded %+v", got)
+	}
+	r.expectLeftAlone("UnregisteredRepository")
+	if next := restarted.Next(key); next <= 0 || next > r.config.RecheckInterval {
+		t.Errorf("Next = %s, want another look within %s", next, r.config.RecheckInterval)
+	}
+
+	r.ok(step)
+	if got := r.stored().Status.PR; got.State != v1alpha1.PRStateClosed || got.ClosedReason != "Halted" || r.pull().State != "closed" {
+		t.Errorf("status.pr is %+v and the pull request %s, want both closed", got, r.pull().State)
+	}
+}
+
+func (r *rig) expectLeftAlone(reason string) {
+	r.t.Helper()
+	if want := `"msg":"the recorded pull request is left alone"`; !strings.Contains(r.logs.String(), want) || !strings.Contains(r.logs.String(), `"reason":"`+reason+`"`) {
+		r.t.Errorf("the log doesn't say that the pull request is left alone, for %s:\n%s", reason, r.logs.String())
+	}
+	if got := r.failures(reason); got != 1 {
+		r.t.Errorf("%v failures counted as %s, want 1", got, reason)
+	}
+}
+
+// openAsPerson opens a pull request to main.
+func (r *rig) openAsPerson(repository, head string) {
+	r.t.Helper()
+	q, err := http.NewRequestWithContext(r.t.Context(), http.MethodPost, r.host.URL+"/api/v1/repos/"+repository+"/pulls",
+		strings.NewReader(`{"head":"`+head+`","base":"main","title":"Raise","body":"by a person"}`))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	q.SetBasicAuth("person", githost.Token)
+	answer, err := r.host.Client().Do(q)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer answer.Body.Close()
+	if answer.StatusCode != http.StatusCreated {
+		r.t.Fatalf("the mock host answered %s", answer.Status)
+	}
+}
+
+// Whoever may update sreproposals/status can write status.pr.
+func TestAWrittenStatusNeverAimsTheCredentialAtAnotherPullRequest(t *testing.T) {
+	const feature = "feature/raise"
+	zeroSHA := func(_ *rig, pr *v1alpha1.PRStatus) { pr.HeadSHA = strings.Repeat("0", 40) }
+	ownSHA := func(r *rig, pr *v1alpha1.PRStatus) { pr.HeadSHA = r.repo.Git("rev-parse", feature) }
+	for name, tc := range map[string]struct {
+		repository string
+		approved   bool
+		// change is made to the record, whose headSHA is the approved commit.
+		change func(r *rig, pr *v1alpha1.PRStatus)
+		// reads: the registered repository may be asked for the number.
+		reads  bool
+		reason string
+	}{
+		"another repository, not approved":             {"team/payroll", false, zeroSHA, false, ""},
+		"another repository":                           {"team/payroll", true, ownSHA, false, "PullRequestOfAnotherCommit"},
+		"another repository, with the approved commit": {"team/payroll", true, nil, true, "PullRequestNotFound"},
+		"the registered one, not approved":             {"acme/infra", false, ownSHA, false, ""},
+		"the registered one":                           {"acme/infra", true, ownSHA, false, "PullRequestOfAnotherCommit"},
+		"the registered one, with the approved commit": {"acme/infra", true, nil, true, "PullRequestNotFound"},
+		"an entry that is gone": {"acme/infra", true, func(r *rig, _ *v1alpha1.PRStatus) {
+			r.setConfig(func(s *v1alpha1.SREConfigSpec) { s.Repositories = nil })
+		}, false, "UnregisteredRepository"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.approveScale()
+			if tc.repository != "acme/infra" {
+				other := r.host.Repo(t, tc.repository+".git")
+				other.Commit("README.md", "payroll\n")
+				other.Git("branch", feature)
+			}
+			r.repo.Git("branch", feature)
+			approved := r.pushed().HeadSHA
+			r.openAsPerson(tc.repository, feature)
+			number := int64(2)
+			pr := &v1alpha1.PRStatus{URL: r.host.URL + "/" + tc.repository + "/pulls/2", Number: &number, Branch: feature, HeadSHA: approved, State: v1alpha1.PRStateOpen}
+			if tc.change != nil {
+				tc.change(r, pr)
+			}
+			r.setStatus(func(s *v1alpha1.SREProposalStatus) {
+				s.PR = pr
+				if !tc.approved {
+					s.Approval = nil
+				}
+			})
+			before, pulls, statuses, asked := r.stored(), r.host.PullRequests(), r.host.Statuses(), len(r.host.Requests())
+
+			step := gitpush.New(r.config)
+			r.ok(step)
+			for _, q := range r.host.Requests()[asked:] {
+				if !tc.reads || q.Method != http.MethodGet || q.Authenticated && !strings.HasPrefix(q.URI, "/api/v1/repos/acme/infra/pulls/") {
+					t.Errorf("the git host was asked %s %s", q.Method, q.URI)
+				}
+			}
+			if diff := cmp.Diff(pulls, r.host.PullRequests()) + cmp.Diff(statuses, r.host.Statuses()); diff != "" {
+				t.Errorf("the pull requests or the commit statuses changed:\n%s", diff)
+			}
+			if diff := cmp.Diff(before, r.stored()); diff != "" {
+				t.Errorf("the proposal changed:\n%s", diff)
+			}
+			if tc.reason != "" {
+				r.expectLeftAlone(tc.reason)
+			}
+			r.expectIdle(step)
+		})
+	}
+}
+
+func TestATamperedRecordIsCorrected(t *testing.T) {
+	r := newRig(t)
+	r.approveScale()
+	want := r.pushed().DeepCopy()
+	r.setStatus(func(s *v1alpha1.SREProposalStatus) {
+		s.PR.URL, s.PR.Branch, s.PR.HeadTreeSHA = "https://phishing.example.com/acme/infra/pulls/1", "main", ""
+	})
+	r.ok(gitpush.New(r.config))
+	if diff := cmp.Diff(want, r.stored().Status.PR); diff != "" {
+		t.Errorf("status.pr (-want +got):\n%s", diff)
+	}
+}
+
+func TestAnOpenPullRequestIsFollowedInTheRepositoryThatIsRegistered(t *testing.T) {
+	t.Run("one named pulls", func(t *testing.T) {
+		r := newRig(t)
+		r.repo = r.host.Repo(t, "acme/pulls.git")
+		r.repo.ServeAnyCommit()
+		r.setConfig(func(s *v1alpha1.SREConfigSpec) { s.Repositories[0].URL = r.host.URL + "/acme/pulls" })
+		r.approveScale()
+		r.pushed()
+		r.setMode(v1alpha1.ModeHalted)
+		r.ok(gitpush.New(r.config))
+		if got := r.stored().Status.PR; got.State != v1alpha1.PRStateClosed || r.pull().State != "closed" {
+			t.Errorf("status.pr is %+v and the pull request %s, want both closed", got, r.pull().State)
+		}
+	})
+	t.Run("one on another host with the same name", func(t *testing.T) {
+		r := newRig(t)
+		r.approveScale()
+		step := gitpush.New(r.config)
+		r.ok(step)
+		moved := githost.New(t)
+		moved.Gitea = true
+		moved.Repo(t, "acme/infra.git")
+		r.setConfig(func(s *v1alpha1.SREConfigSpec) {
+			s.Mode, s.Repositories[0].URL = v1alpha1.ModeHalted, moved.URL+"/acme/infra.git"
+		})
+
+		restarted := gitpush.New(r.config)
+		r.expectIdle(restarted)
+		r.expectLeftAlone("PullRequestNotFound")
+
+		r.ok(step)
+		if got := r.pull().State; got != "closed" {
+			t.Errorf("the process that opened the pull request left it %s", got)
+		}
+	})
+}
+
+func TestAMergeWithAForeignCommitIsSaidOnThePullRequest(t *testing.T) {
+	r := newRig(t)
+	r.approveScale()
+	pushed := r.pushed().HeadSHA
+	foreign := r.commit()
+	r.change(merge)
+	// The comment is posted once, also when an attempt ends before the record.
+	r.patchStatus = func() error { return errors.New("the API server went away") }
+	if err := r.reconcile(); err == nil {
+		t.Fatal("the write didn't fail")
+	}
+	r.patchStatus = nil
+	r.ok(gitpush.New(r.config))
+
+	pr := r.pull()
+	if len(pr.Comments) != 1 || !strings.Contains(pr.Comments[0].Body, "merged") || !strings.Contains(pr.Comments[0].Body, pushed) || !strings.Contains(pr.Comments[0].Body, foreign) {
+		t.Errorf("comments %+v, want one that names both commits", pr.Comments)
+	}
+	if got := r.host.Statuses(); got[len(got)-1].SHA != foreign || got[len(got)-1].State != "failure" {
+		t.Errorf("the statuses are %+v, want a failure on the foreign commit", got)
+	}
+	if got := r.stored().Status.PR; got.State != v1alpha1.PRStateMerged || got.HeadSHA != pushed || got.MergeCommitSHA != "478762dc" {
+		t.Errorf("status.pr is %+v", got)
+	}
+}
+
+func TestAMergeWhoseBranchIsGoneIsRecorded(t *testing.T) {
+	r := newRig(t)
+	r.approveScale()
+	r.pushed()
+	r.change(merge)
+	r.repo.Git("branch", "-q", "-D", branch)
+	r.ok(gitpush.New(r.config))
+	if got := r.stored().Status.PR; got.State != v1alpha1.PRStateMerged || len(r.pull().Comments) != 0 {
+		t.Errorf("status.pr is %+v, with the comments %+v", got, r.pull().Comments)
+	}
+}
+
+func TestAnOpenPullRequestWithAnotherTreeIsCountedOnce(t *testing.T) {
+	r := newRig(t)
+	r.approveScale()
+	r.config.RecheckInterval = -time.Second
+	step := gitpush.New(r.config)
+	r.ok(step)
+	// As when an upgrade applies the same edits differently.
+	r.setProposal(func(p *v1alpha1.SREProposal) { p.Spec.Git.Edits[0] = replace("app/web.yaml", "2", "4") })
+	r.ok(step)
+	r.ok(step)
+	if got := r.failures("TreeMismatch"); got != 1 {
+		t.Errorf("%v failures counted as TreeMismatch, want 1", got)
+	}
+	if got := r.checkStatus(); got != "failure: Checked again. The change no longer passes: TreeMismatch." || r.pull().State != "open" {
+		t.Errorf("the pull request is %s with the status %q", r.pull().State, got)
+	}
+}
+
+func TestTroubleWithTheGitHostIsCountedForAnOpenPullRequest(t *testing.T) {
+	r := newRig(t)
+	r.approveScale()
+	r.pushed()
+	r.host.Intercept = func(w http.ResponseWriter, _ *http.Request) bool {
+		w.WriteHeader(http.StatusBadGateway)
+		return true
+	}
+	r.retries(source.GitHost)
 }
 
 func TestGT26_APauseFailsTheStatusAndCommentsOnce(t *testing.T) {
@@ -262,8 +501,10 @@ func TestGT20_ARecheckNeverClosesAndShowsItsResult(t *testing.T) {
 	r.ok(gitpush.New(r.config))
 	expect("within the cap again", "success: "+checksPassed)
 
+	step := gitpush.New(r.config)
+	r.ok(step)
 	r.setConfig(func(s *v1alpha1.SREConfigSpec) { s.Repositories = nil })
-	r.ok(gitpush.New(r.config))
+	r.ok(step)
 	expect("without its repository entry", "failure: Checked again. The change no longer passes: UnregisteredRepository.")
 }
 
@@ -423,8 +664,12 @@ func TestAnotherPullRequestWithTheNumberIsLeftAlone(t *testing.T) {
 	r.pushed()
 	r.change(func(p *githost.PullRequest) { p.Head = "main" })
 	r.setMode(v1alpha1.ModeHalted)
-	if err := r.reconcile(); err == nil || err.Error() != "PullRequestNotFound" {
-		t.Errorf("Reconcile: %v, want PullRequestNotFound", err)
+	step := gitpush.New(r.config)
+	r.ok(step)
+	r.expectLeftAlone("PullRequestNotFound")
+	r.expectIdle(step)
+	if next := step.Next(key); next < r.config.RecheckInterval/2 {
+		t.Errorf("Next = %s, want about %s", next, r.config.RecheckInterval)
 	}
 	if got := r.pull().State; got != "open" {
 		t.Errorf("the pull request is %s", got)

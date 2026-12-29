@@ -37,6 +37,7 @@ const (
 	reasonForeignBranch     = "ForeignBranch"
 	reasonPullRequestExists = "PullRequestExists"
 	reasonNoPullRequest     = "PullRequestNotFound"
+	reasonOtherCommit       = "PullRequestOfAnotherCommit"
 )
 
 // failure is a push precondition that the proposal fails.

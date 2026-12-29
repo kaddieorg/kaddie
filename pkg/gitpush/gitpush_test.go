@@ -154,6 +154,15 @@ func (r *rig) stored() *v1alpha1.SREProposal {
 	return &p
 }
 
+func (r *rig) setProposal(mutate func(*v1alpha1.SREProposal)) {
+	r.t.Helper()
+	p := r.stored()
+	mutate(p)
+	if err := r.kube.Update(r.t.Context(), p); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
 func (r *rig) setStatus(mutate func(*v1alpha1.SREProposalStatus)) {
 	r.t.Helper()
 	p := r.stored()
@@ -396,11 +405,7 @@ func TestGT16_OnlyWhatMayBePushedIsPushed(t *testing.T) {
 		"push failed":  status(func(s *v1alpha1.SREProposalStatus) { s.PushFailure = &v1alpha1.PushFailure{Reason: "TooLarge"} }),
 		"expired":      func(r *rig) { r.config.Expiry = time.Nanosecond },
 		"another type": func(r *rig) {
-			p := r.stored()
-			p.Spec.Type = v1alpha1.ProposalTypeAPI
-			if err := r.kube.Update(r.t.Context(), p); err != nil {
-				r.t.Fatal(err)
-			}
+			r.setProposal(func(p *v1alpha1.SREProposal) { p.Spec.Type = v1alpha1.ProposalTypeAPI })
 		},
 		"paused":       func(r *rig) { r.setConfig(func(s *v1alpha1.SREConfigSpec) { s.Mode = v1alpha1.ModeExecutionPaused }) },
 		"halted":       func(r *rig) { r.setConfig(func(s *v1alpha1.SREConfigSpec) { s.Mode = v1alpha1.ModeHalted }) },
@@ -662,6 +667,33 @@ func TestGT23_AnApprovedProposalWaitsForTheGitCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.pushed()
+}
+
+func TestAProposalThatWillNotBePushedDoesntWaitForTheCredential(t *testing.T) {
+	for name, stop := range map[string]func(*rig){
+		"expired": func(r *rig) { r.config.Expiry = time.Nanosecond },
+		"halted":  func(r *rig) { r.setConfig(func(s *v1alpha1.SREConfigSpec) { s.Mode = v1alpha1.ModeHalted }) },
+		"paused":  func(r *rig) { r.setConfig(func(s *v1alpha1.SREConfigSpec) { s.Mode = v1alpha1.ModeExecutionPaused }) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.approveScale()
+			if err := os.Remove(filepath.Join(r.credentials, "127.0.0.1")); err != nil {
+				t.Fatal(err)
+			}
+			stop(r)
+			step := gitpush.New(r.config)
+			if err := step.Reconcile(t.Context(), key); err != nil {
+				t.Errorf("Reconcile: %v, want nothing to try again", err)
+			}
+			if got, next := r.failures("NoGitCredential"), step.Next(key); got != 0 || next != 0 {
+				t.Errorf("%v failures counted, next look in %s, want none", got, next)
+			}
+			if got := r.host.Requests(); len(got) != 0 {
+				t.Errorf("%d requests went to the git host", len(got))
+			}
+		})
+	}
 }
 
 func TestAHostWithAnotherAPIGetsNoPushAndNoCredential(t *testing.T) {

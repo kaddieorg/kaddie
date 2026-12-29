@@ -138,6 +138,12 @@ func ForeignCommitComment(pushed, found string) string {
 	return fmt.Sprintf("kaddie-git-adapter closed this pull request. It pushed only the commit %s, and the branch is now at %s, so the content no longer matches the proposal that an operator approved.\n", code(pushed), code(found))
 }
 
+// ForeignMergeComment warns that a pull request was merged from found instead
+// of pushed.
+func ForeignMergeComment(pushed, found string) string {
+	return fmt.Sprintf("This pull request was merged with a commit that kaddie-git-adapter didn't push. It pushed only the commit %s, and the branch was at %s, so what was merged may not be the change that an operator approved. Review the merge.\n", code(pushed), code(found))
+}
+
 // oneLine replaces what could end the line or hide in it.
 func oneLine(s string) string {
 	return strings.Map(func(r rune) rune {

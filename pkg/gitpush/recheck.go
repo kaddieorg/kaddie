@@ -15,10 +15,11 @@ import (
 // recheck runs the repository checks again for an open pull request (GitOps
 // §9.4) and shows their result in its commit status and its body. It never
 // closes the pull request: only what closeReason names does.
-func (s *Step) recheck(ctx context.Context, host githost.Repository, in *inputs, found githost.PullRequest, log *slog.Logger) error {
+func (s *Step) recheck(ctx context.Context, host githost.Repository, in *inputs, found githost.PullRequest, k *progress, log *slog.Logger) error {
 	made, err := s.checkAgain(ctx, host, in)
 	var failed *failure
 	if errors.As(err, &failed) {
+		k.trouble = failed.reason
 		log.Warn("the pull request no longer passes the checks", "reason", failed.reason, "check", failed.check())
 		_, err := s.setStatus(ctx, host, found.Head, githost.StatusFailure, template.ChecksFailed(failed.reason), log)
 		return err

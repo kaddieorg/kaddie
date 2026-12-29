@@ -30,7 +30,7 @@ func NewMetrics() *Metrics {
 		}),
 		failures: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "kaddie_git_adapter_push_failures_total",
-			Help: "Attempts that opened no pull request for an approved proposal. BaseTooOld, EditsDontApply, TreeMismatch and TooLarge close the proposal; an attempt with any other reason is repeated.",
+			Help: "Attempts that opened no pull request for an approved proposal, and open pull requests that could not be followed or no longer pass the checks.",
 		}, []string{"reason"}),
 		findings: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "kaddie_git_adapter_risk_findings_total",

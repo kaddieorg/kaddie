@@ -4,15 +4,19 @@ package envtest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/kaddieorg/kaddie/pkg/ownership"
+	"github.com/kaddieorg/kaddie/pkg/proposal"
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 )
 
@@ -68,6 +72,48 @@ func TestGT14_TheOwnerWalkReadsWithTheAgentsRole(t *testing.T) {
 	}
 	if e := propose(`"verb":"delete"`); e == nil || e.Reason != api.ReasonReconcilerManaged || !strings.Contains(e.Message, "Argo CD application `shop`") {
 		t.Errorf("propose = %v, want ReconcilerManaged", e)
+	}
+	if n := len(r.mine(t)); n != 1 {
+		t.Errorf("%d proposals, want only the one from before the grant", n)
+	}
+}
+
+// kaddie-tools sees the mark only where it may get the ClusterRole
+// kaddie-agent-read. The shipped roles don't allow that, so this test adds
+// the rule to the stand-in role.
+func TestT48_GT33_ProposeReadNeedsAReadOfTheRoleToSeeItsReconciler(t *testing.T) {
+	role := &rbacv1.ClusterRole{
+		ObjectMeta: metav1.ObjectMeta{Name: proposal.AgentReadRole, Labels: map[string]string{
+			"helm.toolkit.fluxcd.io/name": "kaddie", "helm.toolkit.fluxcd.io/namespace": "flux-system"}},
+		Rules: readRules(),
+	}
+	upsert(t, role, nil)
+	t.Cleanup(func() { _ = k8s.Delete(ctx, role) })
+	r := newProposeRig(t, "gt33")
+
+	if _, e := r.call("propose_read", `{"group":"batch","resource":"cronjobs","justification":"j"}`); e != nil {
+		t.Fatalf("a role that kaddie-tools may not read: %v, want the proposal", e)
+	}
+
+	mayGet := rule(rbacv1.GroupName, []string{"get"}, "clusterroles")
+	mayGet.ResourceNames = []string{proposal.AgentReadRole}
+	grantReads(t, mayGet)
+	eventually(t, "the grant", func() error {
+		review := &authorizationv1.SubjectAccessReview{Spec: authorizationv1.SubjectAccessReviewSpec{
+			User:               "system:serviceaccount:" + systemNamespace + ":kaddie-tools",
+			ResourceAttributes: &authorizationv1.ResourceAttributes{Verb: "get", Group: rbacv1.GroupName, Resource: "clusterroles", Name: proposal.AgentReadRole},
+		}}
+		if err := k8s.Create(ctx, review); err != nil {
+			return err
+		}
+		if !review.Status.Allowed {
+			return errors.New(review.Status.Reason)
+		}
+		return nil
+	})
+	_, e := r.call("propose_read", `{"group":"batch","resource":"jobs","justification":"j"}`)
+	if e == nil || e.Reason != api.ReasonReconcilerManaged || !strings.Contains(e.Message, "Flux HelmRelease `flux-system/kaddie`") || !strings.Contains(e.Message, "agentRead.extraResources") {
+		t.Errorf("propose_read = %v, want the reconciler and the chart's value", e)
 	}
 	if n := len(r.mine(t)); n != 1 {
 		t.Errorf("%d proposals, want only the one from before the grant", n)

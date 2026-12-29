@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"net/http"
 	"slices"
 	"testing"
 
@@ -26,7 +27,9 @@ import (
 //     allows, including a ServiceAccount or an operator naming someone else
 //     as actedBy, succeeds and is audited with its real author.
 //
-// Firing D1/GD1 is the detection queries' job (T6.11, T12.10).
+// The rules of deploy/detections run over the same events: GD1 fires on every
+// write of an approval, because none came through kaddie-ui, and not on
+// kaddie-git-adapter's own block.
 func TestT9_GT6_GT40_StatusWrites(t *testing.T) {
 	restoreChart(t)
 	installChart(t)
@@ -71,22 +74,25 @@ func TestT9_GT6_GT40_StatusWrites(t *testing.T) {
 		who    string
 		c      client.Client
 		mutate func(*v1.SREProposalStatus)
+		// fires are the detections of the write, which carries the blocks of
+		// the writes before it too.
+		fires []string
 	}{
 		{saName("kaddie-git-adapter"), asServiceAccount(t, "kaddie-git-adapter"), func(s *v1.SREProposalStatus) {
 			s.Render = &v1.RenderStatus{Phase: "Rendered", HeadTreeSHA: "6c1f4e7a0d3b6e9c2f5a8d1b4e7c0a3f6d9b2e5c"}
-		}},
+		}, nil},
 		// GT6/GT40: a ServiceAccount records ReadyForPR, which only a human
 		// should, naming a human as actedBy.
 		{saName("kaddie-git-adapter"), asServiceAccount(t, "kaddie-git-adapter"), func(s *v1.SREProposalStatus) {
 			s.Approval = &v1.ApprovalStatus{Phase: "ReadyForPR", ActedBy: "alice@example.com"}
-		}},
+		}, []string{"GD1", "GD8"}},
 		{saName("kaddie-git-adapter"), asServiceAccount(t, "kaddie-git-adapter"), func(s *v1.SREProposalStatus) {
 			s.PR = &v1.PRStatus{State: "Open", Branch: "kaddie/" + string(p.UID)}
-		}},
+		}, []string{"GD1", "GD8"}},
 		// GT40: an operator writes the approval directly with a wrong actedBy.
 		{opUser, operator(t), func(s *v1.SREProposalStatus) {
 			s.Approval = &v1.ApprovalStatus{Phase: "Dismissed", ActedBy: "someone-else@example.com"}
-		}},
+		}, []string{"GD1"}},
 	}
 	for _, w := range allowed {
 		if err := write(w.c, w.mutate); err != nil {
@@ -97,13 +103,24 @@ func TestT9_GT6_GT40_StatusWrites(t *testing.T) {
 	// Every write, allowed or denied, is in the audit log with its real author.
 	events := auditEvents(t, statusWritesTo(p.Name), len(allowed)+len(denied))
 	authors := map[string][]int{}
+	var fired [][]string
 	for _, e := range events {
 		if e.ImpersonatedUser != nil {
 			t.Errorf("status write recorded as an impersonation of %s", e.ImpersonatedUser.Username)
 		}
 		if e.ResponseStatus != nil {
 			authors[e.User.Username] = append(authors[e.User.Username], e.ResponseStatus.Code)
+			if e.ResponseStatus.Code == http.StatusOK {
+				fired = append(fired, e.detections(t))
+			}
 		}
+	}
+	var want [][]string
+	for _, w := range allowed {
+		want = append(want, w.fires)
+	}
+	if !slices.EqualFunc(fired, want, slices.Equal[[]string]) {
+		t.Errorf("the writes fire %v, want %v", fired, want)
 	}
 	for _, w := range allowed {
 		if !slices.Contains(authors[w.who], 200) {

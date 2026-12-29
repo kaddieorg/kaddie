@@ -186,7 +186,7 @@ func TestGT14_AMarkedSREConfigTakesOnlyARepositoryProposal(t *testing.T) {
 	r.mustPropose(proposeArgs("KaddieObject: register the shop", register))
 }
 
-func TestProposeReadIsRefusedWhileAReconcilerDeploysTheReadRole(t *testing.T) {
+func TestT48_GT33_ProposeReadIsRefusedWhileAReconcilerDeploysTheReadRole(t *testing.T) {
 	r := newRig(t, withLive(readRole(fluxHelm)))
 	_, e := r.proposeRead("cert-manager.io", "certificates")
 	wantManaged(t, e, nil, "Flux HelmRelease `payments/shop`", "agentRead.extraResources", `group: "cert-manager.io", resource: "certificates"`)

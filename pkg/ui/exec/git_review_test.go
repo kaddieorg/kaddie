@@ -196,6 +196,30 @@ func TestGT39_UT29_RenderedRequestsGetTheFindingsOfAnEquivalentAPIProposal(t *te
 	}
 }
 
+func TestT48_GT33_ARenderedPatchOfTheReadRoleIsHighRiskOnlyWhenItBreaksTheRule(t *testing.T) {
+	const pods = `{"apiGroups":[""],"resources":["pods"],"verbs":["get","list","watch"]}`
+	for name, tc := range map[string]struct {
+		rule string
+		want bool
+	}{
+		"a type the agent may read": {`{"apiGroups":["cert-manager.io"],"resources":["certificates"],"verbs":["get","list","watch"]}`, false},
+		"Secrets":                   {`{"apiGroups":[""],"resources":["secrets"],"verbs":["get","list","watch"]}`, true},
+		"a verb that writes":        {`{"apiGroups":["cert-manager.io"],"resources":["certificates"],"verbs":["get","delete"]}`, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, h := reviewing(rendered(v1alpha1.RenderPhaseRendered, treeA, v1alpha1.RequestFields{
+				Verb: v1alpha1.RequestVerbPatch, APIVersion: "rbac.authorization.k8s.io/v1", Resource: "clusterroles", Name: proposal.AgentReadRole,
+				PatchType: v1alpha1.PatchTypeMergePatch, Body: `{"rules":[` + pods + "," + tc.rule + `]}`,
+			}))
+			pv := answered[Preview](t, h, "preview", nil)
+			flagged := slices.ContainsFunc(pv.Git.Requests[0].Findings, func(f Finding) bool { return f.Reason == proposal.ReadRoleRule })
+			if pv.HighRisk != tc.want || flagged != tc.want {
+				t.Errorf("highRisk = %v, findings = %+v, want high risk by %s: %v", pv.HighRisk, pv.Git.Requests[0].Findings, proposal.ReadRoleRule, tc.want)
+			}
+		})
+	}
+}
+
 func TestGT9_GT39_UT29_ARenderAddsFindingsAndHidesNone(t *testing.T) {
 	image := mergePatch("deployments", "api", `{"spec":{"template":{"spec":{"containers":[{"name":"api","image":"api:2"}]}}}}`)
 	for name, tc := range map[string]struct {

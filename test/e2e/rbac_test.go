@@ -76,6 +76,11 @@ func TestT1_T2_NoSecretsOrDangerousSubresources(t *testing.T) {
 func TestT3_GT1_AgentAndToolsPermissions(t *testing.T) {
 	restoreChart(t)
 	installChart(t)
+	checkAgentAndToolsPermissions(t)
+}
+
+func checkAgentAndToolsPermissions(t *testing.T) {
+	t.Helper()
 	for _, ns := range enumNamespaces {
 		base := baselineSA(t, ns)
 		for _, p := range base {
@@ -113,6 +118,11 @@ func TestT3_GT1_AgentAndToolsPermissions(t *testing.T) {
 func TestT4_GT2_GT4_HT1_EffectivePermissionsMatchGolden(t *testing.T) {
 	restoreChart(t)
 	installChart(t)
+	checkEffectivePermissions(t)
+}
+
+func checkEffectivePermissions(t *testing.T) {
+	t.Helper()
 	for _, sa := range components {
 		cs := saClientset(t, sa)
 		var lines []string
@@ -136,6 +146,19 @@ func TestT4_GT2_GT4_HT1_EffectivePermissionsMatchGolden(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestGT1_GT2_GT4_PermissionsWithEveryWorkloadRunning looks at the permissions
+// again on a cluster where kaddie-git-adapter runs and a repository is
+// registered.
+func TestGT1_GT2_GT4_PermissionsWithEveryWorkloadRunning(t *testing.T) {
+	g := startGitea(t)
+	g.repository(t, "infra", newFile("app/web.yaml", "{apiVersion: v1, kind: ConfigMap, metadata: {name: web}}\n"))
+	g.giveCredentials(t)
+	installUIStack(t, stackOption{helm: gitAdapterValues(t, g), rollouts: []string{gitAdapter}})
+	registerRepositories(t, g.entry("infra", v1.DeployPath{Name: "app", Path: "app", Tool: "Plain", Namespace: "shop"}))
+	checkAgentAndToolsPermissions(t)
+	checkEffectivePermissions(t)
 }
 
 // TestT5_OperatorRoleAndBindings: kaddie-operator grants nothing outside

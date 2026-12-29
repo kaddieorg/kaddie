@@ -15,6 +15,7 @@ const WHAT: Readonly<Record<string, string>> = {
   'kaddie-agent': 'Does the work of each run: reads, reasons and drafts',
   'kaddie-tools': 'Makes every read for the agent, and creates its drafts',
   'kaddie-ui': 'This page. Applies changes as the person who is signed in',
+  'kaddie-git-adapter': 'Renders changes to files in git and opens their pull requests',
 };
 const ORDER = Object.keys(WHAT);
 
@@ -42,7 +43,7 @@ export function SystemPage() {
       </PageHeader>
       <section aria-labelledby="h-parts">
         <h2 id="h-parts">Parts</h2>
-        <Read of={parts} what="the parts of Kaddie" rows={4}>
+        <Read of={parts} what="the parts of Kaddie" rows={5}>
           {(items) => <Parts items={items} />}
         </Read>
       </section>

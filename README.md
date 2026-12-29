@@ -59,6 +59,7 @@ Read more about [installing and configuring Kaddie](docs/deployment.md#install).
 - [Upgrade Kaddie and verify a release](docs/upgrading.md)
 - [Start sessions from triggers](docs/triggers.md)
 - [Add tool sources](docs/tools.md)
+- [Change git through Kaddie](docs/gitops/README.md)
 - [Read the runbook](docs/runbook.md)
 - [Set up the audit policy and detections](docs/audit-policy.md)
 

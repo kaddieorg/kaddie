@@ -109,10 +109,15 @@ chooses. Turn on the audit log for your provider below, then run the checks in
 
 ## Step 4. Ship Kaddie's Logs to Your SIEM
 
-Ship the kaddie-sessions and kaddie-tools pod logs to the same SIEM as the
-cluster audit log. Their audit events are JSON lines with `audit: true`.
+Ship the kaddie-sessions, kaddie-tools and kaddie-git-adapter pod logs to the
+same SIEM as the cluster audit log. The audit events of kaddie-sessions and
+kaddie-tools are JSON lines with `audit: true`.
 
 Session actions appear only in these logs. HD1 reads them.
+
+If you register git repositories, ship the audit log of your git host too. The
+kaddie-git-adapter log says what kaddie did with its credential. The log of the
+git host says what was done with it. GD3 to GD6 compare the two.
 
 The events carry identifiers, usernames, reason codes and sizes, never content.
 See [Log Events](#log-events) for the full list.
@@ -142,6 +147,12 @@ The full D2 check joins two events, which Sigma can't express. Run it in your
 SIEM. Match each `sreproposals/status` event from rule 1 to the writes that
 carry its `kaddie-proposal/<uid>`.
 
+One part of GD1 compares two fields of one event, which Sigma can't express
+either. Search the writes to `sreproposals/status` that set
+`requestObject.status.approval`. Alert when `requestObject.status.approval.actedBy`
+isn't the same as `user.username`. That event is an approval in another person's
+name.
+
 ## Step 6. Load the Prometheus Rules
 
 `deploy/detections/prometheus/kaddie-rules.yaml` is a standard Prometheus rule
@@ -149,7 +160,8 @@ file. Add it to `rule_files`. With the Prometheus Operator, put its `groups` in
 the `spec` of a `PrometheusRule`.
 
 The trigger and tool-source rules (HD3, HD4, HD7 and TD1 to TD5) need
-kaddie-sessions and kaddie-tools to be scraped.
+kaddie-sessions and kaddie-tools to be scraped. The git rules (GD2, GD8, GD9
+and GD10) need kaddie-ui and kaddie-git-adapter.
 
 The "above baseline" rules fire when the last hour holds at least `floor`
 events and more than three times the hourly average of the last 7 days. Hours
@@ -195,10 +207,17 @@ When all three pass, every detection has the events it needs.
 | TD3       | `kaddie_tools_source_up`, `kaddie_tools_tool_available`                                                | Prometheus rules                        |
 | TD4       | `kaddie_tools_results_truncated_total`                                                                 | Prometheus rules                        |
 | TD5       | `kaddie_tools_config_reload_failed`                                                                    | Prometheus rules                        |
+| GD1       | `sreproposals/status` events with a Git block. Reads `requestObject`                                   | Rule 1                                  |
+| GD2       | `kaddie_ui_high_risk_total{type="Git"}`, `kaddie_git_adapter_renders_total`, `kaddie_git_adapter_push_failures_total` | Prometheus rules        |
+| GD3 to GD6 | [The log of the git host](#detections-over-the-git-hosts-log)                                         | Shipping it, and the kaddie-git-adapter logs |
+| GD8       | `sreproposals/status` events with a `ReadyForPR`, and `kaddie_ui_git_approvals_total{risk="high"}`     | Rule 1 and Prometheus rules             |
+| GD9       | `kaddie_git_adapter_push_failures_total{reason="TreeMismatch"}`                                        | Prometheus rules                        |
+| GD10      | `kaddie_git_adapter_sandbox_limit_total`                                                               | Prometheus rules                        |
 
 To test a change to the Sigma rules, run `go test ./test/detections/...`. It
-runs every rule against events captured from kind under the deploy policy and
-the baseline write rule.
+runs the D, UD and HD rules against events captured from kind under the deploy
+policy and the baseline write rule, and the GD rules against events written by
+hand.
 
 ## Trigger and Tool-Source Detections
 
@@ -244,6 +263,101 @@ kaddie-tools exports these for tool sources:
 | `kaddie_tools_config_reloads_total`               | `outcome`                   |
 | `kaddie_tools_config_reload_failed`               | None                        |
 
+## Git Detections
+
+GD1 to GD6 and GD8 to GD10 cover the changes that Kaddie makes through git.
+There is no GD7.
+
+| Detection | Fires when | Severity | What to do |
+| --------- | ---------- | -------- | ---------- |
+| GD1 | Someone other than kaddie-git-adapter wrote `status.render`, `status.pr` or `status.pushFailure`, or an approval didn't come from a person through kaddie-ui | High | Find the author in the event. An operator who approves with `kubectl` also fires this. If you don't know why, [halt Kaddie](runbook.md#l1-halt-kaddie) |
+| GD2 | High-risk Git proposals or failed renders above baseline, or any `TreeMismatch` | Medium | Read the proposals' sessions. An injected instruction may be steering the agent |
+| GD3 | kaddie's credential did something that kaddie-git-adapter doesn't do | High | [Revoke the credential](runbook.md#gl3-revoke-the-git-credential) |
+| GD4 | Someone changed the rules that protect a target branch | High | Check that the change was intended |
+| GD5 | A merged pull request isn't the change that was approved | Medium | Compare the merge with the proposal, and [revert it](runbook.md#gl6-revert-a-merged-commit) if needed |
+| GD6 | A pull request was merged while its status was failing or pending | Medium | Require the status `kaddie/static-checks` on the target branch |
+| GD8 | A `ReadyForPR` didn't come through kaddie-ui, or an operator approved a high-risk proposal | High | Review the pull request before anyone merges it |
+| GD9 | The files of an approved proposal aren't the files that kaddie-git-adapter computed | High | Nothing was pushed. Find who wrote the proposal's status in the audit log |
+| GD10 | Renders hit a limit of the sandbox above baseline | Medium | Read the proposals. A chart may be built to use up the sandbox |
+
+A new or changed repository entry in `SREConfig` fires D12.
+
+## Detections Over the Git Host's Log
+
+Every git host has its own log format, so Kaddie ships no rules for GD3 to GD6.
+Write a query for each one. Join the logs on the commit SHA.
+
+### GD3 The credential did something that kaddie-git-adapter doesn't
+
+Filter the log for kaddie's user. Alert on:
+
+- A push to a branch outside `kaddie/`, or to a tag.
+- A push to `kaddie/` that has no `branch pushed` line in the kaddie-git-adapter
+  log. The line has the `branch` and the `headSHA`.
+- A merge or an approval of any pull request.
+
+kaddie-tools reads with the same credential, so expect fetches.
+
+### GD4 The rules of a target branch changed
+
+For each registered repository, alert on a change to:
+
+- The protection of the target branch.
+- The required checks, `kaddie/static-checks` above all.
+- The reviewer rules and the merge permissions.
+
+Changes to a `CODEOWNERS` file are commits. The branch protection covers them.
+
+### GD5 A merged pull request isn't what was approved
+
+Start from each `pull request merged` line in the kaddie-git-adapter log. It has
+the `headSHA` that kaddie pushed and the `mergeCommitSHA`. Alert when one of
+these is true:
+
+- The commit that carries the change has no `Kaddie-Proposal`, `Kaddie-Session`,
+  `Kaddie-Base` and `Kaddie-Approved-By` trailers. With a merge commit, that is
+  its second parent. With a squash or a rebase, it is the merged commit itself.
+- The change isn't the one in `status.pr.headTreeSHA`. With a merge commit, the
+  second parent must have that tree:
+
+  ```sh
+  git rev-parse '<mergeCommitSHA>^2^{tree}'
+  ```
+
+  With a squash or a rebase, compare the diff of the merged commit with the diff
+  of the pull request.
+
+The log line `merged with a commit that kaddie-git-adapter didn't push` reports
+one case of this by itself. Someone pushed to the branch, and the pull request
+was merged before kaddie-git-adapter could close it.
+
+### GD6 A pull request was merged without a passing status
+
+For each merge of a pull request with the label `kaddie-generated`, look up the
+last `kaddie/static-checks` status of its head commit before the merge. Alert
+when it is failing, pending or missing. The kaddie-git-adapter log has a `commit
+status set` line with the `sha` and the `state`.
+
+## Git Metrics
+
+| Component | Metric | Labels |
+| --------- | ------ | ------ |
+| kaddie-agent | `kaddie_agent_git_proposals_total` | `outcome` |
+| kaddie-agent | `kaddie_agent_repo_reads_total` | `outcome` |
+| kaddie-ui | `kaddie_ui_git_approvals_total` | `decision`, `risk`: `normal`, `high` or `unrenderable` |
+| kaddie-git-adapter | `kaddie_git_adapter_renders_total` | `phase`, `reason` |
+| kaddie-git-adapter | `kaddie_git_adapter_render_duration_seconds` | `tool` |
+| kaddie-git-adapter | `kaddie_git_adapter_sandbox_limit_total` | `limit` |
+| kaddie-git-adapter | `kaddie_git_adapter_requests_per_render` | None |
+| kaddie-git-adapter | `kaddie_git_adapter_prs_total` | `action`: `opened`, `merged` or `closed` |
+| kaddie-git-adapter | `kaddie_git_adapter_prs_open` | None |
+| kaddie-git-adapter | `kaddie_git_adapter_push_failures_total` | `reason` |
+| kaddie-git-adapter | `kaddie_git_adapter_risk_findings_total` | `check` |
+| kaddie-git-adapter | `kaddie_git_adapter_check_duration_seconds` | None |
+
+`deploy/dashboards/kaddie-git-adapter.json` shows the kaddie-git-adapter
+metrics in Grafana.
+
 ## Log Events
 
 ### kaddie-sessions
@@ -269,6 +383,18 @@ kaddie-tools exports these for tool sources:
 
 A tool call's arguments appear only as `argsLength` and `argsSha256`. Its result
 never appears.
+
+### kaddie-git-adapter
+
+Each line names the proposal and its session. No line holds the edits, file
+contents or rendered objects.
+
+- `rendered` and `not rendered`, with the `reason`
+- `branch pushed`, with the `branch` and the `headSHA`
+- `not pushed`, with the `reason`
+- `pull request opened`, `pull request merged` and `pull request closed`
+- `merged with a commit that kaddie-git-adapter didn't push`
+- `commit status set`, with the `sha` and the `state`
 
 **Alert on repeated `read.forbidden` from one session.** The agent is reaching
 for data its role excludes, from a confused prompt or an injected instruction.

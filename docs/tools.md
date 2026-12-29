@@ -17,11 +17,17 @@ There are two source types:
 A third type, `git`, is built in. It reads the git repositories registered
 in SREConfig. See [Git repositories](#git-repositories).
 
-Only the installer can add a source. Nothing in SREConfig, no CRD and no
-request from the agent can add a source or a tool. A repository registered in
-SREConfig can be read only when the installer has added a credential for its
-host. When you reconcile the chart from git, a source change is a reviewed
-commit to your values.
+Only a person can add a source, with a change to the chart's values. No field
+of `SREConfig` and no custom resource adds a source or a tool. The agent can
+draft the change when you ask it to, and nothing happens until a person applies
+or merges it. The agent can't create the source's Secret. A repository
+registered in `SREConfig` can be read only when you have added a credential for
+its host.
+
+When you reconcile the chart from git, a source change is a reviewed commit to
+your values. If the repository with those values is registered, the agent can
+propose that commit. kaddie-ui flags it as high risk, because it changes
+objects in `kaddie-system`.
 
 Adding a source takes a Secret, a values entry and one `helm upgrade`. You
 then confirm the result from kaddie-tools' log lines and metrics. There is no
@@ -80,6 +86,33 @@ not add the source.
 The install notes list each source's Secret, the keys it must hold and the
 command that creates it. Print them again with
 `helm get notes kaddie --namespace default`.
+
+## Add a source from kaddie-ui
+
+**Settings**, then **Tools**, lists the sources and says why one isn't served.
+**Add a source** writes the values entry from a form. The page holds no
+credential and changes nothing itself.
+
+1. Fill in the name, the kind of source, the address and how Kaddie signs in.
+   The form covers a bearer token, a user name and password, or no credential.
+   For headers, `oauth2`, a private CA or limits, write the entry by hand.
+2. For an HTTP API, fill in each tool: its name, its path and what it returns.
+   Put an input in braces in the path, as in `/services/{service}`. Those
+   inputs are required. List the query inputs, separated by commas. Those are
+   optional.
+3. Describe each input. The agent sees the name of an input and this
+   description, and nothing else about it.
+4. If an input takes only a few values, list them. They become the `enum` of
+   the input, and kaddie-tools refuses every other value. An input without a
+   list takes any text up to 253 characters.
+5. Create the Secret with the command that the page shows.
+6. Select **Ask Kaddie**, and send the message. Kaddie looks at how it is
+   installed and drafts the change, or tells you what to add by hand.
+7. Review the change, and apply it or merge its pull request. Then
+   [read the result](#read-the-result).
+
+**Edit source**, **Fix source** and **Remove source** ask Kaddie in the same
+way. They are off while Kaddie is halted.
 
 ## Example: a Grafana MCP server
 
@@ -308,7 +341,8 @@ The agent can read a repository when all of these are true:
 
 1. **The repository is registered** in `spec.repositories` of
    `SREConfig/default`. An operator adds the entry, or the agent proposes it
-   with `propose_repository` and an operator executes the proposal.
+   with `propose_repository` and an operator executes the proposal. See
+   [Register a git repository](gitops/repositories.md).
 2. **The repository's host has a credential** in the Secret named by
    `gitCredentialsSecretName` (default `kaddie-git-credentials`).
 3. **kaddie-tools has a network route to the git host.** The chart's
@@ -375,7 +409,8 @@ kaddie-tools finds such an object by the marks they leave:
 
 It checks the object and then its controller owners, so a pod counts as
 deployed when its Deployment is. The label `app.kubernetes.io/instance` is not
-a mark.
+a mark. An object that a pipeline applies has no mark either, so kaddie-tools
+treats it as one that nothing deploys.
 
 - `list_resources` and `get_resource` add `managedBy` to each object they
   return, with the `reconciler` and the `application`.

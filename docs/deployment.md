@@ -114,6 +114,28 @@ or enable Kaddie, change the manifest. A `kubectl patch` of a field the manifest
 sets lasts only until the next sync. To halt at once, suspend the reconciler's
 sync of this object, then patch it (see [L1](runbook.md#l1-halt-kaddie)).
 
+While the mode is `Enabled`, the agent can propose a pause or a halt as a change
+to that manifest. The way back is a change you make by hand. A paused Kaddie
+opens no pull request, and a halted one starts no session.
+
+### The General page of kaddie-ui
+
+**Settings**, then **General**, shows the run state and who set it. What the
+page offers depends on the mode:
+
+| Mode | What the page offers |
+|---|---|
+| `SREConfig/default` doesn't exist, as after a first install | The command that creates it, and the same object as a file for a repository that your reconciler deploys. The page can't change the run state. |
+| `Halted` | The `kubectl` command that sets `Enabled`. If a reconciler deploys `SREConfig`, the lines to set in its manifest. The page can't lift a halt. |
+| `ExecutionPaused` | The page sets the new mode itself, with your permissions. If a reconciler deploys `SREConfig`, it gives you the lines for the manifest. |
+| `Enabled` | You give a reason, and the page writes a request to Kaddie. Kaddie drafts the change, and nothing changes until you apply it. If a reconciler deploys `SREConfig`, you send the change to a pull request, and it takes effect after the merge and the sync. |
+
+A halt that you ask Kaddie for is therefore not immediate. To stop Kaddie at
+once, use [L1](runbook.md#l1-halt-kaddie).
+
+Lifting a halt resumes nothing by itself. Stopped runs stay stopped, and
+triggers fire the next time they match.
+
 ## Who owns the agent's read role
 
 The `kaddie-agent-read` ClusterRole is the only thing that decides what the
@@ -498,6 +520,21 @@ The token could also push to other branches, so protect them on the host:
   someone other than kaddie's user to merge.
 - Allow kaddie's user to push only to `kaddie/**`.
 
+In Gitea, add a branch protection rule for the target branch:
+
+- Leave direct pushes and force pushes off.
+- Turn on the merge whitelist and the approvals whitelist, and leave kaddie's
+  user out of both.
+
+Branch rules don't cover everything that write access allows. kaddie's user can
+also edit and close the pull requests of other people, and push tags. Protect
+the tags of the repository if something deploys from them. The detection
+[GD3](audit-policy.md#gd3-the-credential-did-something-that-kaddie-git-adapter-doesnt)
+finds such use in the log of the git host.
+
+[Change git through Kaddie](gitops/README.md#what-you-must-set-up) has the
+full list of what to set up for a repository.
+
 ### What the pull request shows
 
 Every pull request has the label `kaddie-generated`, which
@@ -594,17 +631,27 @@ a limit is cut off, and the proposal shows `SandboxLimit`.
 
 ### What a render can't show
 
-A render can differ from what your deploy tool applies. Give each deploy path
-the flags that tool uses, in `extraArgs`. These differences remain:
+A render is a prediction. It can differ from what your deploy tool applies, and
+nothing tells you when it does. Give each deploy path the flags that your deploy
+tool uses, in `extraArgs`. Update the deploy path when the tool's settings
+change. These differences remain:
 
 - kaddie-git-adapter uses the Helm and Kustomize versions built into it, which
-  `status.render.rendererVersion` names. Your deploy tool may use others.
+  `status.render.rendererVersion` names. Your deploy tool may use others. Keep
+  them close to these versions.
 - A render has no network and no plugins. A chart dependency that isn't
   committed to the repository, a remote Kustomize base, `--enable-helm` and
   `--post-renderer` make the deploy path `Unrenderable`.
 - `lookup` returns nothing, as with `helm template`.
 - A chart that generates random values or uses the time renders differently
   each time.
+- Flux post-build substitution and Argo CD config management plugins don't run.
+  The render shows the text as it is in the repository.
+- The render starts from the commit that the agent read. If the target branch
+  has moved since then, the merge can have another result.
+- Rendered objects are never sent to the API server, not even as a dry run.
+  Defaults, mutating webhooks, validation errors and admission refusals show up
+  only at the sync.
 
 ## Network policies
 

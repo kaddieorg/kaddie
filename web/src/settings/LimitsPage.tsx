@@ -2,12 +2,14 @@
    nothing. */
 import { PermissionError } from '../api/errors';
 import { Text } from '../components/Text';
+import { markOf, markWords, type Mark } from '../data/ownership';
 import { useFeedActions } from '../feed/actions';
 import { useData } from '../services';
+import { focusBox } from '../sessions/Composer';
 import { Failure, failureText, Stale } from '../sessions/parts';
 import { useResource, type ReadView } from '../state/resource';
 import { ChangeDeck } from './ChangeDeck';
-import { LIMIT_GROUPS, limitAsk, limitText, valueAt, type Limit, type LimitGroup, type LimitSource, type LimitValue } from './limits';
+import { LIMIT_GROUPS, LIMIT_IN_GIT, limitAsk, limitText, valueAt, type Limit, type LimitGroup, type LimitSource, type LimitValue } from './limits';
 import { PageHeader, useReadAgainWhenApplied } from './parts';
 
 /** One place limits are read from. */
@@ -17,6 +19,8 @@ interface Numbers {
   /** What to say when the object is not there. */
   absent: string;
   value: (limit: Limit) => LimitValue;
+  /** Who deploys the object from git. */
+  mark: Mark | null;
   /** Drawn in place of the value alone, as "37 of 1,000". */
   text?: (limit: Limit) => string;
 }
@@ -37,7 +41,8 @@ export function LimitsPage() {
     of,
     what: `the limits in ${name}`,
     absent: `There is no ConfigMap ${name} in kaddie-system, so its limits can’t be shown.`,
-    value: (limit) => (of.value ? valueAt(of.value, limit.path) : null),
+    value: (limit) => (of.value ? valueAt(of.value.values, limit.path) : null),
+    mark: of.value?.mark ?? null,
   });
   const count = (key: 'hard' | 'used'): number | null => {
     const n = quota.value?.status?.[key]?.['count/sreproposals.kaddie.org'];
@@ -51,9 +56,11 @@ export function LimitsPage() {
       what: 'how many changes are kept',
       absent: 'There is no ResourceQuota kaddie-proposals in kaddie-system, so there is no count to show.',
       value: () => count('hard'),
+      mark: quota.value ? markOf(quota.value, { group: '', kind: 'ResourceQuota' }) : null,
       text: (limit) => `${count('used')?.toLocaleString('en-US') ?? '0'} of ${limitText(limit, count('hard'))}`,
     },
   };
+  const mark = Object.values(sources).find((s) => s.mark)?.mark;
   /* kaddie-ui reads the expiry itself and tells every signed-in person, so it shows without the ConfigMap. */
   const unread = !sessions.value && (!!sessions.error || sessions.value === null);
   const fallback = (limit: Limit): LimitValue | undefined => (limit.key === 'expiry' && unread ? expiry : undefined);
@@ -63,16 +70,23 @@ export function LimitsPage() {
 
   return (
     <>
-      <PageHeader title="Limits">Bounds agent runs and storage needs. Ask Kaddie, and it drafts the change for you to apply.</PageHeader>
+      <PageHeader title="Limits">Bounds agent runs and storage needs. Ask Kaddie, and it drafts the change for you to {mark ? 'send to a pull request' : 'apply'}.</PageHeader>
       <ChangeDeck page="limits" />
       {refused && <p className="soft">{failureText(refused, '')}</p>}
       {LIMIT_GROUPS.map((group) => (
         <Group key={group.name} group={group} sources={sources} fallback={fallback} refused={!!refused} />
       ))}
-      <p className="soft">
-        A change here restarts the part of Kaddie that reads the limit. The next <code>helm upgrade</code> puts back the value from your chart’s values, so change it there too if it
-        should last.
-      </p>
+      {mark ? (
+        <p className="soft">
+          Kaddie’s chart is deployed from git by <Text value={markWords(mark)} />. A change here is a pull request to the chart’s values. It takes effect when it is merged and synced,
+          and restarts the part of Kaddie that reads the limit.
+        </p>
+      ) : (
+        <p className="soft">
+          A change here restarts the part of Kaddie that reads the limit. The next <code>helm upgrade</code> puts back the value from your chart’s values, so change it there too if
+          it should last.
+        </p>
+      )}
     </>
   );
 }
@@ -97,7 +111,7 @@ function Group({ group, sources, fallback, refused }: GroupProps) {
           {rows.map((limit) => {
             const from = sources[limit.source];
             const value = fallback(limit) ?? from.value(limit);
-            return <Row key={limit.key} limit={limit} value={value} text={from.text?.(limit) ?? limitText(limit, value)} />;
+            return <Row key={limit.key} limit={limit} value={value} text={from.text?.(limit) ?? limitText(limit, value)} inGit={!!from.mark} />;
           })}
         </ul>
       )}
@@ -114,8 +128,15 @@ function Group({ group, sources, fallback, refused }: GroupProps) {
   );
 }
 
-function Row({ limit, value, text }: { limit: Limit; value: LimitValue; text: string }) {
+function Row({ limit, value, text, inGit }: { limit: Limit; value: LimitValue; text: string; inGit: boolean }) {
   const { compose } = useFeedActions();
+  const ask = () => {
+    const request = limitAsk(limit, value);
+    if (!inGit) return compose(request);
+    compose(request + LIMIT_IN_GIT);
+    // The new value is typed before the last sentence.
+    requestAnimationFrame(() => focusBox('ask', request.length));
+  };
   return (
     <li>
       <span className="it">
@@ -125,7 +146,7 @@ function Row({ limit, value, text }: { limit: Limit; value: LimitValue; text: st
       <span className="num">
         <Text value={text} />
       </span>
-      <button type="button" className="btn small" data-do={`limit:${limit.key}`} aria-label={`Change: ${limit.label}`} onClick={() => compose(limitAsk(limit, value))}>
+      <button type="button" className="btn small" data-do={`limit:${limit.key}`} aria-label={`Change: ${limit.label}`} onClick={ask}>
         Change
       </button>
     </li>

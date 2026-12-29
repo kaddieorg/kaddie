@@ -87,6 +87,9 @@ export function limitText(limit: Limit, value: LimitValue): string {
   return hours && Number(hours) >= 48 && Number(hours) % 24 === 0 ? `${Number(hours) / 24} days` : value;
 }
 
+/** Follows the new value in the request when the object the limit lives in is deployed from git. */
+export const LIMIT_IN_GIT = '. It is deployed from git, so propose the change to the chart’s values.';
+
 /** What Change writes into the message box: the limit's name, its path, where it lives and its value now. */
 export function limitAsk(limit: Limit, value: LimitValue): string {
   const where = limit.also

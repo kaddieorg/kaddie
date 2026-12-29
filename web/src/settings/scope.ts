@@ -2,6 +2,7 @@
 import type { ProposalView, ReadType } from '../api/exec';
 import type { RbacRule } from '../api/k8s';
 import type { ResourceType } from '../api/resources';
+import type { Mark } from '../data/ownership';
 import { removedReadType } from '../sessions/changeWords';
 import { newestFirst, requestsOf } from './waiting';
 
@@ -83,6 +84,8 @@ export function byGroup(rows: readonly KindRow[]): { name: string; rows: KindRow
   return out;
 }
 
-/** What Grant access and Remove access write into the message box. */
-export const scopeAsk = (r: KindRow): string =>
-  `${r.read ? 'Remove Kaddie’s read access to' : 'Grant Kaddie read access to'} ${r.kind} (${r.resource} in ${r.group || 'the core group'}).`;
+/** What Grant access and Remove access write into the message box. `mark` is the role's. */
+export const scopeAsk = (r: KindRow, mark: Mark | null): string =>
+  `${r.read ? 'Remove Kaddie’s read access to' : 'Grant Kaddie read access to'} ${r.kind} (${r.resource} in ${r.group || 'the core group'}).${
+    mark ? ' The role is deployed from git, so propose the change to agentRead.extraResources in the chart’s values.' : ''
+  }`;

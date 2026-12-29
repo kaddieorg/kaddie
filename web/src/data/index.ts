@@ -68,8 +68,8 @@ export interface Data {
   workload: (address: ResourceAddress) => Resource<KubeObject | null>;
   kinds: Resource<KindOf>;
   apiTypes: Resource<Discovery>;
-  readRole: Resource<RbacRule[] | null>;
-  systemConfig: (name: string) => Resource<Obj | null>;
+  readRole: Resource<ReadRole | null>;
+  systemConfig: (name: string) => Resource<SystemConfig | null>;
   proposalQuota: Resource<QuotaItem | null>;
   toolCatalog: Resource<ToolCatalog | null>;
   events: Resource<Events>;
@@ -80,6 +80,21 @@ export interface Data {
   languageModel: Resource<LanguageModel | null>;
   sessionSummary: (id: string) => Resource<SessionSummary | null>;
   cluster: ClusterStore;
+}
+
+/** The ClusterRole kaddie-agent-read. */
+export interface ReadRole {
+  rules: RbacRule[];
+  /** Who deploys it from git. Null when nothing does. */
+  mark: Mark | null;
+}
+
+/** One of Kaddie's ConfigMaps. */
+export interface SystemConfig {
+  /** Its config.yaml. */
+  values: Obj;
+  /** Who deploys it from git. Null when nothing does. */
+  mark: Mark | null;
 }
 
 export type Events = { state: 'read'; warnings: WarningEvent[] } | { state: 'absent' };
@@ -221,11 +236,20 @@ export function createData(deps: DataDeps): Data {
     },
     { keep: true },
   );
-  const readRole = new Resource<RbacRule[] | null>((signal) => deps.k8s.getAgentReadRole(signal).then((role) => role.rules ?? [], orNull), { pollMs });
+  const readRole = new Resource<ReadRole | null>(
+    (signal) =>
+      deps.k8s
+        .getAgentReadRole(signal)
+        .then((role) => ({ rules: role.rules ?? [], mark: markOf(role, { group: 'rbac.authorization.k8s.io', kind: 'ClusterRole' }) }), orNull),
+    { pollMs },
+  );
   const systemConfig = resourceFamily(
     (name: string) =>
-      new Resource<Obj | null>(
-        (signal) => deps.k8s.getSystemConfigMap(name, signal).then(async (map) => (await import('./configYaml')).configOf(map, name), orNull),
+      new Resource<SystemConfig | null>(
+        (signal) =>
+          deps.k8s
+            .getSystemConfigMap(name, signal)
+            .then(async (map) => ({ values: (await import('./configYaml')).configOf(map, name), mark: markOf(map, { group: '', kind: 'ConfigMap' }) }), orNull),
         { pollMs },
       ),
   );

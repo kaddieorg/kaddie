@@ -95,6 +95,10 @@ export function AskPane() {
         focus={focus}
         actions={{
           fill,
+          startNew: (text) => {
+            newChat();
+            fill(text);
+          },
           send: (text) => {
             stick.release();
             void sender.send(sid, text);

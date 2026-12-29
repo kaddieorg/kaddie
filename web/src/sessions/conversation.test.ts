@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { CurrentRun, WireRecord } from '../api/types';
 import { rec } from '../test/harness';
-import { conversation, duration, outcomeLine, SUMMARIZED, type Entry } from './conversation';
+import { conversation, duration, outcomeLine, SUMMARIZED, type Approved, type Entry } from './conversation';
 import { resultHead, toolBadge, toolLabel } from './toolCalls';
 
 const agent = (seq: number, type: string, data: unknown, run = 'run_1') => rec(seq, type, data, { run });
@@ -44,6 +44,41 @@ function checkout(): WireRecord[] {
     ended(16, 'Completed', 'Done'),
   ];
 }
+
+describe('the pull request of an approved change', () => {
+  const at = (seconds: number) => new Date(Date.parse('2026-12-01T10:00:00Z') + seconds * 1000).toISOString();
+  const records = [
+    said(1, 'Raise the limit.'),
+    agent(2, 'proposal_created', { name: 'p', uid: 'u' }),
+    turn(3, '', [call('c1', 'get_resource')]),
+    turn(4, 'Done.'),
+    said(5, 'Thanks.'),
+  ].map((r) => ({ ...r, ts: at(r.seq * 10) }));
+  const drawn = (approved: Map<string, Approved>, currentRun?: CurrentRun) =>
+    kinds(
+      conversation({
+        records,
+        summary: { followUpPending: false, ...(currentRun ? { currentRun } : {}) },
+        me: 'alex',
+        approved,
+      }),
+    ).join(' ');
+
+  it.each<[string, Approved, string]>([
+    ['before the first record that is later', { uid: 'u', at: at(45) }, 'message change work kaddie pr message'],
+    ['after a record of the same time', { uid: 'u', at: at(40) }, 'message change work kaddie pr message'],
+    ['never above its change', { uid: 'u', at: at(0) }, 'message change pr work kaddie message'],
+    ['at the end when nothing is later', { uid: 'u', at: at(99) }, 'message change work kaddie message pr'],
+    ['at the end without a time', { uid: 'u', at: undefined }, 'message change work kaddie message pr'],
+    ['not for another change of that name', { uid: 'other', at: at(45) }, 'message change work kaddie message'],
+  ])('is drawn %s', (_, approval, order) => {
+    expect(drawn(new Map([['p', approval]]))).toBe(order);
+  });
+
+  it('is drawn above the line of a run that is working', () => {
+    expect(drawn(new Map([['p', { uid: 'u', at: at(99) }]]), { id: 'run_2', state: 'Running', attempt: 1, queuedBy: 'Human', queuedAt: '', firstClaimSeq: 6 })).toMatch(/pr live$/);
+  });
+});
 
 describe('conversation', () => {
   it('draws the trigger, folded work, text and the change, and nothing for a run that just finished', () => {

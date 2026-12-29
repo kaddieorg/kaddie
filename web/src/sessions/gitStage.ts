@@ -18,6 +18,12 @@ export function gitStage(p: LiveProposal, expirySeconds: number, now: number): G
   return render?.phase ? 'review' : 'rendering';
 }
 
+const PULL_REQUEST_STAGES = ['opening', 'notopened', 'open', 'merged', 'closed'] as const;
+export type PullRequestStage = (typeof PULL_REQUEST_STAGES)[number];
+
+/** Whether someone approved the change, so that it has a pull request or waits for one. */
+export const isApproved = (stage: GitStage): stage is PullRequestStage => PULL_REQUEST_STAGES.some((s) => s === stage);
+
 interface StageLook {
   strip: string;
   icon: IconName;

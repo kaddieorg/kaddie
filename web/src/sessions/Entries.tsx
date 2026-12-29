@@ -11,6 +11,7 @@ import { headline } from './changeWords';
 import { outcomeLine, SUMMARIZED, type Entry } from './conversation';
 import { MarkdownText } from './MarkdownText';
 import { ObjectName, Spin, When } from './parts';
+import { PullRequest } from './PullRequest';
 import { momentOf, stamp } from './time';
 import { resultHead, toolBadge, type ToolCall } from './toolCalls';
 
@@ -181,6 +182,8 @@ export function EntryItem({ entry, sid, opened, actions, focus }: EntryContext &
       return <Work sid={sid} entry={entry} opened={opened} />;
     case 'change':
       return <ChangeBlockItem name={entry.name} drafted={entry.uid} actions={actions} focus={focus} />;
+    case 'pr':
+      return <PullRequest name={entry.name} actions={actions} />;
     case 'summarized':
       return (
         <li className="evt">

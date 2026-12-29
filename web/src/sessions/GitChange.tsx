@@ -98,11 +98,14 @@ export function GitActs({
   preview,
   previewResource,
   reread,
+  onApproved,
 }: {
   block: GitBlock;
   preview: Preview | undefined;
   previewResource: Resource<Preview> | null;
   reread: () => Promise<unknown>;
+  /** The approval is recorded and drawn. */
+  onApproved: () => void;
 }) {
   const { name, review } = block;
   const data = useData();
@@ -137,6 +140,7 @@ export function GitActs({
           const stored = data.proposal(name);
           const view = stored.get().value;
           if (view) stored.set({ ...view, proposal: { ...view.proposal, status: { ...view.proposal.status, approval: answer.approval } } });
+          onApproved();
           return;
         }
         setAnswered({ refusals: answer.refusals, run });

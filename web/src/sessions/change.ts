@@ -29,7 +29,7 @@ import {
 } from './changeWords';
 import { changeRequest, renderedFields, requestFields, type LiveRead } from './fields';
 import type { GitEdit } from './GitEdits';
-import { GIT_STAGES, gitStage, type GitStage } from './gitStage';
+import { GIT_STAGES, gitStage, isApproved, type GitStage } from './gitStage';
 import { momentOf, type Moment } from './time';
 
 /* ---------- What happened to a change ---------- */
@@ -270,8 +270,6 @@ export function gitEdits(raw: unknown): GitEdit[] {
 /** Whether a change at this stage is drawn beside what the cluster holds now. */
 export const comparesLive = (stage: GitStage): boolean => stage === 'review' || stage === 'opening' || stage === 'open';
 
-const APPROVED: ReadonlySet<GitStage> = new Set(['opening', 'notopened', 'open', 'merged', 'closed']);
-
 function gitReview(uid: string, preview: Preview | null, notes: readonly string[], problem: { text: string } | null): GitReview {
   const refusals = preview?.canAct ?? [];
   const risks = (preview?.reasons ?? []).map((f) => f.explanation);
@@ -329,7 +327,7 @@ function gitBlock(input: ChangeInput, view: ProposalView): GitBlock {
 
   const approval = p.status?.approval;
   const who = approval?.actedBy === input.me ? 'you' : approval?.actedBy;
-  const approved = APPROVED.has(stage);
+  const approved = isApproved(stage);
   const { strip, icon, tone } = approved ? ({ strip: 'Change approved', icon: 'check', tone: 'ok' } as const) : GIT_STAGES[stage];
   const by = stage === 'expired' ? EXPIRED : !who ? null : approved ? `Approved by ${who} for a pull request.` : stage === 'dismissed' ? dismissedBy(who) : null;
   const waiting = stage === 'rendering' || stage === 'review';

@@ -42,6 +42,8 @@ export type Entry =
       calls: [ToolCall, ...ToolCall[]];
     })
   | (At & { kind: 'change'; name: string; uid: string })
+  /** The pull request of a change drafted earlier. `seq` is that of the change. */
+  | (At & { kind: 'pr'; name: string })
   | (At & { kind: 'summarized' })
   | (At & {
       kind: 'ended';
@@ -96,13 +98,22 @@ function signalObject(v: unknown): ObjectRefData | null {
   return name ? { apiGroup: str(o.apiGroup), kind: str(o.kind), namespace: str(o.namespace), name } : null;
 }
 
+/** A change that was approved for a pull request. */
+export interface Approved {
+  uid: string;
+  /** Undefined when the status holds no time. */
+  at: string | undefined;
+}
+
 export interface ConversationInput {
   records: readonly WireRecord[];
   summary: Pick<SessionSummary, 'currentRun' | 'followUpPending'> | null;
   me: string;
+  /** By the name of the change. */
+  approved?: ReadonlyMap<string, Approved>;
 }
 
-export function conversation({ records, summary, me }: ConversationInput): Entry[] {
+export function conversation({ records, summary, me, approved }: ConversationInput): Entry[] {
   const results = new Map<string, unknown>();
   for (const r of records) if (r.type === 'tool_result') results.set(str(obj(r.data).callId), r.data);
   const current = summary?.currentRun;
@@ -120,8 +131,16 @@ export function conversation({ records, summary, me }: ConversationInput): Entry
     out.push(e);
   };
 
+  /* No record marks a pull request, so it goes where its approval falls in time. */
+  let due: { seq: number; name: string; at: number }[] = [];
+
   for (const r of records) {
     const d = obj(r.data);
+    due = due.filter(({ seq, name, at }) => {
+      const later = Date.parse(r.ts) > at;
+      if (later) push({ kind: 'pr', seq, name });
+      return !later;
+    });
     switch (r.type) {
       case 'message': {
         const sender = r.actor.replace(/^human:/, '');
@@ -157,9 +176,14 @@ export function conversation({ records, summary, me }: ConversationInput): Entry
         }
         break;
       }
-      case 'proposal_created':
-        push({ kind: 'change', seq: r.seq, name: str(d.name), uid: str(d.uid) });
+      case 'proposal_created': {
+        const name = str(d.name);
+        const uid = str(d.uid);
+        push({ kind: 'change', seq: r.seq, name, uid });
+        const approval = approved?.get(name);
+        if (approval && (!uid || approval.uid === uid)) due.push({ seq: r.seq, name, at: approval.at ? Date.parse(approval.at) : Infinity });
         break;
+      }
       case 'budget_hit': {
         const limit = num(d.limit);
         if (limit !== null) limits.set(r.run, limit);
@@ -178,6 +202,7 @@ export function conversation({ records, summary, me }: ConversationInput): Entry
     }
   }
   flush();
+  for (const { seq, name } of due) out.push({ kind: 'pr', seq, name });
   if (current) {
     out.push({
       kind: 'live',

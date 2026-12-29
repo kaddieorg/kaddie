@@ -24,6 +24,8 @@ import { useChange, useMe, type Ran } from './useChange';
 export interface BlockActions {
   /** Puts a request in the message box, for the person to send. */
   fill: (text: string) => void;
+  /** Opens a new session with a request in its message box, for the person to send. */
+  startNew: (text: string) => void;
   /** Sends a message to this session now, and leaves the list where the change is. */
   send: (text: string) => void;
   sending: boolean;
@@ -100,7 +102,9 @@ export function ChangeBlockItem({ name, drafted = '', actions, focus }: { name: 
 
   // ?change= brings the block into view, again once its dry run has grown it.
   const [el, setEl] = useState<HTMLLIElement | null>(null);
-  const focused = focus?.name === name && block !== null;
+  /* The request to show the change that ended when it was approved here: its pull request is shown instead. */
+  const [left, setLeft] = useState<string | null>(null);
+  const focused = focus?.name === name && focus.key !== left && block !== null;
   const tested = !!preview.value;
   useEffect(() => {
     if (focused && el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center' });
@@ -342,7 +346,18 @@ export function ChangeBlockItem({ name, drafted = '', actions, focus }: { name: 
           )}
         </div>
       )}
-      {block.state === 'git' && <GitActs block={block} preview={preview.value} previewResource={previewResource} reread={reread} />}
+      {block.state === 'git' && (
+        <GitActs
+          block={block}
+          preview={preview.value}
+          previewResource={previewResource}
+          reread={reread}
+          onApproved={() => {
+            setLeft(focus?.key ?? null);
+            actions.toEnd();
+          }}
+        />
+      )}
       {closed && refused.length > 0 && (
         <div className="cfoot">
           <CannotAct refusals={refused} />

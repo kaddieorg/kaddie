@@ -239,7 +239,7 @@ export function headline(view: ProposalView, kindOf: KindOf): string {
 }
 
 /** "a", "a and b", "a, b and c". */
-const andList = (parts: readonly string[]): string => (parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`);
+export const andList = (parts: readonly string[]): string => (parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`);
 
 /** Step numbers in words: "2 and 3", "2 to 13", "2, 4 to 9 and 12". */
 export function stepsOf(steps: readonly number[]): string {

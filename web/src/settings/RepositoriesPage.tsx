@@ -203,7 +203,7 @@ function RepositoryBody({ repository, health }: Pick<RepositoryRowProps, 'reposi
         </button>
       </div>
       <p className="soft">
-        To remove a repository, <DocsLink onClick={() => say(ui, 'The docs page for this isn’t written yet.')}>see the docs</DocsLink>.
+        To remove a repository, <DocsLink onClick={() => say(ui, 'The steps are in docs/gitops/repositories.md, under “Remove a repository”.')}>see the docs</DocsLink>.
       </p>
     </div>
   );

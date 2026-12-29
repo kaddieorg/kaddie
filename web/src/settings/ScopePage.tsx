@@ -193,7 +193,7 @@ function Row({ row, mark }: { row: KindRow; mark: Mark | null }) {
         {row.byHand && (
           <span className="hand">
             {`Kaddie can’t ${verb} this. To ${verb} it yourself, `}
-            <DocsLink onClick={() => say(ui, 'The docs page for this isn’t written yet.')}>see the docs</DocsLink>.
+            <DocsLink onClick={() => say(ui, 'The steps are in docs/triggers.md, under “Add read access”.')}>see the docs</DocsLink>.
           </span>
         )}
       </span>

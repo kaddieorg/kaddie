@@ -142,6 +142,14 @@ agentRead:
 The trigger becomes valid within a few minutes, with no restart. The agent can
 read the same kinds, through kaddie-tools. Never add `secrets`.
 
+To remove a kind from a role you own, delete its rule:
+
+```sh
+kubectl edit clusterrole kaddie-agent-read
+```
+
+A trigger that watches the kind becomes `Valid: False` with reason `Unreadable`.
+
 ## Alertmanager
 
 The `alertmanager` example needs three things, in this order:

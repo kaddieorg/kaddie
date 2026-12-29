@@ -3,7 +3,7 @@ import type { Obj } from '../api/decode';
 import { ApiError } from '../api/errors';
 import type { EventsApi, WarningEvent } from '../api/events';
 import type { ExecApi, Preview, ProposalView } from '../api/exec';
-import type { DeploymentItem, K8sApi, QuotaItem, RbacRule, SreConfig, TriggerItem } from '../api/k8s';
+import type { DeploymentItem, K8sApi, QuotaItem, RbacRule, Repository, SreConfig, TriggerItem } from '../api/k8s';
 import { objectApiPath, type KubeObject, type ResourceAddress, type ResourcesApi, type ResourceType } from '../api/resources';
 import type { SessionsApi } from '../api/sessions';
 import type { ToolCatalog, ToolsApi } from '../api/tools';
@@ -16,6 +16,7 @@ import type { LiveRead } from '../sessions/fields';
 import type { ListFilter } from '../sessions/list';
 import { Resource, resourceFamily } from '../state/resource';
 import type { LanguageModel } from './languageModel';
+import { markOf, type Mark } from './ownership';
 import { SessionList } from './sessionList';
 
 /* Everything the app reads from the server, each read once and shared by every page that shows it. A page never
@@ -27,9 +28,14 @@ export type RunMode = 'Enabled' | 'ExecutionPaused' | 'Halted';
 
 export interface RunState {
   mode: RunMode;
+  /** SREConfig/default does not exist, as in a new install. `mode` is then Halted. */
+  missing: boolean;
   reason: string;
   changedBy: string;
   triggersPaused: boolean;
+  repositories: Repository[];
+  /** Who deploys the SREConfig from git. Null when nothing does. */
+  mark: Mark | null;
   /** metadata.resourceVersion, to write back against. Empty when the object does not exist. */
   resourceVersion: string;
 }
@@ -38,9 +44,12 @@ export function runStateOf(cfg: SreConfig | null): RunState {
   const mode = cfg?.spec?.mode;
   return {
     mode: mode === 'Enabled' || mode === 'ExecutionPaused' ? mode : 'Halted',
+    missing: cfg === null,
     reason: cfg?.spec?.reason ?? '',
     changedBy: cfg?.spec?.changedBy ?? '',
     triggersPaused: cfg?.spec?.triggersPaused === true,
+    repositories: cfg?.spec?.repositories ?? [],
+    mark: cfg && markOf(cfg, { group: 'kaddie.org', kind: 'SREConfig' }),
     resourceVersion: cfg?.metadata?.resourceVersion ?? '',
   };
 }
@@ -135,14 +144,7 @@ export interface DataDeps {
 export function createData(deps: DataDeps): Data {
   const config = new Resource<PublicConfig>(() => deps.auth.loadConfig());
   const pollMs = () => Math.max(5, config.get().value?.inboxRefreshSeconds ?? 30) * 1000;
-  const runState = new Resource<RunState>(
-    (signal) =>
-      deps.k8s.getSreConfig(signal).then(runStateOf, (e: unknown) => {
-        if (e instanceof ApiError && e.status === 404) return runStateOf(null);
-        throw e;
-      }),
-    { pollMs },
-  );
+  const runState = new Resource<RunState>((signal) => deps.k8s.getSreConfig(signal).catch(orNull).then(runStateOf), { pollMs });
   const namespaces = new Resource<string[]>((signal) => deps.k8s.listNamespaces(signal), { pollMs });
 
   const lists = new Map<string, SessionList>();

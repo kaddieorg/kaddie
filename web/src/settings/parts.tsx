@@ -1,14 +1,20 @@
 /* What the Settings pages share: their header, a region that is read, a write from one control and the line
    that says why a control is off. */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import type { AccessState } from '../api/access';
 import type { AccessCheck } from '../api/k8s';
 import { PermissionError } from '../api/errors';
+import { Text } from '../components/Text';
+import type { RunState } from '../data';
+import { useFeedActions } from '../feed/actions';
 import type { SettingsPage } from '../routes';
-import { useData } from '../services';
+import { useData, useServices } from '../services';
 import { Failure, failureText, Spin, Stale } from '../sessions/parts';
+import { NOT_SET_UP } from '../shell/Band';
 import { toApiError, useResource, type ReadView } from '../state/resource';
+import { say } from '../state/ui';
+import { Icon } from '../ui/Icon';
 import { isAbout } from './waiting';
 
 export const CAN_CONFIG: AccessCheck = { verb: 'patch', group: 'kaddie.org', resource: 'sreconfigs', name: 'default' };
@@ -73,6 +79,76 @@ export function useReadAgainWhenApplied(page: SettingsPage, read: () => void) {
 /** Why a control is off. Nothing while the review is under way or could not be made: the server then decides. */
 export function Gate({ access, what }: { access: AccessState; what: string }) {
   return access.status === 'denied' ? <p className="soft">You aren’t allowed to {what}.</p> : null;
+}
+
+/** Why no session starts, or '' when one can. A run state that isn't known stops nothing: the server then decides. */
+export function stopOf(run: RunState | undefined): string {
+  if (run?.mode !== 'Halted') return '';
+  return run.missing ? NOT_SET_UP : 'Kaddie is halted';
+}
+
+/**
+ * Why the buttons that ask Kaddie are off: `cant` is what it can't do, such as "change this trigger". With `paused` it
+ * also says, while changes are paused, that what Kaddie drafts waits. `inline` is for a row, where a paragraph can't go.
+ */
+export function WhyOff({ cant, paused, inline, id }: { cant: string; paused?: boolean; inline?: boolean; id?: string }) {
+  const run = useResource(useData().runState).value;
+  const stop = stopOf(run);
+  let text = '';
+  if (stop) text = `${stop}, so it can’t ${cant}. Settings, General says how to start it${run?.missing ? '' : ' again'}.`;
+  else if (paused && run?.mode === 'ExecutionPaused') text = 'Changes are paused. Kaddie can still draft a change, and it waits until changes are resumed.';
+  if (!text) return null;
+  return inline ? (
+    <span className="meta" id={id}>
+      {text}
+    </span>
+  ) : (
+    <p className="soft" id={id}>
+      {text}
+    </p>
+  );
+}
+
+/** Hands a request to Kaddie: the button writes `message` into a new conversation, for the person to send. */
+export function AskKaddie({ act, message }: { act: string; message: string }) {
+  const { compose } = useFeedActions();
+  const why = useId();
+  const stop = stopOf(useResource(useData().runState).value);
+  return (
+    <>
+      <WhyOff cant="do this" id={why} />
+      <div className="acts">
+        <button type="button" className="btn pri" data-do={act} disabled={!!stop} aria-describedby={stop ? why : undefined} onClick={() => compose(message)}>
+          <Icon name="chat" />
+          Ask Kaddie
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** Text to run or to commit, with a button that copies it. */
+export function CopyBlock({ name, text }: { name: string; text: string }) {
+  const { ui } = useServices();
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      say(ui, 'Copied.');
+    } catch {
+      say(ui, 'Couldn’t copy. Select the text and copy it by hand.');
+    }
+  };
+  return (
+    <div className="copy">
+      <pre tabIndex={0}>
+        <Text value={text} />
+      </pre>
+      <button type="button" className="btn small" data-do={`copy:${name}`} onClick={() => void copy()}>
+        <Icon name="copy" />
+        Copy
+      </button>
+    </div>
+  );
 }
 
 /** The server's message about a write it refused, beside the control that asked. */

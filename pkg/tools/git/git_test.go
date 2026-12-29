@@ -16,7 +16,10 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
+	"github.com/kaddieorg/kaddie/pkg/gitrepo"
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
+	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
+	"github.com/kaddieorg/kaddie/pkg/tools/git"
 	"github.com/kaddieorg/kaddie/test/mocks/githost"
 )
 
@@ -487,4 +490,34 @@ func TestSource_BothToolsAreServedWithNoEntry(t *testing.T) {
 	if strings.Join(names, ",") != listTool+","+readTool || len(c.Unavailable) != 0 {
 		t.Errorf("tools = %v, unavailable = %v", names, c.Unavailable)
 	}
+}
+
+func TestReadAt_OnlyTheTipIsRead(t *testing.T) {
+	r := newRig(t, options{})
+	repo := r.repo("app")
+	old := repo.Commit("a.txt", "1").String()
+	readAt := func(sha string) (content, tip string, err error) {
+		tip, err = r.service.ReadAt(context.Background(), "app", sha, func(tree *gitrepo.Tree) error {
+			b, err := tree.ReadText("a.txt", 10)
+			content = string(b)
+			return err
+		})
+		return content, tip, err
+	}
+	if content, tip, err := readAt(old); content != "1" || tip != old || err != nil {
+		t.Fatalf("at the tip: %q, %s, %v", content, tip, err)
+	}
+
+	// The new tip is read at once, though the old one is held in memory.
+	tip := repo.Commit("a.txt", "2").String()
+	if content, got, err := readAt(tip); content != "2" || got != tip || err != nil {
+		t.Errorf("at the new tip: %q, %s, %v", content, got, err)
+	}
+	if content, got, err := readAt(old); content != "" || got != tip || !errors.Is(err, git.ErrNotTip) {
+		t.Errorf("at the old tip: %q, %s, %v, want ErrNotTip and %s", content, got, err, tip)
+	}
+
+	r.unregisterAll()
+	_, _, err := readAt(tip)
+	refused(t, "unregistered", catalog.Result{}, err, api.ReasonRepositoryNotRegistered)
 }

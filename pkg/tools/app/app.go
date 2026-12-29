@@ -90,6 +90,9 @@ type Config struct {
 	// limit. Without them the git source is unavailable with ConfigInvalid.
 	GitCacheDir   string
 	GitCacheBytes int64
+	// GitClient builds the client of a git host's origin. nil means one with
+	// the address rules of every source.
+	GitClient func(*url.URL) (*egress.Client, error)
 	// ExtraReady adds a check to /readyz, such as the TLS pair being readable.
 	ExtraReady func() error
 	// DiscoveryInterval defaults to discovery.DefaultInterval.
@@ -195,14 +198,18 @@ func New(cfg Config) (*App, error) {
 	}
 	a.Registry = reg
 	registered := func(ctx context.Context) ([]v1alpha1.Repository, error) { return repositories(ctx, control) }
+	gitClient := cfg.GitClient
+	if gitClient == nil {
+		gitClient = func(u *url.URL) (*egress.Client, error) {
+			return egress.New(egress.Config{URL: u, ClusterDomain: file.Config.ClusterDomain, OnRefused: registry.OnRefused(log, metrics.Sources, config.GitName)})
+		}
+	}
 	gitRepos := git.NewService(git.Deps{
 		Repositories: registered,
 		Credentials:  gitrepo.NewCredentials(cfg.GitCredentialsDir),
-		NewClient: func(u *url.URL) (*egress.Client, error) {
-			return egress.New(egress.Config{URL: u, ClusterDomain: file.Config.ClusterDomain, OnRefused: registry.OnRefused(log, metrics.Sources, config.GitName)})
-		},
-		Halted:   a.halted,
-		CacheDir: cfg.GitCacheDir, CacheBytes: cfg.GitCacheBytes,
+		NewClient:    gitClient,
+		Halted:       a.halted,
+		CacheDir:     cfg.GitCacheDir, CacheBytes: cfg.GitCacheBytes,
 		Log: log,
 	})
 

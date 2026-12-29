@@ -12,14 +12,19 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
+	"github.com/kaddieorg/kaddie/pkg/gitrepo"
 	"github.com/kaddieorg/kaddie/pkg/ownership"
 	"github.com/kaddieorg/kaddie/pkg/proposal"
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
 )
 
-// Git is what propose_repository asks kaddie-tools' git source about a URL.
+// Git is kaddie-tools' git source.
 type Git interface {
+	// ReadAt runs use on the tree of the commit sha, or returns git.ErrNotTip
+	// when that is not the tip of the repository's target branch. Either way
+	// it returns the tip.
+	ReadAt(ctx context.Context, repository, sha string, use func(*gitrepo.Tree) error) (tipSHA string, err error)
 	CheckURL(rawURL string) error
 	HasCredential(rawURL string) bool
 }

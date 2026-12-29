@@ -195,8 +195,7 @@ func TestDuplicateCountsOpenAndDeclinedOnly(t *testing.T) {
 	}
 }
 
-// StateOf is what the duplicate check and get_proposal share. propose creates
-// Api proposals only, so the Git states are checked here, on the state itself.
+// StateOf is what the duplicate check and get_proposal share.
 func TestStateOf(t *testing.T) {
 	git := func(mutate func(*v1alpha1.SREProposalStatus)) *v1alpha1.SREProposal {
 		p := &v1alpha1.SREProposal{
@@ -224,6 +223,12 @@ func TestStateOf(t *testing.T) {
 		{"Git: PR closed by a reviewer", git(func(s *v1alpha1.SREProposalStatus) {
 			s.Approval, s.PR = approved, &v1alpha1.PRStatus{State: v1alpha1.PRStateClosed}
 		}), propose.StateReviewerClosed, true},
+		{"Git: PR closed by a reviewer, as kaddie-git-adapter records it", git(func(s *v1alpha1.SREProposalStatus) {
+			s.Approval, s.PR = approved, &v1alpha1.PRStatus{State: v1alpha1.PRStateClosed, ClosedReason: "ClosedByReviewer"}
+		}), propose.StateReviewerClosed, true},
+		{"Git: PR closed by kaddie-git-adapter", git(func(s *v1alpha1.SREProposalStatus) {
+			s.Approval, s.PR = approved, &v1alpha1.PRStatus{State: v1alpha1.PRStateClosed, ClosedReason: "Halted"}
+		}), propose.StateClosed, false},
 		{"Git: PR merged", git(func(s *v1alpha1.SREProposalStatus) {
 			s.Approval, s.PR = approved, &v1alpha1.PRStatus{State: v1alpha1.PRStateMerged}
 		}), propose.StateMerged, false},

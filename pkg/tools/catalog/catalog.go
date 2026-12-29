@@ -48,6 +48,8 @@ type Builtin struct {
 	// what reaches a source, while a proposal is bounded by the request cap
 	// that fits the largest one (§13.1, base §4.1).
 	MaxArgumentBytes int
+	// FileText is Schema.FileText.
+	FileText string
 	// Timeout and MaxResultBytes, when set, replace the server's defaults for
 	// this tool. External sources set them from their limits.
 	Timeout        time.Duration
@@ -119,6 +121,7 @@ func New(builtins []Builtin, sources []api.SourceSummary, unavailable []api.Unav
 		if err != nil {
 			return nil, fmt.Errorf("tool %q: %w", d.WireName, err)
 		}
+		sch.FileText = b.FileText
 		c.entries[d.WireName] = &Entry{
 			Def: d, Schema: sch, Handle: b.Handle,
 			MaxArgumentBytes: b.MaxArgumentBytes, Timeout: b.Timeout, MaxResultBytes: b.MaxResultBytes,

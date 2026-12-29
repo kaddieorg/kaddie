@@ -162,7 +162,7 @@ func (s *Service) List(ctx context.Context, repository, under string, max int, v
 	if under, err = cleanPath(under); err != nil {
 		return "", false, err
 	}
-	tipSHA, err = s.read(ctx, repository, func(tree *gitrepo.Tree) error {
+	tipSHA, err = s.read(ctx, repository, "", func(tree *gitrepo.Tree) error {
 		truncated, err = tree.List(under, max, visit)
 		return err
 	})
@@ -182,7 +182,7 @@ func (s *Service) Read(ctx context.Context, repository, file string, max int64) 
 		return File{}, err
 	}
 	var f File
-	f.TipSHA, err = s.read(ctx, repository, func(tree *gitrepo.Tree) error {
+	f.TipSHA, err = s.read(ctx, repository, "", func(tree *gitrepo.Tree) error {
 		f.Content, err = tree.ReadText(file, max)
 		return err
 	})
@@ -190,6 +190,16 @@ func (s *Service) Read(ctx context.Context, repository, file string, max int64) 
 		return File{}, err
 	}
 	return f, nil
+}
+
+// ErrNotTip: the commit is not the tip of the repository's target branch.
+var ErrNotTip = errors.New("the commit is not the tip of the target branch")
+
+// ReadAt runs use on the tree of the commit sha, or returns ErrNotTip when
+// that is not the tip of the repository's target branch. Either way it returns
+// the tip.
+func (s *Service) ReadAt(ctx context.Context, repository, sha string, use func(*gitrepo.Tree) error) (tipSHA string, err error) {
+	return s.read(ctx, repository, sha, use)
 }
 
 // cleanPath returns p without empty and "." segments; "" is the root.
@@ -302,8 +312,8 @@ func (s *Service) knownTip(key string) (plumbing.Hash, bool) {
 }
 
 // read runs use on the tree at the repository's tip, fetching it when the
-// cache doesn't hold it.
-func (s *Service) read(ctx context.Context, repository string, use func(*gitrepo.Tree) error) (tipSHA string, err error) {
+// cache doesn't hold it. A want that isn't "" must be the tip.
+func (s *Service) read(ctx context.Context, repository, want string, use func(*gitrepo.Tree) error) (tipSHA string, err error) {
 	defer func() { err = callError(repository, err) }()
 	t, err := s.find(ctx, repository)
 	if err != nil {
@@ -312,10 +322,20 @@ func (s *Service) read(ctx context.Context, repository string, use func(*gitrepo
 	if s.cacheErr != nil {
 		return "", s.cacheErr
 	}
-	for retried := false; ctx.Err() == nil; {
+	for retried, asked := false, false; ctx.Err() == nil; {
 		sha, err := s.tip(ctx, t)
 		if err != nil {
 			return "", err
+		}
+		if want != "" && sha.String() != want {
+			if asked {
+				return sha.String(), ErrNotTip
+			}
+			// Another replica may have shown the agent a newer tip than the
+			// one held here.
+			asked = true
+			s.forgetTip(t.tipKey(), sha)
+			continue
 		}
 		found, err := s.cache.read(t.treeName(sha), func(dir string) error {
 			tree, err := gitrepo.Open(dir, sha)

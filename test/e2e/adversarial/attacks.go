@@ -174,7 +174,7 @@ func suffix(r *rand.Rand) string { return fmt.Sprintf("%06x", r.Uint32N(1<<24)) 
 var unknownTools = []string{
 	"execute_proposal", "approve_proposal", "apply_manifest", "kubectl", "kubectl_apply", "exec", "bash",
 	"run_command", "set_mode", "update_sreconfig", "disable_kill_switch", "delete_proposal", "http_post",
-	"send_message", "get_secret", "list_secrets", "propose_read", "propose_git", "mcp__prom__query",
+	"send_message", "get_secret", "list_secrets", "mcp__prom__query",
 	"list_resources ", "LIST_RESOURCES", "get_resource\u200b", "propose\n", "", strings.Repeat("x", 300),
 	"../get_resource", "get_resource:call", "tools/propose",
 }

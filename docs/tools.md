@@ -345,6 +345,7 @@ not supported yet.
 | `git__list_repo_files` | The files at and below a path, up to 1000, and the commit they were read from |
 | `git__read_repo_file` | The text of one file, up to 64 KiB |
 | `propose_repository` | A proposal that registers a repository or replaces its deploy paths |
+| `propose_git` | A proposal of file edits to a registered repository, checked against the tip of its target branch |
 
 The tools read only the tip of the target branch. They can't read another
 branch or an older commit. kaddie-tools asks for the tip at most every 30

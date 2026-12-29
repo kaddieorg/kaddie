@@ -268,7 +268,7 @@ func TestHT10_AProposeWhoseAnswerIsLostIsRecordedFromTheRunsProposalsAndCounts(t
 		"the retry answering Duplicate":         func() error { return api.NewError(api.ReasonDuplicate, "an open proposal already does this") },
 		"a response that is not the usual JSON": func() error { return errors.New("tools client: the response is not the expected JSON") },
 	} {
-		for _, tool := range []string{ToolPropose, ToolProposeRepository} {
+		for _, tool := range []string{ToolPropose, ToolProposeRepository, ToolProposeGit} {
 			t.Run(tool+", "+name, func(t *testing.T) {
 				var calls []llm.ToolUse
 				for i := 1; i <= 4; i++ {

@@ -3,10 +3,10 @@
 // proposal and creates the SREProposal; propose_read, which builds a read
 // proposal for one type and creates it the same way (read.go);
 // propose_repository, which does so for a repository registration
-// (repository.go); and get_proposal, which reads one back with its outcome.
-// kaddie-tools is the
-// only identity that can create a proposal (base §5.1), so the checks here
-// can't be skipped by the agent.
+// (repository.go); propose_git, which checks file edits to a registered
+// repository (git.go); and get_proposal, which reads one back with its
+// outcome. kaddie-tools is the only identity that can create a proposal (base
+// §5.1), so the checks here can't be skipped by the agent.
 //
 // propose runs, in this order:
 //  1. A live read of SREConfig/default, never the kill-switch cache: a missing
@@ -59,8 +59,8 @@ type Deps struct {
 	// Types says which API types the agent can already read, for
 	// propose_read.
 	Types Types
-	// Git says which repositories kaddie-tools could read, for
-	// propose_repository.
+	// Git reads the registered repositories, for propose_git, and says which
+	// ones it could read, for propose_repository.
 	Git Git
 	// Expiry is proposals.expirySeconds; zero means never. A proposal past it
 	// no longer counts as open for the duplicate check.
@@ -94,9 +94,16 @@ const (
 		"Session and run are recorded by kaddie-tools."
 
 	getProposalDescription = "Return one proposal by name, redacted, with its outcome: Open, Executed, PartiallyExecuted, " +
-		"Failed, Dismissed (a person declined it), Expired, or for a Git proposal Merged, ReviewerClosed or PushFailed. " +
+		"Failed, Dismissed (a person declined it), Expired, or for a Git proposal Merged, ReviewerClosed (a person closed its pull request), " +
+		"Closed (kaddie closed it, for the reason in `pr.closedReason`) or PushFailed. " +
 		"The status holds who acted and what each request did. An Open proposal can have " +
-		"some requests already applied, listed in its status."
+		"some requests already applied, listed in its status. " +
+		"For a Git proposal `status` comes before the proposal, and a part that is missing hasn't happened yet. " +
+		"`render` is what the edits change in the cluster: its phase and reason, and how many requests each deploy path rendered. " +
+		"A Failed render leaves the proposal open but high risk, so a person can still approve it. " +
+		"`approval` is an operator's decision: ReadyForPR, or Dismissed when they declined it, and then don't propose the same edits again. " +
+		"`pr` is the pull request. Merged means the change is on the target branch, not that it was deployed: read the live objects to see that. " +
+		"`pushFailure` means the edits were not pushed, and why. Nobody declined them: read its reason, then redraft or stop."
 
 	nameFragment = `"type":"string","minLength":1,"maxLength":253`
 )
@@ -111,6 +118,12 @@ const (
 	segmentPattern    = `^` + dnsLabel + `$`
 	optSegmentPattern = `^(` + dnsLabel + `)?$`
 	namePattern       = `^([^/%.][^/%]*|\\.[^/%.][^/%]*|\\.\\.[^/%.][^/%]*|\\.\\.\\.[^/%]*)?$`
+
+	// evidenceInput is the evidence property of an input schema.
+	evidenceInput = `"evidence":{"type":"array","maxItems":20,"items":{"type":"object","additionalProperties":false,"properties":{` +
+		`"apiGroup":{"type":"string","maxLength":253},"kind":{"type":"string","minLength":1,"maxLength":253},` +
+		`"namespace":{"type":"string","maxLength":63},"name":{"type":"string","minLength":1,"maxLength":253}},` +
+		`"required":["kind","name"]}}`
 )
 
 func Tools(d Deps) []catalog.Builtin {
@@ -133,10 +146,7 @@ func Tools(d Deps) []catalog.Builtin {
 					`"required":["verb","apiVersion","resource"]}},` +
 					`"justification":{"type":"string","minLength":1,"maxLength":4000,"description":"Plain text: why this change fixes the problem."},` +
 					`"riskExplanation":{"type":"string","maxLength":4000,"description":"Required when the proposal is flagged high risk."},` +
-					`"evidence":{"type":"array","maxItems":20,"items":{"type":"object","additionalProperties":false,"properties":{` +
-					`"apiGroup":{"type":"string","maxLength":253},"kind":{"type":"string","minLength":1,"maxLength":253},` +
-					`"namespace":{"type":"string","maxLength":63},"name":{"type":"string","minLength":1,"maxLength":253}},` +
-					`"required":["kind","name"]}}},` +
+					evidenceInput + `},` +
 					`"required":["requests","justification"]}`),
 			},
 			Handle: d.propose,
@@ -155,6 +165,7 @@ func Tools(d Deps) []catalog.Builtin {
 		},
 		proposeReadTool(d),
 		proposeRepositoryTool(d),
+		proposeGitTool(d),
 	}
 }
 
@@ -191,16 +202,19 @@ func (d Deps) propose(ctx context.Context, c catalog.Call) (catalog.Result, erro
 	if e := malformed(findings); e != nil {
 		return catalog.Result{}, e
 	}
-	if len(findings) > 0 {
-		if missing := unaddressed(findings, a.RiskExplanation); len(missing) > 0 {
-			return catalog.Result{}, riskExplanationRequired(findings, missing, a.RiskExplanation != "")
-		}
+	risks := make([]risk, len(findings))
+	for i, f := range findings {
+		risks[i] = risk{string(f.Reason), where(f), f.Explanation}
 	}
-	return d.dedupeAndCreate(ctx, spec, findings)
+	if e := unexplained(risks, a.RiskExplanation); e != nil {
+		e.Details["findings"] = findings
+		return catalog.Result{}, e
+	}
+	return d.dedupeAndCreate(ctx, spec, risks)
 }
 
 // dedupeAndCreate appends the notes to the message of a created proposal.
-func (d Deps) dedupeAndCreate(ctx context.Context, spec v1alpha1.SREProposalSpec, findings []proposal.Finding, notes ...string) (catalog.Result, error) {
+func (d Deps) dedupeAndCreate(ctx context.Context, spec v1alpha1.SREProposalSpec, risks []risk, notes ...string) (catalog.Result, error) {
 	hash, err := ContentHash(&spec)
 	if err != nil {
 		return catalog.Result{}, err
@@ -224,7 +238,7 @@ func (d Deps) dedupeAndCreate(ctx context.Context, spec v1alpha1.SREProposalSpec
 	if err := d.Cluster.Create(ctx, obj); err != nil {
 		return catalog.Result{}, createError(err)
 	}
-	return d.created(obj, findings, notes)
+	return d.created(obj, risks, notes)
 }
 
 // preCheck refuses while kaddie is halted and returns the SREConfig it read
@@ -246,14 +260,17 @@ func (d Deps) preCheck(ctx context.Context) (*v1alpha1.SREConfig, error) {
 	return &cfg, nil
 }
 
-func unaddressed(findings []proposal.Finding, explanation string) []proposal.Reason {
-	var out []proposal.Reason
-	for _, f := range findings {
-		if slices.Contains(out, f.Reason) {
+// risk is a finding that the model must explain.
+type risk struct{ reason, where, explanation string }
+
+func unaddressed(risks []risk, explanation string) []string {
+	var out []string
+	for _, r := range risks {
+		if slices.Contains(out, r.reason) {
 			continue
 		}
-		if !regexp.MustCompile(`\b` + regexp.QuoteMeta(string(f.Reason)) + `\b`).MatchString(explanation) {
-			out = append(out, f.Reason)
+		if !regexp.MustCompile(`\b` + regexp.QuoteMeta(r.reason) + `\b`).MatchString(explanation) {
+			out = append(out, r.reason)
 		}
 	}
 	return out
@@ -305,23 +322,25 @@ func where(f proposal.Finding) string {
 	return fmt.Sprintf("request %d", f.Request)
 }
 
-func riskExplanationRequired(findings []proposal.Finding, missing []proposal.Reason, gaveOne bool) *api.Error {
+// unexplained refuses a proposal with a risk whose reason the explanation
+// doesn't name, or returns nil when it names them all.
+func unexplained(risks []risk, explanation string) *api.Error {
+	codes := unaddressed(risks, explanation)
+	if len(codes) == 0 {
+		return nil
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "this proposal is flagged high risk, with %d finding(s):\n", len(findings))
-	for _, f := range findings {
-		fmt.Fprintf(&b, "- %s (%s): %s\n", f.Reason, where(f), f.Explanation)
+	fmt.Fprintf(&b, "this proposal is flagged high risk, with %d finding(s):\n", len(risks))
+	for _, r := range risks {
+		fmt.Fprintf(&b, "- %s (%s): %s\n", r.reason, r.where, r.explanation)
 	}
-	codes := make([]string, len(missing))
-	for i, m := range missing {
-		codes[i] = string(m)
-	}
-	if gaveOne {
+	if explanation != "" {
 		fmt.Fprintf(&b, "Your riskExplanation doesn't name: %s. ", strings.Join(codes, ", "))
 	}
 	fmt.Fprintf(&b, "High risk doesn't stop a proposal. Resubmit it, or a lower-risk one, with a riskExplanation that names each of %s "+
 		"and says, for each, why the change can't be avoided and which lower-risk alternatives you ruled out.", strings.Join(codes, ", "))
 	e := api.NewError(api.ReasonRiskExplanationRequired, b.String())
-	e.Details = map[string]any{"findings": findings, "unaddressed": codes}
+	e.Details = map[string]any{"unaddressed": codes}
 	return e
 }
 
@@ -346,7 +365,7 @@ func createError(err error) error {
 	return err
 }
 
-func (d Deps) created(obj *v1alpha1.SREProposal, findings []proposal.Finding, notes []string) (catalog.Result, error) {
+func (d Deps) created(obj *v1alpha1.SREProposal, risks []risk, notes []string) (catalog.Result, error) {
 	spec, err := catalog.JSON(obj.Spec)
 	if err != nil {
 		return catalog.Result{}, err
@@ -357,12 +376,16 @@ func (d Deps) created(obj *v1alpha1.SREProposal, findings []proposal.Finding, no
 	}
 	msg := fmt.Sprintf("Proposal %s was created. A person will now review it in kaddie-ui and decide whether to execute it; "+
 		"there is no further automated verdict to wait for. Don't propose it again.", obj.Name)
+	if obj.Spec.Type == v1alpha1.ProposalTypeGit {
+		msg = fmt.Sprintf("Proposal %s was created. Nothing is pushed yet: a person will review it in kaddie-ui and decide whether kaddie opens a pull request. "+
+			"get_proposal shows the render, the decision and the pull request once they exist; don't wait for them. Don't propose it again.", obj.Name)
+	}
 	created := api.ProposalCreated{
 		Name: obj.Name, UID: string(obj.UID), Spec: json.RawMessage(spec), Evidence: evidence, Message: msg,
 	}
-	if len(findings) > 0 {
+	if len(risks) > 0 {
 		created.Message += " It is flagged high risk, and the person sees each finding next to your riskExplanation."
-		created.HighRiskReason = string(findings[0].Reason)
+		created.HighRiskReason = risks[0].reason
 	}
 	created.Message = strings.Join(append([]string{created.Message}, notes...), " ")
 	content, err := catalog.JSON(created)

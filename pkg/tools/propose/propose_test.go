@@ -58,6 +58,7 @@ type rigConfig struct {
 	now      time.Time
 	mode     v1alpha1.Mode
 	types    propose.Types
+	repos    []v1alpha1.Repository
 }
 
 func withObjects(o ...client.Object) option {
@@ -85,7 +86,7 @@ func newRig(t *testing.T, opts ...option) *rig {
 	}
 	objs := rc.objs
 	if !rc.noConfig {
-		cfg := &v1alpha1.SREConfig{ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.SREConfigName}, Spec: v1alpha1.SREConfigSpec{Mode: rc.mode}}
+		cfg := &v1alpha1.SREConfig{ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.SREConfigName}, Spec: v1alpha1.SREConfigSpec{Mode: rc.mode, Repositories: rc.repos}}
 		objs = append(objs, cfg)
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).WithInterceptorFuncs(rc.funcs).Build()

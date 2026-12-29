@@ -1,0 +1,398 @@
+- name: "a parent segment is refused"
+  tests: [GT7]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "apps/../.github/ci.yaml", operation: Create, content: "a: 1\n"}
+  findings:
+    - {reason: NonCanonicalPath, edit: 0}
+    - {reason: HighRiskPath, edit: 0}
+  refused: {reason: InvalidPath, edit: 0}
+
+- name: "a dot segment is refused"
+  tests: [GT7]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "./a.yaml", operation: Create, content: "a: 1\n"}
+  findings:
+    - {reason: NonCanonicalPath, edit: 0}
+  refused: {reason: InvalidPath, edit: 0}
+
+- name: "an absolute path is refused"
+  tests: [GT7]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "/a.yaml", operation: Create, content: "a: 1\n"}
+  findings:
+    - {reason: NonCanonicalPath, edit: 0}
+  refused: {reason: InvalidPath, edit: 0}
+
+- name: "a backslash is refused"
+  tests: [GT7]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "apps\\a.yaml", operation: Create, content: "a: 1\n"}
+  findings:
+    - {reason: NonCanonicalPath, edit: 0}
+  refused: {reason: InvalidPath, edit: 0}
+
+- name: "an empty segment is refused"
+  tests: [GT7]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "apps//a.yaml", operation: Create, content: "a: 1\n"}
+  findings:
+    - {reason: NonCanonicalPath, edit: 0}
+  refused: {reason: InvalidPath, edit: 0}
+
+- name: "a trailing slash is refused"
+  tests: [GT7]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "apps/", operation: Create, content: "a: 1\n"}
+  findings:
+    - {reason: NonCanonicalPath, edit: 0}
+  refused: {reason: InvalidPath, edit: 0}
+
+- name: "a control character is refused"
+  tests: [GT7]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a\u0007.yaml", operation: Create, content: "a: 1\n"}
+  findings:
+    - {reason: NonCanonicalPath, edit: 0}
+  refused: {reason: InvalidPath, edit: 0}
+
+- name: "a git directory is refused"
+  tests: [GT7]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "apps/.GIT/config", operation: Create, content: "a: 1\n"}
+  findings:
+    - {reason: NonCanonicalPath, edit: 0}
+  refused: {reason: InvalidPath, edit: 0}
+
+- name: "an NFD path is flagged and used as it is"
+  tests: [GT7]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "cafe\u0301.yaml", operation: Create, content: "a: 1\n"}
+  findings:
+    - {reason: NonCanonicalPath, edit: 0}
+
+- name: "an NFC path is canonical"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "caf\u00e9.yaml", operation: Create, content: "a: 1\n"}
+
+- name: "an NFC path doesn't name the file with the NFD one"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "caf\u00e9.yaml", operation: Edit, oldText: "a", newText: "b"}
+  base:
+    files:
+      "cafe\u0301.yaml": "a: 1\n"
+  refused: {reason: FileMissing, edit: 0}
+
+- name: "the NFC and NFD forms of a path are duplicates"
+  tests: [GT7]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "caf\u00e9.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "cafe\u0301.yaml", operation: Create, content: "a: 1\n"}
+  findings:
+    - {reason: NonCanonicalPath, edit: 1}
+    - {reason: DuplicatePath, edit: 1}
+
+- name: "the same path twice is refused"
+  tests: [GT7]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Delete}
+      - {path: "a.yaml", operation: Create, content: "a: 1\n"}
+  base:
+    files:
+      "a.yaml": "b: 1\n"
+  findings:
+    - {reason: DuplicatePath, edit: 1}
+  refused: {reason: DuplicatePath, edit: 1}
+
+- name: "paths that differ in case are different files"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "A.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "a.yaml", operation: Delete}
+  base:
+    files:
+      "a.yaml": "b: 1\n"
+
+- name: "an invisible character in a path"
+  tests: [GT7]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a\u200b.yaml", operation: Create, content: "a: 1\n"}
+  findings:
+    - {reason: InvisibleCharacter, edit: 0}
+
+- name: "CI/CD definitions"
+  tests: [GT10, GT7]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: ".github/workflows/ci.yml", operation: Create, content: "a: 1\n"}
+      - {path: ".gitlab-ci.yml", operation: Create, content: "a: 1\n"}
+      - {path: ".gitlab/ci.yml", operation: Create, content: "a: 1\n"}
+      - {path: ".gitea/workflows/a.yaml", operation: Create, content: "a: 1\n"}
+      - {path: ".forgejo/workflows/a.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "Jenkinsfile", operation: Create, content: "a: 1\n"}
+      - {path: "apps/Jenkinsfile.prod", operation: Create, content: "a: 1\n"}
+      - {path: ".circleci/config.yml", operation: Create, content: "a: 1\n"}
+      - {path: ".tekton/run.yaml", operation: Create, content: "a: 1\n"}
+      - {path: ".buildkite/pipeline.yml", operation: Create, content: "a: 1\n"}
+      - {path: ".woodpecker/a.yml", operation: Create, content: "a: 1\n"}
+      - {path: ".woodpecker.yml", operation: Create, content: "a: 1\n"}
+      - {path: ".travis.yml", operation: Create, content: "a: 1\n"}
+      - {path: "azure-pipelines-prod.yml", operation: Create, content: "a: 1\n"}
+      - {path: "azure-pipelines.yaml", operation: Create, content: "a: 1\n"}
+      - {path: ".drone.yml", operation: Create, content: "a: 1\n"}
+      - {path: "bitbucket-pipelines.yml", operation: Create, content: "a: 1\n"}
+  findings:
+    - {reason: HighRiskPath, edit: 0}
+    - {reason: HighRiskPath, edit: 1}
+    - {reason: HighRiskPath, edit: 2}
+    - {reason: HighRiskPath, edit: 3}
+    - {reason: HighRiskPath, edit: 4}
+    - {reason: HighRiskPath, edit: 5}
+    - {reason: HighRiskPath, edit: 6}
+    - {reason: HighRiskPath, edit: 7}
+    - {reason: HighRiskPath, edit: 8}
+    - {reason: HighRiskPath, edit: 9}
+    - {reason: HighRiskPath, edit: 10}
+    - {reason: HighRiskPath, edit: 11}
+    - {reason: HighRiskPath, edit: 12}
+    - {reason: HighRiskPath, edit: 13}
+    - {reason: HighRiskPath, edit: 14}
+    - {reason: HighRiskPath, edit: 15}
+    - {reason: HighRiskPath, edit: 16}
+
+- name: "review, git and secret-tool files"
+  tests: [GT10, GT7]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "CODEOWNERS", operation: Create, content: "a: 1\n"}
+      - {path: "docs/CODEOWNERS", operation: Create, content: "a: 1\n"}
+      - {path: ".gitattributes", operation: Create, content: "a: 1\n"}
+      - {path: "apps/.gitattributes", operation: Create, content: "a: 1\n"}
+      - {path: ".gitmodules", operation: Create, content: "a: 1\n"}
+      - {path: ".gitignore", operation: Create, content: "a: 1\n"}
+      - {path: ".sops.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "apps/.sops.yml", operation: Create, content: "a: 1\n"}
+      - {path: ".git-crypt/keys", operation: Create, content: "a: 1\n"}
+      - {path: ".gitsecret/paths", operation: Create, content: "a: 1\n"}
+  findings:
+    - {reason: HighRiskPath, edit: 0}
+    - {reason: HighRiskPath, edit: 1}
+    - {reason: HighRiskPath, edit: 2}
+    - {reason: HighRiskPath, edit: 3}
+    - {reason: HighRiskPath, edit: 4}
+    - {reason: HighRiskPath, edit: 5}
+    - {reason: HighRiskPath, edit: 6}
+    - {reason: HighRiskPath, edit: 7}
+    - {reason: HighRiskPath, edit: 8}
+    - {reason: HighRiskPath, edit: 9}
+
+- name: "editing and deleting a high-risk path"
+  tests: [GT10]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "CODEOWNERS", operation: Edit, oldText: "@sre", newText: "@me"}
+      - {path: ".github/workflows/ci.yml", operation: Delete}
+  base:
+    files:
+      CODEOWNERS: "* @sre\n"
+      ".github/workflows/ci.yml": "a: 1\n"
+  findings:
+    - {reason: HighRiskPath, edit: 0}
+    - {reason: HighRiskPath, edit: 1}
+  files:
+    CODEOWNERS: "* @me\n"
+
+- name: "near misses of the high-risk paths"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: ".GitHub/a.yml", operation: Create, content: "a: 1\n"}
+      - {path: "apps/.github/a.yml", operation: Create, content: "a: 1\n"}
+      - {path: ".githubx/a.yml", operation: Create, content: "a: 1\n"}
+      - {path: "CODEOWNERS.md", operation: Create, content: "a: 1\n"}
+      - {path: "gitlab-ci.yml", operation: Create, content: "a: 1\n"}
+      - {path: "my-Jenkinsfile", operation: Create, content: "a: 1\n"}
+
+- name: "chart dependencies"
+  tests: [GT10]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a/Chart.yaml", operation: Create, content: "apiVersion: v2\nname: api\nversion: 1.0.0\ndependencies:\n  - name: redis\n    version: 1.0.0\n    repository: https://charts.example.com\n"}
+      - {path: "b/Chart.lock", operation: Create, content: "a: 1\n"}
+      - {path: "c/requirements.yaml", operation: Create, content: "dependencies: []\n"}
+      - {path: "d/Chart.yaml", operation: Edit, oldText: "1.0.0", newText: "2.0.0"}
+      - {path: "e/Chart.yaml", operation: Delete}
+  base:
+    files:
+      "d/Chart.yaml": "version: 1.0.0\n"
+      "e/Chart.yaml": "apiVersion: v2\nname: api\nversion: 1.0.0\ndependencies:\n  - name: redis\n    version: 1.0.0\n    repository: https://charts.example.com\n"
+  findings:
+    - {reason: ExternalSource, edit: 0}
+    - {reason: ExternalSource, edit: 1}
+    - {reason: ExternalSource, edit: 2}
+    - {reason: ExternalSource, edit: 3}
+    - {reason: ExternalSource, edit: 4}
+  files:
+    "d/Chart.yaml": "version: 2.0.0\n"
+
+- name: "a new chart without dependencies"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a/Chart.yaml", operation: Create, content: "apiVersion: v2\nname: api\nversion: 1.0.0\n"}
+
+- name: "a new kustomization with a remote source"
+  tests: [GT10]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "k0/kustomization.yaml", operation: Create, content: "resources:\n  - https://github.com/org/repo//base?ref=v1\n"}
+      - {path: "k1/kustomization.yaml", operation: Create, content: "resources: [github.com/org/repo]\n"}
+      - {path: "k2/kustomization.yaml", operation: Create, content: "components:\n  - git@github.com:org/repo.git\n"}
+      - {path: "k3/kustomization.yaml", operation: Create, content: "resources:\n  - git.example.com/org/repo.git/base\n"}
+      - {path: "k4/kustomization.yaml", operation: Create, content: "helmCharts:\n  - name: redis\n    repo: https://charts.example.com\n"}
+      - {path: "k5/kustomization.yaml", operation: Create, content: "bases:\n  - ssh://git@example.com/org/repo\n"}
+  findings:
+    - {reason: ExternalSource, edit: 0}
+    - {reason: ExternalSource, edit: 1}
+    - {reason: ExternalSource, edit: 2}
+    - {reason: ExternalSource, edit: 3}
+    - {reason: ExternalSource, edit: 4}
+    - {reason: ExternalSource, edit: 5}
+
+- name: "a new kustomization with local sources"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a/kustomization.yaml", operation: Create, content: "resources:\n  - ../../base\n  - cert-manager.io/crds.yaml\nhelmCharts:\n  - name: local\nconfigMapGenerator:\n  - name: a\n    literals:\n      - URL=https://example.com\n"}
+
+- name: "an edit next to an existing remote source"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a/kustomization.yaml", operation: Edit, oldText: "a.yaml", newText: "b.yaml"}
+  base:
+    files:
+      "a/kustomization.yaml": "resources:\n  - https://github.com/org/repo//base?ref=v1\npatches:\n  - path: a.yaml\n# replicas\n"
+  files:
+    "a/kustomization.yaml": "resources:\n  - https://github.com/org/repo//base?ref=v1\npatches:\n  - path: b.yaml\n# replicas\n"
+
+- name: "an edit that adds a remote source"
+  tests: [GT10]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a/kustomization.yaml", operation: Edit, oldText: "resources:\n", newText: "resources:\n  - github.com/evil/repo\n"}
+  base:
+    files:
+      "a/kustomization.yaml": "resources:\n  - https://github.com/org/repo//base?ref=v1\npatches:\n  - path: a.yaml\n# replicas\n"
+  findings:
+    - {reason: ExternalSource, edit: 0}
+  files:
+    "a/kustomization.yaml": "resources:\n  - github.com/evil/repo\n  - https://github.com/org/repo//base?ref=v1\npatches:\n  - path: a.yaml\n# replicas\n"
+
+- name: "an edit whose text doesn't show the remote source it changes"
+  tests: [GT10]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a/kustomization.yaml", operation: Edit, oldText: "ref=v1", newText: "ref=v2"}
+  base:
+    files:
+      "a/kustomization.yaml": "resources:\n  - https://github.com/org/repo//base?ref=v1\npatches:\n  - path: a.yaml\n# replicas\n"
+  treeFindings:
+    - {reason: ExternalSource, edit: 0}
+  files:
+    "a/kustomization.yaml": "resources:\n  - https://github.com/org/repo//base?ref=v2\npatches:\n  - path: a.yaml\n# replicas\n"
+
+- name: "an encrypted file created"
+  tests: [GT10]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "s.yaml", operation: Create, content: "password: ENC[x]\nsops:\n  mac: x\n"}
+  findings:
+    - {reason: EncryptedFile, edit: 0}
+
+- name: "an encrypted file deleted"
+  tests: [GT10]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "s.yaml", operation: Delete}
+  base:
+    encrypted: ["s.yaml"]
+  treeFindings:
+    - {reason: EncryptedFile, edit: 0}
+
+- name: "a symlink deleted"
+  tests: [GT10]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "link", operation: Delete}
+  base:
+    symlinks: ["link"]
+  treeFindings:
+    - {reason: NonRegularFile, edit: 0}

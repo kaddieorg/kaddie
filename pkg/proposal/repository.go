@@ -15,8 +15,8 @@ import (
 	kjson "sigs.k8s.io/json"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
+	"github.com/kaddieorg/kaddie/pkg/internal/jsondoc"
 	"github.com/kaddieorg/kaddie/pkg/proposal/changes"
-	"github.com/kaddieorg/kaddie/pkg/proposal/internal/jsondoc"
 )
 
 // Why BuildRepositoryProposal builds nothing. The error it returns wraps one

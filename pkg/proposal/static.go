@@ -20,8 +20,9 @@ import (
 // repository one only for the two patches of GitOps §13.5. No findings means
 // not high risk. Findings are ordered: the proposal's own (NoRequest) first, then
 // by request, and within
-// a request Malformed, body hygiene, then catalogue order. Git proposals get
-// the proposal checks only until pkg/gitproposal's static checks land (T12.2).
+// a request Malformed, body hygiene, then catalogue order. A Git proposal
+// gets the proposal checks only: pkg/gitproposal and EvaluateDeclared have the
+// checks on its edits.
 func EvaluateStatic(p *v1alpha1.SREProposal, schemas schema.Provider) []Finding {
 	out := proposalFindings(p)
 	if p.Spec.Type != v1alpha1.ProposalTypeAPI || p.Spec.API == nil {

@@ -1,0 +1,99 @@
+- name: "a plain edit has no findings"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "apps/api/values.yaml", operation: Edit, oldText: "replicas: 3", newText: "replicas: 6"}
+  base:
+    files:
+      "apps/api/values.yaml": "# scale\nreplicas: 3\n"
+  files:
+    "apps/api/values.yaml": "# scale\nreplicas: 6\n"
+
+- name: "an unregistered repository"
+  tests: [GT7]
+  registered: ["other"]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Create, content: "a: 1\n"}
+  findings:
+    - {reason: UnregisteredRepository, edit: -1}
+
+- name: "a short base SHA"
+  tests: [GT7]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1
+    edits:
+      - {path: "a.yaml", operation: Create, content: "a: 1\n"}
+  findings:
+    - {reason: InvalidBaseSHA, edit: -1}
+
+- name: "no edits"
+  tests: [GT7]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits: []
+  findings:
+    - {reason: Malformed, edit: -1}
+
+- name: "over 20 edits"
+  tests: [GT7]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "f0.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "f1.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "f2.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "f3.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "f4.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "f5.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "f6.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "f7.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "f8.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "f9.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "f10.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "f11.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "f12.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "f13.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "f14.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "f15.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "f16.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "f17.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "f18.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "f19.yaml", operation: Create, content: "a: 1\n"}
+      - {path: "f20.yaml", operation: Create, content: "a: 1\n"}
+  findings:
+    - {reason: Malformed, edit: -1}
+
+- name: "an operation without its field"
+  tests: [GT7]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Edit, oldText: "a"}
+  base:
+    files:
+      "a.yaml": "a: 1\n"
+  findings:
+    - {reason: Malformed, edit: 0}
+  refused: {reason: Malformed, edit: 0}
+
+- name: "a field of another operation"
+  tests: [GT7]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Delete, content: "x: 1"}
+  base:
+    files:
+      "a.yaml": "a: 1\n"
+  findings:
+    - {reason: Malformed, edit: 0}
+  refused: {reason: Malformed, edit: 0}

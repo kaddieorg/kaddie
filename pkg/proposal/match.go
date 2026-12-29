@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
+	"github.com/kaddieorg/kaddie/pkg/internal/jsondoc"
 	"github.com/kaddieorg/kaddie/pkg/proposal/fieldpath"
-	"github.com/kaddieorg/kaddie/pkg/proposal/internal/jsondoc"
 )
 
 // Rule is the fixed rule shape of base §4.2. A request matches a rule when

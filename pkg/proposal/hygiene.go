@@ -1,16 +1,10 @@
 package proposal
 
 import (
-	"strings"
-	"unicode"
-
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
-	"github.com/kaddieorg/kaddie/pkg/proposal/internal/jsondoc"
+	"github.com/kaddieorg/kaddie/pkg/internal/jsondoc"
+	"github.com/kaddieorg/kaddie/pkg/internal/texthygiene"
 )
-
-// redactedMarker starts every placeholder the redactor writes in place of a
-// secret value.
-const redactedMarker = "<redacted:"
 
 const (
 	invalidJSONExplanation = "The body is not valid JSON of the kind this verb and patch type require, or an object in it repeats a key. The API server would reject it, or it and an executor could read it differently from what is shown."
@@ -36,11 +30,11 @@ func hygieneFindings(index int, req v1alpha1.RequestFields) []Finding {
 	if valid := (decoded && bodyShapeOK(req, doc)) || (req.Body == "" && !bodyNeeded); !valid {
 		add(InvalidJSON, invalidJSONExplanation)
 	}
-	redacted, invisible := false, strings.ContainsFunc(req.Body, isInvisible)
+	redacted, invisible := false, texthygiene.Invisible(req.Body)
 	if strs, err := jsondoc.Strings([]byte(req.Body)); err == nil {
 		for _, s := range strs {
-			redacted = redacted || strings.Contains(s, redactedMarker)
-			invisible = invisible || strings.ContainsFunc(s, isInvisible)
+			redacted = redacted || texthygiene.Redacted(s)
+			invisible = invisible || texthygiene.Invisible(s)
 		}
 	}
 	if redacted {
@@ -50,12 +44,6 @@ func hygieneFindings(index int, req v1alpha1.RequestFields) []Finding {
 		add(InvisibleCharacter, invisibleExplanation)
 	}
 	return out
-}
-
-// isInvisible reports whether r is a Unicode format (Cf) or private use (Co)
-// character. A leading byte-order mark is a Cf character.
-func isInvisible(r rune) bool {
-	return unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Co, r)
 }
 
 // bodyShapeOK reports whether doc, the decoded body, is the kind of JSON the

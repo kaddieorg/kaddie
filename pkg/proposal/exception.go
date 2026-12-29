@@ -26,10 +26,15 @@ type exception struct {
 // exceptedProtection returns the protection that a proposal of reqs may be
 // excepted from, or "".
 func exceptedProtection(reqs []v1alpha1.APIRequest) Reason {
+	return exceptedWhen(func(passes func(target) bool) bool { return everyTarget(reqs, passes) })
+}
+
+// exceptedWhen is exceptedProtection for targets that every looks at.
+func exceptedWhen(every func(passes func(target) bool) bool) Reason {
 	switch {
-	case everyTarget(reqs, targetsAgentReadRole):
+	case every(targetsAgentReadRole):
 		return RBAC
-	case everyTarget(reqs, targetsConfig):
+	case every(targetsConfig):
 		return KaddieGroup
 	}
 	return ""

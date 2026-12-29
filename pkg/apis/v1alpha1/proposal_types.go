@@ -178,6 +178,12 @@ type GitProposal struct {
 // +kubebuilder:validation:Enum=Create;Edit;Delete
 type EditOperation string
 
+const (
+	EditOperationCreate EditOperation = "Create"
+	EditOperationEdit   EditOperation = "Edit"
+	EditOperationDelete EditOperation = "Delete"
+)
+
 // Kept apart from the doc comment for the same reason as APIRequest's.
 //
 // +kubebuilder:validation:XValidation:rule="self.operation != 'Edit' || (has(self.oldText) && has(self.newText))",message="Edit requires oldText and newText"

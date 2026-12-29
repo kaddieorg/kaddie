@@ -1,5 +1,5 @@
 /* A change that asks for read access or for a repository reads the same in its conversation as on its Feed card. */
-import { waitFor } from '@testing-library/react';
+import { waitFor, within } from '@testing-library/react';
 import { expect, it } from 'vitest';
 
 import type { DryRun, Preview, ProposalView, RepositoryRequest } from '../api/exec';
@@ -70,9 +70,12 @@ const REFUSAL = 'admission webhook "policy.example.com" denied the request';
 const failed: Status = { execution: { phase: 'Failed', actedBy: 'sam', actedAt: new Date().toISOString(), results: [{ outcome: 'Failed', message: REFUSAL }] } };
 
 /** Opens the change's conversation, or the page at `path`. */
-function show(v: ProposalView, { path = `/sessions/${SESSION_ID}`, live = [PODS], dryRun = { ok: true } }: { path?: string; live?: object[]; dryRun?: DryRun } = {}) {
+function show(
+  v: ProposalView,
+  { path = `/sessions/${SESSION_ID}`, live = [PODS], dryRun = { ok: true }, run = sreConfig('Enabled') }: { path?: string; live?: object[]; dryRun?: DryRun; run?: object } = {},
+) {
   const s = summary({ proposals: [NAME] });
-  const b = defaultBackend().on('GET', '/api/sessions', { sessions: [s] }).on('GET', SRECONFIG_PATH, sreConfig('Enabled'));
+  const b = defaultBackend().on('GET', '/api/sessions', { sessions: [s] }).on('GET', SRECONFIG_PATH, run);
   serveSession(b, { summary: s, records: [...basicRecords(), rec(9, 'proposal_created', { name: NAME, uid: 'uid-a' }, { run: 'run_01' })] });
   const render = v.proposal.status?.render;
   const git = render && {
@@ -123,6 +126,29 @@ it.each([
   show(v);
   const c = await card();
   expect([text(c, '.strip b'), text(c, 'h3'), rows(c)]).toEqual([strip, head, table]);
+});
+
+it('says where a registered repository is when only its deploy paths change', async () => {
+  const { url, targetBranch, ...paths } = SHOP;
+  const registered = { ...sreConfig('Enabled'), spec: { mode: 'Enabled', repositories: [{ name: 'shop', url, targetBranch }] } };
+  show({ ...repository(), repository: { ...paths, action: 'Set' } }, { run: registered });
+  const c = await card();
+  await waitFor(() => expect(rows(c)).toEqual(REPOSITORY));
+  expect(text(c, 'h3')).toBe('Set the deploy paths of shop');
+});
+
+const applied: Status = { execution: { phase: 'Executed', actedBy: 'sam', actedAt: new Date().toISOString(), results: [{ outcome: 'Succeeded' }] } };
+const button = (c: HTMLElement, name: string) => within(c).queryByRole('button', { name });
+
+it('offers no undo for a registration, which nothing in Kaddie removes', async () => {
+  const { unmount } = show(apiAccess(applied));
+  await waitFor(async () => expect(button(await card(), 'Ask Kaddie to undo')).toBeTruthy());
+  unmount();
+
+  show(repository(applied));
+  const c = await card();
+  await waitFor(() => expect(text(c, '.strip b')).toBe('Change applied'));
+  expect([button(c, 'Ask Kaddie to undo'), button(c, 'Show on the Cluster page')]).toEqual([null, null]);
 });
 
 const approval = { phase: 'ReadyForPR', actedBy: 'sam', actedAt: new Date().toISOString() };

@@ -21,18 +21,17 @@ function syncNote(mark: Mark, action: RepositoryRequest['action']): string {
 
 /** `open`: it still waits for someone. */
 function RepositoryTable({ request, open }: { request: RepositoryRequest; open: boolean }) {
-  const mark = useResource(useData().runState).value?.mark;
+  const run = useResource(useData().runState).value;
+  const mark = run?.mark;
   const { name, deployPaths, action } = request;
+  // A change of deploy paths names a repository that is registered already.
+  const place = action === 'Add' ? request : run?.repositories.find((r) => r.name === name);
   return (
     <Rows
       rows={[
         ['Name', <Code key="n" value={name} />],
-        ...(action === 'Add'
-          ? ([
-              ['Address', <Code key="a" value={request.url} />],
-              ['Target branch', <Code key="b" value={request.targetBranch} />],
-            ] satisfies Row[])
-          : []),
+        ...(place?.url ? ([['Address', <Code key="a" value={place.url} />]] satisfies Row[]) : []),
+        ...(place ? ([['Target branch', <Code key="b" value={place.targetBranch} />]] satisfies Row[]) : []),
         ['Deploy paths', deployPaths.length ? <DeployPaths paths={deployPaths} /> : action === 'Add' ? 'None yet' : 'None'],
       ]}
     >

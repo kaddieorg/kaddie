@@ -493,7 +493,8 @@ export function changeBlock(input: ChangeInput): ChangeBlock {
       state: 'closed',
       outcome,
       by: actedBy(outcome, execution, input.me),
-      undo: outcome === 'Executed' ? `Draft a change that undoes ${name}` : null,
+      // Nothing in Kaddie removes a registered repository.
+      undo: outcome === 'Executed' && view.repository?.action !== 'Add' ? `Draft a change that undoes ${name}` : null,
       redo: stopped && !replaced(p, execution?.actedAt ?? '', input.siblings) ? REDO_MESSAGE : null,
     };
   }

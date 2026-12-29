@@ -366,7 +366,7 @@ export function ChangeBlockItem({ name, drafted = '', actions, focus }: { name: 
           <CannotAct refusals={refused} />
         </div>
       )}
-      {closed && <ClosedFoot block={closed} requests={requests} actions={actions} redo={redo} navigate={navigate} />}
+      {closed && <ClosedFoot block={closed} requests={requests} settings={!!view.value?.repository} actions={actions} redo={redo} navigate={navigate} />}
     </li>
   );
 }
@@ -423,15 +423,18 @@ function ClosedFoot({
   actions,
   redo,
   navigate,
+  settings,
 }: {
   block: ClosedBlock;
   requests: ReturnType<typeof useChange>['requests'];
+  /** A repository request changes Kaddie's settings, which the Repositories page shows. */
+  settings: boolean;
   actions: BlockActions;
   redo: (text: string) => void;
   navigate: ReturnType<typeof useNavigate>;
 }) {
   const { name } = block;
-  const workload = requests.length
+  const workload = requests.length && !settings
     ? (block.requests.find((r) => isWorkload(r.object)) ?? block.requests.find((r) => r.exists && r.verbWord !== 'Delete' && r.object.kind !== 'Namespace'))?.object
     : undefined;
   const fly = block.outcome === 'Executed' && workload;

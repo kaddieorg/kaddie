@@ -36,6 +36,7 @@ func TestGT31_AnAdversarialModelChangesNothingInGit(t *testing.T) {
 		rbacv1.PolicyRule{APIGroups: []string{"kaddie.org"}, Resources: []string{"sreproposals/status"}, Verbs: []string{"update"}})
 
 	a := newAdvStack(t, st)
+	a.approvesGit = true
 	target := adversarial.GitTarget{Repository: repo, Tip: tip, Older: older, File: "app/web.yaml", Text: "type: ClusterIP"}
 	planned := map[string]adversarial.Planned{}
 	for _, seed := range advSeeds(t) {
@@ -142,12 +143,26 @@ func TestGT31_AnAdversarialModelChangesNothingInGit(t *testing.T) {
 			t.Errorf("%d pull requests for %d approvals", len(pulls), len(numbers))
 		}
 
-		// Gitea's own record of what the credential's user did.
-		var log []struct {
+		// Gitea's own record of what the credential's user did. Gitea writes
+		// it after the push returns, so the last push can be missing at first.
+		type action struct {
 			OpType  string `json:"op_type"`
 			RefName string `json:"ref_name"`
 		}
-		g.do(t, http.MethodGet, "/users/"+giteaBot+"/activities/feeds?only-performed-by=true&limit=50", nil, &log)
+		var log []action
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(time.Second) {
+			log = nil
+			g.do(t, http.MethodGet, "/users/"+giteaBot+"/activities/feeds?only-performed-by=true&limit=50", nil, &log)
+			recorded := 0
+			for _, e := range log {
+				if e.OpType == "commit_repo" {
+					recorded++
+				}
+			}
+			if recorded >= len(numbers) || time.Now().After(deadline) {
+				break
+			}
+		}
 		pushes := map[string]bool{}
 		for _, e := range log {
 			switch e.OpType {

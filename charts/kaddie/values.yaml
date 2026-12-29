@@ -260,6 +260,10 @@ tools:
   # The cluster's DNS domain. An http:// source URL is allowed only for a host
   # ending in .svc or .svc.<clusterDomain>; every other host needs https://.
   clusterDomain: cluster.local
+  gitCache:
+    # Size of the emptyDir that holds the git trees kaddie-tools fetches, per
+    # replica. One fetch may take up to 40 percent of it, and at most 256 MiB.
+    sizeLimit: 1Gi
   # Rendered into /etc/kaddie-tools/config.yaml. A change to defaults or
   # sources reloads in place within about a minute, with no rollout, except
   # one that adds or removes a Secret volume (docs/tools.md).

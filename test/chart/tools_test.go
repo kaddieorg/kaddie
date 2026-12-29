@@ -76,6 +76,52 @@ func TestToolsRedactionKeySecretNameIsConfigurable(t *testing.T) {
 	}
 }
 
+func TestToolsGitVolumes(t *testing.T) {
+	for _, tc := range []struct {
+		name, size string
+		sizeFlag   bool
+		args       []string
+	}{
+		{name: "default", size: "1Gi"},
+		{"larger cache", "5Gi", true, []string{"--set", "tools.gitCache.sizeLimit=5Gi"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := podSpec(t, toolsDeployment(t, tc.args...))
+			creds := volumeNamed(spec, "git-credentials")["secret"].(map[string]any)
+			if creds["secretName"] != "kaddie-git-credentials" || creds["optional"] != true || creds["items"] != nil {
+				t.Errorf("credentials volume = %v, want every key of kaddie-git-credentials, optional", creds)
+			}
+			cache := volumeNamed(spec, "git-cache")["emptyDir"].(map[string]any)
+			if cache["sizeLimit"] != tc.size {
+				t.Errorf("cache volume = %v, want %s", cache, tc.size)
+			}
+			if got := mountsOf(spec, "git-credentials"); !slices.Equal(got, []string{"kaddie-tools:/var/run/secrets/kaddie/git"}) {
+				t.Errorf("credentials mounts = %v, want one, read-only", got)
+			}
+			if got := mountsOf(spec, "git-cache"); !slices.Equal(got, []string{"kaddie-tools:/var/cache/kaddie-tools/git", "writable"}) {
+				t.Errorf("cache mounts = %v, want one, writable", got)
+			}
+			c := containerNamed(t, spec, "kaddie-tools")
+			for _, m := range asSlice(c["volumeMounts"]) {
+				if m := m.(map[string]any); m["name"] == "git-credentials" && m["subPath"] != nil {
+					t.Errorf("credentials mount = %v: the kubelet never updates a subPath mount", m)
+				}
+			}
+			if got := slices.Contains(asSlice(c["args"]), any("--git-cache-size="+tc.size)); got != tc.sizeFlag {
+				t.Errorf("args = %v, --git-cache-size set = %v, want %v", c["args"], got, tc.sizeFlag)
+			}
+		})
+	}
+}
+
+func TestToolsGitValuesAreChecked(t *testing.T) {
+	for _, value := range []string{"git.credentialsSecretName=other", "tools.gitCache.sizeLimit=", "tools.gitCache.sizeLimit=0Gi", "tools.gitCache.sizeLimit=big"} {
+		if _, err := helmTemplate(chartDir, "--set", value); err == nil {
+			t.Errorf("%s rendered", value)
+		}
+	}
+}
+
 func TestToolsPortsProbesAndLimits(t *testing.T) {
 	c := containerNamed(t, podSpec(t, toolsDeployment(t)), "kaddie-tools")
 	var ports []string

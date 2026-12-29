@@ -46,7 +46,11 @@ spec:
         - name: kaddie-tools
           image: {{ include "kaddie.sessions.imageRef" (dict "name" "tools.image" "image" $t.image) }}
           imagePullPolicy: {{ $t.imagePullPolicy }}
-          args: [--config={{ $paths.config }}/config.yaml]
+          args:
+            - --config={{ $paths.config }}/config.yaml
+            {{- if ne $t.gitCache.sizeLimit "1Gi" }}
+            - --git-cache-size={{ $t.gitCache.sizeLimit }}
+            {{- end }}
           env:
             - name: GOMEMLIMIT
               value: {{ $t.goMemLimit | quote }}
@@ -73,6 +77,8 @@ spec:
             - { name: redaction-key, mountPath: {{ index $paths "redaction-key" }}, readOnly: true }
             - { name: tls, mountPath: {{ $paths.tls }}, readOnly: true }
             - { name: tmp, mountPath: {{ $paths.tmp }} }
+            - { name: git-credentials, mountPath: {{ index $paths "git-credentials" }}, readOnly: true }
+            - { name: git-cache, mountPath: {{ index $paths "git-cache" }} }
             {{- range $sourceMounts }}
             - { name: source-{{ base .dir }}, mountPath: {{ .dir }}, readOnly: true }
             {{- end }}
@@ -89,6 +95,13 @@ spec:
           secret: { secretName: kaddie-tools-tls }
         - name: tmp
           emptyDir: { sizeLimit: 64Mi }
+        # Optional: without it kaddie-tools runs and reads no repository.
+        - name: git-credentials
+          secret:
+            secretName: kaddie-git-credentials
+            optional: true
+        - name: git-cache
+          emptyDir: { sizeLimit: {{ $t.gitCache.sizeLimit }} }
         # One per source Secret, CA and client certificate, optional so a
         # missing one marks only that source unavailable (kaddie-tools tab D14).
         {{- range $sourceMounts }}

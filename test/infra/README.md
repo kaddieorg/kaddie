@@ -16,6 +16,10 @@
   before cert-manager joined `kind-up`; `CERT_MANAGER_VERSION` picks the
   release.
 
+`gitea/gitea.yaml` is the git host of the repository tests: one Gitea pod in a
+namespace of its own, with an image pinned by digest. The tests apply it and
+delete it, and `e2e-images.sh` loads its image.
+
 ## Findings from the OIDC spike (implementation plan T0.3)
 
 - **1.28** has no structured authentication config, so `kind-1.28.yaml` sets

@@ -48,8 +48,8 @@ func docsExamples(t *testing.T) map[string]string {
 		}
 		out[v.Tools.Sources[0].Name] = m[1]
 	}
-	if len(out) != 4 {
-		t.Fatalf("docs/tools.md has %d values examples, want the grafana, catalog, prometheus and OAuth ones", len(out))
+	if len(out) != 5 {
+		t.Fatalf("docs/tools.md has %d values examples, want the grafana, catalog, prometheus, OAuth and git ones", len(out))
 	}
 	return out
 }
@@ -761,6 +761,10 @@ func TestInstallNotes_ToolSourceSecretsNameTheirKeys(t *testing.T) {
 			"Tool source mtls trusts the CA bundle in the Secret mtls-ca, key ca.crt.",
 			"kubectl -n kaddie-system create secret generic mtls-ca --from-file=ca.crt=<CA bundle>\n",
 			"kubectl -n kaddie-system create secret tls mtls-client --cert=<client certificate> --key=<its key>\n",
+		}},
+		"git": {"{}", []string{
+			"The Secret is optional",
+			"kubectl -n kaddie-system create secret generic kaddie-git-credentials --from-literal=<git host>=<token>",
 		}},
 		"shared Secret": {`
 tools:

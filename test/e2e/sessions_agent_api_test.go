@@ -276,8 +276,13 @@ var forwarding = regexp.MustCompile(`Forwarding from 127\.0\.0\.1:(\d+)`)
 
 func portForward(t *testing.T, target string, port int) string {
 	t.Helper()
+	return portForwardIn(t, systemNamespace, target, port)
+}
+
+func portForwardIn(t *testing.T, namespace, target string, port int) string {
+	t.Helper()
 	cmdCtx, cancel := context.WithCancel(ctx)
-	cmd := exec.CommandContext(cmdCtx, "kubectl", "--kubeconfig", kubeconfig, "-n", systemNamespace, "port-forward", target, fmt.Sprintf(":%d", port))
+	cmd := exec.CommandContext(cmdCtx, "kubectl", "--kubeconfig", kubeconfig, "-n", namespace, "port-forward", target, fmt.Sprintf(":%d", port))
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		cancel()

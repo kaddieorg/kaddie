@@ -14,10 +14,14 @@ There are two source types:
   tool, its inputs and the request it sends. The agent sees these tools from
   the start of every run.
 
+A third type, `git`, is built in. It reads the git repositories registered
+in SREConfig. See [Git repositories](#git-repositories).
+
 Only the installer can add a source. Nothing in SREConfig, no CRD and no
-request from the agent can add a source, a tool or a destination. When you
-reconcile the chart from git, a source change is a reviewed commit to your
-values.
+request from the agent can add a source or a tool. A repository registered in
+SREConfig can be read only when the installer has added a credential for its
+host. When you reconcile the chart from git, a source change is a reviewed
+commit to your values.
 
 Adding a source takes a Secret, a values entry and one `helm upgrade`. You
 then confirm the result from kaddie-tools' log lines and metrics. There is no
@@ -294,9 +298,120 @@ An `mcp` source takes the same `auth` block.
 [OAuth 2 client credentials](#oauth-2-client-credentials) describes each field
 and what happens when the token endpoint fails.
 
+## Git repositories
+
+The `git` source is built in. It lets the agent read the repositories
+registered in `SREConfig`, at the tip of each one's target branch. It needs no
+entry in `tools.sources`.
+
+The agent can read a repository when all of these are true:
+
+1. **The repository is registered** in `spec.repositories` of
+   `SREConfig/default`. An operator adds the entry, or the agent proposes it
+   with `propose_repository` and an operator executes the proposal.
+2. **The repository's host has a credential** in the Secret
+   `kaddie-git-credentials`.
+3. **kaddie-tools has a network route to the git host.** The chart's
+   NetworkPolicy doesn't limit egress. If you apply your own, allow each git
+   host.
+
+### Create the credentials Secret
+
+The Secret has one key per git host. The key is the host name in lower case,
+without a port. The value is a token for that host:
+
+```sh
+kubectl -n kaddie-system create secret generic kaddie-git-credentials \
+  --from-literal=git.example.com="$GIT_TOKEN"
+```
+
+The Secret is optional. Without it kaddie-tools starts and runs, and
+`list_repositories` reports `NoGitCredential` for each repository. You can
+add, change or remove a key at any time. The change counts within about 2
+minutes, with no restart.
+
+Limit each token on the git host to the repositories you register.
+kaddie-tools only fetches, so a token that can only read is enough. It sends
+the token over HTTP basic authentication, as the password of the user
+`x-access-token`. The JSON credentials of an app, such as a GitHub App, are
+not supported yet.
+
+### What the tools return
+
+| Tool | Returns |
+| --- | --- |
+| `list_repositories` | Each registered repository, whether its host has a credential and whether the tip can be read |
+| `list_deploy_paths` | The deploy paths of one repository |
+| `git__list_repo_files` | The files at and below a path, up to 1000, and the commit they were read from |
+| `git__read_repo_file` | The text of one file, up to 64 KiB |
+| `propose_repository` | A proposal that registers a repository or replaces its deploy paths |
+
+The tools read only the tip of the target branch. They can't read another
+branch or an older commit. kaddie-tools asks for the tip at most every 30
+seconds, so a new commit can take that long to show.
+
+File contents reach the LLM and the session store without redaction. Don't
+register a repository that holds credentials in plain text.
+
+kaddie-tools refuses to return:
+
+- **Encrypted files.** These are files with a SOPS `sops` key and files that
+  git-crypt encrypted. The agent sees that they exist.
+- **Binary files.** These hold a NUL byte or aren't UTF-8.
+- **Files over `maxFileBytes`.**
+
+Symlinks and submodules are listed and never followed.
+
+### Limits on a repository
+
+- **Size.** kaddie-tools fetches all the files of one commit at once. One
+  fetch can take up to 256 MiB, compressed, and 60 seconds.
+- **Large files.** One file over 64 MiB makes the whole repository unreadable.
+- **URLs.** The URL must be `https://`. `http://` is allowed only for a host in
+  the cluster, as for every source. SSH URLs can't be read.
+- **Private CAs.** A git host with a certificate from a private CA can't be
+  read yet.
+- **Shared host names.** Two git servers on one host name with different ports
+  use the same credential.
+
+Each replica keeps fetched files on a volume of `tools.gitCache.sizeLimit`,
+1 GiB by default. When the volume fills up, kaddie-tools deletes the
+repositories it used least recently. One fetch can take at most 40% of the
+volume, so a limit under 640 MiB also lowers the 256 MiB.
+
+### Change the git source
+
+Add an entry only to change a default. This one lowers three limits and lets
+the agent read only files under `deploy/`:
+
+```yaml
+tools:
+  sources:
+    - name: git
+      type: git
+      limits: { callsPerMinute: 30 }
+      options:
+        maxFileBytes: 32768          # default 65536
+        maxEntries: 500              # default 1000
+      tools:                         # optional overrides, as for mcp
+        - name: read_repo_file
+          inputs:
+            path: { pattern: "^deploy/" }
+```
+
+- The name and the type are both `git`. No other source can use either.
+- `options` is only for this source. `maxFileBytes` can't be over the source's
+  `maxResultBytes`.
+- `url`, `secret`, `auth`, `headers` and `tls` are not allowed.
+- `tools` takes the [mcp overrides](#mcp-overrides), for `list_repo_files` and
+  `read_repo_file`. A tool you leave out stays as it is.
+- `enabled: false` turns off both of these tools.
+
 ## Source fields
 
-Every field means the same thing in both source types. kaddie-tools checks
+Every field means the same thing in both source types. The entry of the
+built-in `git` source is described in
+[Change the git source](#change-the-git-source). kaddie-tools checks
 each source, not Helm: a field a type doesn't take makes that source
 `ConfigInvalid`, and the log line names its path. See
 [A misconfigured source](#a-misconfigured-source).
@@ -407,6 +522,8 @@ CA and a source `foo-ca` with a Secret. Rename one of them.
 Each source has at most one credential, in the one Secret that `secret`
 names. Only kaddie-tools mounts it, at
 `/var/run/secrets/kaddie/sources/<name>/`. The agent's pod never holds it.
+The `git` source is different: it has
+[one credential per git host](#create-the-credentials-secret).
 
 The credential's scope on the far side is the real limit on what the agent
 can read through a source. Give each source the least access its tools need,
@@ -547,6 +664,7 @@ doesn't roll the pods.
 | Add, remove or change a tool. Change a source's URL, limits or overrides. | Edit values and run `helm upgrade` | Within about a minute, with no restart. Runs already going keep the tools they started with. |
 | Add a source that has a credential | Create the Secret, add the entry and upgrade | The new Secret volume changes the pod spec, so the pods roll |
 | Rotate a credential | Update the Secret in place | Within about 2 minutes, with no restart |
+| Add, change or remove a git host's credential | Update the Secret `kaddie-git-credentials` | Within about 2 minutes, with no restart |
 | Create a Secret that was missing at startup | Create it | Within about 2 minutes, with no restart |
 | An MCP server changes a tool's description or schema | Nothing | On the server's `tools/list_changed` notification or the next 5-minute re-list. kaddie-tools logs and counts the change. Runs that start afterwards see it. |
 | Disable a source in a hurry | Set `enabled: false` and upgrade, or delete its Secret | Within about a minute either way. The break-glass steps in the [runbook](runbook.md) stop everything faster. |
@@ -654,7 +772,8 @@ read or send out. By adding one, you accept these risks:
 
 - **No egress NetworkPolicy.** The kaddie-tools NetworkPolicy limits only
   ingress. kaddie-tools' own code keeps calls on configured origins, which are
-  each source's `url` and, with `oauth2`, its `tokenUrl`: it
+  each source's `url` and, with `oauth2`, its `tokenUrl`, and the registered
+  git repositories whose host has a credential: it
   checks each address when it connects, refuses loopback, link-local and
   cloud metadata addresses (`169.254.169.254`, `fd00:ec2::254`,
   `fd20:ce::254`, `fd00:c1::a9fe:a9fe` and `64:ff9b::a9fe:a9fe`), follows
@@ -664,8 +783,8 @@ read or send out. By adding one, you accept these risks:
   checks, or a compromised dependency could reach any host. At stake are
   every tool credential, the cluster reads the agent may make, and the
   redaction key. For a network backstop, apply your own egress
-  NetworkPolicy outside the chart. Allow the kube-apiserver, DNS and each
-  source.
+  NetworkPolicy outside the chart. Allow the kube-apiserver, DNS, each source
+  and each git host.
 - **External results are not redacted.** Results from a source reach the LLM
   and the session store as the source sent them. A source whose responses
   can hold a credential must not be added.

@@ -86,10 +86,26 @@ done
 # Docker's containerd image store keeps every platform of a pulled image, which
 # `kind load` can't import, so the fallback sends the node's platform alone.
 platform="linux/$(docker exec "$NODE" uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"
+load_pulled() {
+  kind load docker-image "$1" --name "$CLUSTER" >&2 ||
+    docker save --platform "$platform" "$1" | docker exec -i "$NODE" ctr -n k8s.io images import --platform "$platform" - >&2
+}
 for image in busybox:1.36 prom/prometheus:v3.5.0; do
   docker exec "$NODE" ctr -n k8s.io images ls -q | grep -q "/$image\$" && continue
   echo "e2e-images: loading $image into $CLUSTER" >&2
   docker pull -q --platform "$platform" "$image" >&2
-  kind load docker-image "$image" --name "$CLUSTER" >&2 ||
-    docker save --platform "$platform" "$image" | docker exec -i "$NODE" ctr -n k8s.io images import --platform "$platform" - >&2
+  load_pulled "$image"
 done
+
+# Gitea is pinned by digest in its manifest, as docker.io/<repo>:<tag>@<digest>.
+# The kubelet looks such an image up by its digest, a name the load drops.
+gitea="$(sed -n 's/^ *image: *//p' test/infra/gitea/gitea.yaml)"
+gitea_tag="${gitea%@*}"
+gitea_pinned="${gitea_tag%:*}@${gitea#*@}"
+if ! docker exec "$NODE" ctr -n k8s.io images ls -q | grep -qxF "$gitea_pinned"; then
+  echo "e2e-images: loading $gitea into $CLUSTER" >&2
+  docker pull -q --platform "$platform" "$gitea_pinned" >&2
+  docker tag "$gitea_pinned" "$gitea_tag"
+  load_pulled "$gitea_tag"
+  docker exec "$NODE" ctr -n k8s.io images tag --force "$gitea_tag" "$gitea_pinned" >/dev/null
+fi

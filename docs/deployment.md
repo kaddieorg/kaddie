@@ -58,6 +58,9 @@ Install the chart, create the Secrets it names, then bind your operators.
    - the Secret named by `sessions.store.custom.secretName`, with a custom
      store driver - varies per driver, can store db or cloud storage credentials
    - with `tls.mode: existing` (no cert-manager): the TLS Secret of every server (`kaddie-sessions-tls`, `kaddie-tools-tls`, `kaddie-ui-tls`) and `kaddie-ca`
+   - to let the agent read git repositories: `kaddie-git-credentials`, one key
+     per git host. It is optional (see
+     [Git repositories](tools.md#git-repositories)).
    - with tool sources in `tools.sources`: each source's credential Secret,
      CA bundle and client certificate (see [Tool sources](tools.md#credentials))
 

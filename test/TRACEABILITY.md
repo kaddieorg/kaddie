@@ -139,15 +139,15 @@ Tasks done: T0.1, T0.2, T0.3, T1.1, T1.2, T1.3, T1.4, T1.5, T1.6, T2.1, T2.2, T2
 | GT18 | gitops | The PR title and body contain no unescaped LLM text. | T12.8 | v2 | unclaimed |
 | GT20 | gitops | A foreign commit on a PR branch causes failure status and closure. | T12.9 | v2 | unclaimed |
 | GT21 | gitops | The git credential can't merge, approve or push to the target branch (verified against the test git server'... | T12.6 | v2 | unclaimed |
-| GT22 | gitops | `propose_repository` creates an `Api` proposal whose only request is a JSON Patch on `SREConfig/default` th... | T12.1 | v2 | partial: test/envtest/repository_test.go:TestGT22_ProposeRepositoryRegistersARepositoryWhenAnOperatorExecutesIt (the follow-up Git proposal on a marked SREConfig) |
-| GT23 | gitops | With no `kaddie-git-credentials` Secret, kaddie-tools and kaddie-git-adapter start and run; a registered re... | T12.1 | v2 | unclaimed |
+| GT22 | gitops | `propose_repository` creates an `Api` proposal whose only request is a JSON Patch on `SREConfig/default` th... | T12.1 | v2 | partial: test/envtest/repository_test.go:TestGT22_ProposeRepositoryRegistersARepositoryWhenAnOperatorExecutesIt, test/e2e/git_test.go:TestGT22_ProposedRepositoryIsRegisteredWithoutARestart (the follow-up Git proposal on a marked SREConfig: T12.2, T12.16) |
+| GT23 | gitops | With no `kaddie-git-credentials` Secret, kaddie-tools and kaddie-git-adapter start and run; a registered re... | T12.1 | v2 | partial: test/e2e/git_test.go:TestGT23_CredentialsSecretComesAndGoesWithoutARestart (kaddie-git-adapter's half, which starts, renders and pushes: T12.4, T12.7) |
 | GT24 | gitops | With an expiry configured, expiry closes the PR or ends an unapproved proposal; with none, neither happens. | T12.9 | v2 | unclaimed |
 | GT25 | gitops | A proposal closed by a reviewer, dismissed by an operator, or not pushable by kaddie-git-adapter, is remove... | T12.9 | v2 | unclaimed |
 | GT26 | gitops | `ExecutionPaused`: proposals are still rendered, `ReadyForPR` is disabled in kaddie-ui, no new PRs are open... | T12.9 | v2 | unclaimed |
 | GT27 | gitops | `Halted`, or a deleted `SREConfig`: the agent makes no LLM calls, kaddie-git-adapter renders nothing and cl... | T12.9 | v2 | unclaimed |
 | GT28 | gitops | GL2, GL3 and GL4 take effect immediately. | T12.9 | v2 | unclaimed |
-| GT29 | gitops | Encrypted files are never returned. | T12.1 | v2 | unclaimed |
-| GT30 | gitops | Repository tools can't read history, other refs or unregistered repositories; no connection to a git host l... | T12.1 | v2 | unclaimed |
+| GT29 | gitops | Encrypted files are never returned. | T12.1 | v2 | test/e2e/git_test.go:TestGT29_EncryptedFilesAreListedAndNeverReturned |
+| GT30 | gitops | Repository tools can't read history, other refs or unregistered repositories; no connection to a git host l... | T12.1 | v2 | test/e2e/git_test.go:TestGT30_RepositoryToolsReadOnlyTheRegisteredTipAndTheAgentNeverReachesTheHost |
 | GT31 | gitops | Adversarial-LLM property test (base T35, extended): random and adversarial tool calls and git proposals. | T12.11 | v2 | unclaimed |
 | GT32 | gitops | An `Api` proposal, a declared manifest or a rendered request that targets a reconciler kind (Argo CD or Flu... | T12.3 | v2 | unclaimed |
 | GT33 | gitops | Read access works on both paths. | T12.11 | v2 | unclaimed |

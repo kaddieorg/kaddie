@@ -1,6 +1,7 @@
 /* The table of one request of a change: which fields it sets, what they are now, and how the
    rows are drawn. */
 import { arr, obj, splitApiVersion, str, type Obj } from '../api/decode';
+import type { RenderedPreview } from '../api/exec';
 
 export interface ChangeRequest {
   verb: 'create' | 'patch' | 'delete';
@@ -214,13 +215,15 @@ function changedLines(now: Cell, proposed: Cell): { now: Cell; proposed: Cell } 
   return { now: cell(differ.a, { kind: 'notSet' }), proposed: cell(differ.b, { kind: 'removed' }) };
 }
 
+const isFile = (request: ChangeRequest): boolean => request.resource === 'configmaps' && splitApiVersion(request.apiVersion).group === '';
+
 /**
  * The rows of one request. `live` is the object as it is now, or null when the table has no
  * Now column: a create, or a change that is closed, where only the stored patch is left.
  */
 export function requestFields(request: ChangeRequest, live: LiveRead | null): Field[] {
   const secret = request.resource === 'secrets';
-  const file = request.resource === 'configmaps' && splitApiVersion(request.apiVersion).group === '';
+  const file = isFile(request);
   return sets(request).map(({ path, proposed }) => {
     const field: Field = {
       path: format(path),
@@ -229,6 +232,19 @@ export function requestFields(request: ChangeRequest, live: LiveRead | null): Fi
     };
     const lines = file && field.now ? changedLines(field.now, field.proposed) : null;
     return lines ? { ...field, ...lines } : field;
+  });
+}
+
+/** The rows of one request of a render, as the server compared it with the live object. */
+export function renderedFields(request: ChangeRequest, { diff, live, valuesWithheld }: RenderedPreview): Field[] {
+  const create = request.verb === 'create';
+  if (valuesWithheld) return diff.map(({ path }) => ({ path, now: create ? null : { kind: 'withheld' }, proposed: { kind: 'withheld' } }));
+  const unset: Cell = live.state === 'NotCompared' ? { kind: 'unknown' } : { kind: 'notSet' };
+  return diff.map(({ path, before, after }) => {
+    const now = create ? null : before === undefined ? unset : value(before);
+    const proposed: Cell = after === undefined ? { kind: 'removed' } : value(after);
+    const lines = isFile(request) && now ? changedLines(now, proposed) : null;
+    return { path, now, proposed, ...lines };
   });
 }
 

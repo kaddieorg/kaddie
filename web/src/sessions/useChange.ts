@@ -1,11 +1,15 @@
+import { useMemo } from 'react';
+
 import { arr, splitApiVersion } from '../api/decode';
 import type { Preview, ProposalView } from '../api/exec';
 import type { ResourceAddress } from '../api/resources';
 import { useAuth } from '../auth/AuthProvider';
 import { useData } from '../services';
 import { useResource, useResources, type ReadView, type Resource } from '../state/resource';
-import { changeBlock, executionOf, isOpenChange, type AfterExecute, type ChangeBlock } from './change';
+import { changeBlock, comparesLive, executionOf, gitEdits, isOpenChange, type AfterExecute, type ChangeBlock } from './change';
 import { changeRequest, type ChangeRequest, type LiveRead } from './fields';
+import type { GitEdit } from './GitEdits';
+import { gitStage } from './gitStage';
 
 export type Ran = Extract<AfterExecute, { kind: 'ran' }>;
 
@@ -53,6 +57,8 @@ export interface Change {
   preview: ReadView<Preview>;
   previewResource: Resource<Preview> | null;
   requests: ChangeRequest[];
+  /** The files a Git change edits. The same array until the change is read again. */
+  edits: GitEdit[];
   /** Reads the objects the change edits again, so the table shows what they hold now. */
   rereadObjects: () => Promise<unknown>;
 }
@@ -79,12 +85,17 @@ export function useChange(name: string, previewing: boolean, ran: Ran | null, dr
   const version = proposal?.metadata.resourceVersion ?? '';
   const applied = stillTrue(ran, view.value);
   const open = !!proposal && !applied?.execution.phase && isOpenChange(proposal, expirySeconds, now);
+  const previewed = proposal?.spec.type === 'Git' ? comparesLive(gitStage(proposal, expirySeconds, now)) : open;
   /* The run state is part of the key: what may be done with a change changes with it. */
-  const previewResource = open && previewing && runKnown ? data.preview(name, `${version}\n${run.value?.resourceVersion ?? ''}`) : null;
+  const previewResource = previewed && previewing && runKnown ? data.preview(name, `${version}\n${run.value?.resourceVersion ?? ''}`) : null;
   const preview = useResource(previewResource);
 
   const requests = arr(proposal?.spec.api?.requests).map(changeRequest);
   const { live, reread: rereadObjects } = useLiveObjects(name, version, requests, open);
+  const rawEdits = proposal?.spec.git?.edits;
+  const edits = useMemo(() => gitEdits(rawEdits), [rawEdits]);
+  /* The server reads the objects a Git change is compared with, for its preview. */
+  const liveOf = proposal?.spec.type === 'Git' ? (): LiveRead => ({ state: preview.error ? 'unreadable' : 'loading' }) : live;
 
   const known = kinds.value !== undefined || kinds.error !== null;
   const block =
@@ -96,14 +107,14 @@ export function useChange(name: string, previewing: boolean, ran: Ran | null, dr
           view: view.value,
           preview: preview.value ?? null,
           ran: applied,
-          live,
+          live: liveOf,
           kindOf: kinds.value ?? (() => undefined),
           siblings: (all ?? []).map((v) => v.proposal),
           me,
           expirySeconds,
           now,
         });
-  return { block, view, preview, previewResource, requests, rereadObjects };
+  return { block, view, preview, previewResource, requests, edits, rereadObjects };
 }
 
 export { addressOf };

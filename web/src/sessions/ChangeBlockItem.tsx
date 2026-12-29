@@ -13,6 +13,7 @@ import type { Refusal } from '../api/exec';
 import { afterExecute, type ClosedBlock, type OpenBlock } from './change';
 import { AccessTable, ChangeTable, type Folds } from './ChangeTable';
 import { dismissChange } from './dismiss';
+import { GitParts } from './GitChange';
 import { NotAllowed, useMayAct } from './mayAct';
 import { isWorkload, Btn, Failure, Spin, Stale, useWaiting, When } from './parts';
 import { useRollout } from './rollout';
@@ -68,7 +69,7 @@ type Writing = 'apply' | 'dismiss' | null;
 export function ChangeBlockItem({ name, drafted = '', actions, focus }: { name: string; drafted?: string; actions: BlockActions; focus: Focus | null }) {
   const [li, seen] = useSeen();
   const [ran, setRan] = useState<Ran | null>(null);
-  const { block, view, preview, previewResource, requests, rereadObjects } = useChange(name, seen, ran, drafted);
+  const { block, view, preview, previewResource, requests, edits, rereadObjects } = useChange(name, seen, ran, drafted);
   const may = useMayAct();
   const data = useData();
   const exec = useExecApi();
@@ -127,7 +128,6 @@ export function ChangeBlockItem({ name, drafted = '', actions, focus }: { name: 
     );
   }
   if (block.state === 'gone') return <GoneChange name={name} lead={block.lead} tail={block.tail} />;
-  if (block.state === 'git') return null;
 
   const reread = () => Promise.all([view.refresh(), data.proposals.refresh()]);
 
@@ -224,6 +224,8 @@ export function ChangeBlockItem({ name, drafted = '', actions, focus }: { name: 
   };
   const open = block.state === 'open' ? block : null;
   const closed = block.state === 'closed' ? block : null;
+  const by = block.state === 'open' ? null : block.by;
+  const risk = block.state === 'closed' ? null : block.risk;
   // While the preview lists a reason, Apply is off and the reasons stand in its place.
   const off = !!open && open.refusals.length > 0;
   const reasons = off ? open.refusals : refused;
@@ -241,24 +243,26 @@ export function ChangeBlockItem({ name, drafted = '', actions, focus }: { name: 
           <h3 aria-level={2}>
             <Text value={block.headline} />
           </h3>
-          {closed && <p className="by">{closed.by}</p>}
+          {by && <p className="by">{by}</p>}
           {block.justification && (
             <p className="words all">
               <Text value={block.justification} />
             </p>
           )}
-          {open?.risk && (
+          {risk && (
             <p className="risk">
               <Icon name="bad" />
               <span>
                 <b>High risk.</b>{' '}
-                <Text value={open.risk} />
+                <Text value={risk} />
               </span>
             </p>
           )}
         </div>
         <div className="cright">
-          {block.access ? (
+          {block.state === 'git' ? (
+            <GitParts block={block} edits={edits} folds={folds} preview={preview} />
+          ) : block.access ? (
             <AccessTable access={block.access} />
           ) : (
             <ChangeTable block={block} folds={folds} />

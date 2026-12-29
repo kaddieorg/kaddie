@@ -2,7 +2,7 @@ import { Fragment, type CSSProperties, type ReactNode } from 'react';
 
 import { Text } from '../components/Text/Text';
 import { Icon } from '../ui/Icon';
-import { cutSteps, STEPS_TOGGLE, type OpenBlock, type ClosedBlock, type RequestView } from './change';
+import { cutSteps, STEPS_TOGGLE, type OpenBlock, type RequestView } from './change';
 import { CELL_WORDS, fieldTable, pathCell, type Cell } from './fields';
 import { ObjectName } from './parts';
 
@@ -104,11 +104,26 @@ function Fields({ request, id, folds }: { request: RequestView; id: string; fold
   );
 }
 
+/** A line that a person should read before acting. */
+export function Warned({ children }: { children: ReactNode }) {
+  return (
+    <p className="kube">
+      <Icon name="bad" />
+      <span>{children}</span>
+    </p>
+  );
+}
+
 function Body({ request, id, folds }: { request: RequestView; id: string; folds: Folds }) {
   const { result, test } = request;
   return (
     <>
       <Fields request={request} id={id} folds={folds} />
+      {request.notes.map((note) => (
+        <Warned key={note}>
+          <Text value={note} />
+        </Warned>
+      ))}
       {result && (
         <p className={`res1 ${result.outcome}`}>
           <Icon name={result.icon} />
@@ -141,7 +156,7 @@ function Body({ request, id, folds }: { request: RequestView; id: string; folds:
   );
 }
 
-const hasBody = (r: RequestView): boolean => r.fields.length > 0 || r.result !== null || r.test !== null;
+const hasBody = (r: RequestView): boolean => r.fields.length > 0 || r.notes.length > 0 || r.result !== null || r.test !== null;
 
 function What({ request }: { request: RequestView }): ReactNode {
   return (
@@ -183,7 +198,7 @@ export function AccessTable({ access }: { access: NonNullable<OpenBlock['access'
 }
 
 /** `cut` is how a Feed card draws it: no button for every row at once, and a long list stops after six. */
-export function ChangeTable({ block, folds, cut = false }: { block: OpenBlock | ClosedBlock; folds: Folds; cut?: boolean }) {
+export function ChangeTable({ block, folds, cut = false }: { block: Pick<OpenBlock, 'name' | 'requests' | 'count'>; folds: Folds; cut?: boolean }) {
   const { requests, name, count } = block;
   const isOpen = (r: RequestView) => !hasBody(r) || (folds.get(`req:${name}:${r.index}`) ?? r.startsOpen);
   const [only] = requests;

@@ -403,6 +403,11 @@ dialog > header { display: flex; align-items: center; gap: var(--space-4); paddi
 :is(#feedpane, .talk, body) .req tbody th { padding-left: calc(var(--d, 0) * 14px); } /* With one value column the paths get the wider share. */ .req table:has(thead th:nth-child(2):last-child) tbody tr:not(.grp) th { width: 60%; } .req tr.grp th { width: auto; padding-bottom: 2px; color: var(--ink-muted); } .req tr.grp + tr > * { border-top: 0; padding-top: 2px; } .req tbody th .soft { color: var(--ink-muted); } .req > .wtog, .stepbody > .wtog { margin-top: -4px; }
 @media (max-width: 640px) { .step > .reqhead { min-height: 40px; padding-block: 10px; } .stepbody { padding-left: 0; } }
 
+/* A Git change has two halves, each under its own heading with a rule between them: what the pull request edits, and what that does to the cluster. */
+.part { display: grid; gap: var(--space-4); align-content: start; } :is(#feedpane, .talk) .part { gap: var(--space-3); } .part + .part { padding-top: var(--space-4); border-top: 1px solid var(--line); }
+.parthead { display: grid; gap: 2px; } .parthead h4 { margin: 0; font: 600 14px/20px var(--font-sans); color: var(--ink); }
+/* The rule between the two halves stands in for the last row's own rule. */
+.part:has(+ .part) > .steps:last-child > .step:last-child { border-bottom: 0; }
 /* The files of a Git change: the same rows as a change's requests, without the number, and with the lines of the file under the whole row. */
 .steps.files .step > .reqhead { grid-template-columns: minmax(0, 1fr) auto; } .steps.files .stepbody { padding-left: 0; }
 /* The lines of one file edit. The - and + in front of a line say what colour says. */

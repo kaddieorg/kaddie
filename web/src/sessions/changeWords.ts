@@ -1,8 +1,8 @@
 /* What the parts of a change say: one request's lines, the headline, and what the dry run means for the whole
    change. */
 import { arr, obj, splitApiVersion, str } from '../api/decode';
-import type { DryRun, ProposalView, ReadType } from '../api/exec';
-import { AGENT_READ_ROLE } from '../api/k8s';
+import type { DryRun, ListEntry, LiveOnlyEntry, ProposalView, ReadType, RenderedPreview } from '../api/exec';
+import { AGENT_READ_ROLE, type RenderStatus } from '../api/k8s';
 import type { ObjectRefData } from '../api/types';
 import { plural } from '../ui/words';
 import type { RequestResult } from './change';
@@ -61,6 +61,8 @@ export interface RequestView {
   now: boolean;
   valueHeader: 'Proposed' | 'Value';
   fields: Field[];
+  /** What a person should know about the request before it is approved, one line each. */
+  notes: string[];
   result: ResultLine | null;
   test: TestLine | null;
   /** Drawn on a closed row of a list. */
@@ -114,7 +116,61 @@ export function mark(res: RequestResult | undefined, d: DryRun | null, waiting: 
   return { tone: 'Failed', icon: 'bad', word: d.forbidden ? FORBIDDEN_WORD : REFUSED_WORD };
 }
 
+/* ---------- One request of a render ---------- */
+
+const LIST_WORDS: Record<string, string> = { containers: 'container', initContainers: 'init container', ephemeralContainers: 'ephemeral container' };
+
+const entryWords = (e: ListEntry): string => `${LIST_WORDS[e.list] ?? e.list} ${e.name}`;
+
+/** "env GOMEMLIMIT on container node-exporter". */
+const liveOnlyWords = (e: LiveOnlyEntry): string => [entryWords(e), ...e.in.map(entryWords).reverse()].join(' on ');
+
+/** By the reason of a comparison that was not made (pkg/ui/exec NotCompared). */
+const NOT_COMPARED: Record<string, string> = {
+  Forbidden: 'you can’t read this object',
+  Unnamed: 'the cluster chooses this object’s name',
+  InvalidRequest: 'the rendered request isn’t valid',
+  ReadFailed: 'this object couldn’t be read',
+};
+
+/** What comparing a rendered request with the live object found. */
+export function liveNotes({ live, valuesWithheld }: RenderedPreview): string[] {
+  if (valuesWithheld) return [valuesWithheld];
+  switch (live.state) {
+    case 'AlreadyExists':
+      return ['This object is already in the cluster, but git expects to create it.'];
+    case 'Missing':
+      return ['This object isn’t in the cluster, though git expects it to be.'];
+    case 'NotCompared': {
+      const reason = live.reason ?? '';
+      return [`Not compared: ${NOT_COMPARED[reason] ?? (reason || 'no reason was given')}.`];
+    }
+    case 'AsExpected': {
+      const notes = [];
+      if (live.noEffect) notes.push('This change has no effect: the cluster already holds every value.');
+      if (live.liveOnly.length) {
+        notes.push(`The cluster has ${andList(live.liveOnly.map(liveOnlyWords))}, and git doesn’t. Syncing this change may remove ${live.liveOnly.length === 1 ? 'it' : 'them'}.`);
+      }
+      return notes;
+    }
+  }
+}
+
 /* ---------- Words for the whole change ---------- */
+
+const RENDER_FAILED: Record<string, string> = {
+  UnconsumedPath: 'An edited file isn’t part of any deploy path, so what it does to the cluster is unknown.',
+  TooLarge: 'The rendered result is too large to show.',
+  SandboxLimit: 'Rendering hit a limit of its sandbox.',
+};
+
+/** Why a render does not say everything the change does. `lead` is a reason code, drawn bold, or empty. */
+export function renderProblem({ phase, reason = '', deployPaths = [] }: RenderStatus): { lead: string; text: string } | null {
+  if (phase === 'Rendered') return null;
+  if (phase !== 'Unrenderable') return { lead: reason, text: RENDER_FAILED[reason] ?? 'Rendering this change failed.' };
+  const failed = deployPaths.filter((d) => !d.rendered).map((d) => `${d.name ?? ''}: ${(d.reason ?? '').replace(/\.$/, '')}`);
+  return { lead: '', text: `Kaddie couldn’t render this change. ${failed.join('. ')}` };
+}
 
 const FIELD_NAMES: [RegExp, string][] = [
   [/limits\.memory$/, 'memory limit'],
@@ -169,13 +225,21 @@ export function headlineOf(requests: readonly Named[], readType: string | undefi
 
 /** The name a change goes by everywhere. SREProposal has no title field. */
 export function headline(view: ProposalView, kindOf: KindOf): string {
-  const requests = arr(view.proposal.spec.api?.requests).map(changeRequest);
+  const { spec, status } = view.proposal;
+  const requests = arr(spec.type === 'Git' ? status?.render?.requests : spec.api?.requests).map(changeRequest);
+  if (spec.type === 'Git' && requests.length === 0) {
+    const edits = arr(spec.git?.edits);
+    return edits.length === 1 ? `Edit ${str(obj(edits[0]).path)}` : `Edit ${edits.length} files in ${spec.git?.repository ?? ''}`;
+  }
   return headlineOf(
     requests.map((r) => ({ verb: r.verb, object: target(r, kindOf), paths: requestFields(r, null).map((f) => f.path) })),
     view.readType?.resource,
     removedReadType(requests)?.resource,
   );
 }
+
+/** "a", "a and b", "a, b and c". */
+const andList = (parts: readonly string[]): string => (parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`);
 
 /** Step numbers in words: "2 and 3", "2 to 13", "2, 4 to 9 and 12". */
 export function stepsOf(steps: readonly number[]): string {
@@ -185,8 +249,7 @@ export function stepsOf(steps: readonly number[]): string {
     if (last && last[1] === k - 1) last[1] = k;
     else runs.push([k, k]);
   }
-  const parts = runs.flatMap(([a, b]) => (b === a ? [`${a}`] : b === a + 1 ? [`${a}`, `${b}`] : [`${a} to ${b}`]));
-  return parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+  return andList(runs.flatMap(([a, b]) => (b === a ? [`${a}`] : b === a + 1 ? [`${a}`, `${b}`] : [`${a} to ${b}`])));
 }
 
 export interface DryRunLine {

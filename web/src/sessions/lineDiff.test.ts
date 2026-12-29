@@ -1,8 +1,29 @@
 import { describe, expect, it } from 'vitest';
 
-import { lineDiff } from './lineDiff';
+import { editDiff, lineDiff } from './lineDiff';
 
 const diff = (before: string, after: string) => lineDiff(before, after).map((l) => l.mark + l.text);
+
+describe('editDiff', () => {
+  const edit = (before: string, after: string) => editDiff(before, after).map((l) => l.mark + l.text);
+
+  it('keeps the last line of the old text as context when lines follow it in the new one', () => {
+    expect(edit('sources:', 'sources:\n  - name: catalog')).toEqual([' sources:', '+  - name: catalog']);
+    expect(edit('a\r\nb', 'a\r\nb\r\nc')).toEqual([' a\r', ' b\r', '+c\r']);
+  });
+
+  it('keeps it when the lines after it go', () => {
+    expect(edit('sources:\n  - name: catalog', 'sources:')).toEqual([' sources:', '-  - name: catalog']);
+  });
+
+  it('shows an edit that joins its last line to the next one', () => {
+    expect(edit('a\nb\n', 'a\nb')).toEqual([' a', '-b', '+b']);
+  });
+
+  it('only removes the lines of a text replaced by nothing', () => {
+    expect(edit('a\nb', '')).toEqual(['-a', '-b']);
+  });
+});
 
 describe('lineDiff', () => {
   it('keeps shared lines as context around what changed', () => {

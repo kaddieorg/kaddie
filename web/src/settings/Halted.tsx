@@ -5,11 +5,11 @@ import type { RunState } from '../data';
 import { useMe } from '../sessions/useChange';
 import { NOT_SET_UP } from '../shell/Band';
 import { CopyBlock } from './parts';
-import { CREATE_COMMAND, FIRST_CONFIG, modeYaml, resumeCommand } from './runState';
+import { createCommand, firstConfig, modeYaml, resumeCommand } from './runState';
 
 export function Halted({ state }: { state: RunState }) {
   const me = useMe() || '<username>';
-  if (state.missing) return <NotSetUp />;
+  if (state.missing) return <NotSetUp me={me} />;
   return (
     <div className="confirm">
       {state.mark ? (
@@ -39,7 +39,7 @@ const HOW = [
 ] as const;
 
 /** A missing object carries no mark, so the page can't know how this cluster is run and the person picks. */
-function NotSetUp() {
+function NotSetUp({ me }: { me: string }) {
   const [how, setHow] = useState<(typeof HOW)[number][0]>('kubectl');
   return (
     <div className="confirm">
@@ -56,12 +56,12 @@ function NotSetUp() {
       {how === 'git' ? (
         <>
           <p>Commit this file to the repository your reconciler deploys to this cluster. Kaddie starts when it is merged and synced.</p>
-          <CopyBlock name="create.yaml" text={FIRST_CONFIG} />
+          <CopyBlock name="create.yaml" text={firstConfig(me)} />
         </>
       ) : (
         <>
           <p>Run this against the cluster. Kaddie starts at once.</p>
-          <CopyBlock name="create.cmd" text={CREATE_COMMAND} />
+          <CopyBlock name="create.cmd" text={createCommand(me)} />
         </>
       )}
     </div>

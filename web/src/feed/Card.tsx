@@ -20,6 +20,7 @@ import { RenderProblem, Repository } from '../sessions/GitChange';
 import { GitEdits } from '../sessions/GitEdits';
 import { Btn, Code, ObjectName, Rows, type Row } from '../sessions/parts';
 import { pullRequestLink } from '../sessions/prLink';
+import { NotALink } from '../sessions/PullRequest';
 import { CannotAct, refusesDismiss } from '../sessions/serverStates';
 import { when } from '../sessions/time';
 import { useLiveObjects, useMe } from '../sessions/useChange';
@@ -355,7 +356,7 @@ function GitCard(props: CardProps & { item: ChangeItem }) {
         item.kind === 'pr' ? (
           <>
             <PullRequestTable pr={pr} link={link} repository={repositoryName} branch={repository?.targetBranch} />
-            {pr.url && link === null && (run.value || run.error) && <Warned>This address isn’t a page of the registered repository, so it isn’t a link.</Warned>}
+            {pr.url && link === null && (run.value || run.error) && <NotALink repository={repositoryName} />}
           </>
         ) : (
           <>

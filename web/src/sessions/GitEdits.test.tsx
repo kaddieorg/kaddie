@@ -27,6 +27,11 @@ describe('GitEdits', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
+  it('draws a line the edit keeps as context, though the old text stops at its end', () => {
+    render(<Edits edits={[{ operation: 'Edit', path: 'values.yaml', oldText: 'sources:', newText: 'sources:\n  - name: catalog' }]} />);
+    expect(shown()).toEqual(['  sources:', '+   - name: catalog']);
+  });
+
   it('opens three files, counts their lines, and has nothing to open for a deleted one', () => {
     render(<Edits edits={[edit, create('new.yaml', 3), remove]} />);
     expect(screen.getAllByRole('button').map((b) => [b.textContent, b.getAttribute('aria-expanded')])).toEqual([

@@ -32,16 +32,14 @@ export function resumeCommand(me: string): string {
   return `kubectl patch sreconfig default --type merge \\\n  -p '${patch.replaceAll("'", "'\\''")}'`;
 }
 
-/** The first SREConfig of a new install, as charts/kaddie/templates/NOTES.txt gives it. */
-export const FIRST_CONFIG = `apiVersion: kaddie.org/v1alpha1
+/** The first SREConfig of a new install. */
+export const firstConfig = (me: string): string => `apiVersion: kaddie.org/v1alpha1
 kind: SREConfig
 metadata:
   name: default
-spec:
-  mode: Enabled
-  reason: "Enabled after review"`;
+${modeYaml('Enabled', '<why>', me)}`;
 
-export const CREATE_COMMAND = `kubectl apply -f - <<'YAML'\n${FIRST_CONFIG}\nYAML`;
+export const createCommand = (me: string): string => `kubectl apply -f - <<'YAML'\n${firstConfig(me)}\nYAML`;
 
 /** Quoted unless YAML reads the bare word as that same string. */
 const yamlString = (s: string): string => (/^(?!(?:true|false|null|yes|no|on|off)$)[a-z][\w.@:-]*\w$/i.test(s) ? s : JSON.stringify(s));

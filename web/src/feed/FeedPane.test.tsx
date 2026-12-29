@@ -405,7 +405,7 @@ describe('a change that goes through a pull request', () => {
     expect(reads()).toEqual(['c']);
   });
 
-  const NOT_A_LINK = 'so it isn’t a link';
+  const NOT_A_LINK = 'Not a link: this address isn’t a page of the registered repository platform.';
   it.each([
     ['https://git.example.com/ops/platform/pulls/12', false],
     ['https://git.example.net/ops/platform/pulls/12', true],
@@ -419,6 +419,12 @@ describe('a change that goes through a pull request', () => {
     expect(card().textContent).toContain(url);
     expect(card().textContent!.includes(NOT_A_LINK)).toBe(warns);
     expect(card().querySelector('a.btn')?.getAttribute('href') ?? null).toBe(warns ? null : url);
+  });
+
+  it('says that an address can’t be checked when its repository is no longer registered', async () => {
+    renderApp({ backend: serving(pr('https://git.example.com/ops/platform/pulls/12')).on('GET', SRECONFIG_PATH, { ...config(), spec: { mode: 'Enabled' } }) });
+    await read();
+    await waitFor(() => expect(card().querySelector('.cright .kube')?.textContent).toBe('Not a link: platform is no longer registered, so this address can’t be checked.'));
   });
 
   it('that was not opened says why, and asks for a new change in the session that drafted it', async () => {

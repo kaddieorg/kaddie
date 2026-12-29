@@ -657,6 +657,21 @@ describe('the headline', () => {
     expect(headline({ ...rest, proposal: { ...proposal, spec: { type: 'Git', git: { repository: 'platform', edits: [] } }, status: { render: { phase, requests } } } }, kindOf)).toBe(words);
   });
 
+  it.each<['create' | 'patch', object, string]>([
+    ['patch', { spec: { mode: 'ExecutionPaused', reason: 'Bad deploy', changedBy: 'alice' } }, 'Pause changes'],
+    ['patch', { spec: { mode: 'Halted' } }, 'Halt Kaddie'],
+    ['patch', { spec: { mode: 'Enabled' } }, 'Resume Kaddie'],
+    ['patch', { spec: { triggersPaused: true } }, 'Pause automatic sessions'],
+    ['patch', { spec: { triggersPaused: false } }, 'Turn automatic sessions on'],
+    ['patch', [{ op: 'replace', path: '/spec/mode', value: 'Halted' }], 'Halt Kaddie'],
+    ['patch', { spec: { mode: 'ExecutionPaused', triggersPaused: true } }, 'Change sreconfigs default'],
+    ['patch', { metadata: { labels: { a: 'b' } }, spec: { mode: 'ExecutionPaused' } }, 'Change sreconfigs default'],
+    ['create', { spec: { mode: 'Enabled' } }, 'Create sreconfigs default'],
+  ])('names a change of the settings by what it does, when that is all it does: %s %j', (verb, body, words) => {
+    const patchType = verb === 'create' ? '' : Array.isArray(body) ? 'application/json-patch+json' : 'application/merge-patch+json';
+    expect(headline(view('x', [{ ...req('patch', 'sreconfigs', '', 'default'), verb, apiVersion: 'kaddie.org/v1alpha1', patchType, body: JSON.stringify(body) }]), kindOf)).toBe(words);
+  });
+
   const of = (...requests: ReturnType<typeof req>[]) => headline(view('x', requests), kindOf);
 
   it('is built from the verb, kind, name and changed field', () => {

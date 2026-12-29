@@ -5,7 +5,7 @@ import { Icon } from '../ui/Icon';
 import { plural } from '../ui/words';
 import { cutSteps } from './change';
 import type { Folds } from './ChangeTable';
-import { lineDiff, type DiffLine } from './lineDiff';
+import { editDiff, lineDiff, type DiffLine } from './lineDiff';
 
 /** One file edit of a Git change (pkg/apis/v1alpha1 GitEdit). */
 export type GitEdit =
@@ -26,7 +26,7 @@ function editLines(edit: GitEdit): DiffLine[] {
     case 'Create':
       return lineDiff('', edit.content);
     case 'Edit':
-      return lineDiff(edit.oldText, edit.newText);
+      return editDiff(edit.oldText, edit.newText);
     case 'Delete':
       return [];
   }

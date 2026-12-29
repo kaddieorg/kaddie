@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { apiError, defaultBackend, kubeNotFound, renderApp, sreConfig, SRECONFIG_PATH, SSAR_PATH } from '../test/harness';
 
@@ -129,10 +129,8 @@ describe('while Kaddie is halted', () => {
     expect(patches()).toHaveLength(0);
   });
 
-  it('gives a new install the manifest of the chart’s notes, as a command and as a file', async () => {
-    const { readFileSync } = await vi.importActual<{ readFileSync: (path: string, encoding: 'utf8') => string }>('node:fs');
-    const notes = readFileSync('../charts/kaddie/templates/NOTES.txt', 'utf8');
-    const manifest = /<<'YAML'\n([\s\S]*?)\n {2}YAML/.exec(notes.replaceAll('\r', ''))![1]!.replace(/^ {2}/gm, '');
+  it('gives a new install its first manifest, as a command and as a file', async () => {
+    const manifest = 'apiVersion: kaddie.org/v1alpha1\nkind: SREConfig\nmetadata:\n  name: default\nspec:\n  mode: Enabled\n  reason: "<why>"\n  changedBy: alice';
     const { patches } = await open(kubeNotFound('sreconfigs "default"'));
     expect(box().textContent).toContain('Kaddie isn’t set up yet.');
     expect(copied()).toBe(`kubectl apply -f - <<'YAML'\n${manifest}\nYAML`);
@@ -145,6 +143,7 @@ describe('while Kaddie is halted', () => {
   it.each([
     ['the shell quotes', sreConfig('Halted'), "o'brien", `"changedBy":"o'\\''brien"}}'`],
     ['the YAML', marked('Halted'), 'team: ops', 'changedBy: "team: ops"'],
+    ['the first manifest', kubeNotFound('sreconfigs "default"'), 'team: ops', 'changedBy: "team: ops"'],
   ])('keeps the username whole inside %s', async (_, config, username, text) => {
     await open(config, (b) => b.on('GET', '/api/whoami', { username, groups: ['alice'] }));
     await waitFor(() => expect(copied()).toContain(text));

@@ -59,6 +59,21 @@ function Row({ name, children }: { name: string; children: ReactNode }) {
   );
 }
 
+/** Why the address of a pull request in `repository` isn’t a link. Drawn once the settings were read, or couldn’t be. */
+export function NotALink({ repository }: { repository: string }) {
+  const { value } = useResource(useData().runState);
+  const why = !value
+    ? 'the registered repositories couldn’t be read, so this address can’t be checked.'
+    : !value.repositories.some((r) => r.name === repository)
+      ? `${repository} is no longer registered, so this address can’t be checked.`
+      : `this address isn’t a page of the registered repository ${repository}.`;
+  return (
+    <Warned>
+      Not a link: <Text value={why} />
+    </Warned>
+  );
+}
+
 /** The pull request on the git host. `linked`: it is still open, so it is somewhere to go. */
 function Details({ pr, repository, linked }: { pr: PRStatus; repository: string; linked: boolean }) {
   const run = useResource(useData().runState);
@@ -68,11 +83,6 @@ function Details({ pr, repository, linked }: { pr: PRStatus; repository: string;
   const inert = linked && known && href === null && !!pr.url;
   const address = href ?? (inert ? pr.url : null);
   const number = pr.number === undefined ? null : `#${pr.number}`;
-  const why = !run.value
-    ? 'the registered repositories couldn’t be read, so this address can’t be checked.'
-    : !registered
-      ? `${repository} is no longer registered, so this address can’t be checked.`
-      : `this address isn’t a page of the registered repository ${repository}.`;
   return (
     <>
       <div className="req">
@@ -111,11 +121,7 @@ function Details({ pr, repository, linked }: { pr: PRStatus; repository: string;
           </tbody>
         </table>
       </div>
-      {inert && (
-        <Warned>
-          Not a link: <Text value={why} />
-        </Warned>
-      )}
+      {inert && <NotALink repository={repository} />}
       {linked && <p className="by">Kaddie picks this up again when the pull request is merged or closed.</p>}
       {linked && run.value?.mode === 'ExecutionPaused' && <Warned>Changes are paused. Kaddie marks this pull request as failing until someone resumes.</Warned>}
     </>

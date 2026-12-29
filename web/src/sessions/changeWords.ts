@@ -238,7 +238,7 @@ const ruleKey = (rule: unknown): string => {
   return JSON.stringify([r.apiGroups, r.resources, r.verbs, r.resourceNames, r.nonResourceURLs].map((list) => strings(list).sort()));
 };
 
-/** Whether the requests of a Git change are all that it does to the cluster. */
+/** Whether a change is a Git change whose requests are all that it does to the cluster. */
 const isFullyRendered = ({ spec, status }: LiveProposal): boolean => spec.type === 'Git' && status?.render?.phase === 'Rendered';
 
 /**
@@ -297,20 +297,21 @@ const repositoryHead = (r: RepositoryRequest): string => `${r.action === 'Add' ?
 /** A request about SREConfig/default. */
 export const setsConfig = (r: ChangeRequest): boolean => r.resource === 'sreconfigs' && r.name === 'default' && splitApiVersion(r.apiVersion).group === 'kaddie.org';
 
-const RUN_STATE_HEADS: ReadonlyMap<unknown, string> = new Map([
-  ['Enabled', 'Resume changes'],
+const RUN_STATE_HEADS: ReadonlyMap<string, string> = new Map([
+  ['Enabled', 'Resume Kaddie'],
   ['ExecutionPaused', 'Pause changes'],
   ['Halted', 'Halt Kaddie'],
 ]);
 
-/** The head of a Git change that only sets the run state, or only turns automatic sessions on or off. */
+/** The head of a change that only sets the run state, or only turns automatic sessions on or off. */
 function configHead([request, more]: readonly ChangeRequest[]): string | undefined {
-  if (!request || more || !setsConfig(request)) return undefined;
-  const set = obj(obj(parsedBody(request)).spec);
-  const [other, another] = Object.keys(set).filter((k) => !['mode', 'reason', 'changedBy'].includes(k));
-  if (other === undefined) return RUN_STATE_HEADS.get(set.mode);
-  if (other !== 'triggersPaused' || another || set.mode !== undefined) return undefined;
-  return set.triggersPaused ? 'Pause automatic sessions' : 'Turn automatic sessions on';
+  if (request?.verb !== 'patch' || more || !setsConfig(request)) return undefined;
+  const [field, another] = requestFields(request, null).filter((f) => !['spec.reason', 'spec.changedBy'].includes(f.path));
+  if (!field || another) return undefined;
+  const set = field.proposed.kind === 'value' ? field.proposed.text : '';
+  if (field.path === 'spec.mode') return RUN_STATE_HEADS.get(set);
+  if (field.path !== 'spec.triggersPaused') return undefined;
+  return set === 'true' ? 'Pause automatic sessions' : 'Turn automatic sessions on';
 }
 
 /** A change as it is named. `useReadTypes` adds the type that a Git change stops Kaddie reading. */
@@ -330,7 +331,7 @@ export function headline(view: NamedView, kindOf: KindOf): string {
     const edits = arr(spec.git?.edits);
     return edits.length === 1 ? `Edit ${str(obj(edits[0]).path)}` : `Edit ${edits.length} files in ${spec.git?.repository ?? ''}`;
   }
-  const settings = isFullyRendered(view.proposal) && configHead(requests);
+  const settings = (spec.type !== 'Git' || isFullyRendered(view.proposal)) && configHead(requests);
   if (settings) return settings;
   return headlineOf(
     requests.map((r) => ({ verb: r.verb, object: target(r, kindOf), paths: requestFields(r, null).map((f) => f.path) })),

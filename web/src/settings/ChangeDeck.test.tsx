@@ -123,7 +123,7 @@ it.each<[string, SettingsPage, ProposalView, string]>([
     ),
     'Register the repository shop',
   ],
-  ['the run state', 'general', view({ type: 'Api', api: { requests: [PAUSE] } }, {}), 'Change sreconfigs default'],
+  ['the run state', 'general', view({ type: 'Api', api: { requests: [PAUSE] } }, {}), 'Pause changes'],
 ])('shows a change that Kaddie applies in the cluster on its page: %s', async (_, page, change, head) => {
   open(page, change);
   await waitFor(() => expect(card()).toEqual(['Change to review', head, 'Review change']));

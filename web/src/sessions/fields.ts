@@ -57,15 +57,15 @@ export const CELL_WORDS = { notSet: 'Not set', removed: 'Removed', checking: 'Ch
 export type LiveRead = { state: 'loading' } | { state: 'read'; object: unknown } | { state: 'absent' } | { state: 'unreadable' };
 
 export interface Field {
-  /** Written as pkg/proposal/fieldpath writes paths, with a named list element by its name. */
+  /** Written as pkg/proposal/fieldpath writes paths, with a list entry by its key where it has one. */
   path: string;
   /** Null when the table has no Now column. */
   now: Cell | null;
   proposed: Cell;
 }
 
-/** One step into a document: a map key, a list element with a name, or one at a position. */
-type Segment = { key: string } | { named: string } | { at: string };
+/** One step into a document: a map key, the list entry whose field `by` holds `entry`, or the one at a position. */
+type Segment = { key: string } | { entry: string; by: string } | { at: string };
 
 interface Set {
   path: Segment[];
@@ -78,10 +78,42 @@ const isObject = (v: unknown): v is Obj => typeof v === 'object' && v !== null &
 
 const isNamedList = (v: unknown[]): v is (Obj & { name: string })[] => v.length > 0 && v.every((e) => isObject(e) && typeof e.name === 'string');
 
+/** The fields that tell the entries of a list apart in a strategic patch, where that is not `name`. */
+const MERGE_KEYS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['volumeMounts', ['mountPath']],
+  ['volumeDevices', ['devicePath']],
+  ['ports', ['containerPort', 'port']],
+  ['topologySpreadConstraints', ['topologyKey']],
+  ['hostAliases', ['ip']],
+  ['ownerReferences', ['uid']],
+  ['conditions', ['type']],
+]);
+
+/** The entry that a `$patch: delete` in the list at `path` takes out, or undefined for any other element. */
+function deleted(element: unknown, path: readonly Segment[]): Segment | undefined {
+  const { $patch, ...fields } = obj(element);
+  if ($patch !== 'delete') return undefined;
+  const list = path[path.length - 1];
+  const keys = (list && 'key' in list && MERGE_KEYS.get(list.key)) || [];
+  const by = [...keys, 'name', ...Object.keys(fields)].find((k) => ['string', 'number'].includes(typeof fields[k]));
+  return by === undefined ? undefined : { entry: String(fields[by]), by };
+}
+
 /** How a body's lists and nulls read, which depends on what the request does with them. */
 type Reading = 'whole' | 'strategic' | 'merge';
 
 function walk(v: unknown, path: Segment[], reading: Reading, out: Set[]): void {
+  if (reading === 'strategic' && Array.isArray(v)) {
+    const kept = v.filter((e) => {
+      const entry = deleted(e, path);
+      if (entry) out.push({ path: [...path, entry], proposed: { kind: 'removed' } });
+      return !entry;
+    });
+    if (kept.length < v.length) {
+      if (kept.length > 0) walk(kept, path, reading, out);
+      return;
+    }
+  }
   if (v === null && reading !== 'whole') {
     out.push({ path, proposed: { kind: 'removed' } });
     return;
@@ -97,11 +129,9 @@ function walk(v: unknown, path: Segment[], reading: Reading, out: Set[]): void {
   if (Array.isArray(v) && v.length > 0 && (reading === 'whole' || (reading === 'strategic' && isNamedList(v)))) {
     const named = isNamedList(v);
     v.forEach((e, i) => {
-      const at = [...path, named ? { named: (e as { name: string }).name } : { at: String(i) }];
+      const at = [...path, named ? { entry: (e as { name: string }).name, by: 'name' } : { at: String(i) }];
       if (!named) return walk(e, at, reading, out);
-      const element = e as Obj & { name: string };
-      if (element.$patch === 'delete') return out.push({ path: at, proposed: { kind: 'removed' } });
-      const { name, ...rest } = element;
+      const { name, ...rest } = e as Obj & { name: string };
       if (Object.keys(rest).length === 0) out.push({ path: at, proposed: value(name) });
       else walk(rest, at, reading, out);
     });
@@ -153,20 +183,32 @@ function format(path: Segment[]): string {
   let out = '';
   for (const seg of path) {
     if ('key' in seg) out += plainKey(seg.key) ? `${out ? '.' : ''}${seg.key}` : `[${JSON.stringify(seg.key)}]`;
-    else out += `[${'named' in seg ? seg.named : seg.at}]`;
+    else if ('at' in seg) out += `[${seg.at}]`;
+    // A key that reads as a position, or as more of the path, is quoted.
+    else out += `[${plainKey(seg.entry) && !/^\d+$/.test(seg.entry) ? seg.entry : JSON.stringify(seg.entry)}]`;
   }
   return out;
+}
+
+/** A whole list entry, a line for each field that its path doesn't already say. */
+function entryValue(entry: unknown, by: string): Cell {
+  const fields: Set[] = [];
+  const rest = without(obj(entry), [by]);
+  if (Object.keys(rest).length === 0) return value(obj(entry)[by]);
+  walk(rest, [], 'whole', fields);
+  return { kind: 'value', text: fields.map(({ path, proposed }) => `${format(path)}: ${proposed.kind === 'value' ? proposed.text : ''}`).join('\n') };
 }
 
 function current(object: unknown, path: Segment[]): Cell {
   let at: unknown = object;
   for (const seg of path) {
     if ('key' in seg) at = isObject(at) && Object.hasOwn(at, seg.key) ? at[seg.key] : undefined;
-    else if ('named' in seg) at = arr(at).find((e) => obj(e).name === seg.named);
+    else if ('entry' in seg) at = arr(at).find((e) => String(obj(e)[seg.by]) === seg.entry);
     else at = arr(at)[Number(seg.at)];
     if (at === undefined) return { kind: 'notSet' };
   }
-  return value(at);
+  const last = path[path.length - 1];
+  return last && 'entry' in last ? entryValue(at, last.by) : value(at);
 }
 
 function nowCell(live: LiveRead, path: Segment[]): Cell {

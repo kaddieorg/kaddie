@@ -28,6 +28,16 @@ export function lineDiff(before: string, after: string): DiffLine[] {
   ];
 }
 
+/**
+ * Compares the text an edit replaces with the text it writes. Both are followed by the same rest of the file, so where
+ * the old text stops before the end of a line, the new text's last line is ended by that same newline.
+ */
+export function editDiff(before: string, after: string): DiffLine[] {
+  if (before.endsWith('\n') || after === '') return lineDiff(before, after);
+  const newline = `${before}${after}`.includes('\r\n') ? '\r\n' : '\n';
+  return lineDiff(before + newline, after + newline);
+}
+
 /** The longest common subsequence of two lists of lines, as context between what was removed and added. */
 function changed(a: readonly string[], b: readonly string[]): DiffLine[] {
   if (a.length * b.length > MAX_PAIRS) return [...marked('-', a), ...marked('+', b)];

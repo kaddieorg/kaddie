@@ -58,6 +58,42 @@ describe('the fields of a request', () => {
     expect([field?.path, field?.proposed.kind]).toEqual(['spec.template.spec.containers[sidecar]', 'removed']);
   });
 
+  describe('a strategic delete of a volume mount', () => {
+    const PATH = '/var/run/secrets/kaddie/sources/catalog';
+    const ROW = `spec.template.spec.containers[tools].volumeMounts[${PATH}]`;
+    const mounts = (...volumeMounts: object[]) => ({ spec: { template: { spec: { containers: [{ name: 'tools', volumeMounts }] } } } });
+    const patch = (...volumeMounts: object[]) => request('patch', mounts(...volumeMounts), STRATEGIC);
+    const gone = { mountPath: PATH, $patch: 'delete' };
+
+    it('is a removed row named by its path, with what the mount is now', () => {
+      const live = read(mounts({ name: 'tmp', mountPath: '/tmp' }, { name: 'source-catalog', mountPath: PATH, readOnly: true }));
+      expect(show(requestFields(patch(gone), live))).toEqual([[ROW, 'name: source-catalog\nreadOnly: true', 'removed']]);
+    });
+
+    it('still says which mount goes when the object isn’t known', () => {
+      expect(show(requestFields(patch(gone), null))).toEqual([[ROW, null, 'removed']]);
+      expect(show(requestFields(patch(gone), { state: 'unreadable' }))).toEqual([[ROW, 'unknown', 'removed']]);
+    });
+
+    it('reads the mount at its path when the volume is mounted twice', () => {
+      const live = read(mounts({ name: 'data', mountPath: '/a' }, { name: 'data', mountPath: PATH, subPath: 'b' }));
+      expect(show(requestFields(patch({ name: 'data', ...gone }), live))).toEqual([[ROW, 'name: data\nsubPath: b', 'removed']]);
+    });
+
+    it('has a row of its own beside a mount the patch sets', () => {
+      const rows = show(requestFields(patch(gone, { name: 'tmp', mountPath: '/tmp' }), null));
+      expect(rows).toEqual([
+        [ROW, null, 'removed'],
+        ['spec.template.spec.containers[tools].volumeMounts[tmp].mountPath', null, '/tmp'],
+      ]);
+    });
+  });
+
+  it('quotes the key of a removed entry that is a number', () => {
+    const patch = request('patch', { spec: { ports: [{ port: 8080, $patch: 'delete' }] } }, STRATEGIC, 'services');
+    expect(show(requestFields(patch, read({ spec: { ports: [{ port: 8080, protocol: 'TCP' }] } })))).toEqual([['spec.ports["8080"]', 'protocol: TCP', 'removed']]);
+  });
+
   it('reads the operations of a JSON patch, leaving its tests out', () => {
     const patch = request(
       'patch',

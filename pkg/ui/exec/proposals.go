@@ -32,9 +32,14 @@ func (e *Engine) list(w http.ResponseWriter, r *http.Request) {
 		e.fail(w, r, err, server.CodeUpstreamError)
 		return
 	}
+	reg, err := s.registrationsFor(r.Context(), l.Items...)
+	if err != nil {
+		e.fail(w, r, err, server.CodeUpstreamError)
+		return
+	}
 	out := ProposalListResponse{Items: make([]ProposalView, 0, len(l.Items)), Continue: l.Continue}
 	for i := range l.Items {
-		v := s.viewOf(&l.Items[i])
+		v := s.viewOf(&l.Items[i], reg)
 		e.countListedHighRisk(v)
 		out.Items = append(out.Items, v)
 	}
@@ -51,7 +56,12 @@ func (e *Engine) get(w http.ResponseWriter, r *http.Request) {
 		e.fail(w, r, err, server.CodeUpstreamError)
 		return
 	}
-	server.WriteJSON(w, s.viewOf(p))
+	reg, err := s.registrationsFor(r.Context(), *p)
+	if err != nil {
+		e.fail(w, r, err, server.CodeUpstreamError)
+		return
+	}
+	server.WriteJSON(w, s.viewOf(p, reg))
 }
 
 func pageOf(w http.ResponseWriter, r *http.Request) (limit int, cont string, ok bool) {
@@ -72,14 +82,18 @@ func pageOf(w http.ResponseWriter, r *http.Request) (limit int, cont string, ok 
 	return limit, cont, true
 }
 
-func (s *session) viewOf(p *v1alpha1.SREProposal) ProposalView {
+func (s *session) viewOf(p *v1alpha1.SREProposal, reg registrations) ProposalView {
 	p.ManagedFields = nil
-	static := staticFindings(p, s.schemas)
+	static := []StaticFinding{}
+	for _, f := range staticFindings(p, s.schemas) {
+		static = append(static, StaticFinding{Finding: f})
+	}
+	static = append(static, gitFindings(p, reg, s.schemas)...)
 	v := ProposalView{
 		Proposal:     p,
 		Static:       static,
 		RenderFailed: hasRenderFailed(p),
-		HighRisk:     isHighRisk(p, static),
+		HighRisk:     len(static) > 0 || hasRenderFailed(p),
 	}
 	if t, ok := proposal.ReadProposalType(p); ok {
 		v.ReadType = &t
@@ -89,10 +103,6 @@ func (s *session) viewOf(p *v1alpha1.SREProposal) ProposalView {
 
 func hasRenderFailed(p *v1alpha1.SREProposal) bool {
 	return p.Spec.Type == v1alpha1.ProposalTypeGit && p.Status.Render != nil && string(p.Status.Render.Phase) == renderFailed
-}
-
-func isHighRisk(p *v1alpha1.SREProposal, findings []Finding) bool {
-	return len(findings) > 0 || hasRenderFailed(p)
 }
 
 func (e *Engine) countListedHighRisk(v ProposalView) {

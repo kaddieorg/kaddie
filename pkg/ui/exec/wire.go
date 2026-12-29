@@ -10,6 +10,19 @@ import (
 // Finding is proposal.Finding, whose JSON is the contract's.
 type Finding = proposal.Finding
 
+// StaticFinding is a finding of ProposalView. Edit and Document are only on
+// those of a Git proposal, whose Request is always proposal.NoRequest.
+type StaticFinding struct {
+	Finding
+	// Edit is the index in spec.git.edits, absent for a finding about the
+	// whole proposal.
+	Edit *int `json:"edit,omitempty"`
+	// Document is the position, in the edit's content, of the document that
+	// declares the object Reason is about; absent for a finding about the edit
+	// itself.
+	Document *int `json:"document,omitempty"`
+}
+
 // Refusal is one reason a proposal can't be acted on.
 type Refusal struct {
 	Reason      string `json:"reason"`
@@ -85,12 +98,13 @@ type Preview struct {
 
 // ProposalView is a proposal as the viewer reads it, with kaddie-ui's static
 // evaluation of it computed for this response and stored nowhere (ui §5.6).
-// Static is EvaluateStatic's findings; RenderFailed is true for a Git
-// proposal whose render failed (status.render.phase Failed). HighRisk is
-// either one: a static finding or a failed render.
+// Static is EvaluateStatic's findings, then those of a Git proposal's edits;
+// RenderFailed is true for a Git proposal whose render failed
+// (status.render.phase Failed). HighRisk is either one: a static finding or a
+// failed render.
 type ProposalView struct {
 	Proposal     *v1alpha1.SREProposal `json:"proposal"`
-	Static       []Finding             `json:"static"`
+	Static       []StaticFinding       `json:"static"`
 	RenderFailed bool                  `json:"renderFailed"`
 	HighRisk     bool                  `json:"highRisk"`
 	// ReadType is the type a read proposal asks the agent to read (base

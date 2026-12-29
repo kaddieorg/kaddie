@@ -27,6 +27,8 @@ type fakeKube struct {
 	status int
 	list   v1alpha1.SREProposalList
 	one    *v1alpha1.SREProposal
+	// config answers a read of SREConfig; a nil one is missing.
+	config func() (status int, body []byte)
 }
 
 func (f *fakeKube) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -42,6 +44,8 @@ func (f *fakeKube) RoundTrip(req *http.Request) (*http.Response, error) {
 		body, _ = json.Marshal(f.list)
 	case strings.Contains(req.URL.Path, "/sreproposals/") && f.one != nil:
 		body, _ = json.Marshal(f.one)
+	case strings.HasSuffix(req.URL.Path, "/sreconfigs/default") && f.config != nil:
+		status, body = f.config()
 	default:
 		status = http.StatusNotFound
 	}
@@ -174,14 +178,15 @@ func TestUIExec_GitProposalWithAFailedRenderIsHighRisk(t *testing.T) {
 	git := func(phase v1alpha1.RenderPhase, push bool) *v1alpha1.SREProposal {
 		p := &v1alpha1.SREProposal{ObjectMeta: metav1.ObjectMeta{Name: "g", Namespace: "kaddie-system"}}
 		p.Spec.Type = v1alpha1.ProposalTypeGit
-		p.Spec.Git = &v1alpha1.GitProposal{Repository: "r", BaseSHA: strings.Repeat("a", 40), Edits: []v1alpha1.GitEdit{{Path: "a.yaml", Operation: "replace"}}}
+		p.Spec.Git = &v1alpha1.GitProposal{Repository: "r", BaseSHA: strings.Repeat("a", 40), Edits: []v1alpha1.GitEdit{{Path: "a.yaml", Operation: v1alpha1.EditOperationDelete}}}
 		p.Status.Render = &v1alpha1.RenderStatus{Phase: phase}
 		if push {
 			p.Status.PushFailure = &v1alpha1.PushFailure{}
 		}
 		return p
 	}
-	f := &fakeKube{list: v1alpha1.SREProposalList{Items: []v1alpha1.SREProposal{*git("Failed", false), *git("Rendered", false), *git("Rendered", true)}}}
+	f := &fakeKube{config: registering(v1alpha1.Repository{Name: "r"}),
+		list: v1alpha1.SREProposalList{Items: []v1alpha1.SREProposal{*git("Failed", false), *git("Rendered", false), *git("Rendered", true)}}}
 	_, m, h := newFakeEngine(f)
 	var got ProposalListResponse
 	_ = json.Unmarshal(serve(h, "/api/proposals", "t").Body.Bytes(), &got)
@@ -233,16 +238,19 @@ func TestUT13_ListFlagAgreesWithKaddieToolsOnTheConformanceVectors(t *testing.T)
 		t.Fatal(err)
 	}
 	s := &session{schemas: schema.Vendored()}
+	reg := registrations{repositories: []v1alpha1.Repository{{Name: "platform"}}}
 	engine := conformance.Engine{
-		Static: func(p *v1alpha1.SREProposal) []proposal.Finding { return s.viewOf(p.DeepCopy()).Static },
-		Exact:  uiEngine().Exact,
+		Static: func(p *v1alpha1.SREProposal) []proposal.Finding {
+			return withoutEdits(s.viewOf(p.DeepCopy(), reg).Static)
+		},
+		Exact: uiEngine().Exact,
 	}
 	for _, v := range vectors {
 		t.Run(v.Name, func(t *testing.T) {
 			for _, d := range conformance.Check(v, engine) {
 				t.Error(d)
 			}
-			view := s.viewOf(v.Proposal.DeepCopy())
+			view := s.viewOf(v.Proposal.DeepCopy(), reg)
 			if want := len(v.Static) > 0 || hasRenderFailed(&v.Proposal); view.HighRisk != want {
 				t.Errorf("highRisk = %v, want %v", view.HighRisk, want)
 			}

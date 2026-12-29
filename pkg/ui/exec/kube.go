@@ -174,9 +174,10 @@ func (k *kube) getConfig(ctx context.Context) (*v1alpha1.SREConfig, error) {
 	return cfg, err
 }
 
+const configPath = "/apis/" + v1alpha1.Group + "/v1alpha1/sreconfigs/" + v1alpha1.SREConfigName
+
 func (k *kube) readConfig(ctx context.Context) (*v1alpha1.SREConfig, error) {
-	path := "/apis/" + v1alpha1.Group + "/v1alpha1/sreconfigs/" + v1alpha1.SREConfigName
-	r, err := k.do(ctx, http.MethodGet, path, nil, "", nil)
+	r, err := k.do(ctx, http.MethodGet, configPath, nil, "", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -188,6 +189,18 @@ func (k *kube) readConfig(ctx context.Context) (*v1alpha1.SREConfig, error) {
 		return haltedConfig(), nil
 	}
 	return cfg, nil
+}
+
+func (k *kube) getRegistrations(ctx context.Context) (registrations, error) {
+	r, err := k.do(ctx, http.MethodGet, configPath, nil, "", nil)
+	if err != nil || r.status == http.StatusNotFound {
+		return registrations{}, err
+	}
+	cfg := &v1alpha1.SREConfig{}
+	if !r.ok() || json.Unmarshal(r.body, cfg) != nil {
+		return registrations{unreadable: true}, nil
+	}
+	return registrations{repositories: cfg.Spec.Repositories}, nil
 }
 
 func (k *kube) whoami(ctx context.Context) (string, error) {

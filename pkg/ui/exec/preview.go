@@ -114,7 +114,8 @@ func (s *session) buildPreview(ctx context.Context, p *v1alpha1.SREProposal, cfg
 
 	pv.CanAct = append([]Refusal{}, refusals...)
 	pv.Reasons = mergeReasons(pv.Static, perRequest)
-	pv.HighRisk = isHighRisk(p, pv.Reasons)
+	pv.HighRisk = len(pv.Reasons) > 0 || hasRenderFailed(p) ||
+		len(gitFindings(p, registrations{repositories: cfg.Spec.Repositories}, s.schemas)) > 0
 	hash, err := previewHash(pv)
 	if err != nil {
 		return nil, fmt.Errorf("hashing the preview: %w", err)

@@ -200,10 +200,10 @@ func TestUT12_PreviewOfAReadRolePatchCarriesTheResultingRole(t *testing.T) {
 	}
 
 	p := &v1alpha1.SREProposal{Spec: v1alpha1.SREProposalSpec{Type: v1alpha1.ProposalTypeAPI, API: &v1alpha1.APIProposal{Requests: []v1alpha1.APIRequest{req}}}}
-	if v := s.viewOf(p); v.ReadType == nil || *v.ReadType != (proposal.ReadType{Group: "cert-manager.io", Resource: "certificates"}) {
+	if v := s.viewOf(p, registrations{}); v.ReadType == nil || *v.ReadType != (proposal.ReadType{Group: "cert-manager.io", Resource: "certificates"}) {
 		t.Errorf("readType = %+v", v.ReadType)
 	}
-	if v := s.viewOf(named("scale", `{"verb":"delete","apiVersion":"v1","resource":"pods","namespace":"a","name":"x"}`)); v.ReadType != nil {
+	if v := s.viewOf(named("scale", `{"verb":"delete","apiVersion":"v1","resource":"pods","namespace":"a","name":"x"}`), registrations{}); v.ReadType != nil {
 		t.Errorf("a remediation has readType %+v", v.ReadType)
 	}
 }

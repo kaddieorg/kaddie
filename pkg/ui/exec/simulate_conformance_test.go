@@ -88,7 +88,7 @@ func listed(t *testing.T, p *v1alpha1.SREProposal) []proposal.Finding {
 	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil || len(got.Items) != 1 {
 		t.Fatalf("list: %v %s", err, rr.Body)
 	}
-	return got.Items[0].Static
+	return withoutEdits(got.Items[0].Static)
 }
 
 // toolsPreCheck is the findings kaddie-tools' propose reports for p.

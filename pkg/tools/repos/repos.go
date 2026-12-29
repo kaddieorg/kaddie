@@ -82,6 +82,23 @@ func Tools(d Deps) []catalog.Builtin {
 	}
 }
 
+// Registered returns what the policy summary says about each registered
+// repository, in the order of SREConfig.
+func (d Deps) Registered(ctx context.Context) ([]api.Repository, error) {
+	_, shown, err := d.read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.Repository, len(shown))
+	for i, r := range shown {
+		out[i] = api.Repository{Name: r.Name, TargetBranch: r.TargetBranch, DeployPaths: make([]api.DeployPath, len(r.DeployPaths))}
+		for j, p := range r.DeployPaths {
+			out[i].DeployPaths[j] = api.DeployPath{Name: p.Name, Path: p.Path}
+		}
+	}
+	return out, nil
+}
+
 type row struct {
 	Name         string `json:"name"`
 	URL          string `json:"url"`

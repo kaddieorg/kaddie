@@ -64,6 +64,19 @@ type SourceSummary struct {
 	Summary string `json:"summary"`
 }
 
+// Repository is one registered git repository, for the policy summary (harness
+// §4.8.2). Its strings are redacted like any read.
+type Repository struct {
+	Name         string       `json:"name"`
+	TargetBranch string       `json:"targetBranch"`
+	DeployPaths  []DeployPath `json:"deployPaths"`
+}
+
+type DeployPath struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
 // Catalog is GET /v1/catalog. Tools are always offered to the model; Deferred
 // tools (every mcp tool) are loaded on demand through search_tools, which
 // lists Sources. The agent fetches it once per run.
@@ -72,6 +85,8 @@ type Catalog struct {
 	Deferred    []ToolDef       `json:"deferred"`
 	Sources     []SourceSummary `json:"sources"`
 	Unavailable []Unavailable   `json:"unavailable"`
+	// Repositories are those registered when the catalog was served.
+	Repositories []Repository `json:"repositories"`
 }
 
 type CallRequest struct {

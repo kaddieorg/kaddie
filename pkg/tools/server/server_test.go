@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -80,6 +81,7 @@ type rig struct {
 	props   *fakeProposals
 	store   *catalog.Store
 	metrics *server.Metrics
+	repos   func(context.Context) ([]api.Repository, error)
 	logs    *bytes.Buffer
 }
 
@@ -182,7 +184,12 @@ func newRig(t *testing.T, limits server.Limits) *rig {
 		Authn:    authn.NewAuthenticator(authn.AuthenticatorConfig{Reviewer: reviewer, Audience: authn.ToolsAudience, Log: log}),
 		Catalog:  r.store,
 		Mode:     r.mode,
-		Redactor: r.red, Proposals: r.props, Limits: limits, Metrics: r.metrics, Log: log,
+		Redactor: r.red, Proposals: r.props, Limits: limits, Repositories: func(ctx context.Context) ([]api.Repository, error) {
+			if r.repos == nil {
+				return nil, nil
+			}
+			return r.repos(ctx)
+		}, Metrics: r.metrics, Log: log,
 	})
 	r.ts = httptest.NewServer(r.srv.Handler())
 	t.Cleanup(r.ts.Close)
@@ -321,13 +328,52 @@ func TestTT1_CatalogEndpoint(t *testing.T) {
 	if len(c.Tools) != 11 || c.Tools[0].WireName != "echo" {
 		t.Errorf("%d tools", len(c.Tools))
 	}
-	for _, key := range []string{`"deferred":[]`, `"sources":[]`, `"unavailable":[]`} {
+	for _, key := range []string{`"deferred":[]`, `"sources":[]`, `"unavailable":[]`, `"repositories":[]`} {
 		if !strings.Contains(string(p.body), key) {
 			t.Errorf("catalog body lacks %s: %s", key, p.body)
 		}
 	}
 	if strings.Contains(strings.ToLower(string(p.body)), "hash") {
 		t.Errorf("catalog body carries a hash: %s", p.body)
+	}
+}
+
+func TestCatalogCarriesTheRepositoriesRegisteredAtEachRequest(t *testing.T) {
+	r := newRig(t, server.Limits{})
+	for _, want := range [][]api.Repository{
+		{{Name: "infra", TargetBranch: "main", DeployPaths: []api.DeployPath{{Name: "api", Path: "charts/api"}}}},
+		{{Name: "infra", TargetBranch: "main", DeployPaths: []api.DeployPath{}}, {Name: "web", TargetBranch: "prod", DeployPaths: []api.DeployPath{}}},
+	} {
+		r.repos = func(context.Context) ([]api.Repository, error) { return want, nil }
+		p := r.do("GET", api.PathCatalog, opts{})
+		var c api.Catalog
+		if err := json.Unmarshal(p.body, &c); err != nil || p.status != 200 {
+			t.Fatalf("catalog: %d %s: %v", p.status, p.body, err)
+		}
+		if !reflect.DeepEqual(c.Repositories, want) || len(c.Tools) != 11 {
+			t.Errorf("repositories = %+v with %d tools, want %+v with 11", c.Repositories, len(c.Tools), want)
+		}
+	}
+}
+
+func TestCatalogIsRefusedWhenTheRepositoriesCannotBeListed(t *testing.T) {
+	for _, tc := range []struct {
+		err       error
+		reason    string
+		retryable bool
+	}{
+		{errors.New("dial " + secret), api.ReasonSourceUnavailable, true},
+		{redact.ErrRedactionFailed, api.ReasonRedactionFailed, false},
+	} {
+		r := newRig(t, server.Limits{})
+		r.repos = func(context.Context) ([]api.Repository, error) { return nil, tc.err }
+		p := r.do("GET", api.PathCatalog, opts{})
+		if e := p.err(t); e.Reason != tc.reason || e.Retryable != tc.retryable {
+			t.Errorf("%v: %+v, want %s", tc.err, e, tc.reason)
+		}
+		if strings.Contains(string(p.body)+r.logs.String(), secret) {
+			t.Errorf("%s: the secret is in the answer or the log", tc.reason)
+		}
 	}
 }
 

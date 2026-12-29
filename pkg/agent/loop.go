@@ -263,7 +263,7 @@ func (r *Run) run(ctx context.Context) error {
 		r.log.Warn("loaded tools the catalog no longer offers were dropped", "tools", strings.Join(dropped, ","))
 	}
 	source := RunSource(r.st, r.claim.SessionSource)
-	offer := Offer{Tools: r.idx.defs, Deferred: r.idx.deferredTools(), Notes: toolNotes(r.cat.Unavailable, dropped)}
+	offer := Offer{Tools: r.idx.defs, Deferred: r.idx.deferredTools(), Notes: toolNotes(r.cat.Unavailable, dropped), Repositories: r.cat.Repositories}
 	if r.static, err = NewStatic(r.a.prompts, source, offer, live, r.a.cfg); err != nil {
 		return err
 	}

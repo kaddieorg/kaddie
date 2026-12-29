@@ -79,10 +79,12 @@ type Config struct {
 	Mode      ModeSource
 	Redactor  TextRedactor
 	Proposals Proposals
-	Limits    Limits
-	Metrics   *Metrics
-	Log       *slog.Logger
-	Now       func() time.Time
+	// Repositories lists the registered repositories, redacted. Nil serves none.
+	Repositories func(context.Context) ([]api.Repository, error)
+	Limits       Limits
+	Metrics      *Metrics
+	Log          *slog.Logger
+	Now          func() time.Time
 	// Ready reports why the process isn't ready, or nil. It backs /readyz.
 	Ready func() error
 }
@@ -184,11 +186,29 @@ func (s *Server) preflight(r *http.Request, haltedOK bool) (api.IDs, *api.Error)
 }
 
 func (s *Server) catalog(w http.ResponseWriter, r *http.Request) {
-	if _, e := s.preflight(r, false); e != nil {
+	ids, e := s.preflight(r, false)
+	if e != nil {
 		s.refuse(w, e)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.Catalog.Current().API())
+	cat := s.Catalog.Current().API()
+	if s.Repositories != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), s.Limits.Timeout)
+		defer cancel()
+		registered, err := s.Repositories(ctx)
+		if err != nil {
+			e := s.toolError(ctx, err, s.Limits.Timeout)
+			if e.Reason == api.ReasonInternal {
+				// A failed read of the API server passes: the agent may retry.
+				e = api.NewError(api.ReasonSourceUnavailable, "the registered repositories could not be read")
+			}
+			s.Log.Warn("listing the registered repositories failed", "sessionId", ids.Session, "runId", ids.Run, "reason", e.Reason)
+			s.refuse(w, e)
+			return
+		}
+		cat.Repositories = append(cat.Repositories, registered...)
+	}
+	writeJSON(w, http.StatusOK, cat)
 }
 
 func (s *Server) mode(w http.ResponseWriter, r *http.Request) {

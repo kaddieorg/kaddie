@@ -135,12 +135,15 @@ func New(builtins []Builtin, sources []api.SourceSummary, unavailable []api.Unav
 	return c, nil
 }
 
+// API is the catalog as the agent gets it, with no repositories: the server
+// adds those at each request.
 func (c *Catalog) API() api.Catalog {
 	return api.Catalog{
-		Tools:       append([]api.ToolDef{}, c.tools...),
-		Deferred:    append([]api.ToolDef{}, c.deferred...),
-		Sources:     append([]api.SourceSummary{}, c.sources...),
-		Unavailable: append([]api.Unavailable{}, c.unavailable...),
+		Tools:        append([]api.ToolDef{}, c.tools...),
+		Deferred:     append([]api.ToolDef{}, c.deferred...),
+		Sources:      append([]api.SourceSummary{}, c.sources...),
+		Unavailable:  append([]api.Unavailable{}, c.unavailable...),
+		Repositories: []api.Repository{},
 	}
 }
 

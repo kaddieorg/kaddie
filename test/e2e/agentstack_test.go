@@ -722,7 +722,9 @@ func (s *agentStack) waitRunEnded(t *testing.T, id string, timeout time.Duration
 		cur, _ := json.Marshal(v.Summary.CurrentRun)
 		t.Fatalf("session %s: the run did not end within %s (currentRun %s, %d records)", id, timeout, cur, len(v.Records))
 	}
-	return v
+	// GetSession reads the summary after the records, so the answer that first
+	// says the run ended may lack the run's last records.
+	return s.fetch(t, id)
 }
 
 // of returns the records of one type, in order.

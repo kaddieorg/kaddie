@@ -213,6 +213,8 @@ func New(cfg Config) (*App, error) {
 		Log: log,
 	})
 
+	repoDeps := repos.Deps{Repositories: registered, Git: gitRepos, Redactor: red, Log: log}
+
 	builtins := discovery.Tools(discovery.Deps{
 		Service: svc,
 		Schemas: discovery.KubeSchemas{CRDs: crds, OpenAPI: func() openapi.Client { return kube.Discovery().OpenAPIV3() }},
@@ -224,7 +226,7 @@ func New(cfg Config) (*App, error) {
 	builtins = append(builtins, topology.Tools(topology.Deps{Dynamic: dyn, Types: svc, Redactor: red})...)
 	builtins = append(builtins, kubemetrics.Tools(kubemetrics.Deps{Dynamic: dyn, Types: svc, Redactor: red})...)
 	builtins = append(builtins, protections.Tools()...)
-	builtins = append(builtins, repos.Tools(repos.Deps{Repositories: registered, Git: gitRepos, Redactor: red, Log: log})...)
+	builtins = append(builtins, repos.Tools(repoDeps)...)
 	builtins = append(builtins, propose.Tools(propose.Deps{
 		Cluster: control, Namespace: cfg.Namespace, Redactor: red, Schemas: proposalschema.Vendored(), Types: svc, Dynamic: dyn, Git: gitRepos, Expiry: file.Config.Proposals.Expiry,
 	})...)
@@ -240,7 +242,7 @@ func New(cfg Config) (*App, error) {
 		Authn: authn.NewAuthenticator(authn.AuthenticatorConfig{
 			Reviewer: authn.NewKubeTokenReviewer(kube), Audience: authn.ToolsAudience, TTL: tokenReviewTTL, Log: log,
 		}),
-		Catalog: a.Sources.Store(), Mode: a.sw, Redactor: red, Proposals: a.pstore,
+		Catalog: a.Sources.Store(), Mode: a.sw, Redactor: red, Proposals: a.pstore, Repositories: repoDeps.Registered,
 		Limits: limits, Metrics: metrics.Server, Log: log,
 		Ready: func() error { return a.ready(cfg.ExtraReady) },
 	})

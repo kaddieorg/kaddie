@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -148,6 +149,15 @@ func TestGT22_ProposeRepositoryRegistersARepositoryWhenAnOperatorExecutesIt(t *t
 	execute(replace.Name)
 	if got := registeredRepositories(t); len(got) != 1 || len(got[0].DeployPaths) != 2 || got[0].DeployPaths[1].Name != "worker" {
 		t.Fatalf("after replacing the deploy paths: %+v", got)
+	}
+
+	cat, err := r.client.Catalog(ctx, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []api.Repository{{Name: "infra", TargetBranch: "main", DeployPaths: []api.DeployPath{
+		{Name: "api", Path: "charts/api"}, {Name: "worker", Path: "k8s/worker"}}}}; !reflect.DeepEqual(cat.Repositories, want) {
+		t.Errorf("the catalog lists %+v, want %+v", cat.Repositories, want)
 	}
 
 	const appsURL = "https://" + gitHost + "/org/apps.git"

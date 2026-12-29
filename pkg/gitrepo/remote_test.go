@@ -426,3 +426,33 @@ func TestFetch_StopsWhenTheContextEnds(t *testing.T) {
 	}
 	assertEmpty(t, dir)
 }
+
+func TestDo_SendsTheCredentialToTheRepositorysHostOnly(t *testing.T) {
+	h := newHost(t)
+	h.Intercept = func(w http.ResponseWriter, _ *http.Request) bool { return true }
+	remote := h.remote(t, "app.git", mib)
+	do := func(url string) error {
+		req, err := http.NewRequest(http.MethodGet, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := remote.Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("HTTP %d", resp.StatusCode)
+		}
+		return nil
+	}
+	if err := do(h.URL + "/api/v1/version"); err != nil {
+		t.Error(err)
+	}
+	var hits atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer other.Close()
+	if err := do(other.URL); err == nil || hits.Load() != 0 {
+		t.Errorf("another host: err = %v, %d requests", err, hits.Load())
+	}
+}

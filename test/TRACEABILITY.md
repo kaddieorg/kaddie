@@ -138,7 +138,7 @@ Tasks done: T0.1, T0.2, T0.3, T1.1, T1.2, T1.3, T1.4, T1.5, T1.6, T2.1, T2.2, T2
 | GT42 | gitops | An approval whose `headTreeSHA` differs from the tree kaddie-git-adapter computes (simulated edit-library s... | T12.7 | v2 | unclaimed |
 | GT18 | gitops | The PR title and body contain no unescaped LLM text. | T12.8 | v2 | unclaimed |
 | GT20 | gitops | A foreign commit on a PR branch causes failure status and closure. | T12.9 | v2 | unclaimed |
-| GT21 | gitops | The git credential can't merge, approve or push to the target branch (verified against the test git server'... | T12.6 | v2 | unclaimed |
+| GT21 | gitops | The git credential can't merge, approve or push to the target branch (verified against the test git server'... | T12.6 | v2 | test/e2e/githost_test.go:TestGT21_GitCredentialCantMergeApproveOrPushToTheTargetBranch |
 | GT22 | gitops | `propose_repository` creates an `Api` proposal whose only request is a JSON Patch on `SREConfig/default` th... | T12.1 | v2 | partial: test/envtest/repository_test.go:TestGT22_ProposeRepositoryRegistersARepositoryWhenAnOperatorExecutesIt, test/e2e/git_test.go:TestGT22_ProposedRepositoryIsRegisteredWithoutARestart (the follow-up Git proposal on a marked SREConfig: T12.2, T12.16) |
 | GT23 | gitops | With no `kaddie-git-credentials` Secret, kaddie-tools and kaddie-git-adapter start and run; a registered re... | T12.1 | v2 | partial: test/e2e/git_test.go:TestGT23_CredentialsSecretComesAndGoesWithoutARestart (kaddie-git-adapter's half, which starts, renders and pushes: T12.4, T12.7) |
 | GT24 | gitops | With an expiry configured, expiry closes the PR or ends an unapproved proposal; with none, neither happens. | T12.9 | v2 | unclaimed |

@@ -108,6 +108,7 @@ func (h *Host) Repo(t *testing.T, name string) Repo {
 	}
 	r.Git("init", "-q")
 	r.Git("symbolic-ref", "HEAD", "refs/heads/main")
+	r.Git("config", "http.receivepack", "true")
 	return r
 }
 

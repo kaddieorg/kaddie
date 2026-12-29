@@ -75,7 +75,7 @@ func (r Remote) Fetch(ctx context.Context, sha plumbing.Hash, dir string, maxPac
 	defer cancel()
 	resp, err := session.UploadPack(reqCtx, req)
 	if err != nil {
-		if err = requestError(ctx, "fetch the commit", err); refusedWant(err) {
+		if err = RequestError(ctx, "fetch the commit", err); refusedWant(err) {
 			return ErrCommitGone
 		}
 		return err
@@ -92,7 +92,7 @@ func (r Remote) Fetch(ctx context.Context, sha plumbing.Hash, dir string, maxPac
 	}
 	defer os.RemoveAll(tmp)
 	if err := storePack(ctx, tmp, pack, maxPackBytes); err != nil {
-		return requestError(ctx, "fetch the commit", err)
+		return RequestError(ctx, "fetch the commit", err)
 	}
 	if _, err := Open(tmp, sha); err != nil {
 		return fmt.Errorf("the git host's pack doesn't hold the commit: %w", err)
@@ -118,30 +118,61 @@ func depthOne(sha plumbing.Hash, offered *capability.List) (*packp.UploadPackReq
 // connect reads the ref advertisement. The session it returns sends to where
 // a redirect of the advertisement led.
 func (r Remote) connect(ctx context.Context) (transport.UploadPackSession, *packp.AdvRefs, error) {
-	if r.HTTP == nil || r.HTTP.Transport == nil {
-		return nil, nil, errors.New("gitrepo: Remote.HTTP has no transport")
-	}
-	if r.Credential.token == "" {
-		return nil, nil, ErrNoCredential
-	}
-	u := *r.URL
-	u.User = nil
-	ep, err := transport.NewEndpoint(u.String())
+	git, ep, auth, err := r.Transport()
 	if err != nil {
 		return nil, nil, err
 	}
-	auth := &githttp.BasicAuth{Username: username, Password: r.Credential.token}
-	hc := *r.HTTP
-	hc.Transport = refsLimit{next: hc.Transport}
-	session, err := githttp.NewClient(&hc).NewUploadPackSession(ep, auth)
+	session, err := git.NewUploadPackSession(ep, auth)
 	if err != nil {
 		return nil, nil, err
 	}
 	adv, err := session.AdvertisedReferencesContext(ctx)
 	if err != nil {
-		return nil, nil, requestError(ctx, "read the repository's refs", err)
+		return nil, nil, RequestError(ctx, "read the repository's refs", err)
 	}
 	return session, adv, nil
+}
+
+// Transport returns what a go-git session with the repository is opened with.
+// Map the session's errors with RequestError.
+func (r Remote) Transport() (transport.Transport, *transport.Endpoint, transport.AuthMethod, error) {
+	auth, err := r.auth()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	u := *r.URL
+	u.User = nil
+	ep, err := transport.NewEndpoint(u.String())
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	hc := *r.HTTP
+	hc.Transport = refsLimit{next: hc.Transport}
+	return githttp.NewClient(&hc), ep, auth, nil
+}
+
+// Do sends req, a request to the API of the repository's host, with the
+// credential. It refuses a request to any other origin.
+func (r Remote) Do(req *http.Request) (*http.Response, error) {
+	auth, err := r.auth()
+	if err != nil {
+		return nil, err
+	}
+	if req.URL.Scheme != r.URL.Scheme || req.URL.Host != r.URL.Host {
+		return nil, errors.New("gitrepo: the request is not for the repository's host")
+	}
+	auth.SetAuth(req)
+	return r.HTTP.Do(req) //nolint:gosec // G704: the origin is checked above, and redirects are the client's to refuse.
+}
+
+func (r Remote) auth() (*githttp.BasicAuth, error) {
+	if r.HTTP == nil || r.HTTP.Transport == nil {
+		return nil, errors.New("gitrepo: Remote.HTTP has no transport")
+	}
+	if r.Credential.token == "" {
+		return nil, ErrNoCredential
+	}
+	return &githttp.BasicAuth{Username: username, Password: r.Credential.token}, nil
 }
 
 // maxRefsBytes caps a host's list of refs. It is parsed in memory, whatever
@@ -176,10 +207,10 @@ func (b *refsBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// requestError maps what go-git returns for a failed request. The text a host
+// RequestError maps what go-git returns for a failed request. The text a host
 // sends with a 401, 403 or 404 is dropped. An error of Remote.HTTP's
 // transport still matches errors.As.
-func requestError(ctx context.Context, doing string, err error) error {
+func RequestError(ctx context.Context, doing string, err error) error {
 	if ctx.Err() != nil {
 		return fmt.Errorf("%s: %w", doing, ctx.Err())
 	}

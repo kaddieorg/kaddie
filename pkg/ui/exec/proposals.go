@@ -13,9 +13,6 @@ const (
 	defaultPageSize = 100
 	maxPageSize     = 500
 	maxContinueLen  = 4096
-
-	renderFailed       = "Failed"
-	reasonRenderFailed = "RenderFailed"
 )
 
 func (e *Engine) list(w http.ResponseWriter, r *http.Request) {
@@ -84,11 +81,7 @@ func pageOf(w http.ResponseWriter, r *http.Request) (limit int, cont string, ok 
 
 func (s *session) viewOf(p *v1alpha1.SREProposal, reg registrations) ProposalView {
 	p.ManagedFields = nil
-	static := []StaticFinding{}
-	for _, f := range staticFindings(p, s.schemas) {
-		static = append(static, StaticFinding{Finding: f})
-	}
-	static = append(static, gitFindings(p, reg, s.schemas)...)
+	static := s.allStaticFindings(p, reg)
 	v := ProposalView{
 		Proposal:     p,
 		Static:       static,
@@ -102,14 +95,14 @@ func (s *session) viewOf(p *v1alpha1.SREProposal, reg registrations) ProposalVie
 }
 
 func hasRenderFailed(p *v1alpha1.SREProposal) bool {
-	return p.Spec.Type == v1alpha1.ProposalTypeGit && p.Status.Render != nil && string(p.Status.Render.Phase) == renderFailed
+	return p.Spec.Type == v1alpha1.ProposalTypeGit && p.Status.Render != nil && p.Status.Render.Phase == v1alpha1.RenderPhaseFailed
 }
 
 func (e *Engine) countListedHighRisk(v ProposalView) {
 	if e.d.Metrics == nil || !v.HighRisk {
 		return
 	}
-	reason := reasonRenderFailed
+	reason := ReasonRenderFailed
 	if len(v.Static) > 0 {
 		reason = string(v.Static[0].Reason)
 	}

@@ -43,6 +43,12 @@ func (e *Engine) execute(w http.ResponseWriter, r *http.Request) {
 		e.fail(w, r, err, server.CodeUpstreamError)
 		return
 	}
+	if p.Spec.Type != v1alpha1.ProposalTypeAPI {
+		refusals := []Refusal{gitRefusal()}
+		e.refuse(r, refusals)
+		server.WriteJSON(w, ExecuteResponse{Result: ResultRefused, Refusals: refusals})
+		return
+	}
 	if s, err = s.withProposalAgent(string(p.UID)); err != nil {
 		e.fail(w, r, err, server.CodeUpstreamError)
 		return

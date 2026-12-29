@@ -23,6 +23,7 @@ import (
 	v1 "github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	"github.com/kaddieorg/kaddie/pkg/proposal"
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
+	uiexec "github.com/kaddieorg/kaddie/pkg/ui/exec"
 )
 
 const (
@@ -121,7 +122,7 @@ func TestT24_T26_T47_UT12_UT25_ReadProposals(t *testing.T) {
 		} {
 			p := createAPIProposal(t, c.reqs...)
 			pv := st.preview(t, operator, p.Name)
-			if !pv.HighRisk || !slices.ContainsFunc(pv.Reasons, func(f proposal.Finding) bool { return f.Reason == c.want && f.Request == 0 }) {
+			if !pv.HighRisk || !slices.ContainsFunc(pv.Reasons, func(f uiexec.StaticFinding) bool { return f.Reason == c.want && f.Request == 0 }) {
 				t.Errorf("%s: highRisk %v, reasons %+v, want %s on request 0", c.name, pv.HighRisk, pv.Reasons, c.want)
 			}
 		}

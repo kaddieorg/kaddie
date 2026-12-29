@@ -96,8 +96,8 @@ func TestGT14_ChangesOfReconcilerManagedObjectsAreRefusedAndFlagged(t *testing.T
 	podDelete := func(name string) v1.APIRequest {
 		return v1.APIRequest{RequestFields: v1.RequestFields{Verb: "delete", APIVersion: "v1", Resource: "pods", Namespace: ns, Name: name}}
 	}
-	managedReasons := func(pv uiexec.Preview) []uiexec.Finding {
-		return slices.DeleteFunc(slices.Clone(pv.Reasons), func(f uiexec.Finding) bool { return f.Reason != proposal.ReconcilerManaged })
+	managedReasons := func(pv uiexec.Preview) []uiexec.StaticFinding {
+		return slices.DeleteFunc(slices.Clone(pv.Reasons), func(f uiexec.StaticFinding) bool { return f.Reason != proposal.ReconcilerManaged })
 	}
 
 	for _, tc := range []struct {

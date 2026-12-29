@@ -26,10 +26,18 @@ const (
 	renderSandbox       = "render-sandbox"
 )
 
-// installGitAdapter installs the chart with kaddie-git-adapter alone, whose
-// NetworkPolicy admits the API server and Gitea by the addresses behind their
-// Services.
+// installGitAdapter installs the chart with kaddie-git-adapter alone.
 func installGitAdapter(t *testing.T, g *gitea, extra ...string) {
+	t.Helper()
+	values := gitAdapterValues(t, g)
+	restoreChart(t)
+	installChart(t, append(values, extra...)...)
+	ensureEnabledSREConfig(t)
+}
+
+// gitAdapterValues enable kaddie-git-adapter, whose NetworkPolicy admits the
+// API server and Gitea by the addresses behind their Services.
+func gitAdapterValues(t *testing.T, g *gitea) []string {
 	t.Helper()
 	repo, digest := splitImage(t, gitAdapterImageEnv)
 	apiServer := &corev1.Endpoints{} //nolint:staticcheck // SA1019: the docs tell installers to read it.
@@ -41,8 +49,7 @@ func installGitAdapter(t *testing.T, g *gitea, extra ...string) {
 		t.Fatalf("%d pods of Gitea: %v", len(pods.Items), err)
 	}
 	policy := "gitAdapter.networkPolicy."
-	restoreChart(t)
-	installChart(t, append([]string{
+	return []string{
 		"--set", "gitAdapter.enabled=true",
 		"--set", "gitAdapter.imagePullPolicy=Never",
 		"--set", "gitAdapter.image.repository=" + repo,
@@ -51,8 +58,7 @@ func installGitAdapter(t *testing.T, g *gitea, extra ...string) {
 		"--set", fmt.Sprintf("%skubeAPIServer.ports={%d}", policy, apiServer.Subsets[0].Ports[0].Port),
 		"--set", policy + "gitHosts.cidrs={" + pods.Items[0].Status.PodIP + "/32}",
 		"--set", fmt.Sprintf("%sgitHosts.ports={%d}", policy, giteaPort),
-	}, extra...)...)
-	ensureEnabledSREConfig(t)
+	}
 }
 
 // proposeEdits creates a Git proposal that is deleted when the test ends.

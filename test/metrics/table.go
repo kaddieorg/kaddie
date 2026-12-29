@@ -1,5 +1,5 @@
 // Package metrics holds the table of v1 metrics (base §9.5, harness §11.3,
-// Session Store §16.1, kaddie-tools tab §15.1, ui §10.1) and the tests that
+// Session Store §16.1, kaddie-tools tab §15.1, ui §10.1, GitOps §12.4) and the tests that
 // hold the components, the dashboards and the detection rules to it.
 package metrics
 
@@ -96,6 +96,7 @@ var V1 = map[Component][]Metric{
 		m("kaddie_ui_executions_total", "counter", "type", "outcome"),
 		m("kaddie_ui_execution_refused_total", "counter", "reason"),
 		m("kaddie_ui_execution_hash_mismatch_total", "counter"),
+		m("kaddie_ui_git_approvals_total", "counter", "decision", "risk"),
 		m("kaddie_ui_simulations_total", "counter", "outcome"),
 		m("kaddie_ui_follow_streams_active", "gauge"),
 		m("kaddie_ui_rbac_denied_total", "counter", "resource"),

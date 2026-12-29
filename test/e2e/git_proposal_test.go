@@ -160,7 +160,7 @@ func (g *gitProposals) needsExplanation(t *testing.T, reason string, edit v1.Git
 }
 
 // flagged checks that kaddie-ui flags the proposal for reason alone, in the
-// list and in the detail, and still lets the operator act on it.
+// list, in the detail and in the preview, which waits only for a render.
 func (g *gitProposals) flagged(t *testing.T, name, reason string) []uiexec.StaticFinding {
 	t.Helper()
 	get := func(path string, out any) {
@@ -187,8 +187,8 @@ func (g *gitProposals) flagged(t *testing.T, name, reason string) []uiexec.Stati
 	if !one.HighRisk || len(one.Static) == 0 || slices.ContainsFunc(one.Static, other) {
 		t.Errorf("%s: highRisk %v with %+v, want %s on edit 0", name, one.HighRisk, one.Static, reason)
 	}
-	if pv := g.st.preview(t, g.operator, name); !pv.HighRisk || !slices.Equal(reasonsOf(pv.CanAct), []string{uiexec.ReasonGitProposal}) {
-		t.Errorf("preview: highRisk %v, refusals %+v, want only that a Git proposal isn't executed", pv.HighRisk, pv.CanAct)
+	if pv := g.st.preview(t, g.operator, name); !pv.HighRisk || !reflect.DeepEqual(pv.Static, one.Static) || !slices.Equal(reasonsOf(pv.CanAct), []string{uiexec.ReasonNotRendered}) {
+		t.Errorf("preview: highRisk %v, findings %+v, refusals %+v, want the detail's findings and only that there is no render", pv.HighRisk, pv.Static, pv.CanAct)
 	}
 	return one.Static
 }
@@ -234,9 +234,10 @@ func TestGT7_PathAndTextRisksNeedAnExplanationAndAreFlagged(t *testing.T) {
 
 const e2eDeployment = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\n  namespace: payments\nspec:\n  replicas: 3\n  template:\n    spec:\n      serviceAccountName: api\n      containers:\n        - name: api\n          image: api:1\n"
 
-// TestGT9_DeclaredObjectsNeedAnExplanationAndAreFlagged: kaddie-ui has no base
-// commit, so it sees what a created file declares, and not what an Edit
-// changes in a manifest.
+// TestGT9_DeclaredObjectsNeedAnExplanationAndAreFlagged has no
+// kaddie-git-adapter. kaddie-ui has no base commit, so what an Edit changes in
+// a manifest is flagged from the rendered requests, in
+// TestGT9_GT39_GT41_UT29_UT30_ReviewOfARenderedGitProposal.
 func TestGT9_DeclaredObjectsNeedAnExplanationAndAreFlagged(t *testing.T) {
 	g := installGitProposals(t, newFile("api.yaml", e2eDeployment))
 	object := func(apiVersion, kind string) v1.GitEdit {

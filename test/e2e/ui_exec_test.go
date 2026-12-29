@@ -325,9 +325,6 @@ func TestT17_T18_T19_T20_T22_UT6_UT7_UT8_UT9_UT10_UT11_ExecutionAsTheOperator(t 
 				t.Errorf("a Git proposal previewed %d requests", len(pv.Requests))
 			}
 			refused(t, op, g.Name, pv, "GitProposal")
-			if got := st.dismiss(t, op, g.Name, string(g.UID)); got.Result != uiexec.ResultRefused || reasonsOf(got.Refusals)[0] != "GitProposal" {
-				t.Errorf("dismissing a Git proposal here = %+v", got)
-			}
 		})
 
 		t.Run("high risk is never refused, only confirmed first", func(t *testing.T) {

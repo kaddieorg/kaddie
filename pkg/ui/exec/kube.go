@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
 
@@ -114,6 +115,8 @@ func proposalPath(name string) string {
 var errNotFound = errors.New("not found")
 
 var errForbidden = errors.New("forbidden")
+
+var errConflict = errors.New("the proposal kept changing")
 
 var errBadPage = errors.New("the page request was refused")
 
@@ -223,6 +226,50 @@ func (k *kube) whoami(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("%w: SelfSubjectReview named no user", errUnavailable)
 	}
 	return review.Status.UserInfo.Username, nil
+}
+
+// mayUpdateStatus reports whether the viewer may write the status of the
+// proposal, which is what recording a decision on it takes (GitOps §6.4).
+func (k *kube) mayUpdateStatus(ctx context.Context, name string) (bool, error) {
+	body, err := json.Marshal(authorizationv1.SelfSubjectAccessReview{
+		TypeMeta: metav1.TypeMeta{APIVersion: authorizationv1.SchemeGroupVersion.String(), Kind: "SelfSubjectAccessReview"},
+		Spec: authorizationv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &authorizationv1.ResourceAttributes{
+			Verb: "update", Group: v1alpha1.Group, Resource: "sreproposals", Subresource: "status", Namespace: proposalNS, Name: name}},
+	})
+	if err != nil {
+		return false, err
+	}
+	r, err := k.do(ctx, http.MethodPost, "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews", nil, "application/json", body)
+	if err != nil {
+		return false, err
+	}
+	var review authorizationv1.SelfSubjectAccessReview
+	if !r.ok() || json.Unmarshal(r.body, &review) != nil {
+		return false, fmt.Errorf("%w: SelfSubjectAccessReview: status %d", errUnavailable, r.status)
+	}
+	return review.Status.Allowed, nil
+}
+
+// recordApproval writes a decision on p as it was read: errConflict means that
+// p changed since, and nothing is written.
+func (k *kube) recordApproval(ctx context.Context, p *v1alpha1.SREProposal, approval v1alpha1.ApprovalStatus) error {
+	decided := p.DeepCopy()
+	decided.Status.Approval = &approval
+	body, err := json.Marshal(decided)
+	if err != nil {
+		return err
+	}
+	r, err := k.do(ctx, http.MethodPut, proposalPath(p.Name)+"/status", nil, "application/json", body)
+	switch {
+	case err != nil:
+		return err
+	case r.status == http.StatusConflict:
+		return errConflict
+	case !r.ok():
+		_, reason, msg := statusFailure(r)
+		return fmt.Errorf("status.approval was not recorded: status %d %s: %s", r.status, reason, truncate(msg, 300))
+	}
+	return nil
 }
 
 func (k *kube) recordExecution(ctx context.Context, p *v1alpha1.SREProposal, exec v1alpha1.ExecutionStatus) error {

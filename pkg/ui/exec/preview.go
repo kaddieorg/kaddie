@@ -22,17 +22,19 @@ func (e *Engine) preview(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	pv, err := e.freshPreview(r.Context(), s, name)
+	p, pv, err := e.freshPreview(r.Context(), s, name)
 	if err != nil {
-		e.countPreview(nil, err)
+		e.countPreview(p, nil, err)
 		e.fail(w, r, err, server.CodePreviewUnavailable)
 		return
 	}
-	e.countPreview(pv, nil)
+	e.countPreview(p, pv, nil)
 	server.WriteJSON(w, pv)
 }
 
-func (e *Engine) countPreview(pv *Preview, err error) {
+// countPreview counts a proposal that could not be read, whose type is not
+// known, as Api.
+func (e *Engine) countPreview(p *v1alpha1.SREProposal, pv *Preview, err error) {
 	if e.d.Metrics == nil {
 		return
 	}
@@ -43,21 +45,30 @@ func (e *Engine) countPreview(pv *Preview, err error) {
 	case len(pv.CanAct) > 0:
 		outcome = "NotActionable"
 	}
-	e.d.Metrics.Previews.WithLabelValues("Api", outcome).Inc()
+	kind := apiTypeLabel
+	if p != nil {
+		kind = proposalKind(p)
+	}
+	e.d.Metrics.Previews.WithLabelValues(kind, outcome).Inc()
 }
 
-func (e *Engine) freshPreview(ctx context.Context, s *session, name string) (*Preview, error) {
-	return e.limited(ctx, func() (*Preview, error) {
-		p, err := s.kube.getProposal(ctx, name)
-		if err != nil {
+// freshPreview returns the proposal it read, also with an error from building
+// its preview.
+func (e *Engine) freshPreview(ctx context.Context, s *session, name string) (p *v1alpha1.SREProposal, pv *Preview, err error) {
+	pv, err = e.limited(ctx, func() (*Preview, error) {
+		if p, err = s.kube.getProposal(ctx, name); err != nil {
 			return nil, err
 		}
 		cfg, err := s.kube.getConfig(ctx)
 		if err != nil {
 			return nil, err
 		}
+		if p.Spec.Type != v1alpha1.ProposalTypeAPI {
+			return s.buildGitPreview(ctx, p, cfg)
+		}
 		return s.buildPreview(ctx, p, cfg)
 	})
+	return p, pv, err
 }
 
 func (e *Engine) limited(ctx context.Context, f func() (*Preview, error)) (*Preview, error) {
@@ -87,9 +98,7 @@ func (s *session) buildPreview(ctx context.Context, p *v1alpha1.SREProposal, cfg
 	}
 
 	refusals := refusalsOf(proposal.CanAct(cfg, p, s.e.expiry(), s.e.now()))
-	if p.Spec.Type != v1alpha1.ProposalTypeAPI {
-		refusals = append(refusals, gitRefusal())
-	} else if len(reqs) == 0 {
+	if len(reqs) == 0 {
 		refusals = append(refusals, Refusal{Reason: ReasonUnresolvable, Explanation: "The proposal has no requests."})
 	}
 
@@ -108,14 +117,13 @@ func (s *session) buildPreview(ctx context.Context, p *v1alpha1.SREProposal, cfg
 		}
 	}
 
-	pv.Static = slices.DeleteFunc(staticFindings(p, s.schemas), func(f Finding) bool {
+	pv.Static = withoutPlace(slices.DeleteFunc(staticFindings(p, s.schemas), func(f Finding) bool {
 		return f.Request != proposal.NoRequest && f.Request < applied
-	})
+	}))
 
 	pv.CanAct = append([]Refusal{}, refusals...)
 	pv.Reasons = mergeReasons(pv.Static, perRequest)
-	pv.HighRisk = len(pv.Reasons) > 0 || hasRenderFailed(p) ||
-		len(gitFindings(p, registrations{repositories: cfg.Spec.Repositories}, s.schemas)) > 0
+	pv.HighRisk = len(pv.Reasons) > 0
 	hash, err := previewHash(pv)
 	if err != nil {
 		return nil, fmt.Errorf("hashing the preview: %w", err)

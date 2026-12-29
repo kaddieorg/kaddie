@@ -1,5 +1,5 @@
-// Package exec previews, executes and dismisses Api proposals as the viewer
-// (T6.5, T6.6). Every kube call carries the viewer's own bearer token and a
+// Package exec previews, executes and dismisses Api proposals, and previews,
+// approves and dismisses Git proposals, as the viewer. Every kube call carries the viewer's own bearer token and a
 // kaddie-ui User-Agent; kaddie-ui has no identity of its own and never
 // impersonates (U1, base §7.1). What the operator saw is what runs (U3): an
 // execution recomputes the preview and writes nothing unless the preview hash
@@ -86,6 +86,7 @@ func (e *Engine) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/proposals/{name}", e.get)
 	mux.HandleFunc("POST /api/proposals/{name}/preview", e.preview)
 	mux.HandleFunc("POST /api/proposals/{name}/execute", e.execute)
+	mux.HandleFunc("POST /api/proposals/{name}/approve", e.approve)
 	mux.HandleFunc("POST /api/proposals/{name}/dismiss", e.dismiss)
 	mux.HandleFunc("POST /api/scope/preview", e.scopePreview)
 	mux.HandleFunc("GET /api/resources/{group}/{version}/{resource}/{namespace}/{name}/graph", e.graph)

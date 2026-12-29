@@ -10,12 +10,12 @@ import (
 // Finding is proposal.Finding, whose JSON is the contract's.
 type Finding = proposal.Finding
 
-// StaticFinding is a finding of ProposalView. Edit and Document are only on
-// those of a Git proposal, whose Request is always proposal.NoRequest.
+// StaticFinding is a finding of a proposal. For a Git proposal, one about an
+// edit has Edit, and one about a rendered request has Request, the index in
+// status.render.requests; never both.
 type StaticFinding struct {
 	Finding
-	// Edit is the index in spec.git.edits, absent for a finding about the
-	// whole proposal.
+	// Edit is the index in spec.git.edits.
 	Edit *int `json:"edit,omitempty"`
 	// Document is the position, in the edit's content, of the document that
 	// declares the object Reason is about; absent for a finding about the edit
@@ -34,6 +34,27 @@ const (
 	ReasonNeedsConfirmation = "NeedsConfirmation"
 	ReasonGitProposal       = "GitProposal"
 	ReasonUnresolvable      = "Unresolvable"
+)
+
+// Refusal reasons of approve, and of dismiss for a Git proposal.
+const (
+	ReasonNotGit = "NotGit"
+	// ReasonNotPermitted: the viewer may not update sreproposals/status.
+	ReasonNotPermitted = "NotPermitted"
+	// ReasonAlreadyApproved: ReadyForPR is recorded.
+	ReasonAlreadyApproved   = "AlreadyApproved"
+	ReasonPullRequestExists = "PullRequestExists"
+	// ReasonNotRendered: kaddie-git-adapter has recorded no render yet.
+	ReasonNotRendered  = "NotRendered"
+	ReasonRenderFailed = "RenderFailed"
+	// ReasonNeedsUnrenderableConfirmation: a deploy path is Unrenderable.
+	ReasonNeedsUnrenderableConfirmation = "NeedsUnrenderableConfirmation"
+	// ReasonNeedsLiveConfirmation: a rendered request differs from the live
+	// object in a way LiveComparison.Differs reports.
+	ReasonNeedsLiveConfirmation = "NeedsLiveConfirmation"
+	// ReasonRenderChanged and ReasonProposalChanged come with ResultChanged.
+	ReasonRenderChanged   = "RenderChanged"
+	ReasonProposalChanged = "ProposalChanged"
 )
 
 const (
@@ -83,22 +104,107 @@ type RequestPreview struct {
 	ValuesWithheld string `json:"valuesWithheld,omitempty"`
 }
 
-// Preview is the answer to POST /api/proposals/{name}/preview.
+// Preview is the answer to POST /api/proposals/{name}/preview. CanAct is why
+// the proposal's own action is refused: Execute for an Api proposal, ReadyForPR
+// for a Git one, which has Git and no Requests.
 type Preview struct {
 	Name            string           `json:"name"`
 	UID             string           `json:"uid"`
 	ResourceVersion string           `json:"resourceVersion"`
 	CanAct          []Refusal        `json:"canAct"`
-	Static          []Finding        `json:"static"`
+	Static          []StaticFinding  `json:"static"`
 	Requests        []RequestPreview `json:"requests"`
 	HighRisk        bool             `json:"highRisk"`
-	Reasons         []Finding        `json:"reasons"`
+	Reasons         []StaticFinding  `json:"reasons"`
 	PreviewHash     string           `json:"previewHash"`
+	Git             *GitPreview      `json:"git,omitempty"`
+}
+
+// GitPreview is what the preview of a Git proposal has beyond its findings.
+// It comes from status.render and the viewer's reads: nothing built from a
+// rendered request is sent, not even a dry run (GitOps §8.4).
+type GitPreview struct {
+	// Render is status.render as evaluated, absent before the first render.
+	Render *v1alpha1.RenderStatus `json:"render,omitempty"`
+	// Requests has one entry for each of Render.Requests.
+	Requests []RenderedPreview `json:"requests"`
+	// LiveDiffers is how many of Requests have a live-vs-git warning.
+	LiveDiffers int `json:"liveDiffers"`
+	// CanDismiss is why Dismiss is refused.
+	CanDismiss []Refusal `json:"canDismiss"`
+}
+
+// RenderedPreview is what the preview says about one rendered request. Diff
+// has the fields the request itself sets or removes. Before is the live value,
+// absent when Live.State is NotCompared or the live object has no such field;
+// a list is one change, with the whole list on each side.
+type RenderedPreview struct {
+	Index          int            `json:"index"`
+	Diff           []FieldChange  `json:"diff"`
+	Findings       []Finding      `json:"findings"`
+	Live           LiveComparison `json:"live"`
+	ValuesWithheld string         `json:"valuesWithheld,omitempty"`
+}
+
+// LiveState is whether the live object is what git expects.
+type LiveState string
+
+const (
+	// LiveAsExpected: a create's object doesn't exist, or another verb's does.
+	LiveAsExpected    LiveState = "AsExpected"
+	LiveAlreadyExists LiveState = "AlreadyExists"
+	LiveMissing       LiveState = "Missing"
+	LiveNotCompared   LiveState = "NotCompared"
+)
+
+// Reasons of LiveNotCompared.
+const (
+	NotComparedForbidden = "Forbidden"
+	// NotComparedSecret: kaddie-ui never reads Secrets.
+	NotComparedSecret = "Secret"
+	// NotComparedUnnamed: the API server will choose the object's name.
+	NotComparedUnnamed    = "Unnamed"
+	NotComparedInvalid    = "InvalidRequest"
+	NotComparedReadFailed = "ReadFailed"
+)
+
+// LiveComparison compares one rendered request with the live object, as the
+// viewer reads it (ui §6.3 item 7).
+type LiveComparison struct {
+	State  LiveState `json:"state"`
+	Reason string    `json:"reason,omitempty"`
+	// NoEffect: the live object already is what the patch would make it.
+	NoEffect bool `json:"noEffect"`
+	// LiveOnly are the entries that a list the patch sets lacks and the live
+	// list has.
+	LiveOnly []LiveOnlyEntry `json:"liveOnly"`
+}
+
+// Differs reports whether the comparison is a live-vs-git warning.
+func (c LiveComparison) Differs() bool {
+	return c.State == LiveAlreadyExists || c.State == LiveMissing || c.NoEffect || len(c.LiveOnly) > 0
+}
+
+// ListEntry names an entry of a list by its merge key, its name or its value.
+type ListEntry struct {
+	List string `json:"list"`
+	Name string `json:"name"`
+}
+
+// LiveOnlyEntry is a list entry only the cluster has: env LOG_LEVEL, in
+// containers api.
+type LiveOnlyEntry struct {
+	ListEntry
+	// Path is the entry's place in the live object.
+	Path string `json:"path"`
+	// In are the list entries around it, outermost first.
+	In []ListEntry `json:"in"`
 }
 
 // ProposalView is a proposal as the viewer reads it, with kaddie-ui's static
 // evaluation of it computed for this response and stored nowhere (ui §5.6).
-// Static is EvaluateStatic's findings, then those of a Git proposal's edits;
+// Static is EvaluateStatic's findings, then those of a Git proposal's edits
+// and rendered requests;
 // RenderFailed is true for a Git proposal whose render failed
 // (status.render.phase Failed). HighRisk is either one: a static finding or a
 // failed render.
@@ -144,6 +250,7 @@ const (
 	ResultDismissed = "Dismissed"
 	ResultPaused    = "Paused"
 	ResultStopped   = "Stopped"
+	ResultApproved  = "ReadyForPR"
 )
 
 // ExecuteResponse is a union on Result. Paused means the run stopped before
@@ -173,6 +280,28 @@ type DismissRequest struct {
 type DismissResponse struct {
 	Result   string    `json:"result"`
 	Refusals []Refusal `json:"refusals,omitempty"`
+}
+
+// ApproveRequest is the body of POST .../approve. HeadTreeSHA and PreviewHash
+// are those of the preview the viewer saw, and each Confirm field says that the
+// viewer confirmed what it names.
+type ApproveRequest struct {
+	UID                 string `json:"uid"`
+	HeadTreeSHA         string `json:"headTreeSHA"`
+	PreviewHash         string `json:"previewHash"`
+	ConfirmHighRisk     bool   `json:"confirmHighRisk"`
+	ConfirmUnrenderable bool   `json:"confirmUnrenderable"`
+	ConfirmLiveDiffers  bool   `json:"confirmLiveDiffers"`
+}
+
+// ApproveResponse is a union on Result: ReadyForPR with the Approval recorded,
+// Refused with Refusals, or Changed with the new Preview and in Refusals what
+// changed.
+type ApproveResponse struct {
+	Result   string                   `json:"result"`
+	Approval *v1alpha1.ApprovalStatus `json:"approval,omitempty"`
+	Refusals []Refusal                `json:"refusals,omitempty"`
+	Preview  *Preview                 `json:"preview,omitempty"`
 }
 
 func refusalsOf(rs []proposal.Refusal) []Refusal {

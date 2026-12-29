@@ -119,8 +119,8 @@ func executed(t *testing.T, h http.Handler, pv Preview) ExecuteResponse {
 	return out
 }
 
-func managedIn(fs []Finding) []Finding {
-	return slices.DeleteFunc(slices.Clone(fs), func(f Finding) bool { return f.Reason != proposal.ReconcilerManaged })
+func managedIn(pv Preview) []Finding {
+	return slices.DeleteFunc(withoutEdits(pv.Reasons), func(f Finding) bool { return f.Reason != proposal.ReconcilerManaged })
 }
 
 func TestGT14_PreviewFlagsAChangeAReconcilerWillUndo(t *testing.T) {
@@ -138,7 +138,7 @@ func TestGT14_PreviewFlagsAChangeAReconcilerWillUndo(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, h := managedCluster(t, tt.mark, tt.request)
 			pv := previewed(t, h)
-			got := managedIn(pv.Reasons)
+			got := managedIn(pv)
 			if !tt.flagged {
 				if len(got) != 0 {
 					t.Errorf("reasons = %+v, want none about a reconciler", got)
@@ -146,7 +146,7 @@ func TestGT14_PreviewFlagsAChangeAReconcilerWillUndo(t *testing.T) {
 				return
 			}
 			if len(got) != 1 || !pv.HighRisk || got[0].Request != 0 || !strings.Contains(got[0].Explanation, "Argo CD application `shop`") ||
-				!strings.Contains(got[0].Explanation, "undo") || !slices.Equal(managedIn(pv.Requests[0].Findings), got) {
+				!strings.Contains(got[0].Explanation, "undo") || !slices.Contains(pv.Requests[0].Findings, got[0]) {
 				t.Errorf("highRisk %v, reasons %+v, request findings %+v", pv.HighRisk, pv.Reasons, pv.Requests[0].Findings)
 			}
 		})
@@ -157,7 +157,7 @@ func TestGT14_PreviewFlagsAManagedObjectWhoseDryRunFails(t *testing.T) {
 	f, h := managedCluster(t, argoMark, patchDeploy)
 	f.forbidWrites = true
 	pv := previewed(t, h)
-	if pv.Requests[0].DryRun.OK || len(managedIn(pv.Reasons)) != 1 {
+	if pv.Requests[0].DryRun.OK || len(managedIn(pv)) != 1 {
 		t.Errorf("dry run %+v, reasons %+v, want a failed dry run and the reconciler's finding", pv.Requests[0].DryRun, pv.Reasons)
 	}
 }
@@ -175,7 +175,7 @@ func TestGT14_ExecuteChecksTheMarksAgain(t *testing.T) {
 	pv := previewed(t, h)
 	f.pages[deploymentPath] = deploymentPage(argoMark)
 	got := executed(t, h, pv)
-	if got.Result != ResultChanged || got.Preview == nil || len(managedIn(got.Preview.Reasons)) != 1 {
+	if got.Result != ResultChanged || got.Preview == nil || len(managedIn(*got.Preview)) != 1 {
 		t.Errorf("execute of an object marked since the preview = %+v, want Changed with the finding", got)
 	}
 }
@@ -211,7 +211,7 @@ func TestPreviewFlagsNoRepositoryProposalOnAMarkedSREConfig(t *testing.T) {
 		f.pages["/apis/kaddie.org/v1alpha1"] = `{"kind":"APIResourceList","groupVersion":"kaddie.org/v1alpha1","resources":[{"name":"sreconfigs","kind":"SREConfig","namespaced":false}]}`
 		f.pages["/apis/kaddie.org/v1alpha1/sreconfigs/default"] = `{"apiVersion":"kaddie.org/v1alpha1","kind":"SREConfig","metadata":{"name":"default",` +
 			`"annotations":{"argocd.argoproj.io/tracking-id":"platform:kaddie.org/SREConfig:argocd/default"}},"spec":{"mode":"Enabled","repositories":[]}}`
-		if pv := previewed(t, h); len(managedIn(pv.Reasons)) != want || !pv.Requests[0].DryRun.OK {
+		if pv := previewed(t, h); len(managedIn(pv)) != want || !pv.Requests[0].DryRun.OK {
 			t.Errorf("%s: reasons %+v, dry run %+v, want %d about a reconciler", req, pv.Reasons, pv.Requests[0].DryRun, want)
 		}
 	}

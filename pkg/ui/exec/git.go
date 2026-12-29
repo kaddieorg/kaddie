@@ -62,3 +62,27 @@ func gitFindings(p *v1alpha1.SREProposal, reg registrations, schemas schema.Prov
 	}
 	return out
 }
+
+// allStaticFindings are EvaluateStatic's findings, then those of a Git
+// proposal's edits and of its rendered requests. A render adds findings and
+// removes none, so it can't hide what an edit declares.
+func (s *session) allStaticFindings(p *v1alpha1.SREProposal, reg registrations) []StaticFinding {
+	out := withoutPlace(staticFindings(p, s.schemas))
+	out = append(out, gitFindings(p, reg, s.schemas)...)
+	return append(out, withoutPlace(renderedFindings(p, s.schemas))...)
+}
+
+// renderedFindings are item 10 of GitOps §7.1.2: the rendered requests
+// evaluated as those of an Api proposal, without its findings about the whole
+// proposal, such as its limit of 20 requests.
+func renderedFindings(p *v1alpha1.SREProposal, schemas schema.Provider) []Finding {
+	if p.Spec.Type != v1alpha1.ProposalTypeGit || p.Status.Render == nil {
+		return nil
+	}
+	api := &v1alpha1.APIProposal{}
+	for _, r := range p.Status.Render.Requests {
+		api.Requests = append(api.Requests, v1alpha1.APIRequest(r))
+	}
+	asAPI := &v1alpha1.SREProposal{Spec: v1alpha1.SREProposalSpec{Type: v1alpha1.ProposalTypeAPI, API: api}}
+	return slices.DeleteFunc(proposal.EvaluateStatic(asAPI, schemas), func(f Finding) bool { return f.Request == proposal.NoRequest })
+}

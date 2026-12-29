@@ -46,6 +46,8 @@ func (f *fakeKube) RoundTrip(req *http.Request) (*http.Response, error) {
 		body, _ = json.Marshal(f.one)
 	case strings.HasSuffix(req.URL.Path, "/sreconfigs/default") && f.config != nil:
 		status, body = f.config()
+	case strings.HasSuffix(req.URL.Path, "/selfsubjectaccessreviews"):
+		body = []byte(`{"status":{"allowed":true}}`)
 	default:
 		status = http.StatusNotFound
 	}
@@ -196,7 +198,7 @@ func TestUIExec_GitProposalWithAFailedRenderIsHighRisk(t *testing.T) {
 	if got.Items[1].HighRisk || got.Items[2].HighRisk {
 		t.Error("a rendered proposal, or a push failure, is not high risk")
 	}
-	if n := testutil.ToFloat64(m.HighRisk.WithLabelValues("Git", reasonRenderFailed)); n != 1 {
+	if n := testutil.ToFloat64(m.HighRisk.WithLabelValues("Git", ReasonRenderFailed)); n != 1 {
 		t.Errorf("Git/RenderFailed = %v, want 1", n)
 	}
 }

@@ -18,7 +18,7 @@ import (
 func samplePreview() *Preview {
 	return &Preview{
 		Name: "p1", UID: "uid-1", ResourceVersion: "7",
-		Static: []Finding{},
+		Static: []StaticFinding{},
 		Requests: []RequestPreview{
 			{Index: 0, Resolved: true, DryRun: DryRun{OK: true, Status: 200}, Findings: []Finding{},
 				Diff: []FieldChange{{Path: "spec.replicas", Before: json.RawMessage(`1`), After: json.RawMessage(`3`)}}},
@@ -60,7 +60,7 @@ func TestUT10_PreviewHashIsStableAndCoversWhatTheOperatorSaw(t *testing.T) {
 		"an exact finding": func(p *Preview) {
 			p.Requests[0].Findings = []Finding{{Reason: proposal.WorkloadField, Request: 0, Field: "f", Source: proposal.SourceAdmission}}
 		},
-		"a static finding": func(p *Preview) { p.Static = []Finding{{Reason: proposal.Secret, Request: 1}} },
+		"a static finding": func(p *Preview) { p.Static = []StaticFinding{{Finding: Finding{Reason: proposal.Secret, Request: 1}}} },
 		"request order": func(p *Preview) {
 			p.Requests[0], p.Requests[1] = p.Requests[1], p.Requests[0]
 		},
@@ -75,7 +75,7 @@ func TestUT10_PreviewHashIsStableAndCoversWhatTheOperatorSaw(t *testing.T) {
 
 	same := samplePreview()
 	same.CanAct = []Refusal{{Reason: "Halted"}}
-	same.Reasons = []Finding{{Reason: proposal.Secret}}
+	same.Reasons = []StaticFinding{{Finding: Finding{Reason: proposal.Secret}}}
 	same.HighRisk = true
 	same.PreviewHash = "ignored"
 	if hashOf(t, same) != base {
@@ -160,7 +160,7 @@ func TestUT10_DecideExecute(t *testing.T) {
 }
 
 func TestUT10_FindingsAreIdentifiedByProtectionRequestFieldAndSource(t *testing.T) {
-	static := []Finding{{Reason: proposal.WorkloadField, Request: 0, Field: "spec.template", Explanation: "static"}}
+	static := []StaticFinding{{Finding: Finding{Reason: proposal.WorkloadField, Request: 0, Field: "spec.template", Explanation: "static"}}}
 	exact := [][]Finding{
 		{
 			{Reason: proposal.WorkloadField, Request: 0, Field: "spec.template", Source: proposal.SourceRequest, Explanation: "exact"},
@@ -192,7 +192,7 @@ func TestT17_UT11_ARecheckStopsOnlyForWhatTheOperatorDidNotApprove(t *testing.T)
 	change := func(path, before, after string, admission bool) FieldChange {
 		return FieldChange{Path: path, Before: json.RawMessage(before), After: json.RawMessage(after), Admission: admission, namedPath: path}
 	}
-	confirmed := []Finding{{Reason: proposal.Secret, Request: 1, Explanation: "secret"}}
+	confirmed := []StaticFinding{{Finding: Finding{Reason: proposal.Secret, Request: 1, Explanation: "secret"}}}
 	approved := RequestPreview{Index: 1, DryRun: DryRun{OK: true}, Diff: []FieldChange{
 		change("spec.replicas", `1`, `3`, false),
 		change("metadata.labels.team", `null`, `"a"`, true),
@@ -205,7 +205,7 @@ func TestT17_UT11_ARecheckStopsOnlyForWhatTheOperatorDidNotApprove(t *testing.T)
 		fresh RequestPreview
 		want  string
 	}{
-		{"the same answer", fresh(confirmed, approved.Diff...), ""},
+		{"the same answer", fresh(withoutEdits(confirmed), approved.Diff...), ""},
 		{"an earlier request moved the value before and the request's own change",
 			fresh(nil, change("spec.replicas", `2`, `4`, false), change("metadata.labels.team", `"z"`, `"a"`, true)), ""},
 		{"an admission change went away", fresh(nil), ""},
@@ -259,8 +259,6 @@ func TestT19_DismissIsRefusedExactlyWhereTheSpecSays(t *testing.T) {
 	}
 	done := open()
 	done.Status.Execution = &v1alpha1.ExecutionStatus{Phase: "Executed"}
-	git := open()
-	git.Spec.Type = v1alpha1.ProposalTypeGit
 
 	tests := []struct {
 		name   string
@@ -276,7 +274,6 @@ func TestT19_DismissIsRefusedExactlyWhereTheSpecSays(t *testing.T) {
 		{"has an outcome", enabled, done, 0, []string{"NotOpen"}},
 		{"expired", enabled, open(), 30 * time.Minute, []string{"Expired"}},
 		{"not yet expired", enabled, open(), 2 * time.Hour, nil},
-		{"a Git proposal", enabled, git, 0, []string{"GitProposal"}},
 		{"halted and finished", halted, done, 0, []string{"Halted", "NotOpen"}},
 	}
 	for _, tt := range tests {

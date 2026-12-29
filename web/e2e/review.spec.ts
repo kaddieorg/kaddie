@@ -24,7 +24,8 @@ test('R6 UT7 Dismiss, the run state and automatic sessions are off, with the per
   expect(watch.requests().filter((r) => r.method !== 'GET' && /\/(dismiss|execute)$|sreconfigs/.test(r.url))).toEqual([]);
 });
 
-test('R7 the system: the parts are ready, and the run state and automatic sessions are changed as the operator', async ({ page }) => {
+// The Go test has paused changes. While Kaddie runs the page asks Kaddie for a pause and writes nothing itself.
+test('R7 the system: the parts are ready, a pause is lifted and automatic sessions are changed as the operator', async ({ page }) => {
   await signInAs(page, operator(), '/settings/system');
   const view = page.locator('#view');
   await expect(view.getByRole('heading', { name: 'System', level: 1 })).toBeVisible();
@@ -37,18 +38,11 @@ test('R7 the system: the parts are ready, and the run state and automatic sessio
   const reason = form.getByRole('textbox', { name: 'Why? Everyone sees this while it lasts.' });
   const running = view.locator('[data-do="modepick:Enabled"]');
   const paused = view.locator('[data-do="modepick:ExecutionPaused"]');
-  await expect(running.locator('small')).toHaveText('Now');
-
-  await paused.click();
-  await reason.fill('e2e: pausing execution');
-  await expectAccessible(page, 'the run state with a reason asked for');
-  await form.getByRole('button', { name: 'Pause changes' }).click();
   await expect(paused.locator('small')).toHaveText('Now');
-  await expect(form).toHaveCount(0);
-  await waitForTest('mode-paused');
 
   await running.click();
   await reason.fill('e2e: resuming');
+  await expectAccessible(page, 'the run state with a reason asked for');
   await form.getByRole('button', { name: 'Resume' }).click();
   await expect(running.locator('small')).toHaveText('Now');
   await expect(form).toHaveCount(0);

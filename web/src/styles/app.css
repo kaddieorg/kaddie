@@ -424,6 +424,9 @@ dialog > header { display: flex; align-items: center; gap: var(--space-4); paddi
 .trow small, .opts small { margin-left: 6px; padding: 1px 8px; border-radius: 999px; font: 500 12px/18px var(--font-sans); vertical-align: 1px; }
 .trow small { border: 1px solid var(--line); color: var(--ink-muted); } .opts small { background: var(--ink); color: var(--surface); }
 .trow:disabled { cursor: default; } .trow:disabled:hover { background: none; }
+/* Run state: rows that only report it, and the box under them. */
+.opts.fixed button::after { display: none; } .opts.fixed :disabled { cursor: default; }
+.opts + .soft + .confirm { margin-top: var(--space-3); } .confirm .seg { justify-self: start; background: var(--surface); }
 /* The pill in the band of every page while Kaddie is paused or halted. */
 .pill { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 12px 0 8px; border-radius: 999px; font: 600 13px/20px var(--font-sans); } .pill .i { width: 16px; height: 16px; } .pill.bad { background: var(--bad-soft); color: var(--bad); } .pill.warn { background: var(--warn-soft); color: var(--warn); } .pill:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* Run state: three rows, one picked. */

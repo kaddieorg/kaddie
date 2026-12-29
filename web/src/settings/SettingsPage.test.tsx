@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { apiError, defaultBackend, json, kubeNotFound, renderApp, sreConfig, SRECONFIG_PATH } from '../test/harness';
+import { defaultBackend, kubeNotFound, renderApp, sreConfig, SRECONFIG_PATH } from '../test/harness';
 
 const TRIGGERS_PATH = '/api/k8s/apis/kaddie.org/v1alpha1/sretriggers';
 
@@ -11,12 +11,6 @@ const find = async (act_: string) => {
   return button(act_);
 };
 const pill = () => document.querySelector<HTMLButtonElement>('#band .pill');
-const toast = () => document.getElementById('say')!;
-/** The message beside a control about a write the server refused. */
-const refusal = async () => {
-  await waitFor(() => expect(document.querySelector('.pane .sendfail[role=alert]')).toBeTruthy());
-  return document.querySelector('.pane .sendfail')!.textContent!;
-};
 
 const trigger = (name: string, mode: 'Shadow' | 'Active') => ({
   apiVersion: 'kaddie.org/v1alpha1',
@@ -27,57 +21,6 @@ const trigger = (name: string, mode: 'Shadow' | 'Active') => ({
 });
 
 const withTriggers = (...items: ReturnType<typeof trigger>[]) => defaultBackend().on('GET', TRIGGERS_PATH, { items }).on('GET', '/api/proposals', { items: [] });
-
-async function pickMode(mode: string, reason: string) {
-  fireEvent.click(await find(`modepick:${mode}`));
-  const why = document.getElementById('modereason') as HTMLTextAreaElement;
-  await waitFor(() => expect(document.activeElement).toBe(why));
-  fireEvent.change(why, { target: { value: reason } });
-  fireEvent.submit(why.form!);
-}
-
-describe('General, the run state', () => {
-  it('writes the mode, the reason and who set it once a reason is given', async () => {
-    const backend = defaultBackend().on('PATCH', SRECONFIG_PATH, () => {
-      const written = sreConfig('ExecutionPaused', { reason: 'Bad deploy', changedBy: 'alice' });
-      backend.on('GET', SRECONFIG_PATH, written);
-      return written;
-    });
-    renderApp({ path: '/settings/general', backend });
-
-    await pickMode('ExecutionPaused', '   ');
-    expect(backend.callsTo('PATCH', SRECONFIG_PATH)).toHaveLength(0);
-    expect(pill()).toBeNull();
-
-    await pickMode('ExecutionPaused', 'Bad deploy');
-    await waitFor(() => expect(pill()?.textContent).toContain('Changes paused'));
-    expect(backend.callsTo('PATCH', SRECONFIG_PATH)[0]?.body).toEqual({ spec: { mode: 'ExecutionPaused', reason: 'Bad deploy', changedBy: 'alice' } });
-    expect(document.getElementById('modereason')).toBeNull();
-    expect(button('modepick:ExecutionPaused').getAttribute('aria-checked')).toBe('true');
-    expect(toast().textContent).toContain('Changes are paused.');
-  });
-
-  it('keeps the old mode and shows the server’s message beside the form when the write is refused', async () => {
-    const backend = defaultBackend().on('PATCH', SRECONFIG_PATH, () => apiError(500, 'Internal', 'etcd is not answering'));
-    renderApp({ path: '/settings/general', backend });
-
-    await pickMode('Halted', 'Stop');
-    expect(await refusal()).toBe('Not saved. etcd is not answering');
-    expect((document.getElementById('modereason') as HTMLTextAreaElement).value).toBe('Stop');
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Halt Kaddie' }).disabled).toBe(false);
-    expect(pill()).toBeNull();
-    expect(toast().textContent).toBe('');
-  });
-
-  it('turns the choices off and says why when the person may not change the run state', async () => {
-    const backend = defaultBackend().on('POST', '/api/k8s/apis/authorization.k8s.io/v1/selfsubjectaccessreviews', () => json({ status: { allowed: false } }));
-    renderApp({ path: '/settings/general', backend });
-
-    expect(await screen.findByText('You aren’t allowed to change Kaddie’s settings (patch sreconfigs).')).toBeTruthy();
-    expect(button('modepick:Halted').disabled).toBe(true);
-    expect(screen.getAllByText('Not allowed')).toHaveLength(3);
-  });
-});
 
 describe('the mode pill', () => {
   it.each([

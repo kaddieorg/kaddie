@@ -10,17 +10,19 @@ import { HostLink } from '../components/AppLink';
 import { Text } from '../components/Text/Text';
 import { routes } from '../routes';
 import { useData, useExecApi, useServices } from '../services';
-import { changeBlock, gitEdits, type OpenBlock } from '../sessions/change';
+import { changeBlock, failedChecks, gitEdits, type OpenBlock } from '../sessions/change';
 import { AccessTable, ChangeTable, Warned, type Folds } from '../sessions/ChangeTable';
+import { notOpenedLine } from '../sessions/changeWords';
 import { dismissChange } from '../sessions/dismiss';
 import { changeRequest, type LiveRead } from '../sessions/fields';
+import { Repository } from '../sessions/GitChange';
 import { GitEdits } from '../sessions/GitEdits';
 import { Btn, ObjectName } from '../sessions/parts';
 import { pullRequestLink } from '../sessions/prLink';
 import { CannotAct, refusesDismiss } from '../sessions/serverStates';
 import { when } from '../sessions/time';
 import { useLiveObjects, useMe } from '../sessions/useChange';
-import { renderCommand } from '../settings/repositories';
+import { DeployPaths } from '../settings/RepositoriesPage';
 import { useResource } from '../state/resource';
 import { useStore } from '../state/store';
 import { isNarrow } from '../state/ui';
@@ -28,7 +30,7 @@ import { Icon } from '../ui/Icon';
 import type { FeedActions } from './actions';
 import { canDismiss, faceOf, type ChangeItem, type FeedItem, type Signal } from './feed';
 import type { Feed } from './useFeed';
-import { brokenLine, lookedLine, pushFailedLine, times } from './words';
+import { brokenLine, lookedLine, syncNote, times } from './words';
 
 /** The id of a card's element: how the card pinned above a conversation finds it again. */
 export const cardId = (key: string): string => `fi-${key.replace(/[/:]/g, '-')}`;
@@ -277,7 +279,7 @@ function ChangeCard(props: CardProps & { item: ChangeItem }) {
           {block.state === 'open' && <Risk text={block.risk} />}
         </>
       }
-      right={block.access ? <AccessTable access={block.access} /> : repository ? <RepositoryTable request={repository} /> : <ChangeTable block={block} folds={folds} cut />}
+      right={block.access ? <AccessTable access={block.access} /> : repository ? <RepositoryTable request={repository} open={block.state === 'open'} /> : <ChangeTable block={block} folds={folds} cut />}
       origin={<OriginLine item={item} actions={actions} />}
       foot={
         <ChangeFoot item={item} actions={actions} dismissing={dismissing}>
@@ -299,55 +301,32 @@ function ChangeCard(props: CardProps & { item: ChangeItem }) {
   );
 }
 
-/** What a repository request asks for, in place of its patch. */
-function RepositoryTable({ request }: { request: RepositoryRequest }) {
-  const { name, deployPaths } = request;
-  const paths = deployPaths.length ? (
-    <ul className="dpaths">
-      {deployPaths.map((d) => {
-        const command = renderCommand(d);
-        return (
-          <li key={d.name}>
-            <b>
-              <Code value={d.name} />
-            </b>
-            <span className="soft">
-              Folder <Code value={d.path} />
-              {d.namespace && (
-                <>
-                  , namespace <Code value={d.namespace} />
-                </>
-              )}
-            </span>
-            {command ? (
-              <code className="cmd">
-                <Text value={command} />
-              </code>
-            ) : (
-              <span className="soft">Plain YAML files, read as they are</span>
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  ) : request.action === 'Add' ? (
-    'None yet'
-  ) : (
-    'None'
-  );
+/** What a repository request asks for, in place of its patch. `open`: it still waits for someone. */
+function RepositoryTable({ request, open }: { request: RepositoryRequest; open: boolean }) {
+  const mark = useResource(useData().runState).value?.mark;
+  const { name, deployPaths, action } = request;
   return (
     <Rows
       rows={[
         ['Name', <Code key="n" value={name} />],
-        ...(request.action === 'Add'
+        ...(action === 'Add'
           ? ([
               ['Address', <Code key="a" value={request.url} />],
               ['Target branch', <Code key="b" value={request.targetBranch} />],
             ] satisfies Row[])
           : []),
-        ['Deploy paths', paths],
+        ['Deploy paths', deployPaths.length ? <DeployPaths paths={deployPaths} /> : action === 'Add' ? 'None yet' : 'None'],
       ]}
-    />
+    >
+      {open && mark && (
+        <p className="kube">
+          <Icon name="clock" />
+          <span>
+            <Text value={syncNote(mark, action)} />
+          </span>
+        </p>
+      )}
+    </Rows>
   );
 }
 
@@ -386,14 +365,12 @@ function GitCard(props: CardProps & { item: ChangeItem }) {
   if (block.state !== 'git') return null;
 
   const paused = run.value?.mode === 'ExecutionPaused';
-  const { readType } = item.view;
-  const branch = repository?.targetBranch;
   return (
     <Frame
       {...props}
       left={
         <>
-          {item.kind === 'failed' && <NotOpened proposal={p} paths={edits.map((e) => e.path)} />}
+          {item.kind === 'failed' && <NotOpened proposal={p} />}
           <Justification text={block.justification} />
           <Covered warned={item.warned} now={feed.now} actions={actions} />
           <Risk text={block.risk} />
@@ -403,21 +380,14 @@ function GitCard(props: CardProps & { item: ChangeItem }) {
       right={
         item.kind === 'pr' ? (
           <>
-            <PullRequestTable pr={pr} repository={repositoryName} branch={branch} />
+            <PullRequestTable pr={pr} repository={repositoryName} branch={repository?.targetBranch} />
             {pr.url && link === null && (run.value || run.error) && <Warned>This address isn’t on the host of the registered repository, so it isn’t a link.</Warned>}
           </>
         ) : (
           <>
-            <p className="by">
-              Pull request to <Code value={repositoryName} />
-              {branch && (
-                <>
-                  , into <Code value={branch} />
-                </>
-              )}
-            </p>
-            {readType ? (
-              <AccessTable access={{ resource: readType.resource, allows: 'get, list, watch', where: 'Every namespace' }} />
+            <Repository name={repositoryName} />
+            {block.access ? (
+              <AccessTable access={block.access} />
             ) : block.requests.length > 0 ? (
               <ChangeTable block={block} folds={folds} cut />
             ) : (
@@ -467,17 +437,16 @@ function GitCard(props: CardProps & { item: ChangeItem }) {
 }
 
 /** Why no pull request was opened, and which check each edit failed. */
-function NotOpened({ proposal, paths }: { proposal: LiveProposal; paths: readonly string[] }) {
-  const { reason = '', details = [] } = proposal.status?.pushFailure ?? {};
-  const lines = details.map(({ edit, check = '' }) => (edit === undefined ? check : `${paths[edit] ?? `edit ${edit + 1}`}: ${check}`));
+function NotOpened({ proposal }: { proposal: LiveProposal }) {
+  const checks = failedChecks(proposal);
   return (
     <>
       <p className="by">
-        <Text value={pushFailedLine(reason)} />
+        <Text value={notOpenedLine(proposal.status?.pushFailure?.reason)} />
       </p>
-      {lines.length > 0 && (
+      {checks && (
         <pre>
-          <Text value={lines.join('\n')} />
+          <Text value={checks} />
         </pre>
       )}
     </>
@@ -524,7 +493,7 @@ function OriginLine({ item, actions }: { item: ChangeItem; actions: FeedActions 
 
 type Row = [string, ReactNode];
 
-function Rows({ rows }: { rows: Row[] }) {
+function Rows({ rows, children }: { rows: Row[]; children?: ReactNode }) {
   return (
     <div className="req">
       <table>
@@ -537,6 +506,7 @@ function Rows({ rows }: { rows: Row[] }) {
           ))}
         </tbody>
       </table>
+      {children}
     </div>
   );
 }

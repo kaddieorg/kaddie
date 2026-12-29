@@ -247,6 +247,28 @@ describe('a change that goes through a pull request', () => {
   });
 });
 
+describe('the numbers in the namespace picker', () => {
+  it('are the waiting cards about each namespace, of changes applied directly and through a pull request', () => {
+    const proposals = [
+      change('api'),
+      change('two', { requests: [patchImage('payments', 'web'), patchImage('payments', 'api'), patchImage('data', 'kafka')] }),
+      change('repository', { requests: [patchImage('', 'default')], repository: { action: 'Set', name: 'platform', deployPaths: [] } }),
+      change('failed', { execution: { phase: 'Failed' } }),
+      change('applied', { execution: { phase: 'Executed' } }),
+      gitChange('rendering'),
+      gitChange('review', rendered(patchImage('payments', 'web'), createMap('data', 'limits'))),
+      gitChange('opening', approved()),
+      gitChange('not-opened', notOpened(4)),
+      gitChange('open', withPR('Open')),
+      gitChange('merged', withPR('Merged')),
+    ];
+    const waiting = items({ proposals }).filter(isWaiting);
+    const cards = (namespace: string) => waiting.filter((i) => i.spaces.includes(namespace)).length;
+    expect(openByNamespace(proposals, 3600, NOW)).toEqual({ payments: cards('payments'), data: cards('data'), edge: cards('edge') });
+    expect([cards('payments'), cards('data'), cards('edge')]).toEqual([3, 2, 1]);
+  });
+});
+
 describe('groups and order', () => {
   const list = items({
     proposals: [

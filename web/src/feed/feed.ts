@@ -11,13 +11,12 @@ import type { ProposalView } from '../api/exec';
 import type { LiveProposal, TriggerItem } from '../api/k8s';
 import type { ObjectRefData, SessionSummary, TriggerInstance } from '../api/types';
 import { executionOf, isOpenChange, replaced } from '../sessions/change';
-import { headline, target, type KindOf } from '../sessions/changeWords';
-import { changeRequest, type ChangeRequest } from '../sessions/fields';
+import { headline, requestsOf, target, type KindOf } from '../sessions/changeWords';
 import { GIT_STAGES, gitStage, type GitStage } from '../sessions/gitStage';
 import { dayOf, type Day } from '../sessions/time';
 import type { IconName } from '../ui/icons';
 import { plural } from '../ui/words';
-import { repositoryHead, warningHead } from './words';
+import { warningHead } from './words';
 
 /* ---------- The shapes ---------- */
 
@@ -40,7 +39,7 @@ export interface Face {
 /**
  * One rule per card type. Which type a card is (standing, signalsOf, feedItems):
  *   review   an SREProposal with no status.execution.phase, not expired
- *   access   the same, where GET /api/proposals also returns readType
+ *   access   the same, where the view has a readType: from GET /api/proposals, or worked out for a Git proposal (useFeed)
  *   repo     the same, where GET /api/proposals also returns repository
  *   pr       a Git proposal whose pull request is open
  *   failed   status.execution.phase Failed or PartiallyExecuted, or a Git proposal whose pull request was not opened,
@@ -237,9 +236,6 @@ type Standing = 'review' | 'access' | 'repo' | 'pr' | 'failed' | null;
 
 const isGit = (p: LiveProposal): boolean => p.spec.type === 'Git';
 
-/** The requests of a change. Those of a Git proposal are the rendered ones: none until it is rendered. */
-const requestsOf = (p: LiveProposal): ChangeRequest[] => arr(isGit(p) ? p.status?.render?.requests : p.spec.api?.requests).map(changeRequest);
-
 /** When a Git proposal last moved. Its status has no time for a pull request being opened. */
 const movedAt = (p: LiveProposal): string => p.status?.pushFailure?.at || p.status?.approval?.actedAt || p.metadata.creationTimestamp || '';
 
@@ -400,7 +396,7 @@ export function feedItems(input: FeedInput): FeedItem[] {
       spaces: spacesOf(requests.map((r) => r.namespace)),
       // An object a change would create is not in the cluster until that request has run.
       marks: [...requests.flatMap((r, i) => (r.verb !== 'create' || c.execution?.results[i]?.outcome === 'Succeeded' ? [target(r, kindOf)] : [])), ...covered],
-      head: c.view.repository ? repositoryHead(c.view.repository) : headline(c.view, kindOf),
+      head: headline(c.view, kindOf),
       name: p.metadata.name,
       view: c.view,
       session,

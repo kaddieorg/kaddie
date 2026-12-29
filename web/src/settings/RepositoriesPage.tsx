@@ -206,7 +206,7 @@ function RepositoryBody({ repository, health }: Pick<RepositoryRowProps, 'reposi
   );
 }
 
-function DeployPaths({ paths }: { paths: readonly DeployPath[] }) {
+export function DeployPaths({ paths }: { paths: readonly DeployPath[] }) {
   return (
     <ul className="dpaths">
       {paths.map((d, i) => {

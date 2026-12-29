@@ -10,10 +10,10 @@ import { useData } from '../services';
 import { useResource } from '../state/resource';
 import { Icon } from '../ui/Icon';
 import { plural } from '../ui/words';
-import { gitEdits, replaced } from './change';
+import { failedChecks, replaced } from './change';
 import type { BlockActions } from './ChangeBlockItem';
 import { Warned } from './ChangeTable';
-import { andList, headline, target } from './changeWords';
+import { andList, headline, notOpenedLine, REDO_PULL_REQUEST, target, wordsFor } from './changeWords';
 import { changeRequest } from './fields';
 import { GIT_STAGES, gitStage, isApproved, type PullRequestStage } from './gitStage';
 import { Btn, isWorkload, Spin, When } from './parts';
@@ -24,16 +24,6 @@ import { momentOf } from './time';
 /** After this long, an approved change without a pull request says where to look. */
 const SLOW_TO_OPEN_MS = 2 * 60 * 1000;
 
-const DRAFT_AGAIN = 'The pull request wasn’t opened. Draft a new change.';
-
-/** By status.pushFailure.reason (pkg/gitpush). */
-const NOT_OPENED: Record<string, string> = {
-  BaseTooOld: 'The branch moved on.',
-  EditsDontApply: 'The edits no longer fit the files.',
-  TreeMismatch: 'What would be pushed is not what was reviewed.',
-  TooLarge: 'It is too large for one pull request.',
-};
-
 /** By status.pr.closedReason (pkg/gitpush). */
 const CLOSED: Record<string, string> = {
   ClosedByReviewer: 'Closed on the git host without merging.',
@@ -42,16 +32,11 @@ const CLOSED: Record<string, string> = {
   ForeignCommit: 'Closed because its branch got a commit Kaddie did not write.',
 };
 
-const wordsFor = (known: Record<string, string>, reason: string | undefined, other: string): string => {
-  if (!reason) return `${other}.`;
-  return (Object.hasOwn(known, reason) ? known[reason] : undefined) ?? `${other}: ${reason}.`;
-};
-
 /** Who did what, or why it stopped. The names are those of the git host, which can differ from the ones used here. */
 function outcomeOf(stage: PullRequestStage, { pr, pushFailure }: NonNullable<LiveProposal['status']>): string | null {
   switch (stage) {
     case 'notopened':
-      return wordsFor(NOT_OPENED, pushFailure?.reason, 'The pull request couldn’t be opened');
+      return notOpenedLine(pushFailure?.reason);
     case 'closed':
       return wordsFor(CLOSED, pr?.closedReason, 'The pull request was closed');
     case 'merged': {
@@ -62,14 +47,6 @@ function outcomeOf(stage: PullRequestStage, { pr, pushFailure }: NonNullable<Liv
     case 'open':
       return null;
   }
-}
-
-/** The checks that failed, each with the file it is about. */
-function failedChecks({ spec, status }: LiveProposal): string {
-  const edits = gitEdits(spec.git?.edits);
-  return (status?.pushFailure?.details ?? [])
-    .map(({ edit, check = '' }) => (edit === undefined ? check : `${edits[edit]?.path ?? `edit ${edit + 1}`}: ${check}`))
-    .join('\n');
 }
 
 const Code = ({ value }: { value: string }) => (
@@ -214,9 +191,9 @@ export function PullRequest({ name, actions }: { name: string; actions: BlockAct
 
   // The one that stopped stays in the middle of the view, lit, while Kaddie drafts the next.
   const draftAgain = () => {
-    if (actions.off) return actions.startNew(DRAFT_AGAIN);
+    if (actions.off) return actions.startNew(REDO_PULL_REQUEST);
     setPointed(true);
-    actions.send(DRAFT_AGAIN);
+    actions.send(REDO_PULL_REQUEST);
     li.current?.scrollIntoView?.({ block: 'center' });
   };
 

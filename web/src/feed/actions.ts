@@ -7,11 +7,12 @@ import { routes } from '../routes';
 import { useServices } from '../services';
 import { isNarrow } from '../state/ui';
 import { REDO_MESSAGE } from '../sessions/change';
+import { REDO_PULL_REQUEST } from '../sessions/changeWords';
 import { useFill } from '../sessions/Composer';
 import { useNamespaces } from '../shell/useNamespaces';
 import { say } from '../state/ui';
 import { faceOf, inNamespaces, type ChangeItem, type FeedItem } from './feed';
-import { askText, REDO_PULL_REQUEST } from './words';
+import { askText } from './words';
 
 export interface FeedActions {
   /** Picks a card: what it names is ringed on the Cluster page. Picking it again clears it. */

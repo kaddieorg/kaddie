@@ -5,7 +5,7 @@ import { useEffect } from 'react';
 import type { ApiError } from '../api/errors';
 import { useData, useServices } from '../services';
 import { useMe } from '../sessions/useChange';
-import type { KindOf } from '../sessions/changeWords';
+import { addedReadType, patchesReadRole, requestsOf, type KindOf } from '../sessions/changeWords';
 import { useWaiting } from '../sessions/parts';
 import { useResource, useResources } from '../state/resource';
 import { useStore } from '../state/store';
@@ -72,6 +72,14 @@ export function useFeed(): Feed {
   const shadows = (triggers.value ?? []).filter(isShadowFiring).map((t) => data.shadowInstances(t.metadata.name));
   const instances = useResources(shadows);
 
+  const writesRole = (proposals.value ?? []).some(({ proposal: p }) => p.spec.type === 'Git' && requestsOf(p).some(patchesReadRole));
+  const role = useResource(writesRole ? data.readRole : null);
+  const rules = role.value?.rules;
+  const views = (proposals.value ?? []).map((view) => {
+    const readType = rules && addedReadType(view.proposal, rules);
+    return readType ? { ...view, readType } : view;
+  });
+
   const expirySeconds = config.value?.proposalExpirySeconds ?? 0;
   const kindOf: KindOf = kinds.value ?? (() => undefined);
   const listed = pages.value?.sessions ?? [];
@@ -116,6 +124,7 @@ export function useFeed(): Feed {
     ...(short && !pages.error ? ['the sessions'] : []),
     ...(answered({ what: '', ...kinds, retry: kinds.refresh }) ? [] : ['the API types']),
     ...(answered({ what: '', ...config, retry: config.refresh }) ? [] : ['the settings']),
+    ...(!writesRole || answered({ what: '', ...role, retry: role.refresh }) ? [] : ['what Kaddie can read']),
   ];
   const ready = memory.readOnce || pending.length === 0;
   useEffect(() => {
@@ -133,7 +142,7 @@ export function useFeed(): Feed {
   const stale = old.length ? { readAt: Math.min(...old.map((s) => s.readAt!)), retry: () => old.forEach((s) => void s.retry()) } : null;
 
   const items = feedItems({
-    proposals: proposals.value ?? [],
+    proposals: views,
     listed,
     fetched: (id) => {
       const i = outside.indexOf(id);

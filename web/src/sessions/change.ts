@@ -13,10 +13,8 @@ import {
   VERBS,
   dryRunLine,
   headline,
-  headlineOf,
   liveNotes,
   mark,
-  removedReadType,
   renderProblem,
   resultLine,
   target,
@@ -106,6 +104,14 @@ export function openStage(p: LiveProposal, expirySeconds: number, now: number): 
 
 /** Whether a person still has to decide on it in the session. */
 export const isUndecided = (stage: OpenStage): boolean => stage === 'api' || !isApproved(stage);
+
+const accessOf = ({ readType }: ProposalView): Base['access'] => (readType ? { resource: readType.resource, allows: 'get, list, watch', where: 'Every namespace' } : null);
+
+/** What an open change says it is. */
+const openStrip = (view: ProposalView) =>
+  view.readType
+    ? ({ strip: 'Access request', icon: 'key', tone: 'ask' } as const)
+    : ({ strip: view.repository ? 'Repository request' : 'Change to review', icon: 'edit', tone: 'ask' } as const);
 
 /** Whether a newer change from the same session already took this one's place. */
 export function replaced(p: LiveProposal, actedAt: string, siblings: readonly LiveProposal[]): boolean {
@@ -280,6 +286,14 @@ export function gitEdits(raw: unknown): GitEdit[] {
   });
 }
 
+/** The checks that kept a pull request from being opened, one a line, each with the file it is about. */
+export function failedChecks({ spec, status }: LiveProposal): string {
+  const edits = gitEdits(spec.git?.edits);
+  return (status?.pushFailure?.details ?? [])
+    .map(({ edit, check = '' }) => (edit === undefined ? check : `${edits[edit]?.path ?? `edit ${edit + 1}`}: ${check}`))
+    .join('\n');
+}
+
 /** Whether a change at this stage is drawn beside what the cluster holds now. */
 export const comparesLive = (stage: GitStage): boolean => stage === 'review' || stage === 'opening' || stage === 'open';
 
@@ -341,9 +355,9 @@ function gitBlock(input: ChangeInput, view: ProposalView): GitBlock {
   const approval = p.status?.approval;
   const who = approval?.actedBy === input.me ? 'you' : approval?.actedBy;
   const approved = isApproved(stage);
-  const { strip, icon, tone } = approved ? ({ strip: 'Change approved', icon: 'check', tone: 'ok' } as const) : GIT_STAGES[stage];
   const by = stage === 'expired' ? EXPIRED : !who ? null : approved ? `Approved by ${who} for a pull request.` : stage === 'dismissed' ? dismissedBy(who) : null;
   const waiting = stage === 'rendering' || stage === 'review';
+  const { strip, icon, tone } = approved ? ({ strip: 'Change approved', icon: 'check', tone: 'ok' } as const) : waiting ? openStrip(view) : GIT_STAGES[stage];
   const problem = render?.phase ? renderProblem(render) : null;
   return {
     state: 'git',
@@ -357,7 +371,7 @@ function gitBlock(input: ChangeInput, view: ProposalView): GitBlock {
     by,
     justification: p.spec.justification ?? '',
     risk: (waiting && explanations(preview ? preview.reasons : view.static)) || null,
-    access: null,
+    access: accessOf(view),
     repository: p.spec.git?.repository ?? '',
     render: problem ? { state: 'problem', ...problem } : render?.phase ? { state: 'done' } : stage === 'rendering' ? { state: 'working' } : null,
     requests: views,
@@ -417,19 +431,13 @@ export function changeBlock(input: ChangeInput): ChangeBlock {
     };
   });
 
-  const readType = view.readType?.resource;
-  const title = headlineOf(
-    requests.map((r, i) => ({ verb: r.verb, object: views[i]?.object ?? target(r, input.kindOf), paths: views[i]?.fields.map((f) => f.path) ?? [] })),
-    readType,
-    removedReadType(requests)?.resource,
-  );
   const base: Omit<Base, 'label' | 'icon' | 'tone' | 'time'> = {
     name,
-    headline: title,
+    headline: headline(view, input.kindOf),
     justification: p.spec.justification ?? '',
-    access: readType ? { resource: readType, allows: 'get, list, watch', where: 'Every namespace' } : null,
+    access: accessOf(view),
     requests: views,
-    count: readType ? null : countOf(views),
+    count: view.readType ? null : countOf(views),
   };
   const time = momentOf(execution?.actedAt || p.metadata.creationTimestamp, input.now);
 
@@ -450,7 +458,8 @@ export function changeBlock(input: ChangeInput): ChangeBlock {
     };
   }
 
-  const access = !!readType;
+  const access = !!view.readType;
+  const { strip, icon, tone } = openStrip(view);
   // The row it stopped before says why, in the server's words.
   const paused = input.ran?.paused ?? null;
   const stoppedAt = paused ? views[paused.before] : undefined;
@@ -471,9 +480,9 @@ export function changeBlock(input: ChangeInput): ChangeBlock {
   const failedAt = first && !single ? ` at step ${first.index + 1}` : '';
   return {
     ...base,
-    label: access ? 'Access request' : 'Change to review',
-    icon: access ? 'key' : 'edit',
-    tone: 'ask',
+    label: strip,
+    icon,
+    tone,
     time: momentOf(p.metadata.creationTimestamp, input.now),
     state: 'open',
     risk: risk || null,

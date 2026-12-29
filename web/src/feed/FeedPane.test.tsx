@@ -3,7 +3,7 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { apiError, defaultBackend, json, kubeForbidden, renderApp, SRECONFIG_PATH, summary, type FakeBackend } from '../test/harness';
+import { apiError, defaultBackend, json, kubeForbidden, renderApp, sreConfig, SRECONFIG_PATH, summary, type FakeBackend } from '../test/harness';
 
 const TRIGGERS = '/api/k8s/apis/kaddie.org/v1alpha1/sretriggers';
 const DISMISS = '/api/proposals/limit/dismiss';
@@ -420,6 +420,19 @@ describe('a change that goes through a pull request', () => {
     await waitFor(() => expect(b.callsTo('POST', '/api/sessions/ses_1/messages')[0]?.body).toMatchObject({ text: 'The pull request wasn’t opened. Draft a new change.' }));
   });
 
+  it('is an access request when all it does is let Kaddie read one more type', async () => {
+    const pods = { apiGroups: [''], resources: ['pods'], verbs: ['get', 'list', 'watch'] };
+    const body = JSON.stringify({ rules: [pods, { ...pods, resources: ['nodes'] }] });
+    const role = { ...PATCH, apiVersion: 'rbac.authorization.k8s.io/v1', resource: 'clusterroles', namespace: '', name: 'kaddie-agent-read', body };
+    const b = serving({ render: { phase: 'Rendered', requests: [role] } });
+    b.on('GET', '/api/k8s/apis/rbac.authorization.k8s.io/v1/clusterroles/kaddie-agent-read', { metadata: { name: 'kaddie-agent-read' }, rules: [pods] });
+    renderApp({ backend: b });
+    await read();
+    expect(card().querySelector('.strip b')!.textContent).toBe('Access request');
+    expect(card().querySelector('h3')!.textContent).toBe('Let Kaddie read nodes');
+    expect([...card().querySelectorAll('tr')].map((r) => r.textContent)).toEqual(['Resourcenodes', 'Allowsget, list, watch', 'WhereEvery namespace']);
+  });
+
   it('moves the pick to its card when its button is pressed, and lets go of it once dismissed', async () => {
     renderApp({ backend: serving({ render }).on('POST', '/api/proposals/shop/dismiss', { result: 'Dismissed' }) });
     await read();
@@ -433,7 +446,11 @@ describe('a change that goes through a pull request', () => {
 });
 
 describe('a repository request', () => {
-  const deployPaths = [{ name: 'shop', path: 'charts/shop', tool: 'Helm', namespace: 'payments' }];
+  const deployPaths = [
+    { name: 'shop', path: 'charts/shop', tool: 'Helm', namespace: 'payments', extraArgs: ['--set', 'title=My shop'] },
+    { name: 'base', path: 'base', tool: 'Kustomize', extraArgs: ['--enable-helm'] },
+    { name: 'crds', path: 'crds', tool: 'Plain' },
+  ];
   it.each([
     [
       { action: 'Add', name: 'platform', url: 'https://git.example.com/platform.git', targetBranch: 'main', deployPaths: [] },
@@ -443,7 +460,12 @@ describe('a repository request', () => {
     [
       { action: 'Set', name: 'platform', deployPaths },
       'Set the deploy paths of platform',
-      ['Nameplatform', 'Deploy pathsshopFolder charts/shop, namespace paymentshelm template . --namespace payments'],
+      [
+        'Nameplatform',
+        'Deploy pathsshopFolder charts/shop, namespace paymentshelm template . --namespace payments --set \'title=My shop\'' +
+          'baseFolder basekubectl kustomize . --enable-helm' +
+          'crdsFolder crdsPlain YAML files, read as they are',
+      ],
     ],
   ])('says what it asks for: $action', async (repository, head, rows) => {
     renderApp({ backend: backend().on('GET', '/api/proposals', { items: [{ ...proposal('ask', ''), repository }] }) });
@@ -453,6 +475,22 @@ describe('a repository request', () => {
     expect(card.querySelector('h3')!.textContent).toBe(head);
     expect([...card.querySelectorAll('tr')].map((r) => r.textContent)).toEqual(rows);
     expect([...card.querySelectorAll('.acts .btn')].map((b) => b.textContent)).toEqual(['Review request', 'Dismiss']);
+  });
+
+  const marked = { ...sreConfig('Enabled'), metadata: { name: 'default', labels: { 'kustomize.toolkit.fluxcd.io/name': 'kaddie', 'kustomize.toolkit.fluxcd.io/namespace': 'flux-system' } } };
+  const BY = 'Flux Kustomization (flux-system/kaddie) deploys Kaddie’s settings from git, so a sync may ';
+  const added = { action: 'Add', name: 'platform', url: 'https://git.example.com/platform.git', targetBranch: 'main', deployPaths };
+  it.each<[string, object, string, object, string | null]>([
+    ['open, and marked', marked, '', added, `${BY}remove this entry. Once this is applied, Kaddie drafts a pull request that adds it to the manifest, or tells you that it has to be added there by hand.`],
+    ['open, marked, for a repository that is registered', marked, '', { action: 'Set', name: 'platform', deployPaths }, `${BY}undo this change. Once this is applied, Kaddie drafts a pull request that makes it in the manifest, or tells you that it has to be made there by hand.`],
+    ['open, and not marked', sreConfig('Enabled'), '', added, null],
+    ['failed, and marked', marked, 'Failed', added, null],
+  ])('says that a sync may undo it only while it is open and the settings are deployed from git: %s', async (_, config, phase, repository, note) => {
+    const { services } = renderApp({ backend: backend().on('GET', SRECONFIG_PATH, config).on('GET', '/api/proposals', { items: [{ ...proposal('ask', '', phase), repository }] }) });
+    await read();
+    await waitFor(() => expect(services.data.runState.get().value).toBeDefined());
+    const card = cards().find((c) => c.dataset.key !== WARNING)!;
+    expect(card.querySelector('.kube')?.textContent ?? null).toBe(note);
   });
 });
 

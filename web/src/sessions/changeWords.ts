@@ -1,12 +1,16 @@
 /* What the parts of a change say: one request's lines, the headline, and what the dry run means for the whole
    change. */
 import { arr, obj, splitApiVersion, str } from '../api/decode';
-import type { DryRun, ListEntry, LiveOnlyEntry, ProposalView, ReadType, RenderedPreview } from '../api/exec';
-import { AGENT_READ_ROLE, type RenderStatus } from '../api/k8s';
+import type { DryRun, ListEntry, LiveOnlyEntry, ProposalView, ReadType, RenderedPreview, RepositoryRequest } from '../api/exec';
+import { AGENT_READ_ROLE, type LiveProposal, type RbacRule, type RenderStatus } from '../api/k8s';
 import type { ObjectRefData } from '../api/types';
 import { plural } from '../ui/words';
 import type { RequestResult } from './change';
 import { changeRequest, parsedBody, requestFields, type ChangeRequest, type Field } from './fields';
+
+/** The requests of a change. Those of a Git change are the rendered ones: none until it is rendered. */
+export const requestsOf = ({ spec, status }: LiveProposal): ChangeRequest[] =>
+  arr(spec.type === 'Git' ? status?.render?.requests : spec.api?.requests).map(changeRequest);
 
 /* ---------- One request ---------- */
 
@@ -172,6 +176,25 @@ export function renderProblem({ phase, reason = '', deployPaths = [] }: RenderSt
   return { lead: '', text: `Kaddie couldn’t render this change. ${failed.join('. ')}` };
 }
 
+/** The words for a reason the server gives, or `other` and the reason itself. */
+export const wordsFor = (known: Record<string, string>, reason: string | undefined, other: string): string => {
+  if (!reason) return `${other}.`;
+  return (Object.hasOwn(known, reason) ? known[reason] : undefined) ?? `${other}: ${reason}.`;
+};
+
+/** By status.pushFailure.reason (pkg/gitpush). */
+const NOT_OPENED: Record<string, string> = {
+  BaseTooOld: 'The branch moved on.',
+  EditsDontApply: 'The edits no longer fit the files.',
+  TreeMismatch: 'What would be pushed is not what was reviewed.',
+  TooLarge: 'It is too large for one pull request.',
+};
+
+export const notOpenedLine = (reason: string | undefined): string => wordsFor(NOT_OPENED, reason, 'The pull request couldn’t be opened');
+
+/** What "Ask Kaddie for a new change" sends when no pull request was opened. */
+export const REDO_PULL_REQUEST = 'The pull request wasn’t opened. Draft a new change.';
+
 const FIELD_NAMES: [RegExp, string][] = [
   [/limits\.memory$/, 'memory limit'],
   [/requests\.memory$/, 'memory request'],
@@ -209,7 +232,36 @@ export function removedReadType(requests: readonly ChangeRequest[]): ReadType | 
   return groups.length === 1 && resources.length === 1 ? { group: str(groups[0]), resource: str(resources[0]) } : undefined;
 }
 
-export function headlineOf(requests: readonly Named[], readType: string | undefined, removedType?: string): string {
+const strings = (v: unknown): string[] => arr(v).map(str);
+
+/** The same for two RBAC rules that allow the same. */
+const ruleKey = (rule: unknown): string => {
+  const r = obj(rule);
+  return JSON.stringify([r.apiGroups, r.resources, r.verbs, r.resourceNames, r.nonResourceURLs].map((list) => strings(list).sort()));
+};
+
+/**
+ * The one type a Git change lets Kaddie read. Its rendered patch holds every rule of the read role, so the rule it
+ * adds is the one that `live`, the rules of the role in the cluster, lacks. None for a change that does anything
+ * else as well, such as drop a live rule.
+ */
+export function addedReadType(p: LiveProposal, live: readonly RbacRule[]): ReadType | undefined {
+  const [request, more] = p.spec.type === 'Git' ? requestsOf(p) : [];
+  if (!request || more || !patchesReadRole(request)) return undefined;
+  const { rules, ...rest } = obj(parsedBody(request));
+  if (Object.keys(rest).length > 0) return undefined;
+  const had = new Set(live.map(ruleKey));
+  const has = new Set(arr(rules).map(ruleKey));
+  const added = arr(rules).filter((r) => !had.has(ruleKey(r)));
+  if (added.length !== 1 || [...had].some((key) => !has.has(key))) return undefined;
+  const [group] = strings(obj(added[0]).apiGroups);
+  const [resource] = strings(obj(added[0]).resources);
+  if (group === undefined || !resource) return undefined;
+  const read: RbacRule = { apiGroups: [group], resources: [resource], verbs: ['get', 'list', 'watch'] };
+  return ruleKey(added[0]) === ruleKey(read) ? { group, resource } : undefined;
+}
+
+function headlineOf(requests: readonly Named[], readType: string | undefined, removedType?: string): string {
   if (readType) return `Let Kaddie read ${readType}`;
   if (removedType) return `Stop Kaddie reading ${removedType}`;
   const [r, next] = requests;
@@ -223,10 +275,13 @@ export function headlineOf(requests: readonly Named[], readType: string | undefi
   return `Change ${field ? `the ${field[1]} of ${name}` : `${kind} ${name}`}${more(1)}`;
 }
 
+const repositoryHead = (r: RepositoryRequest): string => `${r.action === 'Add' ? 'Register the repository' : 'Set the deploy paths of'} ${r.name}`;
+
 /** The name a change goes by everywhere. SREProposal has no title field. */
 export function headline(view: ProposalView, kindOf: KindOf): string {
-  const { spec, status } = view.proposal;
-  const requests = arr(spec.type === 'Git' ? status?.render?.requests : spec.api?.requests).map(changeRequest);
+  if (view.repository) return repositoryHead(view.repository);
+  const { spec } = view.proposal;
+  const requests = requestsOf(view.proposal);
   if (spec.type === 'Git' && requests.length === 0) {
     const edits = arr(spec.git?.edits);
     return edits.length === 1 ? `Edit ${str(obj(edits[0]).path)}` : `Edit ${edits.length} files in ${spec.git?.repository ?? ''}`;

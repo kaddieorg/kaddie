@@ -44,7 +44,8 @@ function InCluster({ block, folds }: { block: GitBlock; folds: Folds }) {
   );
 }
 
-function Repository({ name }: { name: string }) {
+/** Where the pull request of a change goes. */
+export function Repository({ name }: { name: string }) {
   const branch = useResource(useData().runState).value?.repositories.find((r) => r.name === name)?.targetBranch;
   return (
     <p className="by">

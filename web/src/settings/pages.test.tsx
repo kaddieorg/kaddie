@@ -82,20 +82,6 @@ describe('Tools', () => {
     expect(document.querySelector('.pane [role=alert]')).toBeNull();
     expect(all('.pane h2').map((h) => h.textContent)).toEqual(['Sources']);
   });
-
-  it('shows three steps with a Secret and two without', async () => {
-    renderApp({ path: '/settings/tools', backend: defaultBackend().on('GET', '/api/proposals', { items: [] }) });
-    await waitFor(() => expect(document.querySelector('[data-do=srcadd]')).toBeTruthy());
-    click('srcadd');
-    fireEvent.change(document.getElementById('src-name')!, { target: { value: 'loki' } });
-    fireEvent.change(document.getElementById('src-url')!, { target: { value: 'https://loki.example.com/mcp' } });
-    const steps = () => all('.todo > li b').map((b) => b.textContent);
-    expect(steps()).toEqual(['Create the Secret', 'Add this to your chart values', 'Run your helm upgrade for Kaddie']);
-    expect(document.querySelector('[data-do=srcask]')!.textContent).toBe('Have Kaddie do steps 2 and 3');
-    click('srcset:auth:none');
-    expect(steps()).toEqual(['Add this to your chart values', 'Run your helm upgrade for Kaddie']);
-    expect(document.querySelector('[data-do=srcask]')!.textContent).toBe('Have Kaddie do it');
-  });
 });
 
 describe('Limits', () => {

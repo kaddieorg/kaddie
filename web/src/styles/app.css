@@ -423,7 +423,6 @@ dialog > header { display: flex; align-items: center; gap: var(--space-4); paddi
 .trow b code { font: 500 14px/22px var(--font-mono); } .goal { max-width: 68ch; }
 .trow small, .opts small { margin-left: 6px; padding: 1px 8px; border-radius: 999px; font: 500 12px/18px var(--font-sans); vertical-align: 1px; }
 .trow small { border: 1px solid var(--line); color: var(--ink-muted); } .opts small { background: var(--ink); color: var(--surface); }
-.trow:disabled { cursor: default; } .trow:disabled:hover { background: none; }
 /* Run state: rows that only report it, and the box under them. */
 .opts.fixed button::after { display: none; } .opts.fixed :disabled { cursor: default; }
 .opts + .soft + .confirm { margin-top: var(--space-3); } .confirm .seg { justify-self: start; background: var(--surface); }
@@ -463,11 +462,12 @@ dialog > header { display: flex; align-items: center; gap: var(--space-4); paddi
 .fld { display: grid; align-content: start; gap: 6px; } .fld label, .lbl { font: 600 14px/20px var(--font-sans); } .fld .seg { justify-self: start; } .fld.bad .inp { border-color: var(--bad); } .fld .err, .fld .soft { font-size: 13px; line-height: 18px; }
 .srctools { display: grid; gap: var(--space-3); } .srctools > .btn { justify-self: start; } .tool { display: grid; gap: var(--space-3); padding: var(--space-4); border-radius: var(--radius-md); background: var(--surface-subtle); } .tool > .btn { justify-self: start; }
 .out { padding-top: var(--space-4); border-top: 1px solid var(--line); }
-/* The other way to finish: text, then its button, one over the other. */
 .adder .shead { margin: -6px -8px 0 0; } .adder .shead .btn { color: var(--ink-muted); }
-.orkaddie { display: grid; gap: var(--space-3); justify-items: start; margin-top: var(--space-6); padding-top: var(--space-4); border-top: 1px solid var(--line); }
 .todo { display: grid; gap: var(--space-4); counter-reset: todo; } .todo > li { position: relative; display: grid; gap: 6px; padding-left: 36px; counter-increment: todo; } .todo > li::before { content: counter(todo); position: absolute; left: 0; top: -1px; width: 24px; height: 24px; border-radius: 50%; background: var(--ink); color: var(--surface); font: 600 13px/24px var(--font-sans); text-align: center; }
 .copy { position: relative; } .copy pre { overflow-x: auto; padding: var(--space-3) 104px var(--space-3) var(--space-4); border-radius: var(--radius-sm); background: var(--surface-subtle); font: 400 13px/20px var(--font-mono); } .copy .btn { position: absolute; top: 6px; right: 6px; background: var(--surface); } .copy .btn .i { width: 16px; height: 16px; }
+.todo.solo > li { padding-left: 0; } .todo.solo > li::before { display: none; } .out .byhand { margin-top: var(--space-4); }
+.ins { display: grid; gap: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--line); } .ins > .soft { margin-top: calc(-1 * var(--space-2)); } .ins .in { display: grid; gap: 6px; } .ins .in > p small { margin-left: 6px; font: var(--text-body-s); color: var(--ink-muted); } .ins .in label { font: 500 13px/18px var(--font-sans); color: var(--ink-muted); }
+.srcacts { display: grid; gap: var(--space-3); padding: var(--space-3) var(--space-4) var(--space-4) 60px; border-top: 1px solid var(--line); } .srcacts .btn .i { width: 18px; height: 18px; } @container (max-width: 560px) { .srcacts { padding-left: var(--space-4); } }
 /* Limits */
 .rows.limits .num { flex: none; font: 500 15px/22px var(--font-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
 @container (max-width: 560px) { .grid2, .tlist li { grid-template-columns: minmax(0, 1fr); } .trigs .tlist li { padding-left: var(--space-4); } .adder { padding: var(--space-4); } .kv { grid-template-columns: minmax(0, 1fr); gap: 0; } .kv dd { margin-bottom: var(--space-2); } .copy pre { padding-right: var(--space-4); padding-top: 48px; } .deck .prop { grid-template-columns: minmax(0, 1fr); } .deck .prop > .btn, .prop > .pager { grid-column: 1; grid-row: auto; } .prop > .pager { margin: var(--space-2) 0 0 -6px; } .rows.limits li, .rows.kinds li { flex-wrap: wrap; } .rows.limits .it, .rows.kinds .it { flex: 1 1 100%; } .rows.kinds .act { width: auto; margin-left: auto; } .setrow { align-items: flex-start; } }

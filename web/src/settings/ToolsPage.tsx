@@ -1,16 +1,18 @@
-/* Settings, Tools: the sources Kaddie reads outside the cluster, its built-in tools, and "Add a source". */
-import { useEffect, useRef, useState, type RefObject } from 'react';
+/* Settings, Tools: the sources Kaddie reads outside the cluster, its built-in tools, and what Kaddie can be asked to do
+   with a source: add, edit, fix or remove it. */
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 
 import type { Tool, ToolCatalog, ToolSource } from '../api/tools';
 import { Text } from '../components/Text';
+import { useFeedActions } from '../feed/actions';
 import { useData } from '../services';
 import { useResource } from '../state/resource';
 import { Icon } from '../ui/Icon';
 import { plural } from '../ui/words';
 import { AddSource } from './AddSource';
 import { ChangeDeck } from './ChangeDeck';
-import { PageHeader, Read, useReadAgainWhenApplied } from './parts';
-import type { SourceForm } from './source';
+import { PageHeader, Read, stopOf, useReadAgainWhenApplied, WhyOff } from './parts';
+import { editAsk, removeAsk, type SourceForm } from './source';
 
 /* The words for why a source is not served, keyed by the reason the server gives (docs/tools.md). Fixed text. */
 const REASONS: Readonly<Record<string, readonly [string, string]>> = {
@@ -32,7 +34,7 @@ const reasonText = (reason: string): string => {
 export interface ToolsView {
   adding: boolean;
   form: SourceForm;
-  /** The one source whose tools are listed. */
+  /** The one source whose tools and actions are shown. */
   open: string;
 }
 
@@ -130,7 +132,7 @@ function Source({ source, open, onToggle }: { source: ToolSource; open: boolean;
   const kind = source.type === 'mcp' ? 'MCP server' : source.type === 'http' ? 'HTTP API' : '';
   return (
     <li>
-      <button type="button" className="trow" data-do={`srcopen:${source.name}`} aria-expanded={open} disabled={!source.tools.length} onClick={onToggle}>
+      <button type="button" className="trow" data-do={`srcopen:${source.name}`} aria-expanded={open} onClick={onToggle}>
         <span className={`st ${source.reason ? 'bad' : 'ok'}`}>
           <Icon name={source.reason ? 'bad' : 'check'} />
         </span>
@@ -160,10 +162,37 @@ function Source({ source, open, onToggle }: { source: ToolSource; open: boolean;
             </>
           )}
         </span>
-        {source.tools.length > 0 && <Icon name="down" className="chev" />}
+        <Icon name="down" className="chev" />
       </button>
-      {open && source.tools.length > 0 && <ToolList tools={source.tools} />}
+      {open && (
+        <>
+          {source.tools.length > 0 && <ToolList tools={source.tools} />}
+          <SourceActions source={source} />
+        </>
+      )}
     </li>
+  );
+}
+
+function SourceActions({ source: { name, reason } }: { source: ToolSource }) {
+  const { compose } = useFeedActions();
+  const id = useId();
+  const stop = stopOf(useResource(useData().runState).value);
+  const why = stop ? id : undefined;
+  return (
+    <div className="srcacts">
+      <WhyOff cant="change a source" id={id} />
+      <div className="acts">
+        <button type="button" className={reason ? 'btn pri' : 'btn'} data-do={`srceditask:${name}`} disabled={!!stop} aria-describedby={why} onClick={() => compose(editAsk(name))}>
+          <Icon name="edit" />
+          {reason ? 'Fix source' : 'Edit source'}
+        </button>
+        <button type="button" className="btn t-bad" data-do={`srcdelask:${name}`} disabled={!!stop} aria-describedby={why} onClick={() => compose(removeAsk(name))}>
+          <Icon name="trash" />
+          Remove source
+        </button>
+      </div>
+    </div>
   );
 }
 

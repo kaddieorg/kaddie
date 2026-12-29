@@ -28,6 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
+	"github.com/kaddieorg/kaddie/pkg/gitadapter/source"
 	"github.com/kaddieorg/kaddie/pkg/gitproposal"
 	"github.com/kaddieorg/kaddie/pkg/gitrepo"
 	"github.com/kaddieorg/kaddie/pkg/render"
@@ -83,7 +84,7 @@ type rig struct {
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	r := &rig{t: t, host: githost.New(t), mode: fixedMode(v1alpha1.ModeEnabled)}
-	r.host.Intercept = r.host.GiteaCommits
+	r.host.Gitea = true
 	r.repo = r.host.Repo(t, "acme/infra.git")
 	r.repo.ServeAnyCommit()
 	credentials := t.TempDir()
@@ -107,10 +108,9 @@ func newRig(t *testing.T) *rig {
 			RepoBytes: 1 << 20, RepoFiles: 100, Status: preview.Limits{Requests: 200, Bytes: 512 << 10}, RerenderOnConfigChange: true,
 		},
 		Cached: kube, Live: kube, Mode: &r.mode, Discovery: fakeDiscovery{}, Sandbox: &r.sandbox,
-		Credentials: gitrepo.NewCredentials(credentials, "kaddie-git-credentials"),
-		NewClient: func(u *url.URL) (*egress.Client, error) {
+		Hosts: source.NewHosts(gitrepo.NewCredentials(credentials, "kaddie-git-credentials"), func(u *url.URL) (*egress.Client, error) {
 			return egress.New(egress.Config{URL: u, CA: r.host.CA(), AllowLoopback: true})
-		},
+		}, 1<<20),
 		WorkDir: filepath.Join(t.TempDir(), "render"), Metrics: NewMetrics(), Log: slog.New(slog.NewJSONHandler(&r.logs, nil)),
 	})
 	return r
@@ -200,7 +200,7 @@ func TestGT13_TheAgeOfTheBaseCommit(t *testing.T) {
 		"500 commits behind":   {map[string]string{"base": "0", "tip": "500"}, ""},
 		"501 commits behind":   {map[string]string{"base": "0", "tip": "501"}, reasonBaseTooOld},
 		"not an ancestor":      {map[string]string{"base": "1", "tip": "1"}, reasonBaseTooOld},
-		"no answer that helps": {map[string]string{"base": "many"}, reasonGitHost},
+		"no answer that helps": {map[string]string{"base": "many"}, source.GitHost},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
@@ -216,7 +216,7 @@ func TestGT13_TheAgeOfTheBaseCommit(t *testing.T) {
 			}
 			r.propose(base, toTwo)
 			switch tc.reason {
-			case reasonGitHost:
+			case source.GitHost:
 				r.retries(tc.reason)
 			case "":
 				expect(t, r.rendered(), v1alpha1.RenderPhaseRendered, "")

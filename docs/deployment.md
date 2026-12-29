@@ -354,9 +354,12 @@ kaddie-sessions can reach it too. Declare only what the driver needs.
 ## kaddie-git-adapter
 
 kaddie-git-adapter renders each Git proposal before and after its change, and
-records in the proposal what would change in the cluster. It does nothing
-until a repository is registered in `SREConfig/default` and the git
-credentials Secret has a key for its host.
+records in the proposal what would change in the cluster. Once an operator
+approves the proposal in kaddie-ui, it pushes the change as one commit to a new
+branch, `kaddie/<proposal UID>`, and opens a pull request. It never merges, and
+never pushes to a branch that exists. It does nothing until a repository is
+registered in `SREConfig/default` and the git credentials Secret has a key for
+its host.
 
 The pod has two containers. `controller` talks to the Kubernetes API and to
 your git hosts. `render-sandbox` runs Helm and Kustomize on what the repository
@@ -384,6 +387,46 @@ For `kubeAPIServer`, use the addresses and port of
 `kubectl get endpoints kubernetes`. Most network plugins check the address
 behind the Service, not the Service's own. The same holds for a git host that
 runs in the cluster: use the addresses and port of its pods.
+
+### Access to the git host
+
+Pull requests need Gitea, or a host with the same API such as Forgejo. For any
+other host, such as github.com, kaddie-git-adapter pushes nothing and logs
+`GitHostNotSupported`.
+
+Give kaddie a user of its own on the git host, with write access to the
+registered repositories and no administrator rights. The key in the git
+credentials Secret is a token of that user with the scopes `write:repository`
+and `write:issue`. kaddie-tools reads with the same token.
+
+The token could also push to other branches, so protect them on the host:
+
+- Allow no direct push to the target branch, and require an approval by
+  someone other than kaddie's user to merge.
+- Allow kaddie's user to push only to `kaddie/**`.
+
+### When an approved proposal gets no pull request
+
+`status.pushFailure.reason` names a failure that closes the proposal:
+
+| Reason | Meaning |
+|---|---|
+| `BaseTooOld` | The commit that the change starts from isn't on the target branch, or is more than 500 commits behind. |
+| `EditsDontApply` | An edit doesn't apply to that commit. `details` names the edit. |
+| `TreeMismatch` | The files that the edits make aren't the ones that the operator approved. |
+| `TooLarge` | The repository is over `gitAdapter.limits.repoBytes` or `repoFiles`. |
+
+kaddie-git-adapter tries again after any other failure, at most a minute later
+each time. The log line `no pull request yet, will try again` and the metric
+`kaddie_git_adapter_push_failures_total` give the reason:
+
+| Reason | What to do |
+|---|---|
+| `NoGitCredential` | Add a key for the host to the git credentials Secret. |
+| `GitCredentialRefused` | Check the token's scopes and its user's access. |
+| `PushRejected` | Check that the branch rules let kaddie's user push to `kaddie/**`. |
+| `ForeignBranch` | The proposal's branch holds a commit that kaddie-git-adapter didn't make. Delete the branch. |
+| `PullRequestExists` | Someone opened or changed a pull request from the proposal's branch. Close it. |
 
 ### Limits
 

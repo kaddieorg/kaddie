@@ -33,7 +33,7 @@ var commitID = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 // baseSHA, and whether the repository is one of the registered ones.
 func Validate(g *v1alpha1.GitProposal, registered []v1alpha1.Repository) []Finding {
 	var out []Finding
-	if _, ok := repositoryNamed(registered, g.Repository); !ok {
+	if _, ok := RepositoryNamed(registered, g.Repository); !ok {
 		out = append(out, Finding{UnregisteredRepository, NoEdit, "The proposal names a repository that is not registered in SREConfig."})
 	}
 	if !commitID.MatchString(g.BaseSHA) {
@@ -50,7 +50,8 @@ func Validate(g *v1alpha1.GitProposal, registered []v1alpha1.Repository) []Findi
 	return out
 }
 
-func repositoryNamed(registered []v1alpha1.Repository, name string) (v1alpha1.Repository, bool) {
+// RepositoryNamed returns the registered entry with the name, if there is one.
+func RepositoryNamed(registered []v1alpha1.Repository, name string) (v1alpha1.Repository, bool) {
 	i := slices.IndexFunc(registered, func(r v1alpha1.Repository) bool { return r.Name == name })
 	if i < 0 {
 		return v1alpha1.Repository{}, false

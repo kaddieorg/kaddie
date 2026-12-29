@@ -3,6 +3,7 @@ module github.com/kaddieorg/kaddie
 go 1.27
 
 require (
+	github.com/ProtonMail/go-crypto v1.4.1
 	github.com/anthropics/anthropic-sdk-go/v2 v2.18.0
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/go-git/go-billy/v5 v5.9.2
@@ -52,7 +53,6 @@ require (
 	github.com/Masterminds/sprig/v3 v3.3.0 // indirect
 	github.com/Masterminds/squirrel v1.5.4 // indirect
 	github.com/Masterminds/vcs v1.13.3 // indirect
-	github.com/ProtonMail/go-crypto v1.4.1 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
 	github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect

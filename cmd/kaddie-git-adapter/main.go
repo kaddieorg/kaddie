@@ -1,6 +1,8 @@
-// Command kaddie-git-adapter shows what a Git proposal would change in the
-// cluster: it renders the deploy paths that the proposal affects, before and
-// after its edits, and records the difference in status.render (GitOps §8).
+// Command kaddie-git-adapter takes a Git proposal to its pull request. It
+// renders the deploy paths that the proposal affects, before and after its
+// edits, and records the difference in status.render (GitOps §8). Once an
+// operator approved the proposal, it pushes the edits as one commit to a branch
+// of their own and opens the pull request (GitOps §9).
 //
 // It has two entry points, one for each container of the pod. The controller
 // holds the ServiceAccount token and the git credentials. render-sandbox runs
@@ -35,8 +37,9 @@ const (
 
 	metricsAddress = ":9090"
 	credentialsDir = "/var/run/secrets/kaddie/git" //nolint:gosec // G101: a directory, not a credential.
-	// workDir is on the volume that both containers mount at /work.
-	workDir = "/work/render"
+	// Both are on the volume that the two containers mount at /work.
+	renderDir = "/work/render"
+	pushDir   = "/work/push"
 )
 
 const (
@@ -122,7 +125,7 @@ func runController(ctx context.Context, args []string, stderr io.Writer) int {
 	ctrllog.SetLogger(logr.FromSlogHandler(log.Handler()))
 	cfg := gitadapter.Config{
 		Render: st.Render, SandboxSocket: st.SandboxSocket,
-		GitCredentialsDir: credentialsDir, GitCredentialsSecret: *gitSecret, WorkDir: workDir, Log: log,
+		GitCredentialsDir: credentialsDir, GitCredentialsSecret: *gitSecret, RenderDir: renderDir, PushDir: pushDir, Log: log,
 	}
 	if *leaderElect {
 		host, err := os.Hostname()

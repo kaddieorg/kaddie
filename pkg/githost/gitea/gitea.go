@@ -62,6 +62,36 @@ func join(u *url.URL, segments ...string) *url.URL {
 	return u.JoinPath(escaped...)
 }
 
+// Recognize fails with githost.ErrOtherHost unless the host has Gitea's API,
+// which a host that serves the repository over git needn't have. It asks
+// without the credential.
+func (r *Repository) Recognize(ctx context.Context) error {
+	const doing = "read the git host's version"
+	u := r.api.JoinPath("..", "..", "..", "version")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return fmt.Errorf("%s: %w", doing, err)
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := r.HTTP.Do(req)
+	if err != nil {
+		return fmt.Errorf("%s: %w", doing, err)
+	}
+	defer resp.Body.Close()
+	var answer struct{ Version, Message string }
+	decoded := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&answer) == nil
+	switch {
+	case resp.StatusCode >= http.StatusInternalServerError, resp.StatusCode == http.StatusTooManyRequests:
+		return fmt.Errorf("%s: %w", doing, githost.StatusError(resp.StatusCode))
+	case decoded && resp.StatusCode == http.StatusOK && answer.Version != "":
+		return nil
+	// What Gitea answers when it shows nothing to a visitor who isn't signed in.
+	case decoded && resp.StatusCode == http.StatusForbidden && answer.Message != "":
+		return nil
+	}
+	return githost.ErrOtherHost
+}
+
 func (r *Repository) Distance(ctx context.Context, base, tip plumbing.Hash) (commits int, ancestor bool, err error) {
 	outside, err := r.countCommits(ctx, base, tip)
 	if answered(err, http.StatusNotFound) {
@@ -189,14 +219,8 @@ func (r *Repository) SetStatus(ctx context.Context, sha plumbing.Hash, status gi
 
 func (r *Repository) path(segments ...string) *url.URL { return join(r.api, segments...) }
 
-// statusError is an answer the call doesn't expect. It leaves out the host's
-// text, which can repeat what was sent.
-type statusError int
-
-func (e statusError) Error() string { return fmt.Sprintf("the git host answered HTTP %d", int(e)) }
-
 func answered(err error, status int) bool {
-	var e statusError
+	var e githost.StatusError
 	return errors.As(err, &e) && int(e) == status
 }
 
@@ -250,5 +274,5 @@ func (r *Repository) send(ctx context.Context, doing, method string, u *url.URL,
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return nil, fmt.Errorf("%s: %w", doing, gitrepo.ErrUnauthorized)
 	}
-	return nil, fmt.Errorf("%s: %w", doing, statusError(resp.StatusCode))
+	return nil, fmt.Errorf("%s: %w", doing, githost.StatusError(resp.StatusCode))
 }

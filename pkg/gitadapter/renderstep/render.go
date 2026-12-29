@@ -4,22 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/go-git/go-git/v5/plumbing"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/discovery"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
-	"github.com/kaddieorg/kaddie/pkg/githost"
-	"github.com/kaddieorg/kaddie/pkg/githost/gitea"
+	"github.com/kaddieorg/kaddie/pkg/gitadapter/source"
 	"github.com/kaddieorg/kaddie/pkg/gitproposal"
 	"github.com/kaddieorg/kaddie/pkg/gitproposal/gitbase"
 	"github.com/kaddieorg/kaddie/pkg/gitrepo"
@@ -30,9 +27,6 @@ import (
 )
 
 const (
-	// maxBaseAge is how many commits the base may be behind the tip (GitOps
-	// §7.1.2 item 5).
-	maxBaseAge = 500
 	// maxInterruptions is how often a render may take the sandbox down before
 	// it counts as one that needs too much memory.
 	maxInterruptions = 3
@@ -77,7 +71,7 @@ func (s *Step) render(ctx context.Context, p *v1alpha1.SREProposal, repo v1alpha
 		return v1alpha1.RenderStatus{}, err
 	}
 	if status, err = preview.Status(status, outcomes, s.Status); err != nil {
-		return v1alpha1.RenderStatus{}, &retryError{reason: reasonInternal}
+		return v1alpha1.RenderStatus{}, &source.Retry{Reason: source.Internal}
 	}
 	if status.Reason == "" {
 		status.Reason = finding
@@ -141,7 +135,7 @@ func (s *Step) path(name string) string { return filepath.Join(s.WorkDir, name) 
 // fetch returns the tree of the base commit, after checking its age (GitOps
 // §7.1.2 item 5).
 func (s *Step) fetch(ctx context.Context, repo v1alpha1.Repository, baseSHA string) (*gitrepo.Tree, error) {
-	host, err := s.host(repo)
+	host, err := s.Hosts.Open(repo)
 	if err != nil {
 		return nil, err
 	}
@@ -149,65 +143,13 @@ func (s *Step) fetch(ctx context.Context, repo v1alpha1.Repository, baseSHA stri
 	defer cancel()
 	tip, err := host.Tip(ctx, repo.TargetBranch)
 	if err != nil {
-		return nil, hostError(err)
+		return nil, treeError(source.HostError(err))
 	}
-	// go-git reads SHA-1 repositories only, and none of their commits has a
-	// longer ID.
-	if len(baseSHA) != len(tip.String()) {
-		return nil, &failedError{reasonBaseTooOld}
-	}
-	base := plumbing.NewHash(baseSHA)
-	if base != tip {
-		commits, ancestor, err := host.Distance(ctx, base, tip)
-		if err != nil {
-			err = hostError(err)
-			var retry *retryError
-			if errors.As(err, &retry) && retry.detail == "" {
-				retry.detail = "the git host's API didn't say how old the base commit is"
-			}
-			return nil, err
-		}
-		if !ancestor || commits > maxBaseAge {
-			return nil, &failedError{reasonBaseTooOld}
-		}
-	}
-	if err := host.Fetch(ctx, base, s.path(objectsDir), s.RepoBytes); err != nil {
-		return nil, hostError(err)
-	}
-	tree, err := gitrepo.Open(s.path(objectsDir), base)
+	tree, err := source.FetchBase(ctx, host, tip, baseSHA, s.path(objectsDir), s.RepoBytes)
 	if err != nil {
 		return nil, treeError(err)
 	}
 	return tree, nil
-}
-
-// host returns the git host of repo with the credential its Secret holds now.
-func (s *Step) host(repo v1alpha1.Repository) (githost.Repository, error) {
-	unsupported := &retryError{reason: reasonURLNotSupported}
-	u, err := url.Parse(repo.URL)
-	if err != nil || u.Hostname() == "" {
-		return nil, unsupported
-	}
-	credential, err := s.Credentials.For(u.Hostname())
-	if err != nil {
-		return nil, hostError(err)
-	}
-	origin := strings.ToLower(u.Scheme + "://" + u.Host)
-	c := s.clients[origin]
-	if c == nil {
-		if c, err = s.NewClient(u); err != nil {
-			return nil, unsupported
-		}
-		s.clients[origin] = c
-	}
-	// The protocol adds a little to a pack, whose own limit must be the one
-	// that is reached.
-	limit := s.RepoBytes + s.RepoBytes/16 + 1<<20
-	host, err := gitea.New(gitrepo.Remote{URL: u, HTTP: c.HTTPClient(limit), Credential: credential})
-	if err != nil {
-		return nil, unsupported
-	}
-	return host, nil
 }
 
 // writeChanges applies changes to a checkout of the tree they were made from.
@@ -277,7 +219,7 @@ func (s *Step) readCluster(ctx context.Context) (clusterReading, error) {
 	ctx, cancel := context.WithTimeout(ctx, discoveryTimeout)
 	defer cancel()
 	unavailable := func(err error) (clusterReading, error) {
-		return clusterReading{}, &retryError{reason: reasonDiscovery, detail: cause(err)}
+		return clusterReading{}, &source.Retry{Reason: reasonDiscovery, Detail: source.Cause(err)}
 	}
 	server, err := s.Discovery.ServerVersionWithContext(ctx)
 	if err != nil {
@@ -313,7 +255,7 @@ func (s *Step) renderDeployPaths(ctx context.Context, affected []v1alpha1.Deploy
 		}
 		o := &outcomes[i]
 		o.Requests, o.Err = s.renderDeployPath(ctx, o.DeployPath, cluster, known)
-		var retry *retryError
+		var retry *source.Retry
 		if errors.As(o.Err, &retry) {
 			return nil, retry
 		}
@@ -340,7 +282,7 @@ func (s *Step) renderDeployPath(ctx context.Context, d v1alpha1.DeployPath, clus
 		// The error may only mean that the kind's group couldn't be read.
 		for _, o := range slices.Concat(renders[0], renders[1]) {
 			if gv := o.GroupVersionKind().GroupVersion(); cluster.unread[gv] != nil {
-				return nil, &retryError{reason: reasonDiscovery, detail: gv.String()}
+				return nil, &source.Retry{Reason: reasonDiscovery, Detail: gv.String()}
 			}
 		}
 	}
@@ -355,10 +297,10 @@ func (s *Step) renderTree(ctx context.Context, tree string, d v1alpha1.DeployPat
 		s.Metrics.duration.WithLabelValues(string(d.Tool)).Observe(time.Since(started).Seconds())
 		return objects, err
 	case !errors.Is(err, sandbox.ErrInterrupted):
-		return nil, &retryError{reason: reasonSandbox, detail: cause(err)}
+		return nil, &source.Retry{Reason: reasonSandbox, Detail: source.Cause(err)}
 	}
 	if known.interruptions++; known.interruptions < maxInterruptions {
-		return nil, &retryError{reason: reasonInterrupted, detail: fmt.Sprintf("%d of %d", known.interruptions, maxInterruptions)}
+		return nil, &source.Retry{Reason: reasonInterrupted, Detail: fmt.Sprintf("%d of %d", known.interruptions, maxInterruptions)}
 	}
 	return nil, &render.LimitError{Limit: render.LimitMemory}
 }

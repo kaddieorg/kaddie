@@ -78,7 +78,7 @@ func newAdapterRig(t *testing.T) *adapterRig {
 	deleteSREConfig(t)
 	grantSampleRole(t)
 	r := &adapterRig{host: githost.New(t), credentials: t.TempDir(), logs: &syncBuffer{}}
-	r.host.Intercept = r.host.GiteaCommits
+	r.host.Gitea = true
 	r.repo = r.host.Repo(t, "acme/infra.git")
 	r.repo.ServeAnyCommit()
 	r.setCredential(t)
@@ -94,7 +94,8 @@ func newAdapterRig(t *testing.T) *adapterRig {
 			Limits:    sandbox.Limits{Timeout: time.Minute, MemoryBytes: 512 << 20, OutputBytes: 10 << 20, Objects: 5000},
 			RepoBytes: 16 << 20, RepoFiles: 1000, Status: preview.Limits{Requests: 200, Bytes: 512 << 10}, RerenderOnConfigChange: true,
 		},
-		SandboxSocket: serveSandbox(t), GitCredentialsDir: r.credentials, GitCredentialsSecret: "kaddie-git-credentials", WorkDir: filepath.Join(t.TempDir(), "render"),
+		SandboxSocket: serveSandbox(t), GitCredentialsDir: r.credentials, GitCredentialsSecret: "kaddie-git-credentials",
+		RenderDir: filepath.Join(t.TempDir(), "render"), PushDir: filepath.Join(t.TempDir(), "push"),
 		GitClient: func(u *url.URL) (*egress.Client, error) {
 			return egress.New(egress.Config{URL: u, CA: r.host.CA(), AllowLoopback: true})
 		},
@@ -455,10 +456,8 @@ func TestARenderFollowsTheDeployPathUntilTheApproval(t *testing.T) {
 		r.waitRender(t, p, anyRender)
 	}
 	approved = r.waitRender(t, approved, anyRender)
-	approved.Status.Approval = &v1.ApprovalStatus{Phase: v1.ApprovalPhaseReadyForPR, ActedBy: "alice@example.com", HeadTreeSHA: approved.Status.Render.HeadTreeSHA}
-	if err := k8s.Status().Update(ctx, approved); err != nil {
-		t.Fatal(err)
-	}
+	approveTree(t, approved, approved.Status.Render.HeadTreeSHA)
+	approved = r.waitOutcome(t, approved)
 	other = stored(t, other)
 
 	paths := slices.Clone(infraDeployPaths)

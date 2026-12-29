@@ -53,6 +53,9 @@ func Open(dir string, sha plumbing.Hash) (*Tree, error) {
 	return &Tree{objects: objects, root: commit.TreeHash}, nil
 }
 
+// Hash is the git tree's own hash.
+func (t *Tree) Hash() plumbing.Hash { return t.root }
+
 // List visits the files, symlinks and submodules at and below the path under,
 // in git's order; "" is the root. Symlinks and submodules are not followed.
 // It stops after max entries or when visit returns false. truncated says that

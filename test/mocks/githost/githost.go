@@ -30,13 +30,22 @@ type Host struct {
 	// Intercept, when set, answers a request itself by returning true. Set it
 	// while no request is in flight.
 	Intercept func(http.ResponseWriter, *http.Request) bool
+	// Gitea makes the host answer the part of Gitea's API that kaddie uses. Set
+	// it while no request is in flight.
+	Gitea bool
 
 	root     string
 	mu       sync.Mutex
 	requests []Request
+	labels   []string
+	pulls    []PullRequest
 }
 
-type Request struct{ Method, URI, Body string }
+type Request struct {
+	Method, URI, Body string
+	// Authenticated requests carry a credential, whether it's right or not.
+	Authenticated bool
+}
 
 func gitEnv() []string {
 	return []string{
@@ -66,13 +75,16 @@ func New(t *testing.T) *Host {
 		body, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		h.mu.Lock()
-		h.requests = append(h.requests, Request{r.Method, r.URL.RequestURI(), string(body)})
+		h.requests = append(h.requests, Request{r.Method, r.URL.RequestURI(), string(body), r.Header.Get("Authorization") != ""})
 		h.mu.Unlock()
+		if h.Gitea && giteaVersion(w, r) {
+			return
+		}
 		if _, password, _ := r.BasicAuth(); password != Token {
 			http.Error(w, "who are you", http.StatusUnauthorized)
 			return
 		}
-		if h.Intercept != nil && h.Intercept(w, r) {
+		if h.Intercept != nil && h.Intercept(w, r) || h.Gitea && h.gitea(w, r) {
 			return
 		}
 		serve.ServeHTTP(w, r)

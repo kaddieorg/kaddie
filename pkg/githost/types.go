@@ -2,6 +2,7 @@ package githost
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/kaddieorg/kaddie/pkg/gitrepo"
 )
@@ -17,11 +18,19 @@ var (
 	// ErrPushRejected: the host refused the push for another reason, such as a
 	// protection rule.
 	ErrPushRejected = errors.New("the git host rejected the push")
+	// ErrOtherHost: the host doesn't have the API that the adapter speaks.
+	ErrOtherHost = errors.New("the git host is of another kind")
 	// ErrPullRequestExists: another pull request is open from the branch.
 	ErrPullRequestExists = errors.New("another pull request is open from the branch")
 	// ErrMerged: the pull request is merged, so it can't be closed.
 	ErrMerged = errors.New("the pull request is merged")
 )
+
+// StatusError is an answer the call doesn't expect. It leaves out the host's
+// text, which can repeat what was sent.
+type StatusError int
+
+func (e StatusError) Error() string { return fmt.Sprintf("the git host answered HTTP %d", int(e)) }
 
 type NewPullRequest struct {
 	Branch string

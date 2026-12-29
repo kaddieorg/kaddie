@@ -27,8 +27,7 @@ const maxNameBytes = 255
 // (ErrTooLarge), or when a name is unsafe to write (ErrMalformedTree). After
 // any other failure dir may hold a part of the tree.
 func (t *Tree) Checkout(dir string, maxBytes int64, maxFiles int) error {
-	budget := checkoutBudget{tree: t, bytes: maxBytes, files: maxFiles, dirs: maxFiles}
-	if err := budget.spend("", t.root); err != nil {
+	if err := t.CheckSize(maxBytes, maxFiles); err != nil {
 		return err
 	}
 	if err := os.Mkdir(dir, 0o755); err != nil { //nolint:gosec // G301: a checkout has git's ordinary modes.
@@ -39,6 +38,13 @@ func (t *Tree) Checkout(dir string, maxBytes int64, maxFiles int) error {
 		return err
 	}
 	return errors.Join(t.write(root, "", t.root), root.Close())
+}
+
+// CheckSize fails as Checkout does for a tree over the limits or with a name
+// that is unsafe to write.
+func (t *Tree) CheckSize(maxBytes int64, maxFiles int) error {
+	budget := checkoutBudget{tree: t, bytes: maxBytes, files: maxFiles, dirs: maxFiles}
+	return budget.spend("", t.root)
 }
 
 // checkoutBudget is what a checkout may still take. Directories count too,

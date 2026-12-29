@@ -25,6 +25,8 @@ import (
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	"github.com/kaddieorg/kaddie/pkg/gitadapter/renderstep"
+	"github.com/kaddieorg/kaddie/pkg/gitadapter/source"
+	"github.com/kaddieorg/kaddie/pkg/gitpush"
 	"github.com/kaddieorg/kaddie/pkg/gitrepo"
 	"github.com/kaddieorg/kaddie/pkg/killswitch"
 	"github.com/kaddieorg/kaddie/pkg/render/sandbox"
@@ -52,15 +54,18 @@ type Config struct {
 	// GitCredentialsDir is where the Secret GitCredentialsSecret is mounted.
 	GitCredentialsDir    string
 	GitCredentialsSecret string
-	// WorkDir is emptied. The sandbox sees it at the same path.
-	WorkDir string
+	// RenderDir and PushDir are emptied. The sandbox sees RenderDir at the same
+	// path.
+	RenderDir, PushDir string
 	// GitClient builds the client of a git host's origin. nil means one with
 	// kaddie-tools' address rules.
 	GitClient func(*url.URL) (*egress.Client, error)
 	// LeaseName is empty for a process that leads without an election.
 	LeaseName string
 	Identity  string
-	Log       *slog.Logger
+	// Signer signs the commits. nil leaves them unsigned.
+	Signer *gitpush.Signer
+	Log    *slog.Logger
 }
 
 type App struct {
@@ -69,7 +74,7 @@ type App struct {
 	log      *slog.Logger
 	cache    cache.Cache
 	mode     *killswitch.Switch
-	step     *renderstep.Step
+	worker   *worker
 	election ha.Runner
 
 	synced, leaseObserved, stopping atomic.Bool
@@ -98,12 +103,12 @@ func New(cfg Config) (*App, error) {
 	}
 
 	gauge := killswitch.NewModeGauge()
-	metrics := renderstep.NewMetrics()
+	renders, pushes := renderstep.NewMetrics(), gitpush.NewMetrics()
 	a.Registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}), gauge)
-	if err := metrics.Register(a.Registry); err != nil {
+	if err := errors.Join(renders.Register(a.Registry), pushes.Register(a.Registry)); err != nil {
 		return nil, err
 	}
-	a.mode = killswitch.New(killswitch.Config{Client: live, Mode: gauge, Logger: cfg.Log, OnChange: func() { a.step.Recheck() }})
+	a.mode = killswitch.New(killswitch.Config{Client: live, Mode: gauge, Logger: cfg.Log, OnChange: func() { a.worker.Recheck() }})
 
 	gitClient := cfg.GitClient
 	if gitClient == nil {
@@ -113,13 +118,19 @@ func New(cfg Config) (*App, error) {
 			}})
 		}
 	}
-	a.step = renderstep.New(renderstep.Config{
-		Settings: cfg.Render,
-		Cached:   a.cache, Live: live, Mode: a.mode, Discovery: disc,
-		Sandbox:     sandbox.NewClient(cfg.SandboxSocket),
-		Credentials: gitrepo.NewCredentials(cfg.GitCredentialsDir, cfg.GitCredentialsSecret), NewClient: gitClient,
-		WorkDir: cfg.WorkDir, Metrics: metrics, Log: cfg.Log,
-	})
+	hosts := source.NewHosts(gitrepo.NewCredentials(cfg.GitCredentialsDir, cfg.GitCredentialsSecret), gitClient, cfg.Render.RepoBytes)
+	a.worker = newWorker(a.cache, cfg.Log,
+		renderstep.New(renderstep.Config{
+			Settings: cfg.Render,
+			Cached:   a.cache, Live: live, Mode: a.mode, Discovery: disc,
+			Sandbox: sandbox.NewClient(cfg.SandboxSocket),
+			Hosts:   hosts, WorkDir: cfg.RenderDir, Metrics: renders, Log: cfg.Log,
+		}),
+		gitpush.New(gitpush.Config{
+			RepoBytes: cfg.Render.RepoBytes, RepoFiles: cfg.Render.RepoFiles, Expiry: cfg.Render.Expiry,
+			Cached: a.cache, Live: live, Hosts: hosts, Signer: cfg.Signer,
+			WorkDir: cfg.PushDir, Metrics: pushes, Log: cfg.Log,
+		}))
 
 	if cfg.LeaseName != "" {
 		kube, err := kubernetes.NewForConfig(cfg.Rest)
@@ -210,7 +221,7 @@ func (a *App) Run(ctx context.Context) error {
 				defer cancel()
 				defer context.AfterFunc(ctx, cancel)()
 				a.log.Info("leading")
-				if err := a.step.Run(work, a.cache); err != nil {
+				if err := a.worker.Run(work); err != nil {
 					fail(err)
 				}
 			},

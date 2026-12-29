@@ -55,7 +55,7 @@ func CanPush(cfg *v1alpha1.SREConfig, p *v1alpha1.SREProposal, expiry time.Durat
 		out = append(out, PushFailed)
 	}
 	if cfg != nil {
-		if repo, ok := repositoryNamed(cfg.Spec.Repositories, p.Spec.Git.Repository); !ok {
+		if repo, ok := RepositoryNamed(cfg.Spec.Repositories, p.Spec.Git.Repository); !ok {
 			out = append(out, RepositoryNotRegistered)
 		} else if !hasCredential(repo.URL) {
 			out = append(out, NoGitCredential)

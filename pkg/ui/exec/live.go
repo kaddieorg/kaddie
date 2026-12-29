@@ -94,10 +94,15 @@ func (s *session) readLive(ctx context.Context, req v1alpha1.RequestFields) (liv
 }
 
 func renderedPreview(req v1alpha1.RequestFields, live liveRead, root schema.Node) RenderedPreview {
-	out := RenderedPreview{Diff: []FieldChange{}, Findings: []Finding{}, Live: compareLive(req, live, root)}
+	comparison, diff := compareLive(req, live, root)
+	out := RenderedPreview{Diff: []FieldChange{}, Findings: []Finding{}, Live: comparison}
 	if isSecret(req) {
 		out.ValuesWithheld = secretNotCompared
 		out.Diff = append(out.Diff, staticDiff(req, root)...)
+		return out
+	}
+	if diff != nil {
+		out.Diff = diff
 		return out
 	}
 	body, err := decodeDoc([]byte(req.Body))
@@ -125,40 +130,50 @@ func renderedPreview(req v1alpha1.RequestFields, live liveRead, root schema.Node
 	return out
 }
 
-func compareLive(req v1alpha1.RequestFields, live liveRead, root schema.Node) LiveComparison {
+// compareLive also returns what a patch changes in the live object, or nil
+// when that is not known or too large.
+func compareLive(req v1alpha1.RequestFields, live liveRead, root schema.Node) (LiveComparison, []FieldChange) {
 	out := LiveComparison{State: LiveAsExpected, LiveOnly: []LiveOnlyEntry{}}
 	create := req.Verb == v1alpha1.RequestVerbCreate
 	switch {
 	case live.notCompared != "":
 		out.State, out.Reason = LiveNotCompared, live.notCompared
-		return out
+		return out, nil
 	case create && live.object != nil:
 		out.State = LiveAlreadyExists
-		return out
+		return out, nil
 	case !create && live.object == nil:
 		out.State = LiveMissing
-		return out
+		return out, nil
 	case req.Verb != v1alpha1.RequestVerbPatch:
-		return out
+		return out, nil
 	}
 	object, patch, err := decodePair(live.object, []byte(req.Body))
 	patchFields, isObject := patch.(map[string]any)
 	liveFields, _ := object.(map[string]any)
 	if err != nil || !isObject {
 		out.State, out.Reason = LiveNotCompared, NotComparedInvalid
-		return out
+		return out, nil
 	}
 	applied, err := changes.Apply(req.PatchType, live.object, []byte(req.Body), root)
 	if err != nil {
 		out.State, out.Reason = LiveNotCompared, NotComparedInvalid
-		return out
+		return out, nil
 	}
-	diff, err := changes.Diff(live.object, applied)
-	out.NoEffect = err == nil && len(diff) == 0
+	appliedObject, err := decodeDoc(applied)
+	if err != nil {
+		out.State, out.Reason = LiveNotCompared, NotComparedInvalid
+		return out, nil
+	}
 	w := liveOnlyWalk{}
 	w.patched(nil, patchFields, liveFields, root)
 	out.LiveOnly = append(out.LiveOnly, w.found...)
-	return out
+	diff, ok := diffLive(req, object, appliedObject, root)
+	out.NoEffect = !diff.differs
+	if !ok {
+		return out, nil
+	}
+	return out, diff.changes
 }
 
 // liveOnlyWalk finds the entries of live lists that a merge patch would drop.
@@ -202,10 +217,7 @@ func (w *liveOnlyWalk) replaced(path []fieldpath.Segment, patch, live any, node 
 }
 
 func (w *liveOnlyWalk) replacedList(path []fieldpath.Segment, patch, live []any, node schema.Node) {
-	_, key := node.ListMerge()
-	if key == "" {
-		key = defaultEntryNameKey
-	}
+	key := entryKeyField(node)
 	same := matchEntries(patch, live, key)
 	for i, l := range live {
 		at := append(slices.Clip(path), fieldpath.Segment{Key: strconv.Itoa(i), Elem: true})
@@ -265,6 +277,13 @@ func holds(patch, live any) bool {
 		return ok && slices.EqualFunc(p, l, holds)
 	}
 	return patch == live
+}
+
+func entryKeyField(list schema.Node) string {
+	if _, key := list.ListMerge(); key != "" {
+		return key
+	}
+	return defaultEntryNameKey
 }
 
 func entryKey(entry any, key string) (string, bool) {

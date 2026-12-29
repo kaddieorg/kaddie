@@ -314,6 +314,17 @@ func TestUT29_LiveComparison(t *testing.T) {
 	}
 }
 
+func field(path, before, after string) FieldChange {
+	out := FieldChange{Path: path}
+	if before != "" {
+		out.Before = json.RawMessage(before)
+	}
+	if after != "" {
+		out.After = json.RawMessage(after)
+	}
+	return out
+}
+
 func TestUT29_DiffIsTheRequestBesideTheLiveValues(t *testing.T) {
 	requests := []v1alpha1.RequestFields{
 		mergePatch("configmaps", "cm", `{"data":{"a":"2","b":null,"c":"3"}}`),
@@ -326,20 +337,10 @@ func TestUT29_DiffIsTheRequestBesideTheLiveValues(t *testing.T) {
 	f.live = map[string]string{configMapPath: liveConfigMap, "/apis/apps/v1/namespaces/prod/deployments/api": deploymentWith(`[]`, `[{"name":"old"}]`)}
 	f.forbidden["/api/v1/namespaces/prod/configmaps/hidden"] = true
 
-	field := func(path, before, after string) FieldChange {
-		out := FieldChange{Path: path}
-		if before != "" {
-			out.Before = json.RawMessage(before)
-		}
-		if after != "" {
-			out.After = json.RawMessage(after)
-		}
-		return out
-	}
 	want := [][]FieldChange{
 		{field("data.a", `"1"`, `"2"`), field("data.b", `"1"`, ""), field("data.c", "", `"3"`)},
 		{field("data.a", "", `"2"`)},
-		{field("spec.template.spec.volumes", `[{"name":"old"}]`, `[{"name":"v"}]`)},
+		{field("spec.template.spec.volumes[old]", `{"name":"old"}`, ""), field("spec.template.spec.volumes[v]", "", `{"name":"v"}`)},
 		{field("data.a", "", `"9"`), field("kind", "", `"ConfigMap"`)},
 		{},
 	}
@@ -347,6 +348,95 @@ func TestUT29_DiffIsTheRequestBesideTheLiveValues(t *testing.T) {
 		if r.Index != i || !reflect.DeepEqual(r.Diff, want[i]) {
 			t.Errorf("request %d: %s, want %s", i, encodeValue(r.Diff), encodeValue(want[i]))
 		}
+	}
+}
+
+func TestUT29_DiffNamesWhatChangesInsideAList(t *testing.T) {
+	const at = "spec.template.spec.containers"
+	const (
+		stored = `"imagePullPolicy":"IfNotPresent","terminationMessagePath":"/dev/termination-log","terminationMessagePolicy":"File"`
+		mesh   = `{"name":"mesh","image":"mesh:1"}`
+	)
+	for name, tc := range map[string]struct {
+		live, patch string
+		want        []FieldChange
+		noEffect    bool
+		liveOnly    []string
+	}{
+		"one limit of one of two containers": {
+			live:  `[{"name":"api","image":"api:1","resources":{"limits":{"cpu":"1","memory":"64Mi"}},` + stored + `},` + mesh + `]`,
+			patch: `[{"name":"api","image":"api:1","resources":{"limits":{"cpu":"1","memory":"128Mi"}}},` + mesh + `]`,
+			want:  []FieldChange{field(at+"[api].resources.limits.memory", `"64Mi"`, `"128Mi"`)},
+		},
+		"an added env entry": {
+			live:  `[{"name":"api","env":[{"name":"A","value":"1"}]}]`,
+			patch: `[{"name":"api","env":[{"name":"B","value":"2"},{"name":"A","value":"1"}]}]`,
+			want:  []FieldChange{field(at+"[api].env[B].value", "", `"2"`)},
+		},
+		"a first entry only the cluster has": {
+			live:     `[` + mesh + `,{"name":"api","image":"api:1"}]`,
+			patch:    `[{"name":"api","image":"api:2"}]`,
+			want:     []FieldChange{field(at+"[mesh].image", `"mesh:1"`, ""), field(at+"[api].image", `"api:1"`, `"api:2"`)},
+			liveOnly: []string{"mesh"},
+		},
+		"a value only the cluster has": {
+			live:  `[{"name":"api","image":"api:1","imagePullPolicy":"Always","resources":{"limits":{"memory":"64Mi"}}}]`,
+			patch: `[{"name":"api","image":"api:1"}]`,
+			want:  []FieldChange{field(at+"[api].imagePullPolicy", `"Always"`, ""), field(at+"[api].resources.limits.memory", `"64Mi"`, "")},
+		},
+		"only defaults that the API server sets again": {
+			live:     `[{"name":"api","image":"api:1",` + stored + `}]`,
+			patch:    `[{"name":"api","image":"api:1"}]`,
+			want:     []FieldChange{},
+			noEffect: true,
+		},
+		"entries by a merge key that is a number": {
+			live:  `[{"name":"api","ports":[{"containerPort":8080,"name":"http","protocol":"TCP"}]}]`,
+			patch: `[{"name":"api","ports":[{"containerPort":8080,"name":"web"}]}]`,
+			want:  []FieldChange{field(at+`[api].ports["8080"].name`, `"http"`, `"web"`)},
+		},
+		"a list of plain values": {
+			live:  `[{"name":"api","args":["--a"]}]`,
+			patch: `[{"name":"api","args":["--a","--b"]}]`,
+			want:  []FieldChange{field(at+"[api].args", `["--a"]`, `["--a","--b"]`)},
+		},
+		"another order": {
+			live:  `[{"name":"a"},{"name":"b"}]`,
+			patch: `[{"name":"b"},{"name":"a"}]`,
+			want:  []FieldChange{field(at, `[{"name":"a"},{"name":"b"}]`, `[{"name":"b"},{"name":"a"}]`)},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, h := reviewing(rendered(v1alpha1.RenderPhaseRendered, treeA,
+				mergePatch("deployments", "api", `{"spec":{"template":{"spec":{"containers":`+tc.patch+`}}}}`)))
+			f.live["/apis/apps/v1/namespaces/prod/deployments/api"] = deploymentWith(tc.live, `[]`)
+			got := answered[Preview](t, h, "preview", nil).Git.Requests[0]
+			if !reflect.DeepEqual(got.Diff, tc.want) {
+				t.Errorf("diff %s, want %s", encodeValue(got.Diff), encodeValue(tc.want))
+			}
+			var liveOnly []string
+			for _, e := range got.Live.LiveOnly {
+				liveOnly = append(liveOnly, e.Name)
+			}
+			if got.Live.NoEffect != tc.noEffect || !slices.Equal(liveOnly, tc.liveOnly) {
+				t.Errorf("live = %+v, want noEffect %v and only in the cluster %q", got.Live, tc.noEffect, tc.liveOnly)
+			}
+		})
+	}
+}
+
+// The live object, unlike the patch, may be as large as etcd allows.
+func TestUT29_ADiffOfVeryManyFieldsIsThatOfTheRequest(t *testing.T) {
+	entries := make([]string, 5000)
+	for i := range entries {
+		entries[i] = `{"name":"entry-` + strconv.Itoa(i) + `"}`
+	}
+	volumes := `[` + strings.Join(entries, ",") + `]`
+	f, _, h := reviewing(rendered(v1alpha1.RenderPhaseRendered, treeA, mergePatch("deployments", "api", `{"spec":{"template":{"spec":{"volumes":null}}}}`)))
+	f.live["/apis/apps/v1/namespaces/prod/deployments/api"] = deploymentWith(`[]`, volumes)
+	got := answered[Preview](t, h, "preview", nil).Git.Requests[0]
+	if want := []FieldChange{field("spec.template.spec.volumes", volumes, "")}; !reflect.DeepEqual(got.Diff, want) || got.Live.NoEffect {
+		t.Errorf("%d changes, noEffect %v, want the list as one change", len(got.Diff), got.Live.NoEffect)
 	}
 }
 

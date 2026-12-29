@@ -123,6 +123,11 @@ func TestGT9_GT39_GT41_UT29_UT30_ReviewOfARenderedGitProposal(t *testing.T) {
 				if len(r.Live.LiveOnly) != 1 || r.Live.LiveOnly[0].List != "env" || r.Live.LiveOnly[0].Name != "HOTFIX" {
 					t.Errorf("web: %+v, want the env entry HOTFIX", r.Live)
 				}
+				const container = "spec.template.spec.containers[web]"
+				if len(r.Diff) != 2 || r.Diff[0].Path != container+".env[HOTFIX].value" || r.Diff[0].After != nil ||
+					r.Diff[1].Path != container+".image" || string(r.Diff[1].Before) != `"busybox:1.36"` || string(r.Diff[1].After) != `"busybox:1.37"` {
+					t.Errorf("web: diff %+v, want HOTFIX removed and the new image", r.Diff)
+				}
 			case "extra":
 				if r.Live.State != uiexec.LiveAlreadyExists {
 					t.Errorf("extra: %+v, want AlreadyExists", r.Live)

@@ -10,8 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 
 	v1 "github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	uiexec "github.com/kaddieorg/kaddie/pkg/ui/exec"
@@ -131,6 +133,47 @@ func TestGT39_GT41_UT29_UT30_AViewerWithoutWriteAccessReviewsAndApproves(t *test
 	a := getProposal(t, p.Name).Status.Approval
 	if a == nil || a.Phase != v1.ApprovalPhaseReadyForPR || a.ActedBy != user || a.HeadTreeSHA != renderedTree || a.ActedAt == nil {
 		t.Errorf("status.approval = %+v, want ReadyForPR by %s for %s", a, user, renderedTree)
+	}
+}
+
+func TestUT29_TheDiffLeavesOutWhatTheAPIServerDefaults(t *testing.T) {
+	rig := newUIRig(t, "git-diff", nil)
+	token, _ := uiOperator(t, "git-diff", reviewerRules()...)
+	d := labelledDeployment("api", rig.ns, "", "example.com/api:1", 1)
+	spec := &d.Spec.Template.Spec
+	c := &spec.Containers[0]
+	get := corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Port: intstr.FromInt32(8080)}}
+	c.Ports = []corev1.ContainerPort{{ContainerPort: 8080}}
+	c.LivenessProbe, c.ReadinessProbe, c.StartupProbe = &corev1.Probe{ProbeHandler: get}, &corev1.Probe{ProbeHandler: get}, &corev1.Probe{ProbeHandler: get}
+	c.Env = []corev1.EnvVar{
+		{Name: "NODE", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "spec.nodeName"}}},
+		{Name: "CPU", ValueFrom: &corev1.EnvVarSource{ResourceFieldRef: &corev1.ResourceFieldSelector{Resource: "limits.cpu"}}},
+	}
+	spec.InitContainers = []corev1.Container{{Name: "init", Image: "example.com/init"}}
+	named := corev1.LocalObjectReference{Name: "a"}
+	spec.Volumes = []corev1.Volume{
+		{Name: "config", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: named}}},
+		{Name: "secret", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "a"}}},
+		{Name: "host", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/a"}}},
+		{Name: "pod", VolumeSource: corev1.VolumeSource{DownwardAPI: &corev1.DownwardAPIVolumeSource{}}},
+		{Name: "token", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{
+			{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Path: "token"}}}}}},
+	}
+	inGit := d.DeepCopy().Spec.Template.Spec
+	if err := k8s.Create(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	inGit.Containers[0].Image = "example.com/api:2"
+	lists, err := json.Marshal(map[string]any{"containers": inGit.Containers, "initContainers": inGit.InitContainers, "volumes": inGit.Volumes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := renderedProposal(t, v1.APIRequest{RequestFields: v1.RequestFields{Verb: "patch", APIVersion: "apps/v1", Resource: "deployments", Namespace: rig.ns, Name: "api",
+		PatchType: v1.PatchTypeMergePatch, Body: `{"spec":{"template":{"spec":` + string(lists) + `}}}`}})
+	got := rig.preview(t, token, p.Name).Git.Requests[0].Diff
+	if len(got) != 1 || got[0].Path != "spec.template.spec.containers[c].image" || string(got[0].Before) != `"example.com/api:1"` || string(got[0].After) != `"example.com/api:2"` {
+		b, _ := json.Marshal(got)
+		t.Errorf("diff = %s, want the image alone", b)
 	}
 }
 

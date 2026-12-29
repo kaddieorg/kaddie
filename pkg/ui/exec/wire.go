@@ -134,10 +134,14 @@ type GitPreview struct {
 	CanDismiss []Refusal `json:"canDismiss"`
 }
 
-// RenderedPreview is what the preview says about one rendered request. Diff
-// has the fields the request itself sets or removes. Before is the live value,
-// absent when Live.State is NotCompared or the live object has no such field;
-// a list is one change, with the whole list on each side.
+// RenderedPreview is what the preview says about one rendered request. For a
+// patch compared with its live object, Diff has the fields that change, and a
+// path names a list entry by its merge key or name: containers[api].image. An
+// entry without one goes by its position, or its list is one change. A default
+// that the API server sets again is not a change. For any other request, and
+// for a patch that changes too many fields, Diff has the fields the request
+// itself sets or removes, a list being one change. Before is absent when
+// Live.State is NotCompared or the live object has no such field.
 type RenderedPreview struct {
 	Index          int            `json:"index"`
 	Diff           []FieldChange  `json:"diff"`

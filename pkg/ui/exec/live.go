@@ -95,7 +95,7 @@ func (s *session) readLive(ctx context.Context, req v1alpha1.RequestFields) (liv
 
 func renderedPreview(req v1alpha1.RequestFields, live liveRead, root schema.Node) RenderedPreview {
 	comparison, diff := compareLive(req, live, root)
-	out := RenderedPreview{Diff: []FieldChange{}, Findings: []Finding{}, Live: comparison}
+	out := RenderedPreview{Diff: []FieldChange{}, Findings: []Finding{}, Live: comparison, ofRequest: diff == nil}
 	if isSecret(req) {
 		out.ValuesWithheld = secretNotCompared
 		out.Diff = append(out.Diff, staticDiff(req, root)...)

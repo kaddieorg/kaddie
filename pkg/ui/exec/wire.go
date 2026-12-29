@@ -148,6 +148,10 @@ type RenderedPreview struct {
 	Findings       []Finding      `json:"findings"`
 	Live           LiveComparison `json:"live"`
 	ValuesWithheld string         `json:"valuesWithheld,omitempty"`
+
+	// ofRequest: Diff has the fields of the request, not what changes in the
+	// live object.
+	ofRequest bool
 }
 
 // LiveState is whether the live object is what git expects.

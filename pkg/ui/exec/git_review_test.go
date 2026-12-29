@@ -616,6 +616,7 @@ func TestGT41_UT30_ApproveComparesWithAFreshEvaluation(t *testing.T) {
 		"another render of the same tree": {func(f *reviewKube) {
 			f.write(func(s *v1alpha1.SREProposalStatus) { s.Render.Requests[0].Body = `{"data":{"a":"3"}}` })
 		}, ReasonProposalChanged, false},
+		"another live value":        {func(f *reviewKube) { f.live[configMapPath] = strings.Replace(liveConfigMap, `"a":"1"`, `"a":"7"`, 1) }, ReasonProposalChanged, true},
 		"a new live-vs-git warning": {func(f *reviewKube) { delete(f.live, configMapPath) }, ReasonProposalChanged, true},
 	} {
 		for when, arrange := range map[string]func(*reviewKube){
@@ -639,6 +640,31 @@ func TestGT41_UT30_ApproveComparesWithAFreshEvaluation(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestApproveNeedsTheRowsTheViewerSaw(t *testing.T) {
+	const deployment = "/apis/apps/v1/namespaces/prod/deployments/api"
+	f, _, h := reviewing(rendered(v1alpha1.RenderPhaseRendered, treeA, mergePatch("deployments", "api", `{"spec":{"replicas":0,"paused":true}}`)))
+	scaled := func(replicas string) {
+		f.live[deployment] = `{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"api","namespace":"prod"},"spec":{"replicas":` + replicas + `}}`
+	}
+	scaled("0")
+	pv := answered[Preview](t, h, "preview", nil)
+	if want := []FieldChange{field("spec.paused", "", "true")}; !reflect.DeepEqual(pv.Git.Requests[0].Diff, want) {
+		t.Fatalf("diff %s, want %s", encodeValue(pv.Git.Requests[0].Diff), encodeValue(want))
+	}
+
+	scaled("5")
+	got := answered[ApproveResponse](t, h, "approve", confirmingAll(approvalOf(pv)))
+	if got.Result != ResultChanged || got.Preview == nil || f.p.Status.Approval != nil {
+		t.Fatalf("approve = %+v, status.approval %+v, want a new preview and nothing written", got, f.p.Status.Approval)
+	}
+	if want := []FieldChange{field("spec.paused", "", "true"), field("spec.replicas", "5", "0")}; !reflect.DeepEqual(got.Preview.Git.Requests[0].Diff, want) {
+		t.Errorf("the new diff %s, want %s", encodeValue(got.Preview.Git.Requests[0].Diff), encodeValue(want))
+	}
+	if got := answered[ApproveResponse](t, h, "approve", confirmingAll(approvalOf(*got.Preview))); got.Result != ResultApproved {
+		t.Errorf("approving the new preview = %+v", got)
 	}
 }
 

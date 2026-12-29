@@ -108,9 +108,18 @@ type hashInput struct {
 	ResourceVersion string          `json:"resourceVersion"`
 	Requests        []hashRequest   `json:"requests"`
 	Static          []StaticFinding `json:"static"`
-	// Live are the live-vs-git warnings of a Git proposal. The live values
-	// beside them aren't hashed: they may move without a new warning.
-	Live []LiveComparison `json:"live,omitempty"`
+	// Live is what a Git proposal's review shows from the cluster. A row exists
+	// only while the live value differs, so a value that moves can add or remove
+	// one without a new warning.
+	Live []hashLive `json:"live,omitempty"`
+}
+
+type hashLive struct {
+	Comparison LiveComparison `json:"comparison"`
+	Diff       []hashChange   `json:"diff"`
+	// OfRequest: Diff has the request's own fields, not what changes in the
+	// live object.
+	OfRequest bool `json:"ofRequest"`
 }
 
 type hashRequest struct {
@@ -133,24 +142,11 @@ func previewHash(pv *Preview) (string, error) {
 	in := hashInput{UID: pv.UID, ResourceVersion: pv.ResourceVersion, Static: pv.Static,
 		Requests: make([]hashRequest, 0, len(pv.Requests))}
 	for _, rp := range pv.Requests {
-		hr := hashRequest{Index: rp.Index, DryRun: rp.DryRun, Findings: rp.Findings, Diff: make([]hashChange, 0, len(rp.Diff))}
-		for _, c := range rp.Diff {
-			hc := hashChange{Path: c.Path, Admission: c.Admission}
-			if c.Before != nil {
-				s := string(c.Before)
-				hc.Before = &s
-			}
-			if c.After != nil {
-				s := string(c.After)
-				hc.After = &s
-			}
-			hr.Diff = append(hr.Diff, hc)
-		}
-		in.Requests = append(in.Requests, hr)
+		in.Requests = append(in.Requests, hashRequest{Index: rp.Index, DryRun: rp.DryRun, Findings: rp.Findings, Diff: hashChanges(rp.Diff)})
 	}
 	if pv.Git != nil {
 		for _, r := range pv.Git.Requests {
-			in.Live = append(in.Live, r.Live)
+			in.Live = append(in.Live, hashLive{Comparison: r.Live, Diff: hashChanges(r.Diff), OfRequest: r.ofRequest})
 		}
 	}
 	b, err := canonicaljson.Marshal(in)
@@ -159,6 +155,23 @@ func previewHash(pv *Preview) (string, error) {
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+func hashChanges(diff []FieldChange) []hashChange {
+	out := make([]hashChange, 0, len(diff))
+	for _, c := range diff {
+		hc := hashChange{Path: c.Path, Admission: c.Admission}
+		if c.Before != nil {
+			s := string(c.Before)
+			hc.Before = &s
+		}
+		if c.After != nil {
+			s := string(c.After)
+			hc.After = &s
+		}
+		out = append(out, hc)
+	}
+	return out
 }
 
 type verdict int

@@ -79,6 +79,8 @@ kaddie-git-adapter renders each deploy path before and after the change. The
 operator sees which objects differ. The render is a prediction of what the
 reconciler will do, and it can be wrong. See
 [What a render can't show](../deployment.md#what-a-render-cant-show).
+A sync also leaves most fields that someone added by hand. See
+[What a sync does to a field added by hand](../deployment.md#what-a-sync-does-to-a-field-added-by-hand).
 
 ## Keep Kaddie's own chart in git
 

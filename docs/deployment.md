@@ -653,6 +653,36 @@ change. These differences remain:
   Defaults, mutating webhooks, validation errors and admission refusals show up
   only at the sync.
 
+### What a sync does to a field added by hand
+
+Someone can add a field to a live Deployment that git deploys, for example with
+`kubectl patch`. **A sync leaves most of these fields in place, and no
+setting in this table removes them all:**
+
+| Reconciler and setting | Extra env var, volume with its mount, pod template annotation, or `args` where git sets none | Extra entry in `args` that git sets |
+|---|---|---|
+| Argo CD, before a sync | Stays. The Deployment is `Synced`. | Stays. The Deployment is `OutOfSync`. |
+| Argo CD, manual sync | Stays | Removed |
+| Argo CD, automated sync, `selfHeal` off | Stays | Stays until git changes, then removed |
+| Argo CD, automated sync, `selfHeal` on | Stays | Removed without a change in git |
+| Flux HelmRelease, drift detection off (default) | Stays, also after an upgrade | Stays until the next upgrade, then removed |
+| Flux HelmRelease, `driftDetection.mode: warn` | Stays, not reported | Reported in a `DriftDetected` event. Stays until the next upgrade, then removed. |
+| Flux HelmRelease, `driftDetection.mode: enabled` | Stays, not reported | Reported and removed at the next reconcile |
+
+Argo CD gave the same results with and without `ServerSideApply=true`. A value
+that git sets and someone changed by hand behaved like the last column.
+
+We observed this on Kubernetes 1.28.15 with Argo CD 3.6.7 and Flux 2.10.2
+(helm-controller 1.7.3), with one chart from a Helm repository. We didn't test
+a Flux Kustomization, which kustomize-controller applies.
+
+When you review a Git proposal, kaddie-ui can note that the cluster has an entry
+and git doesn't. Don't expect the sync to remove an env var or a volume named
+there, or Argo CD or Flux to report it as drift. If the entry shouldn't be
+there, remove it from the live object yourself. If the workload needs it, add it
+to git. The note covers entries of lists that the change sets. It doesn't name
+an annotation, and no note means only that kaddie-ui found no such entry.
+
 ## Network policies
 
 The kaddie-agent and kaddie-ui NetworkPolicies limit ingress only. Neither has

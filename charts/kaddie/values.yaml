@@ -13,11 +13,12 @@ rbac:
   operators: []
 
 agentRead:
-  # The chart renders the kaddie-agent-read ClusterRole on first install only,
-  # annotated helm.sh/resource-policy: keep, so rules added later survive
-  # upgrades and uninstall (base §5.4.2).
-  # Extra read rules added at install time, as {group, resource} pairs,
-  # for example {group: cert-manager.io, resource: certificates}.
+  # Read rules added to the shipped ones in the kaddie-agent-read ClusterRole,
+  # as {group, resource} pairs, for example
+  # {group: cert-manager.io, resource: certificates}.
+  # Installed by hand, the chart renders the role on first install only, so
+  # rules added in the cluster survive upgrades and uninstall. Under Argo CD or
+  # Flux it renders the role on every sync (base §5.4.2).
   extraResources: []
 
 tls:

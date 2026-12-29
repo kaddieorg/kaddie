@@ -1,14 +1,17 @@
 {{- /*
 The agent's two roles, held for it by kaddie-tools (base §5.1).
 
-kaddie-agent-read is rendered on first install only (base §5.4.2). When the
-role already exists the chart leaves it out of the manifest;
-helm.sh/resource-policy: keep stops Helm deleting it, so rules
-operators add later survive every upgrade and uninstall (T27). NOTES.txt
-lists new shipped entries for the installer to apply by hand.
+kaddie-agent-read is rendered when it doesn't exist yet, which is also what a
+render without cluster access sees, and when a reconciler's mark is on it
+(base §5.4.2). An unmarked role is left out of the manifest;
+helm.sh/resource-policy: keep stops Helm deleting it, so rules operators add
+later survive every upgrade and uninstall (T27). NOTES.txt lists new shipped
+entries for the installer to apply by hand. A marked role keeps the annotation
+too: Helm reads it on the live role, so the role also survives an upgrade that
+finds its mark gone.
 */}}
-{{- $existing := lookup "rbac.authorization.k8s.io/v1" "ClusterRole" "" "kaddie-agent-read" }}
-{{- if not $existing }}
+{{- $live := lookup "rbac.authorization.k8s.io/v1" "ClusterRole" "" "kaddie-agent-read" }}
+{{- if or (not $live) (include "kaddie.agentRead.reconciler" $live) }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

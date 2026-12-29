@@ -44,15 +44,20 @@ Review what every ServiceAccount can do:
 {{- range $name := include "kaddie.components" . | fromJsonArray }}
   kubectl auth can-i --list --as=system:serviceaccount:kaddie-system:{{ $name }}
 {{- end }}
-{{- $existing := lookup "rbac.authorization.k8s.io/v1" "ClusterRole" "" "kaddie-agent-read" }}
-{{- if and $existing .Release.IsUpgrade }}
+{{- $live := lookup "rbac.authorization.k8s.io/v1" "ClusterRole" "" "kaddie-agent-read" }}
+{{- if and $live .Release.IsUpgrade }}
+{{- with include "kaddie.agentRead.reconciler" $live }}
+
+{{ . }} deploys kaddie-agent-read, so this upgrade wrote its rules: the
+shipped allowlist and agentRead.extraResources.
+{{- else }}
 {{- $missing := list }}
 {{- range $rule := include "kaddie.agentRead.allowlist" . | fromYamlArray }}
 {{- range $group := $rule.apiGroups }}
 {{- range $resource := $rule.resources }}
 {{- $found := false }}
-{{- range $live := $existing.rules }}
-{{- if and (has $group ($live.apiGroups | default list)) (has $resource ($live.resources | default list)) }}
+{{- range $granted := $live.rules }}
+{{- if and (has $group ($granted.apiGroups | default list)) (has $resource ($granted.resources | default list)) }}
 {{- $found = true }}
 {{- end }}
 {{- end }}
@@ -70,5 +75,6 @@ these kinds, which the live role lacks; add them by hand if you want them:
   - {{ . }}
 {{- end }}
 {{- else }} It already has every entry of the shipped allowlist.
+{{- end }}
 {{- end }}
 {{- end }}

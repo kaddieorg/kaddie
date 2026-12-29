@@ -18,13 +18,24 @@ const (
 	FluxHelmRelease   = "Flux HelmRelease"
 )
 
-const argoTrackingID = "argocd.argoproj.io/tracking-id"
+// Mark is what a reconciler leaves on each object it deploys: an annotation
+// whose value is a tracking id that names the object, or a pair of labels that
+// name the Kustomization or HelmRelease.
+type Mark struct {
+	Reconciler     string `json:"reconciler"`
+	Annotation     string `json:"annotation,omitempty"`
+	NameLabel      string `json:"nameLabel,omitempty"`
+	NamespaceLabel string `json:"namespaceLabel,omitempty"`
+}
 
-// fluxMarks are the label prefixes of Flux's reconcilers. Each sets a name and
-// a namespace label.
-var fluxMarks = []struct{ reconciler, prefix string }{
-	{FluxKustomization, "kustomize.toolkit.fluxcd.io/"},
-	{FluxHelmRelease, "helm.toolkit.fluxcd.io/"},
+// Marks is the fixed list of marks, in the order Of reads them. The chart has
+// the same list in the template kaddie.ownershipMarks.
+func Marks() []Mark {
+	return []Mark{
+		{Reconciler: ArgoCD, Annotation: "argocd.argoproj.io/tracking-id"},
+		{Reconciler: FluxKustomization, NameLabel: "kustomize.toolkit.fluxcd.io/name", NamespaceLabel: "kustomize.toolkit.fluxcd.io/namespace"},
+		{Reconciler: FluxHelmRelease, NameLabel: "helm.toolkit.fluxcd.io/name", NamespaceLabel: "helm.toolkit.fluxcd.io/namespace"},
+	}
 }
 
 // Owner is who deploys an object.
@@ -80,25 +91,28 @@ func Managed(ctx context.Context, obj metav1.Object, gvk schema.GroupVersionKind
 
 // Of returns the owner that the marks on obj, an object of kind gvk, name.
 func Of(obj metav1.Object, gvk schema.GroupVersionKind) (Owner, bool) {
-	if app, ok := argoApplication(obj, gvk); ok {
-		return Owner{ArgoCD, app}, true
-	}
 	labels := obj.GetLabels()
-	for _, m := range fluxMarks {
-		name, namespace := labels[m.prefix+"name"], labels[m.prefix+"namespace"]
+	for _, m := range Marks() {
+		if m.Annotation != "" {
+			if app, ok := trackedApplication(obj.GetAnnotations()[m.Annotation], obj, gvk); ok {
+				return Owner{m.Reconciler, app}, true
+			}
+			continue
+		}
+		name, namespace := labels[m.NameLabel], labels[m.NamespaceLabel]
 		if name != "" && namespace != "" {
-			return Owner{m.reconciler, namespace + "/" + name}, true
+			return Owner{m.Reconciler, namespace + "/" + name}, true
 		}
 	}
 	return Owner{}, false
 }
 
-// argoApplication reads the tracking id, <application>:<group>/<kind>:<namespace>/<name>.
+// trackedApplication reads a tracking id, <application>:<group>/<kind>:<namespace>/<name>.
 // An id that names another object was copied along with the annotations and is
 // no mark. Argo CD writes the application's destination namespace for a
 // cluster-scoped object, so the namespace counts only when obj has one.
-func argoApplication(obj metav1.Object, gvk schema.GroupVersionKind) (string, bool) {
-	app, rest, _ := strings.Cut(obj.GetAnnotations()[argoTrackingID], ":")
+func trackedApplication(id string, obj metav1.Object, gvk schema.GroupVersionKind) (string, bool) {
+	app, rest, _ := strings.Cut(id, ":")
 	kind, address, _ := strings.Cut(rest, ":")
 	namespace, name, _ := strings.Cut(address, "/")
 	if app == "" || kind != gvk.Group+"/"+gvk.Kind || name != obj.GetName() ||

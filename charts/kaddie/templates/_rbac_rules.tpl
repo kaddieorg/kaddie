@@ -96,6 +96,39 @@ rules. Anything the read-role rule (base §5.4.4) would flag is refused. */}}
 {{- end }}
 {{- end -}}
 
+{{/* The marks a reconciler leaves on the objects it deploys (GitOps §7.4).
+test/chart checks that this is the list of pkg/ownership. */}}
+{{- define "kaddie.ownershipMarks" -}}
+- reconciler: Argo CD
+  annotation: argocd.argoproj.io/tracking-id
+- reconciler: Flux Kustomization
+  nameLabel: kustomize.toolkit.fluxcd.io/name
+  namespaceLabel: kustomize.toolkit.fluxcd.io/namespace
+- reconciler: Flux HelmRelease
+  nameLabel: helm.toolkit.fluxcd.io/name
+  namespaceLabel: helm.toolkit.fluxcd.io/namespace
+{{- end -}}
+
+{{/* The reconciler whose mark is on the live kaddie-agent-read, passed as the
+context, or nothing. The annotation counts only when its value names the role. */}}
+{{- define "kaddie.agentRead.reconciler" -}}
+{{- $annotations := .metadata.annotations | default dict -}}
+{{- $labels := .metadata.labels | default dict -}}
+{{- $found := "" -}}
+{{- range include "kaddie.ownershipMarks" . | fromYamlArray -}}
+{{- $marked := false -}}
+{{- if .annotation -}}
+{{- $marked = regexMatch "^[^:]+:rbac\\.authorization\\.k8s\\.io/ClusterRole:[^/]*/kaddie-agent-read$" (get $annotations .annotation) -}}
+{{- else -}}
+{{- $marked = and (get $labels .nameLabel) (get $labels .namespaceLabel) -}}
+{{- end -}}
+{{- if and $marked (not $found) -}}
+{{- $found = .reconciler -}}
+{{- end -}}
+{{- end -}}
+{{- $found -}}
+{{- end -}}
+
 {{- define "kaddie.rules.config-read" -}}
 - apiGroups: [kaddie.org]
   resources: [sreconfigs]

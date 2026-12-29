@@ -116,13 +116,106 @@ sync of this object, then patch it (see [L1](runbook.md#l1-halt-kaddie)).
 
 ## Who owns the agent's read role
 
-The chart renders the `kaddie-agent-read` ClusterRole on first install only,
-and you own its rules from then on.
+The `kaddie-agent-read` ClusterRole is the only thing that decides what the
+agent can read. Who owns its rules depends on how you install the chart:
 
-A tool that renders the chart without reading the cluster, such as Argo CD with
-`helm template`, renders the role again on every sync. The sync overwrites the
-rules you added in the cluster. With such a tool, add kinds in
-`agentRead.extraResources` instead.
+- **By hand, with Helm.** The chart creates the role on first install, and you
+  own its rules from then on. `helm upgrade` doesn't change them, and
+  `helm uninstall` keeps the role. The upgrade notes list new kinds in the
+  shipped list that your role lacks.
+- **With Argo CD or Flux.** Git owns the rules. They are the shipped list plus
+  `agentRead.extraResources`. To add a kind, add an entry to that value in git.
+  The reconciler reverts changes you make in the cluster.
+
+Each entry in `agentRead.extraResources` gives `get`, `list` and `watch` on one
+resource, and nothing else.
+
+There is no setting for this. The chart looks for the mark that a reconciler
+leaves on the role: the annotation `argocd.argoproj.io/tracking-id`, or the
+labels `helm.toolkit.fluxcd.io/name` and `helm.toolkit.fluxcd.io/namespace`
+(for a Flux Kustomization, `kustomize.toolkit.fluxcd.io/name` and
+`kustomize.toolkit.fluxcd.io/namespace`).
+
+Flux reverts changes made in the cluster only when the HelmRelease sets
+`spec.driftDetection.mode: enabled`. Argo CD does so only when the Application
+has `selfHeal` on.
+
+### Move a hand-installed chart to Argo CD or Flux
+
+**The move replaces the rules of `kaddie-agent-read` with what your values
+declare.** Copy the rules you added in the cluster first, or the agent loses
+them.
+
+1. **Copy the rules you added.** Print the role:
+
+   ```sh
+   kubectl get clusterrole kaddie-agent-read -o yaml
+   ```
+
+   Rules you or an executed read proposal added are at the end, after the
+   shipped ones. Add an entry for each to the values in git:
+
+   ```yaml
+   agentRead:
+     extraResources:
+       - {group: cert-manager.io, resource: certificates}
+   ```
+
+2. **Copy your other values.** Print them with
+   `helm get values kaddie --namespace default`, and put them in git too.
+
+3. **Create the Argo CD Application or the Flux HelmRelease.** Keep the release
+   name and namespace you installed with. This is a HelmRelease for the release
+   `kaddie` in `default`, with the chart and a values file in one git
+   repository:
+
+   ```yaml
+   apiVersion: helm.toolkit.fluxcd.io/v2
+   kind: HelmRelease
+   metadata:
+     name: kaddie
+     namespace: default
+   spec:
+     interval: 1h
+     driftDetection:
+       mode: enabled
+     chart:
+       spec:
+         chart: charts/kaddie
+         reconcileStrategy: Revision
+         sourceRef:
+           kind: GitRepository
+           name: kaddie-install
+         valuesFiles:
+           - charts/kaddie/values.yaml
+           - kaddie-values.yaml
+   ```
+
+   `reconcileStrategy: Revision` makes Flux deploy each commit. Without it, Flux
+   waits for a new chart version and ignores a change to the values file.
+
+4. **With Argo CD, sync.** Argo CD renders the chart without reading the
+   cluster, so the first sync replaces the rules. You're done.
+
+5. **With Flux, hand the role over.** Flux runs a Helm upgrade, which finds your
+   unmarked role and leaves it alone. Until you hand it over,
+   `agentRead.extraResources` changes nothing. Wait until the HelmRelease is
+   `Ready`. Then put Flux's labels on the role, with the name and namespace of
+   the HelmRelease, and force an upgrade:
+
+   ```sh
+   kubectl label clusterrole kaddie-agent-read \
+     helm.toolkit.fluxcd.io/name=kaddie helm.toolkit.fluxcd.io/namespace=default
+   now="$(date +%s)"
+   kubectl annotate helmrelease kaddie --namespace default --overwrite \
+     reconcile.fluxcd.io/requestedAt="$now" reconcile.fluxcd.io/forceAt="$now"
+   ```
+
+Check that the role has the rules you copied:
+
+```sh
+kubectl get clusterrole kaddie-agent-read -o yaml
+```
 
 ## kaddie-ui and OIDC
 

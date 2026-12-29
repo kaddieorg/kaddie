@@ -115,8 +115,12 @@ The shipped role covers every kind in the examples except three: Certificates,
 Argo CD applications and Flux Kustomizations. Until you add the kind, its trigger
 is `Valid: False` with reason `Unreadable`.
 
-The chart renders the role on first install and then leaves it to you, so
-upgrades keep your additions. To add a kind to an installed cluster:
+If Argo CD or Flux applies the chart, add the kind to `agentRead.extraResources`
+in git (see [Who owns the agent's read role](deployment.md#who-owns-the-agents-read-role)).
+
+If you installed the chart by hand, it renders the role on first install and
+then leaves it to you, so upgrades keep your additions. To add a kind to an
+installed cluster:
 
 ```sh
 kubectl patch clusterrole kaddie-agent-read --type json -p '[

@@ -190,14 +190,16 @@ export { headline, kindLookup, stepsOf, type DryRunLine, type KindOf, type Mark,
 
 const STEPS_OPEN = 3;
 const STEPS_CUT = 6;
+/** The most rows a conversation starts with. A render holds up to 200 requests. */
+export const STEPS_MOST = 20;
 
 /**
- * The rows of a list of requests on a Feed card, and the words of the button under it. A list longer than
- * seven rows shows six and a button for the rest: the conversation that drafted the change has the whole list.
+ * The rows of a list of requests, and the words of the button under it. A list longer than `most` + 1 rows
+ * shows `most` and a button for the rest. `most` is six on a Feed card.
  */
-export function cutSteps(count: number, all: boolean): { shown: number; toggle: string | null } {
-  if (count <= STEPS_CUT + 1) return { shown: count, toggle: null };
-  return all ? { shown: count, toggle: `Show the first ${STEPS_CUT} steps` } : { shown: STEPS_CUT, toggle: `Show all ${count} steps` };
+export function cutSteps(count: number, all: boolean, most = STEPS_CUT): { shown: number; toggle: string | null } {
+  if (count <= most + 1) return { shown: count, toggle: null };
+  return all ? { shown: count, toggle: `Show the first ${most} steps` } : { shown: most, toggle: `Show all ${count} steps` };
 }
 
 export const REDO_MESSAGE = 'Part of this change was refused. Draft a new change for the rest.';

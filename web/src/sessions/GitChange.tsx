@@ -1,6 +1,7 @@
 import type { Preview } from '../api/exec';
 import { Text } from '../components/Text/Text';
-import type { ReadView } from '../state/resource';
+import { useData } from '../services';
+import { useResource, type ReadView } from '../state/resource';
 import type { GitBlock } from './change';
 import { ChangeTable, Warned, type Folds } from './ChangeTable';
 import { GitEdits, type GitEdit } from './GitEdits';
@@ -37,6 +38,26 @@ function InCluster({ block, folds }: { block: GitBlock; folds: Folds }) {
   );
 }
 
+function Repository({ name }: { name: string }) {
+  const branch = useResource(useData().runState).value?.repositories.find((r) => r.name === name)?.targetBranch;
+  return (
+    <p className="by">
+      Pull request to{' '}
+      <code>
+        <Text value={name} />
+      </code>
+      {branch && (
+        <>
+          , into{' '}
+          <code>
+            <Text value={branch} />
+          </code>
+        </>
+      )}
+    </p>
+  );
+}
+
 /** The two halves of a Git change: what the pull request edits, and what that does to the cluster. */
 export function GitParts({ block, edits, folds, preview }: { block: GitBlock; edits: readonly GitEdit[]; folds: Folds; preview: ReadView<Preview> }) {
   return (
@@ -44,12 +65,7 @@ export function GitParts({ block, edits, folds, preview }: { block: GitBlock; ed
       <section className="part">
         <div className="parthead">
           <h4 aria-level={3}>In git</h4>
-          <p className="by">
-            Pull request to{' '}
-            <code>
-              <Text value={block.repository} />
-            </code>
-          </p>
+          <Repository name={block.repository} />
         </div>
         <GitEdits name={block.name} edits={edits} folds={folds} />
       </section>

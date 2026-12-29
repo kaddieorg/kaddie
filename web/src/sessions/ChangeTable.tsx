@@ -2,7 +2,7 @@ import { Fragment, type CSSProperties, type ReactNode } from 'react';
 
 import { Text } from '../components/Text/Text';
 import { Icon } from '../ui/Icon';
-import { cutSteps, STEPS_TOGGLE, type OpenBlock, type RequestView } from './change';
+import { cutSteps, STEPS_MOST, STEPS_TOGGLE, type OpenBlock, type RequestView } from './change';
 import { CELL_WORDS, fieldTable, pathCell, type Cell } from './fields';
 import { ObjectName } from './parts';
 
@@ -197,7 +197,7 @@ export function AccessTable({ access }: { access: NonNullable<OpenBlock['access'
   );
 }
 
-/** `cut` is how a Feed card draws it: no button for every row at once, and a long list stops after six. */
+/** `cut` is how a Feed card draws it: no button for every row at once, and a long list stops after six rows, not twenty. */
 export function ChangeTable({ block, folds, cut = false }: { block: Pick<OpenBlock, 'name' | 'requests' | 'count'>; folds: Folds; cut?: boolean }) {
   const { requests, name, count } = block;
   const isOpen = (r: RequestView) => !hasBody(r) || (folds.get(`req:${name}:${r.index}`) ?? r.startsOpen);
@@ -215,7 +215,7 @@ export function ChangeTable({ block, folds, cut = false }: { block: Pick<OpenBlo
   const allOpen = requests.every(isOpen);
   const cutKey = `steps:${name}`;
   const all = folds.get(cutKey) ?? false;
-  const list = cut ? cutSteps(requests.length, all) : { shown: requests.length, toggle: null };
+  const list = cutSteps(requests.length, all, cut ? undefined : STEPS_MOST);
   return (
     <>
       {count && (

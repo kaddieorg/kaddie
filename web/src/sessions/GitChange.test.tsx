@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { LiveComparison, Preview, ProposalView, RenderedPreview } from '../api/exec';
 import type { LiveProposal } from '../api/k8s';
-import { basicRecords, defaultBackend, json, rec, renderApp, serveSession, SESSION_ID, sseStream, summary } from '../test/harness';
+import { basicRecords, defaultBackend, json, rec, renderApp, serveSession, SESSION_ID, sreConfig, SRECONFIG_PATH, sseStream, summary } from '../test/harness';
 
 type Status = NonNullable<LiveProposal['status']>;
 
@@ -39,10 +39,12 @@ interface Served {
   justification?: string;
   /** The first preview is answered with an error. */
   failsOnce?: boolean;
+  /** What a read of SREConfig/default answers. */
+  config?: object;
 }
 
 /** Opens the session that drafted the change, and returns the change's card. */
-async function review({ status, requests = [], reasons = [], edits = [EDIT], justification = 'It runs out of memory.', failsOnce = false }: Served) {
+async function review({ status, requests = [], reasons = [], edits = [EDIT], justification = 'It runs out of memory.', failsOnce = false, config = sreConfig('Enabled') }: Served) {
   const view: ProposalView = {
     proposal: {
       metadata: { name: NAME, uid: 'uid-g', resourceVersion: '1', creationTimestamp: new Date().toISOString() },
@@ -67,7 +69,7 @@ async function review({ status, requests = [], reasons = [], edits = [EDIT], jus
   };
   const b = defaultBackend();
   const s = summary({ proposals: [NAME] });
-  b.on('GET', '/api/sessions', { sessions: [s] });
+  b.on('GET', '/api/sessions', { sessions: [s] }).on('GET', SRECONFIG_PATH, config);
   serveSession(b, { summary: s, records: [...basicRecords(), rec(9, 'proposal_created', { name: NAME, uid: 'uid-g', spec: {}, evidence: [] }, { run: 'run_01' })] });
   b.on('GET', `/api/sessions/${SESSION_ID}/follow`, (c) => sseStream(c.signal).response)
     .on('GET', '/api/proposals', () => ({ items: [view] }))
@@ -150,6 +152,39 @@ it('opens the request that has a finding in a long list', async () => {
   });
   await within(card).findByText(/This change has no effect/);
   expect([...card.querySelectorAll('ol > li')].map((li) => !!li.querySelector('table'))).toEqual([false, false, true, false]);
+});
+
+it('shows twenty requests of a longer list, and opens and closes them all', async () => {
+  const { card } = await review({ status: rendered(...Array.from({ length: 60 }, (_, i) => request({ name: `api-${i}` }))) });
+  const press = (name: string) => fireEvent.click(within(card).getByRole('button', { name }));
+  const rows = () => card.querySelectorAll('ol > li').length;
+  const tables = () => card.querySelectorAll('ol table').length;
+  expect(within(card).getByText('60 steps · 60 fields')).toBeTruthy();
+  expect([rows(), tables()]).toEqual([20, 0]);
+  press('Show all fields');
+  expect([rows(), tables()]).toEqual([20, 20]);
+  press('Show all 60 steps');
+  expect([rows(), tables()]).toEqual([60, 60]);
+  press('Hide all fields');
+  expect([rows(), tables()]).toEqual([60, 0]);
+  press('Show the first 20 steps');
+  expect([rows(), tables()]).toEqual([20, 0]);
+});
+
+const registered = (name: string) => {
+  const config = sreConfig('Enabled');
+  return { ...config, spec: { ...config.spec, repositories: [{ name, targetBranch: 'release' }] } };
+};
+
+it.each<[string, object, string]>([
+  ['registered', registered('platform-config'), 'Pull request to platform-config, into release'],
+  ['no longer registered', registered('other'), 'Pull request to platform-config'],
+  ['not known', () => json({}, 500), 'Pull request to platform-config'],
+])('names the branch of a registered repository only: %s', async (_, config, line) => {
+  const { b, card } = await review({ status: rendered(request()), config });
+  /* The preview is asked for once the read of SREConfig has answered. */
+  await waitFor(() => expect(b.callsTo('POST', PREVIEW)).toHaveLength(1));
+  expect(card.querySelector('.parthead .by')?.textContent).toBe(line);
 });
 
 it('does not say "Not set" for a value nobody read', async () => {

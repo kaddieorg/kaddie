@@ -84,8 +84,9 @@ type Config struct {
 	// nil means the defaults and no sources, with no file to watch.
 	Tools *config.File
 	Log   *slog.Logger
-	// GitCredentialsDir is where the Secret kaddie-git-credentials is mounted.
-	GitCredentialsDir string
+	// GitCredentialsDir is where the Secret GitCredentialsSecret is mounted.
+	GitCredentialsDir    string
+	GitCredentialsSecret string
 	// GitCacheDir and GitCacheBytes are the git cache volume and its size
 	// limit. Without them the git source is unavailable with ConfigInvalid.
 	GitCacheDir   string
@@ -206,14 +207,14 @@ func New(cfg Config) (*App, error) {
 	}
 	gitRepos := git.NewService(git.Deps{
 		Repositories: registered,
-		Credentials:  gitrepo.NewCredentials(cfg.GitCredentialsDir),
+		Credentials:  gitrepo.NewCredentials(cfg.GitCredentialsDir, cfg.GitCredentialsSecret),
 		NewClient:    gitClient,
 		Halted:       a.halted,
 		CacheDir:     cfg.GitCacheDir, CacheBytes: cfg.GitCacheBytes,
 		Log: log,
 	})
 
-	repoDeps := repos.Deps{Repositories: registered, Git: gitRepos, Redactor: red, Log: log}
+	repoDeps := repos.Deps{Repositories: registered, Git: gitRepos, GitCredentialsSecret: cfg.GitCredentialsSecret, Redactor: red, Log: log}
 
 	builtins := discovery.Tools(discovery.Deps{
 		Service: svc,
@@ -228,7 +229,7 @@ func New(cfg Config) (*App, error) {
 	builtins = append(builtins, protections.Tools()...)
 	builtins = append(builtins, repos.Tools(repoDeps)...)
 	builtins = append(builtins, propose.Tools(propose.Deps{
-		Cluster: control, Namespace: cfg.Namespace, Redactor: red, Schemas: proposalschema.Vendored(), Types: svc, Dynamic: dyn, Git: gitRepos, Expiry: file.Config.Proposals.Expiry,
+		Cluster: control, Namespace: cfg.Namespace, Redactor: red, Schemas: proposalschema.Vendored(), Types: svc, Dynamic: dyn, Git: gitRepos, GitCredentialsSecret: cfg.GitCredentialsSecret, Expiry: file.Config.Proposals.Expiry,
 	})...)
 
 	types := maps.Clone(SourceTypes)

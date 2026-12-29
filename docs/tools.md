@@ -309,8 +309,8 @@ The agent can read a repository when all of these are true:
 1. **The repository is registered** in `spec.repositories` of
    `SREConfig/default`. An operator adds the entry, or the agent proposes it
    with `propose_repository` and an operator executes the proposal.
-2. **The repository's host has a credential** in the Secret
-   `kaddie-git-credentials`.
+2. **The repository's host has a credential** in the Secret named by
+   `gitCredentialsSecretName` (default `kaddie-git-credentials`).
 3. **kaddie-tools has a network route to the git host.** The chart's
    NetworkPolicy doesn't limit egress. If you apply your own, allow each git
    host.
@@ -691,7 +691,7 @@ doesn't roll the pods.
 | Add, remove or change a tool. Change a source's URL, limits or overrides. | Edit values and run `helm upgrade` | Within about a minute, with no restart. Runs already going keep the tools they started with. |
 | Add a source that has a credential | Create the Secret, add the entry and upgrade | The new Secret volume changes the pod spec, so the pods roll |
 | Rotate a credential | Update the Secret in place | Within about 2 minutes, with no restart |
-| Add, change or remove a git host's credential | Update the Secret `kaddie-git-credentials` | Within about 2 minutes, with no restart |
+| Add, change or remove a git host's credential | Update the git credentials Secret (`gitCredentialsSecretName`) | Within about 2 minutes, with no restart |
 | Create a Secret that was missing at startup | Create it | Within about 2 minutes, with no restart |
 | An MCP server changes a tool's description or schema | Nothing | On the server's `tools/list_changed` notification or the next 5-minute re-list. kaddie-tools logs and counts the change. Runs that start afterwards see it. |
 | Disable a source in a hurry | Set `enabled: false` and upgrade, or delete its Secret | Within about a minute either way. The break-glass steps in the [runbook](runbook.md) stop everything faster. |

@@ -7,9 +7,9 @@
 #   eval "$(bash test/infra/e2e-images.sh)"   # progress goes to stderr
 #   make e2e FOCUS=Checkpoint5
 #
-# Images: kaddie-sessions, kaddie-store-fs, kaddie-tools, kaddie-agent and
-# kaddie-ui (build/Dockerfile through `make image`; kaddie-ui builds the SPA
-# first), and the test-only mock LLM (test/e2e/mockllm/Dockerfile), mutating
+# Images: kaddie-sessions, kaddie-store-fs, kaddie-tools, kaddie-agent,
+# kaddie-git-adapter and kaddie-ui (build/Dockerfile through `make image`;
+# kaddie-ui builds the SPA first), and the test-only mock LLM (test/e2e/mockllm/Dockerfile), mutating
 # webhook (test/mocks/mutatingwebhook/Dockerfile), mock MCP server and HTTP API
 # (test/mocks/mcp/Dockerfile) and recording proxy (test/e2e/capture).
 # COMPONENTS narrows the set, for example COMPONENTS="kaddie-agent mockllm"
@@ -23,7 +23,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REPO="${IMAGE_REPO:-ghcr.io/kaddieorg}"
 TAG="${IMAGE_TAG:-e2e}"
 NODE="$CLUSTER-control-plane"
-COMPONENTS="${COMPONENTS:-kaddie-sessions kaddie-store-fs kaddie-tools kaddie-agent kaddie-ui mockllm mockwebhook mockmcp capture}"
+COMPONENTS="${COMPONENTS:-kaddie-sessions kaddie-store-fs kaddie-tools kaddie-agent kaddie-git-adapter kaddie-ui mockllm mockwebhook mockmcp capture}"
 
 cd "$ROOT"
 env_name() {
@@ -32,6 +32,7 @@ env_name() {
     kaddie-store-fs) echo KADDIE_STORE_FS_IMAGE ;;
     kaddie-tools) echo KADDIE_TOOLS_IMAGE ;;
     kaddie-agent) echo KADDIE_AGENT_IMAGE ;;
+    kaddie-git-adapter) echo KADDIE_GIT_ADAPTER_IMAGE ;;
     kaddie-ui) echo KADDIE_UI_IMAGE ;;
     mockllm) echo KADDIE_MOCKLLM_IMAGE ;;
     mockwebhook) echo KADDIE_MOCKWEBHOOK_IMAGE ;;

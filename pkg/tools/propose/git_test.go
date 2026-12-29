@@ -39,7 +39,7 @@ func gitSource(t *testing.T, host *githost.Host, r *rig) *git.Service {
 			err := r.c.Get(ctx, client.ObjectKey{Name: v1alpha1.SREConfigName}, &cfg)
 			return cfg.Spec.Repositories, err
 		},
-		Credentials: gitrepo.NewCredentials(creds),
+		Credentials: gitrepo.NewCredentials(creds, "kaddie-git-credentials"),
 		NewClient: func(u *url.URL) (*egress.Client, error) {
 			c, err := egress.New(egress.Config{URL: u, ClusterDomain: "cluster.local", CA: host.CA(), AllowLoopback: true})
 			if err == nil {

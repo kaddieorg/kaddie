@@ -53,6 +53,17 @@ tools:
       type: git
       limits: { timeout: 10s }
       options: { maxFileBytes: 65536, maxEntries: 1000 }
+gitAdapter:
+  image:
+    repository: registry.example.com/kaddie/kaddie-git-adapter
+    digest: sha256:6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d
+  networkPolicy:
+    kubeAPIServer:
+      cidrs: [192.0.2.10/32]
+      ports: [6443]
+    gitHosts:
+      cidrs: [203.0.113.20/32]
+      ports: [443]
 ui:
   enabled: true
   image:

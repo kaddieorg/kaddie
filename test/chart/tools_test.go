@@ -115,7 +115,7 @@ func TestToolsGitVolumes(t *testing.T) {
 }
 
 func TestToolsGitValuesAreChecked(t *testing.T) {
-	for _, value := range []string{"git.credentialsSecretName=other", "tools.gitCache.sizeLimit=", "tools.gitCache.sizeLimit=0Gi", "tools.gitCache.sizeLimit=big"} {
+	for _, value := range []string{"gitCredentialsSecretName=", "tools.gitCache.sizeLimit=", "tools.gitCache.sizeLimit=0Gi", "tools.gitCache.sizeLimit=big"} {
 		if _, err := helmTemplate(chartDir, "--set", value); err == nil {
 			t.Errorf("%s rendered", value)
 		}

@@ -24,8 +24,8 @@ func effectiveBool(pod, container map[string]any, key string) (bool, bool) {
 // namespace enforces.
 func TestPodsMeetTheRestrictedProfile(t *testing.T) {
 	workloads := podTemplates(render(t, chartDir, withUI()...))
-	if len(workloads) < 4 {
-		t.Fatalf("%d workloads rendered, want at least the four components", len(workloads))
+	if len(workloads) < 5 {
+		t.Fatalf("%d workloads rendered, want at least the five components", len(workloads))
 	}
 	for _, w := range workloads {
 		spec := podSpec(t, w)

@@ -107,7 +107,7 @@ func newRig(t *testing.T) *rig {
 			RepoBytes: 1 << 20, RepoFiles: 100, Status: preview.Limits{Requests: 200, Bytes: 512 << 10}, RerenderOnConfigChange: true,
 		},
 		Cached: kube, Live: kube, Mode: &r.mode, Discovery: fakeDiscovery{}, Sandbox: &r.sandbox,
-		Credentials: gitrepo.NewCredentials(credentials),
+		Credentials: gitrepo.NewCredentials(credentials, "kaddie-git-credentials"),
 		NewClient: func(u *url.URL) (*egress.Client, error) {
 			return egress.New(egress.Config{URL: u, CA: r.host.CA(), AllowLoopback: true})
 		},

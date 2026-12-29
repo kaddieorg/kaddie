@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -74,12 +75,12 @@ func TestNew_GitToolsReadTheLiveSREConfig(t *testing.T) {
 	creds := t.TempDir()
 	a, err := New(Config{
 		Rest: &rest.Config{Host: apiServer.URL}, Key: bytes.Repeat([]byte("k"), 40), Namespace: "kaddie-system",
-		GitCredentialsDir: creds, GitCacheDir: t.TempDir(), GitCacheBytes: 1 << 20,
+		GitCredentialsDir: creds, GitCredentialsSecret: "my-git-credentials", GitCacheDir: t.TempDir(), GitCacheBytes: 1 << 20,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	reason := func() string {
+	refusal := func() *api.Error {
 		e, err := a.Sources.Store().Resolve("git__read_repo_file")
 		if err != nil {
 			t.Fatal(err)
@@ -89,19 +90,28 @@ func TestNew_GitToolsReadTheLiveSREConfig(t *testing.T) {
 		if !errors.As(err, &refused) {
 			t.Fatalf("err = %v, want an api.Error", err)
 		}
-		return refused.Reason
+		return refused
 	}
-	if got := reason(); got != api.ReasonRepositoryNotRegistered {
+	if got := refusal().Reason; got != api.ReasonRepositoryNotRegistered {
 		t.Errorf("with no SREConfig: %s", got)
 	}
 	sreConfig.Store(`{"apiVersion":"kaddie.org/v1alpha1","kind":"SREConfig","metadata":{"name":"default"},"spec":{"mode":"Enabled","repositories":[{"name":"app","url":"https://127.0.0.1:1/app.git","targetBranch":"main"}]}}`)
-	if got := reason(); got != api.ReasonNoGitCredential {
-		t.Errorf("registered, no credential: %s", got)
+	if got := refusal(); got.Reason != api.ReasonNoGitCredential || !strings.Contains(got.Message, "the Secret my-git-credentials has no key 127.0.0.1") {
+		t.Errorf("registered, no credential: %v", got)
 	}
 	if err := os.WriteFile(filepath.Join(creds, "127.0.0.1"), []byte("token"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := reason(); got != api.ReasonDestination {
+	if got := refusal().Reason; got != api.ReasonDestination {
 		t.Errorf("a loopback host: %s", got)
+	}
+	for _, tool := range []string{"list_repositories", "propose_repository"} {
+		e, err := a.Sources.Store().Resolve(tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(e.Def.Description, "the Secret my-git-credentials has") {
+			t.Errorf("%s is described as %q", tool, e.Def.Description)
+		}
 	}
 }

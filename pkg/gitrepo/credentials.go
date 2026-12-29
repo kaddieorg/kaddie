@@ -17,28 +17,33 @@ import (
 // installation token; hosts that take a token as the password ignore it.
 const username = "x-access-token"
 
-// Credentials reads a Secret mounted as a directory with one key per host.
-// Every call reads the file, so a key that is added, changed or removed
-// counts as soon as the mount shows it.
-type Credentials struct{ dir string }
+// Credentials reads the Secret named secret, mounted as the directory dir with
+// one key per host. Every call reads the file, so a key that is added, changed
+// or removed counts as soon as the mount shows it.
+type Credentials struct{ dir, secret string }
 
-func NewCredentials(dir string) Credentials { return Credentials{dir: dir} }
+func NewCredentials(dir, secret string) Credentials { return Credentials{dir: dir, secret: secret} }
+
+// Secret is the name to give in a message to a person.
+func (c Credentials) Secret() string { return c.secret }
 
 // secretKey is what Kubernetes accepts as a Secret key. A leading dot is left
 // out: the kubelet keeps its own entries, such as ..data, under such names.
 var secretKey = regexp.MustCompile(`^[a-z0-9_-][a-z0-9._-]*$`)
 
 // For returns the credential of a URL's hostname, given without its port. It
-// returns ErrNoCredential when the directory, the key or its content is
-// missing, and ErrAppCredential for a JSON object.
+// returns ErrNoCredential, wrapped to name the Secret and the key, when the
+// directory, the key or its content is missing, and ErrAppCredential for a JSON
+// object.
 func (c Credentials) For(host string) (Credential, error) {
 	key := strings.ToLower(host)
+	missing := fmt.Errorf("%w: the Secret %s has no key %s", ErrNoCredential, c.secret, key)
 	if !secretKey.MatchString(key) {
-		return Credential{}, ErrNoCredential
+		return Credential{}, missing
 	}
 	root, err := os.OpenRoot(c.dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return Credential{}, ErrNoCredential
+		return Credential{}, missing
 	}
 	if err != nil {
 		return Credential{}, fmt.Errorf("open the git credentials: %w", err)
@@ -46,14 +51,14 @@ func (c Credentials) For(host string) (Credential, error) {
 	defer root.Close()
 	b, err := root.ReadFile(key)
 	if errors.Is(err, fs.ErrNotExist) {
-		return Credential{}, ErrNoCredential
+		return Credential{}, missing
 	}
 	if err != nil {
 		return Credential{}, fmt.Errorf("read the git credential: %w", err)
 	}
 	b = bytes.TrimSpace(b)
 	if len(b) == 0 {
-		return Credential{}, ErrNoCredential
+		return Credential{}, missing
 	}
 	var doc map[string]json.RawMessage
 	if json.Unmarshal(b, &doc) == nil && doc != nil {

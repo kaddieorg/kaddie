@@ -87,7 +87,7 @@ func (g *gitea) adapter(t *testing.T, repository, token string) githost.Reposito
 	}
 	dir := t.TempDir()
 	writeE2EFile(t, filepath.Join(dir, u.Hostname()), token)
-	cred, err := gitrepo.NewCredentials(dir).For(u.Hostname())
+	cred, err := gitrepo.NewCredentials(dir, gitCredentials).For(u.Hostname())
 	if err != nil {
 		t.Fatal(err)
 	}

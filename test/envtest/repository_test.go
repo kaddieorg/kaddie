@@ -49,7 +49,7 @@ func TestGT22_ProposeRepositoryRegistersARepositoryWhenAnOperatorExecutesIt(t *t
 		t.Fatal(err)
 	}
 	ids := api.IDs{Session: "ses-gt22", Run: "run-gt22"}
-	r := &proposeRig{ids: ids, toolsRig: newToolsRig(t, func(c *app.Config) { c.GitCredentialsDir = creds })}
+	r := &proposeRig{ids: ids, toolsRig: newToolsRig(t, func(c *app.Config) { c.GitCredentialsDir, c.GitCredentialsSecret = creds, "kaddie-git-credentials" })}
 	t.Cleanup(func() {
 		for _, p := range r.mine(t) {
 			_ = k8s.Delete(ctx, &p)

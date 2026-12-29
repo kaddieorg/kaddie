@@ -128,7 +128,7 @@ func TestHeadTree_ReturnsEveryObjectAPushNeeds(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(secrets, "host"), []byte(mockhost.Token), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cred, err := gitrepo.NewCredentials(secrets).For("host")
+	cred, err := gitrepo.NewCredentials(secrets, "kaddie-git-credentials").For("host")
 	if err != nil {
 		t.Fatal(err)
 	}

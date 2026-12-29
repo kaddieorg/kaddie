@@ -94,7 +94,7 @@ func newAdapterRig(t *testing.T) *adapterRig {
 			Limits:    sandbox.Limits{Timeout: time.Minute, MemoryBytes: 512 << 20, OutputBytes: 10 << 20, Objects: 5000},
 			RepoBytes: 16 << 20, RepoFiles: 1000, Status: preview.Limits{Requests: 200, Bytes: 512 << 10}, RerenderOnConfigChange: true,
 		},
-		SandboxSocket: serveSandbox(t), GitCredentialsDir: r.credentials, WorkDir: filepath.Join(t.TempDir(), "render"),
+		SandboxSocket: serveSandbox(t), GitCredentialsDir: r.credentials, GitCredentialsSecret: "kaddie-git-credentials", WorkDir: filepath.Join(t.TempDir(), "render"),
 		GitClient: func(u *url.URL) (*egress.Client, error) {
 			return egress.New(egress.Config{URL: u, CA: r.host.CA(), AllowLoopback: true})
 		},
@@ -492,7 +492,7 @@ func TestGT23_ARenderWaitsForTheGitCredential(t *testing.T) {
 	p := r.propose(t, r.repo.Commit(infraFiles()...).String(), fileEdit("plain/web.yaml", "ClusterIP", "NodePort"))
 	r.start(t)
 	eventually(t, "NoGitCredential", func() error {
-		if !strings.Contains(r.logs.String(), `"reason":"NoGitCredential"`) {
+		if logs := r.logs.String(); !strings.Contains(logs, `"reason":"NoGitCredential"`) || !strings.Contains(logs, "the Secret kaddie-git-credentials has no key 127.0.0.1") {
 			return errors.New(r.logs.String())
 		}
 		return nil

@@ -317,7 +317,7 @@ func (r rawSource) resolve(p string, c *Config) (Source, error) {
 }
 
 // resolveGit checks the entry of the git source. Its hosts and credentials
-// come from the Secret kaddie-git-credentials and its repositories from the
+// come from the git credentials Secret and its repositories from the
 // SREConfig, so it takes none of the keys that name a destination.
 func (r rawSource) resolveGit(p string, s Source, defaults Limits) (Source, error) {
 	if r.Name != GitName {
@@ -328,7 +328,7 @@ func (r rawSource) resolveGit(p string, s Source, defaults Limits) (Source, erro
 		set bool
 	}{{"url", r.URL != ""}, {"secret", r.Secret != ""}, {"auth", r.Auth != nil}, {"headers", r.Headers != nil}, {"tls", r.TLS != nil}} {
 		if f.set {
-			return s, bad(p+"."+f.key, "is not for the git source: its credentials are the keys of the Secret kaddie-git-credentials and its repositories are registered in the SREConfig")
+			return s, bad(p+"."+f.key, "is not for the git source: its credentials are the keys of the git credentials Secret and its repositories are registered in the SREConfig")
 		}
 	}
 	s.Auth.Type = AuthNone

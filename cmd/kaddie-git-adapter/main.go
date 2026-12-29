@@ -20,8 +20,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/go-logr/logr"
 	"k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/client-go/rest"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/kaddieorg/kaddie/pkg/gitadapter"
 	"github.com/kaddieorg/kaddie/pkg/render/sandbox"
@@ -101,6 +103,7 @@ func runController(ctx context.Context, args []string, stderr io.Writer) int {
 	configFile := fs.String("config", "/etc/kaddie-git-adapter/config.yaml", "path to config.yaml")
 	leaderElect := fs.Bool("leader-elect", false, "elect a leader on the Lease; off, the process leads unconditionally")
 	leaseName := fs.String("lease-name", "kaddie-git-adapter-leader", "name of the Lease in kaddie-system")
+	gitSecret := fs.String("git-credentials-secret", "kaddie-git-credentials", "name of the Secret mounted at "+credentialsDir+", for messages")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return exitBadConfig
@@ -115,9 +118,11 @@ func runController(ctx context.Context, args []string, stderr io.Writer) int {
 		return exitBadConfig
 	}
 	log := newLogger(stderr)
+	// Without one, the cache of controller-runtime logs a stack trace instead.
+	ctrllog.SetLogger(logr.FromSlogHandler(log.Handler()))
 	cfg := gitadapter.Config{
 		Render: st.Render, SandboxSocket: st.SandboxSocket,
-		GitCredentialsDir: credentialsDir, WorkDir: workDir, Log: log,
+		GitCredentialsDir: credentialsDir, GitCredentialsSecret: *gitSecret, WorkDir: workDir, Log: log,
 	}
 	if *leaderElect {
 		host, err := os.Hostname()

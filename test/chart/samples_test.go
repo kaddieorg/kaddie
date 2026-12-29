@@ -20,10 +20,7 @@ const (
 
 // samplesNotRendered are the samples of objects the chart doesn't have.
 var samplesNotRendered = map[string]string{
-	"configmap-kaddie-git-adapter.yaml":     "the chart has no kaddie-git-adapter workload yet",
-	"deployment-kaddie-git-adapter.yaml":    "the chart has no kaddie-git-adapter workload yet",
-	"networkpolicy-kaddie-git-adapter.yaml": "the chart has no kaddie-git-adapter workload yet",
-	"pdb-kaddie-sessions.yaml":              "kaddie-sessions runs one replica, and a budget would block every node drain",
+	"pdb-kaddie-sessions.yaml": "kaddie-sessions runs one replica, and a budget would block every node drain",
 }
 
 // Reasons several samples share.
@@ -63,6 +60,11 @@ var sampleExtras = map[string]map[string]string{
 		"containers.kaddie-agent.livenessProbe":                                     extraProbe,
 		"containers.kaddie-agent.volumeMounts." + secretDir + "llm.secret.optional": extraOptional,
 		"containers.kaddie-agent.volumeMounts." + secretDir + "llm.secret.items":    extraItems,
+	}),
+	"deployment-kaddie-git-adapter.yaml": podExtras("controller", map[string]string{
+		"containers.controller.readinessProbe":      extraProbe,
+		"containers.controller.livenessProbe":       extraProbe,
+		"containers.render-sandbox.imagePullPolicy": extraSetting,
 	}),
 	"deployment-kaddie-sessions.yaml": podExtras("kaddie-sessions", map[string]string{
 		"/spec.replicas":                                          oneReplica,

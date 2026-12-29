@@ -58,9 +58,11 @@ Install the chart, create the Secrets it names, then bind your operators.
    - the Secret named by `sessions.store.custom.secretName`, with a custom
      store driver - varies per driver, can store db or cloud storage credentials
    - with `tls.mode: existing` (no cert-manager): the TLS Secret of every server (`kaddie-sessions-tls`, `kaddie-tools-tls`, `kaddie-ui-tls`) and `kaddie-ca`
-   - to let the agent read git repositories: `kaddie-git-credentials`, one key
-     per git host. It is optional (see
-     [Git repositories](tools.md#git-repositories)).
+   - to let the agent read git repositories and propose changes to them: the
+     Secret named by `gitCredentialsSecretName` (default
+     `kaddie-git-credentials`), one key per git host. It is optional (see
+     [Git repositories](tools.md#git-repositories)). kaddie-tools and
+     kaddie-git-adapter mount it.
    - with tool sources in `tools.sources`: each source's credential Secret,
      CA bundle and client certificate (see [Tool sources](tools.md#credentials))
 
@@ -349,6 +351,60 @@ the pod's network identity. The egress you declare in
 `sessions.store.custom.egress` is added to the pod's NetworkPolicy, and
 kaddie-sessions can reach it too. Declare only what the driver needs.
 
+## kaddie-git-adapter
+
+kaddie-git-adapter renders each Git proposal before and after its change, and
+records in the proposal what would change in the cluster. It does nothing
+until a repository is registered in `SREConfig/default` and the git
+credentials Secret has a key for its host.
+
+The pod has two containers. `controller` talks to the Kubernetes API and to
+your git hosts. `render-sandbox` runs Helm and Kustomize on what the repository
+contains. It gets no ServiceAccount token, no git credential and no
+configuration. Two replicas run by default: one leads and the other takes over
+when it goes away.
+
+### Network access
+
+The pod's NetworkPolicy admits cluster DNS and two sets of addresses, which
+default to any address on the usual ports. Narrow both at install time:
+
+```yaml
+gitAdapter:
+  networkPolicy:
+    kubeAPIServer:
+      cidrs: [192.0.2.10/32]
+      ports: [6443]
+    gitHosts:
+      cidrs: [203.0.113.20/32]
+      ports: [443]
+```
+
+For `kubeAPIServer`, use the addresses and port of
+`kubectl get endpoints kubernetes`. Most network plugins check the address
+behind the Service, not the Service's own. The same holds for a git host that
+runs in the cluster: use the addresses and port of its pods.
+
+### Limits
+
+`gitAdapter.limits` bounds one render. `memory` is also the memory limit of the
+`render-sandbox` container, which keeps 64 MiB of it for itself. A render over
+a limit is cut off, and the proposal shows `SandboxLimit`.
+
+### What a render can't show
+
+A render can differ from what your deploy tool applies. Give each deploy path
+the flags that tool uses, in `extraArgs`. These differences remain:
+
+- kaddie-git-adapter uses the Helm and Kustomize versions built into it, which
+  `status.render.rendererVersion` names. Your deploy tool may use others.
+- A render has no network and no plugins. A chart dependency that isn't
+  committed to the repository, a remote Kustomize base, `--enable-helm` and
+  `--post-renderer` make the deploy path `Unrenderable`.
+- `lookup` returns nothing, as with `helm template`.
+- A chart that generates random values or uses the time renders differently
+  each time.
+
 ## Network policies
 
 The kaddie-agent and kaddie-ui NetworkPolicies limit ingress only. Neither has
@@ -356,8 +412,9 @@ an egress policy, so the network doesn't stop either pod from connecting out.
 The agent is built to call only the LLM endpoint, kaddie-sessions and
 kaddie-tools, but no policy enforces that. kaddie-tools has no egress policy
 either (see [Risks you accept](tools.md#risks-you-accept)). Only
-kaddie-sessions has one. To restrict the others, apply your own egress
-NetworkPolicies outside the chart.
+kaddie-sessions and kaddie-git-adapter have one (see
+[Network access](#network-access)). To restrict the others, apply your own
+egress NetworkPolicies outside the chart.
 
 ## Where to look for audit
 

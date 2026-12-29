@@ -60,7 +60,7 @@ func newRepository(t *testing.T, rawURL string, c *http.Client) *gitea.Repositor
 	if err := os.WriteFile(filepath.Join(dir, "host"), []byte(token), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cred, err := gitrepo.NewCredentials(dir).For("host")
+	cred, err := gitrepo.NewCredentials(dir, "kaddie-git-credentials").For("host")
 	if err != nil {
 		t.Fatal(err)
 	}

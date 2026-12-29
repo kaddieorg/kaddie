@@ -126,7 +126,7 @@ func (s *Service) CheckURL(rawURL string) error {
 		return errors.New(readableURLs)
 	}
 	if u.User != nil {
-		return errors.New("credentials must not appear in the URL: they belong in the Secret kaddie-git-credentials")
+		return errors.New("credentials must not appear in the URL: they belong in the Secret " + s.Credentials.Secret())
 	}
 	if _, err := s.NewClient(u); err != nil {
 		return errors.New(readableURLs)
@@ -246,9 +246,6 @@ func (s *Service) find(ctx context.Context, repository string) (target, error) {
 		return target{}, unreadable
 	}
 	cred, err := s.Credentials.For(u.Hostname())
-	if errors.Is(err, gitrepo.ErrNoCredential) {
-		return target{}, fmt.Errorf("%w: the Secret kaddie-git-credentials has no key %s", err, u.Hostname())
-	}
 	if err != nil {
 		return target{}, err
 	}

@@ -36,7 +36,7 @@ concurrency:
 
 env:
   HELM_VERSION: v4.3.2
-  COMPONENTS: kaddie-agent kaddie-sessions kaddie-store-fs kaddie-tools kaddie-ui
+  COMPONENTS: kaddie-agent kaddie-git-adapter kaddie-sessions kaddie-store-fs kaddie-tools kaddie-ui
 
 jobs:
   plan:
@@ -95,7 +95,7 @@ jobs:
       id-token: write # cosign keyless signing
     strategy:
       matrix:
-        component: [kaddie-agent, kaddie-sessions, kaddie-store-fs, kaddie-tools, kaddie-ui]
+        component: [kaddie-agent, kaddie-git-adapter, kaddie-sessions, kaddie-store-fs, kaddie-tools, kaddie-ui]
     env:
       IMAGE: ${{ needs.plan.outputs.registry }}/${{ matrix.component }}
       VERSION: ${{ needs.plan.outputs.version }}

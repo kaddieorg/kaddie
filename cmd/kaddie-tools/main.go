@@ -56,9 +56,10 @@ type flags struct {
 	metricsAddr string
 	healthAddr  string
 
-	gitCredentialsDir string
-	gitCacheDir       string
-	gitCacheSize      resource.QuantityValue
+	gitCredentialsDir    string
+	gitCredentialsSecret string
+	gitCacheDir          string
+	gitCacheSize         resource.QuantityValue
 }
 
 func main() { os.Exit(run(os.Args[1:], os.Stderr)) }
@@ -75,6 +76,7 @@ func run(args []string, stderr io.Writer) int {
 	fs.StringVar(&f.metricsAddr, "metrics-address", ":9090", "address of /metrics")
 	fs.StringVar(&f.healthAddr, "health-address", ":8081", "address of /healthz and /readyz")
 	fs.StringVar(&f.gitCredentialsDir, "git-credentials-dir", defaultGitCredentialsDir, "directory holding one git credential per host, in a file named after it")
+	fs.StringVar(&f.gitCredentialsSecret, "git-credentials-secret", "kaddie-git-credentials", "name of the Secret mounted at --git-credentials-dir, for messages")
 	fs.StringVar(&f.gitCacheDir, "git-cache-dir", defaultGitCacheDir, "directory for fetched git trees")
 	fs.Var(&f.gitCacheSize, "git-cache-size", "size limit of the volume --git-cache-dir is on, such as 1Gi")
 	showVersion := fs.Bool("version", false, "print the version and exit")

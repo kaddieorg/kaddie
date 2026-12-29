@@ -100,7 +100,7 @@ func (r *rig) start(o options) {
 			defer r.mu.Unlock()
 			return append([]v1alpha1.Repository(nil), r.repos...), nil
 		},
-		Credentials: gitrepo.NewCredentials(r.creds),
+		Credentials: gitrepo.NewCredentials(r.creds, "kaddie-git-credentials"),
 		NewClient: func(u *url.URL) (*egress.Client, error) {
 			c, err := egress.New(egress.Config{
 				URL: u, ClusterDomain: "cluster.local", CA: r.host.CA(), AllowLoopback: !o.noLoopback,

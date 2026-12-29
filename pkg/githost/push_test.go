@@ -56,7 +56,7 @@ func credential(t *testing.T, token string) gitrepo.Credential {
 	if err := os.WriteFile(filepath.Join(dir, "host"), []byte(token), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := gitrepo.NewCredentials(dir).For("host")
+	c, err := gitrepo.NewCredentials(dir, "kaddie-git-credentials").For("host")
 	if err != nil {
 		t.Fatal(err)
 	}

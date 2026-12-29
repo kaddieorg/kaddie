@@ -103,7 +103,7 @@ func newRig(t *testing.T, opts ...option) *rig {
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).WithInterceptorFuncs(rc.funcs).Build()
 	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), rc.live...)
-	d := propose.Deps{Cluster: c, Namespace: ns, Redactor: redactor{}, Schemas: proposalschema.Vendored(), Types: rc.types, Dynamic: dyn, Expiry: rc.expiry}
+	d := propose.Deps{Cluster: c, Namespace: ns, Redactor: redactor{}, Schemas: proposalschema.Vendored(), Types: rc.types, Dynamic: dyn, GitCredentialsSecret: "kaddie-git-credentials", Expiry: rc.expiry}
 	if !rc.now.IsZero() {
 		d.Now = func() time.Time { return rc.now }
 	}

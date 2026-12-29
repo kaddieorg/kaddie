@@ -86,6 +86,7 @@ func TestNetworkPoliciesFollowTheirComponent(t *testing.T) {
 		{"agent.enabled=false", "kaddie-agent"},
 		{"tools.enabled=false", "kaddie-tools"},
 		{"sessions.enabled=false", "kaddie-sessions"},
+		{"gitAdapter.enabled=false", "kaddie-git-adapter"},
 	} {
 		if find(render(t, chartDir, "--set", tc.off), "NetworkPolicy", tc.policy) != nil {
 			t.Errorf("%s: the %s NetworkPolicy is still rendered", tc.off, tc.policy)
@@ -95,7 +96,7 @@ func TestNetworkPoliciesFollowTheirComponent(t *testing.T) {
 
 func TestMetricsNamespaceSelectorIsOneValueForEveryPolicy(t *testing.T) {
 	objs := render(t, chartDir, withUI("--set", "networkPolicy.metricsNamespaceSelector.matchLabels.kubernetes\\.io/metadata\\.name=obs")...)
-	for _, name := range []string{"kaddie-agent", "kaddie-sessions", "kaddie-tools", "kaddie-ui"} {
+	for _, name := range []string{"kaddie-agent", "kaddie-git-adapter", "kaddie-sessions", "kaddie-tools", "kaddie-ui"} {
 		np := find(objs, "NetworkPolicy", name)
 		if np == nil {
 			t.Fatalf("no %s NetworkPolicy", name)

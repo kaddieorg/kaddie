@@ -51,6 +51,9 @@ spec:
             {{- if ne $t.gitCache.sizeLimit "1Gi" }}
             - --git-cache-size={{ $t.gitCache.sizeLimit }}
             {{- end }}
+            {{- with include "kaddie.gitCredentialsSecretFlag" . }}
+            {{- . | nindent 12 }}
+            {{- end }}
           env:
             - name: GOMEMLIMIT
               value: {{ $t.goMemLimit | quote }}
@@ -98,7 +101,7 @@ spec:
         # Optional: without it kaddie-tools runs and reads no repository.
         - name: git-credentials
           secret:
-            secretName: kaddie-git-credentials
+            secretName: {{ .Values.gitCredentialsSecretName }}
             optional: true
         - name: git-cache
           emptyDir: { sizeLimit: {{ $t.gitCache.sizeLimit }} }

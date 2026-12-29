@@ -40,7 +40,7 @@ func credential(t *testing.T, value string) gitrepo.Credential {
 	t.Helper()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "host"), value)
-	c, err := gitrepo.NewCredentials(dir).For("host")
+	c, err := gitrepo.NewCredentials(dir, "kaddie-git-credentials").For("host")
 	if err != nil {
 		t.Fatal(err)
 	}

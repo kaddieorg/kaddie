@@ -49,8 +49,9 @@ type Config struct {
 	Render renderstep.Settings
 	// SandboxSocket is the render-sandbox container's.
 	SandboxSocket string
-	// GitCredentialsDir is where the Secret kaddie-git-credentials is mounted.
-	GitCredentialsDir string
+	// GitCredentialsDir is where the Secret GitCredentialsSecret is mounted.
+	GitCredentialsDir    string
+	GitCredentialsSecret string
 	// WorkDir is emptied. The sandbox sees it at the same path.
 	WorkDir string
 	// GitClient builds the client of a git host's origin. nil means one with
@@ -116,7 +117,7 @@ func New(cfg Config) (*App, error) {
 		Settings: cfg.Render,
 		Cached:   a.cache, Live: live, Mode: a.mode, Discovery: disc,
 		Sandbox:     sandbox.NewClient(cfg.SandboxSocket),
-		Credentials: gitrepo.NewCredentials(cfg.GitCredentialsDir), NewClient: gitClient,
+		Credentials: gitrepo.NewCredentials(cfg.GitCredentialsDir, cfg.GitCredentialsSecret), NewClient: gitClient,
 		WorkDir: cfg.WorkDir, Metrics: metrics, Log: cfg.Log,
 	})
 

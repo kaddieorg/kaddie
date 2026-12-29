@@ -46,7 +46,7 @@ func tools(t *testing.T, host *githost.Host, registered ...v1alpha1.Repository) 
 	log := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	service := git.NewService(git.Deps{
 		Repositories: read,
-		Credentials:  gitrepo.NewCredentials(creds),
+		Credentials:  gitrepo.NewCredentials(creds, "kaddie-git-credentials"),
 		NewClient: func(u *url.URL) (*egress.Client, error) {
 			c, err := egress.New(egress.Config{URL: u, ClusterDomain: "cluster.local", CA: host.CA(), AllowLoopback: true})
 			if err == nil {
@@ -63,7 +63,7 @@ func tools(t *testing.T, host *githost.Host, registered ...v1alpha1.Repository) 
 		t.Fatal(err)
 	}
 	out := map[string]catalog.Builtin{}
-	for _, b := range repos.Tools(repos.Deps{Repositories: read, Git: service, Redactor: red, Log: log}) {
+	for _, b := range repos.Tools(repos.Deps{Repositories: read, Git: service, GitCredentialsSecret: "kaddie-git-credentials", Redactor: red, Log: log}) {
 		out[b.Def.WireName] = b
 	}
 	if _, err := catalog.New([]catalog.Builtin{out["list_repositories"], out["list_deploy_paths"]}, nil, nil); err != nil {

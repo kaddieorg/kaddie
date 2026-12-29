@@ -37,7 +37,7 @@ func newGitProposeRig(t *testing.T, tag string) *gitProposeRig {
 	}
 	r := &gitProposeRig{repo: host.Repo(t, "infra.git")}
 	r.proposeRig = &proposeRig{ids: api.IDs{Session: "ses-" + tag, Run: "run-" + tag}, toolsRig: newToolsRig(t, func(c *app.Config) {
-		c.GitCredentialsDir, c.GitCacheDir, c.GitCacheBytes = creds, t.TempDir(), 16<<20
+		c.GitCredentialsDir, c.GitCredentialsSecret, c.GitCacheDir, c.GitCacheBytes = creds, "kaddie-git-credentials", t.TempDir(), 16<<20
 		c.GitClient = func(u *url.URL) (*egress.Client, error) {
 			return egress.New(egress.Config{URL: u, ClusterDomain: "cluster.local", CA: host.CA(), AllowLoopback: true})
 		}

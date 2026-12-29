@@ -37,8 +37,11 @@ type Deps struct {
 	// Repositories reads the registered repositories, live.
 	Repositories func(context.Context) ([]v1alpha1.Repository, error)
 	Git          Git
-	Redactor     Redactor
-	Log          *slog.Logger
+	// GitCredentialsSecret is the name of the Secret with the git hosts'
+	// credentials, for messages.
+	GitCredentialsSecret string
+	Redactor             Redactor
+	Log                  *slog.Logger
 }
 
 const (
@@ -48,8 +51,9 @@ const (
 	// don't answer cost their rows and never the whole result.
 	answerTime = time.Second
 
+	// listRepositoriesDescription takes the name of the git credentials Secret.
 	listRepositoriesDescription = "List the git repositories registered in SREConfig. For each: name, url, targetBranch, " +
-		"credential (whether the Secret kaddie-git-credentials has a key for its host), tipReadable (whether the tip of the target branch " +
+		"credential (whether the Secret %s has a key for its host), tipReadable (whether the tip of the target branch " +
 		"can be read now) and tipSHA, or the reason and message why not. The git tools take the name. " +
 		"Call it to see which repositories you can read, to find the one a reconciler's object is deployed from, " +
 		"and to check a repository after it was registered. It says nothing about the git host's settings, such as branch protection."
@@ -64,7 +68,7 @@ func Tools(d Deps) []catalog.Builtin {
 		{
 			Def: api.ToolDef{
 				WireName:    "list_repositories",
-				Description: listRepositoriesDescription,
+				Description: fmt.Sprintf(listRepositoriesDescription, d.GitCredentialsSecret),
 				InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 			},
 			Handle: d.listRepositories,

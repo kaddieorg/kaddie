@@ -29,20 +29,21 @@ type Git interface {
 	HasCredential(rawURL string) bool
 }
 
+// proposeRepositoryDescription takes the name of the git credentials Secret.
 const proposeRepositoryDescription = "Ask a person to register a git repository in SREConfig, or to set the deploy paths of a registered one. " +
 	"kaddie-tools builds the proposal itself: one patch of SREConfig/default that adds the entry or replaces its deploy paths, and can change nothing else. " +
 	"Nothing changes until a person executes it. Use it when you need to read a repository that isn't registered, or its deploy paths are missing or wrong. " +
 	"`deployPaths` is the whole list and replaces the registered one, so to add or change one path, call list_deploy_paths first and send every path to keep, " +
 	"its extraArgs included. For a registered repository give its name, url and targetBranch exactly as list_repositories shows them. " +
 	"The url is https, or http for a host in the cluster. " +
-	"Refused when the Secret kaddie-git-credentials has no key for the url's host (a person adds it), when the name or url is registered differently, " +
+	"Refused when the Secret %s has no key for the url's host (a person adds it), when the name or url is registered differently, " +
 	"and when the same proposal is already open or a person declined it."
 
 func proposeRepositoryTool(d Deps) catalog.Builtin {
 	return catalog.Builtin{
 		Def: api.ToolDef{
 			WireName:    "propose_repository",
-			Description: proposeRepositoryDescription,
+			Description: fmt.Sprintf(proposeRepositoryDescription, d.GitCredentialsSecret),
 			InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` +
 				`"name":{"type":"string","minLength":1,"maxLength":63,"description":"The name the repository is registered under; proposals and the git tools use it."},` +
 				`"url":{"type":"string","minLength":1,"maxLength":1024,"description":"The repository's clone URL, without credentials."},` +
@@ -92,7 +93,7 @@ func (d Deps) proposeRepository(ctx context.Context, c catalog.Call) (catalog.Re
 	}
 	if !d.Git.HasCredential(a.URL) {
 		return catalog.Result{}, api.NewError(api.ReasonNoGitCredential,
-			"the Secret kaddie-git-credentials has no key for the URL's host, so the repository couldn't be read. "+
+			"the Secret "+d.GitCredentialsSecret+" has no key for the URL's host, so the repository couldn't be read. "+
 				"A person adds it: ask the user to, and propose again afterwards. No proposal was created.")
 	}
 	switch {

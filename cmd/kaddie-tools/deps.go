@@ -36,7 +36,7 @@ func serve(ctx context.Context, file *config.File, f flags, key []byte, tlsCfg *
 	}
 	a, err := app.New(app.Config{
 		Rest: restCfg, Key: key, Namespace: f.namespace, Log: log, Tools: file,
-		GitCredentialsDir: f.gitCredentialsDir, GitCacheDir: f.gitCacheDir, GitCacheBytes: f.gitCacheSize.Value(),
+		GitCredentialsDir: f.gitCredentialsDir, GitCredentialsSecret: f.gitCredentialsSecret, GitCacheDir: f.gitCacheDir, GitCacheBytes: f.gitCacheSize.Value(),
 		ExtraReady: func() error {
 			if _, err := tlsCfg.GetCertificate(nil); err != nil {
 				return errors.New("the TLS key pair is not readable")

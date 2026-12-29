@@ -68,6 +68,9 @@ type Deps struct {
 	// Git reads the registered repositories, for propose_git, and says which
 	// ones it could read, for propose_repository.
 	Git Git
+	// GitCredentialsSecret is the name of the Secret with the git hosts'
+	// credentials, for messages.
+	GitCredentialsSecret string
 	// Expiry is proposals.expirySeconds; zero means never. A proposal past it
 	// no longer counts as open for the duplicate check.
 	Expiry time.Duration

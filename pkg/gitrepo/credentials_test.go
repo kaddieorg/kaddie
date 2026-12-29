@@ -16,7 +16,7 @@ func TestCredentials_AreReadOnEveryUse(t *testing.T) {
 	const host = "git.example.com"
 	dir := filepath.Join(t.TempDir(), "git")
 	key := filepath.Join(dir, host)
-	c := gitrepo.NewCredentials(dir)
+	c := gitrepo.NewCredentials(dir, "kaddie-git-credentials")
 	missing := func(when string) {
 		t.Helper()
 		if _, err := c.For(host); !errors.Is(err, gitrepo.ErrNoCredential) {
@@ -64,7 +64,7 @@ func TestCredentials_ReadsTheKubeletsLayout(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c := gitrepo.NewCredentials(dir)
+	c := gitrepo.NewCredentials(dir, "kaddie-git-credentials")
 	if _, err := c.For("git.example.com"); err != nil {
 		t.Error(err)
 	}
@@ -78,7 +78,7 @@ func TestCredentials_RefusesOtherKeysAndAppDocuments(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "sub", "host"), "x")
 	writeFile(t, filepath.Join(dir, "app.example.com"), `{"appId": 1}`)
 	writeFile(t, filepath.Join(filepath.Dir(dir), "outside"), "x")
-	c := gitrepo.NewCredentials(dir)
+	c := gitrepo.NewCredentials(dir, "kaddie-git-credentials")
 	for _, host := range []string{"", ".", "..", "../outside", "sub/host", `sub\host`, "::1"} {
 		if _, err := c.For(host); !errors.Is(err, gitrepo.ErrNoCredential) {
 			t.Errorf("For(%q): err = %v, want ErrNoCredential", host, err)

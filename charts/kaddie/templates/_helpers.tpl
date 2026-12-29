@@ -22,7 +22,14 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{- define "kaddie.tools.apiPort" -}}8443{{- end -}}
 {{- define "kaddie.ui.apiPort" -}}8443{{- end -}}
 
-{{/* The ingress rule that admits the metrics scrape, shared by all four NetworkPolicies. */}}
+{{/* Tells a component that mounts the git credentials Secret its name, for messages. The binaries know the default. */}}
+{{- define "kaddie.gitCredentialsSecretFlag" -}}
+{{- if ne .Values.gitCredentialsSecretName "kaddie-git-credentials" -}}
+- --git-credentials-secret={{ .Values.gitCredentialsSecretName }}
+{{- end -}}
+{{- end -}}
+
+{{/* The ingress rule that admits the metrics scrape, shared by every NetworkPolicy. */}}
 {{- define "kaddie.networkPolicy.metricsIngress" -}}
 - from:
     - namespaceSelector:

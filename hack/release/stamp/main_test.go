@@ -10,7 +10,7 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-var components = []string{"kaddie-agent", "kaddie-sessions", "kaddie-store-fs", "kaddie-tools", "kaddie-ui"}
+var components = []string{"kaddie-agent", "kaddie-git-adapter", "kaddie-sessions", "kaddie-store-fs", "kaddie-tools", "kaddie-ui"}
 
 // chartCopy copies the real Chart.yaml and values.yaml into a temp chart dir.
 func chartCopy(t *testing.T) string {

@@ -75,12 +75,13 @@ func hostError(err error) error {
 		return treeError(err)
 	case errors.Is(err, gitrepo.ErrCommitGone):
 		return &failedError{reasonBaseTooOld}
+	case errors.Is(err, gitrepo.ErrNoCredential):
+		return &retryError{reason: reasonNoCredential, detail: err.Error()}
 	}
 	for _, known := range []struct {
 		err    error
 		reason string
 	}{
-		{gitrepo.ErrNoCredential, reasonNoCredential},
 		{gitrepo.ErrAppCredential, reasonCredentialRefused},
 		{gitrepo.ErrUnauthorized, reasonCredentialRefused},
 		{gitrepo.ErrRepoNotFound, reasonRepositoryNotFound},

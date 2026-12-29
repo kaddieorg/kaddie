@@ -226,6 +226,17 @@ it('follows a merged change from the wait to its rollout, and then to nothing mo
   }
 });
 
+it.each([
+  ['once the cluster holds it', 'AlreadyExists', true],
+  ['not before', 'Missing', false],
+] as const)('offers the Cluster page for an object a merged change created, %s', async (_, state, offered) => {
+  const rule = request({ verb: 'create', apiVersion: 'monitoring.coreos.com/v1', resource: 'prometheusrules', name: 'latency', patchType: '', body: '{"kind":"PrometheusRule"}' });
+  const { drawn } = await show({ status: pr({ state: 'Merged' }), requests: [rule], compared: () => [live({ state })] });
+  const block = await drawn();
+  await waitFor(() => expect(!!within(block).queryByText(NEXT_SYNC)).toBe(!offered));
+  await waitFor(() => expect(!!within(block).queryByRole('button', { name: 'Show on the Cluster page' })).toBe(offered));
+});
+
 const uncompared = (reason: string) => live({ state: 'NotCompared', reason });
 const DAY = 24 * 3600;
 const LATE = 'The cluster doesn’t hold all of this change. It was approved more than a day ago, so a later change may have replaced it.';

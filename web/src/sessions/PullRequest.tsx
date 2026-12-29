@@ -193,9 +193,10 @@ export function PullRequest({ name, actions }: { name: string; actions: BlockAct
   const outcome = outcomeOf(stage, p.status ?? {});
   const checks = stage === 'notopened' ? failedChecks(p) : '';
   // An object the change creates is on the Cluster page once it is synced.
-  const workload = [...arr(render?.requests).map(changeRequest).filter((r) => r.verb === 'patch'), ...(after.synced?.held ?? []).filter((r) => r.verb === 'create')]
-    .map((r) => target(r, kindOf))
-    .find(isWorkload);
+  const there = [...arr(render?.requests).map(changeRequest).filter((r) => r.verb === 'patch'), ...(after.synced?.held ?? []).filter((r) => r.verb === 'create')].map((r) =>
+    target(r, kindOf),
+  );
+  const workload = there.find(isWorkload) ?? there.find((o) => o.kind !== 'Namespace');
   const again =
     stage === 'notopened' &&
     !replaced(

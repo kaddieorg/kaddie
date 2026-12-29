@@ -30,6 +30,7 @@ import (
 const (
 	branchPrefix = "kaddie/"
 	label        = "kaddie-generated"
+	statusName   = "kaddie/static-checks"
 
 	// maxChecks is how often one attempt starts over because its inputs changed.
 	maxChecks = 3
@@ -205,10 +206,26 @@ func (s *Step) attempt(ctx context.Context, key types.NamespacedName, log *slog.
 	}); err != nil {
 		return false, pushError(err)
 	}
+	if err := within(ctx, func(ctx context.Context) error {
+		return host.SetStatus(ctx, head, githost.Status{Context: statusName, State: githost.StatusSuccess, Description: template.ChecksPassed(made.findings)})
+	}); err != nil {
+		return false, pushError(err)
+	}
 	return true, s.recordPR(ctx, in.proposal, &v1alpha1.PRStatus{
 		URL: pr.URL, Number: &pr.Number, Branch: branch, HeadSHA: head.String(),
 		BaseSHA: in.proposal.Spec.Git.BaseSHA, HeadTreeSHA: made.commit.TreeHash.String(), State: v1alpha1.PRStateOpen,
+		DeployPaths: deployPaths(in.proposal.Status.Render),
 	}, made.findings, log)
+}
+
+func deployPaths(r *v1alpha1.RenderStatus) (out []v1alpha1.PRDeployPath) {
+	if r == nil {
+		return nil
+	}
+	for _, d := range r.DeployPaths {
+		out = append(out, v1alpha1.PRDeployPath{Name: d.Name, Namespace: d.Namespace})
+	}
+	return out
 }
 
 func tipOf(ctx context.Context, host githost.Repository, branch string) (tip plumbing.Hash, err error) {

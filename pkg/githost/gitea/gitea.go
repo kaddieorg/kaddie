@@ -159,8 +159,13 @@ func (r *Repository) OpenPullRequest(ctx context.Context, pr githost.NewPullRequ
 		if err := r.call(ctx, "read the open pull request", http.MethodGet, r.path("pulls", pr.Target, pr.Branch), nil, &out); err != nil {
 			return githost.PullRequest{}, err
 		}
-		if out.State != "open" || out.Title != pr.Title || out.Body != pr.Body {
+		if out.State != "open" || out.Title != pr.Title {
 			return githost.PullRequest{}, githost.ErrPullRequestExists
+		}
+		if out.Body != pr.Body {
+			if err := r.call(ctx, "correct the pull request", http.MethodPatch, r.path("pulls", strconv.FormatInt(out.Number, 10)), map[string]string{"body": pr.Body}, nil); err != nil {
+				return githost.PullRequest{}, err
+			}
 		}
 	} else if err != nil {
 		return githost.PullRequest{}, err

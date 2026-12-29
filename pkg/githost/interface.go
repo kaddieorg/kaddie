@@ -26,9 +26,10 @@ type Repository interface {
 	Distance(ctx context.Context, base, tip plumbing.Hash) (commits int, ancestor bool, err error)
 	// Push makes branch, which must not exist, at commit. See the function Push.
 	Push(ctx context.Context, branch string, commit *object.Commit, objects []plumbing.EncodedObject) (plumbing.Hash, error)
-	// OpenPullRequest can be repeated: it returns the open pull request that
-	// an earlier call with the same arguments made. Any other open one from
-	// the branch fails with ErrPullRequestExists.
+	// OpenPullRequest can be repeated: it returns the open pull request with
+	// the same branch, target and title, and gives it the body, which an
+	// earlier version of the caller may have written differently. One with
+	// another title fails with ErrPullRequestExists.
 	OpenPullRequest(ctx context.Context, pr NewPullRequest) (PullRequest, error)
 	Comment(ctx context.Context, pullRequest int64, body string) error
 	// ClosePullRequest does nothing to a closed pull request, and fails with

@@ -200,8 +200,18 @@ func TestGithost_OneBranchAndOnePullRequest(t *testing.T) {
 	if again, err := r.OpenPullRequest(ctx, ask); err != nil || again != pr {
 		t.Errorf("opening it again = %+v, %v, want %+v", again, err, pr)
 	}
-	ask.Body = "other"
-	if _, err := r.OpenPullRequest(ctx, ask); !errors.Is(err, githost.ErrPullRequestExists) {
+	// The template's largest body, sent to a new pull request and to an open one.
+	large := ask
+	large.Branch, large.Body = "kaddie/race", strings.Repeat("<b>x</b>\n", 1<<20/9)
+	for range 2 {
+		if opened, err := r.OpenPullRequest(ctx, large); err != nil || g.pull(t, repo, opened.Number).Body != large.Body {
+			t.Fatalf("opening a pull request with a body of %d bytes = %+v, %v", len(large.Body), opened, err)
+		}
+		large.Body += "corrected"
+	}
+	renamed := ask
+	renamed.Title = "other"
+	if _, err := r.OpenPullRequest(ctx, renamed); !errors.Is(err, githost.ErrPullRequestExists) {
 		t.Errorf("opening another from the branch: %v, want ErrPullRequestExists", err)
 	}
 	if err := r.Comment(ctx, pr.Number, "paused"); err != nil {

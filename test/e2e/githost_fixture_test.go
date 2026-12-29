@@ -3,13 +3,18 @@
 package e2e
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/xml"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -144,6 +149,67 @@ func (g *gitea) pull(t *testing.T, repository string, number int64) pull {
 	var p pull
 	g.do(t, http.MethodGet, fmt.Sprintf("/repos/%s/%s/pulls/%d", giteaUser, repository, number), nil, &p)
 	return p
+}
+
+// renderedBody is what Gitea makes of a pull request's body.
+type renderedBody struct {
+	html                    string
+	headings, blocks, spans []string
+	alerts                  int
+	// unexpected are the elements that kaddie's template never leads to.
+	unexpected []string
+}
+
+// rendered renders body as Gitea does on the page of a pull request.
+func (g *gitea) rendered(t *testing.T, repository, body string) renderedBody {
+	t.Helper()
+	code, b := g.request(t, g.password, http.MethodPost, "/markdown", map[string]any{"Text": body, "Mode": "comment", "Context": giteaUser + "/" + repository})
+	if code != http.StatusOK {
+		t.Fatalf("Gitea answered POST /markdown with %d: %s", code, b)
+	}
+	out := renderedBody{html: string(b)}
+	d := xml.NewDecoder(bytes.NewReader(b))
+	d.Strict, d.AutoClose, d.Entity = false, xml.HTMLAutoClose, xml.HTMLEntity
+	var path []string
+	var text strings.Builder
+	for {
+		token, err := d.Token()
+		if errors.Is(err, io.EOF) {
+			return out
+		}
+		if err != nil {
+			t.Fatalf("Gitea's HTML: %v\n%s", err, b)
+		}
+		switch e := token.(type) {
+		case xml.StartElement:
+			name := e.Name.Local
+			inCode := slices.Contains(path, "pre") || slices.Contains(path, "code")
+			switch {
+			case name == "blockquote":
+				out.alerts++
+			case inCode && (name == "code" || name == "span"), name == "svg" && slices.Contains(path, "blockquote"), slices.Contains(path, "svg"):
+			case !inCode && slices.Contains([]string{"h2", "h3", "p", "ul", "li", "strong", "div", "pre", "code"}, name):
+			default:
+				out.unexpected = append(out.unexpected, fmt.Sprint(e))
+			}
+			if name == "h2" || name == "h3" || name == "pre" || name == "code" && !inCode {
+				text.Reset()
+			}
+			path = append(path, name)
+		case xml.CharData:
+			text.Write(e)
+		case xml.EndElement:
+			path = path[:len(path)-1]
+			switch name := e.Name.Local; {
+			case name == "h2" || name == "h3":
+				out.headings = append(out.headings, strings.TrimSpace(text.String()))
+			case name == "pre":
+				out.blocks = append(out.blocks, strings.TrimSuffix(text.String(), "\n"))
+			case name == "code" && !slices.Contains(path, "pre"):
+				out.spans = append(out.spans, text.String())
+			}
+		}
+	}
 }
 
 // clone is a clone of repository in which git acts with token.

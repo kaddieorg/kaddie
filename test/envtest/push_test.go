@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	v1 "github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
+	"github.com/kaddieorg/kaddie/test/mocks/githost"
 )
 
 // approveTree records alice's approval of the tree on p, as kaddie-ui would.
@@ -47,6 +49,18 @@ func (r *adapterRig) expectPushed(t *testing.T, p *v1.SREProposal) {
 	if pr := got.Status.PR; pr == nil || pr.State != v1.PRStateOpen || pr.Branch != branch || pr.HeadTreeSHA != got.Status.Approval.HeadTreeSHA ||
 		pr.HeadSHA != r.repo.Git("rev-parse", branch) || pr.HeadTreeSHA != r.repo.Git("rev-parse", branch+"^{tree}") {
 		t.Fatalf("status.pr %+v, status.pushFailure %+v", pr, got.Status.PushFailure)
+	}
+	var want []v1.PRDeployPath
+	for _, d := range got.Status.Render.DeployPaths {
+		want = append(want, v1.PRDeployPath{Name: d.Name, Namespace: d.Namespace})
+	}
+	if diff := cmp.Diff(want, got.Status.PR.DeployPaths); diff != "" || len(want) == 0 {
+		t.Errorf("status.pr.deployPaths (-status.render +got):\n%s", diff)
+	}
+	if statuses := r.host.Statuses(); !slices.ContainsFunc(statuses, func(s githost.Status) bool {
+		return s.SHA == got.Status.PR.HeadSHA && s.Context == "kaddie/static-checks" && s.State == "success"
+	}) {
+		t.Errorf("the commit statuses are %+v", statuses)
 	}
 }
 

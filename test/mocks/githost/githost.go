@@ -39,6 +39,7 @@ type Host struct {
 	requests []Request
 	labels   []string
 	pulls    []PullRequest
+	statuses []Status
 }
 
 type Request struct {

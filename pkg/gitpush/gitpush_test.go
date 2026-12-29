@@ -39,6 +39,8 @@ import (
 const (
 	uid    = "0b5c2c9e-6a5e-4f5b-9d0b-1f2e3d4c5b6a"
 	branch = "kaddie/" + uid
+
+	checksPassed = "Paths and file types checked. The edits apply to the base commit and give the approved tree."
 )
 
 var (
@@ -277,6 +279,11 @@ func TestGT10_GT16_GT17_AnApprovedProposalBecomesOneCommitAndOnePullRequest(t *t
 	r.repo.Git("reset", "-q", "--hard", base)
 	tip := r.repo.Commit("README.md", "newer\n").String()
 	r.approve(base, tree, replace("app/web.yaml", "2", "3"), create(".github/workflows/ci.yaml", "on: push\n"), deleted("app/old.yaml"))
+	r.setStatus(func(s *v1alpha1.SREProposalStatus) {
+		s.Render = &v1alpha1.RenderStatus{Phase: v1alpha1.RenderPhaseUnrenderable, DeployPaths: []v1alpha1.RenderedDeployPath{
+			{Name: "app", Tool: "Plain", Namespace: "shop"}, {Name: "cluster", Tool: "Helm", Reason: "helm: bad"},
+		}}
+	})
 
 	pr := r.pushed()
 
@@ -285,6 +292,7 @@ func TestGT10_GT16_GT17_AnApprovedProposalBecomesOneCommitAndOnePullRequest(t *t
 	if diff := cmp.Diff(&v1alpha1.PRStatus{
 		URL: r.host.URL + "/acme/infra/pulls/1", Number: &number, Branch: branch,
 		HeadSHA: head, BaseSHA: base, HeadTreeSHA: tree, State: v1alpha1.PRStateOpen,
+		DeployPaths: []v1alpha1.PRDeployPath{{Name: "app", Namespace: "shop"}, {Name: "cluster"}},
 	}, pr); diff != "" {
 		t.Errorf("status.pr (-want +got):\n%s", diff)
 	}
@@ -316,6 +324,12 @@ func TestGT10_GT16_GT17_AnApprovedProposalBecomesOneCommitAndOnePullRequest(t *t
 		if !strings.Contains(files, line) {
 			t.Errorf("the file list lacks %q:\n%s", line, files)
 		}
+	}
+	if got := opened[0].Labels; len(got) != 1 || got[0] != "kaddie-generated" {
+		t.Errorf("the labels are %q", got)
+	}
+	if diff := cmp.Diff([]githost.Status{{SHA: head, Context: "kaddie/static-checks", State: "success", Description: checksPassed + " 1 risk finding(s), see High risk."}}, r.host.Statuses()); diff != "" {
+		t.Errorf("the commit status (-want +got):\n%s", diff)
 	}
 	if !strings.Contains(opened[0].Body, "`alice@example.com` approved it") {
 		t.Errorf("the body doesn't name the approver:\n%s", opened[0].Body)
@@ -550,6 +564,12 @@ func TestGT17_ARetryConvergesOnOneCommitAndOnePullRequest(t *testing.T) {
 				return true
 			})
 		}, source.GitHost},
+		"stopped before the commit status": {func(r *rig) {
+			r.on(func(q *http.Request) bool { return strings.Contains(q.URL.Path, "/statuses/") }, func(w http.ResponseWriter) bool {
+				w.WriteHeader(http.StatusInternalServerError)
+				return true
+			})
+		}, source.GitHost},
 		"stopped before status.pr": {func(r *rig) {
 			failed := false
 			r.patchStatus = func() error {
@@ -569,11 +589,25 @@ func TestGT17_ARetryConvergesOnOneCommitAndOnePullRequest(t *testing.T) {
 			head := r.repo.Git("rev-parse", branch)
 
 			r.repo.Commit("README.md", "the target branch moved on\n")
+			// The body can differ from the first attempt's, as after an upgrade.
+			r.setStatus(func(s *v1alpha1.SREProposalStatus) { s.Render = &v1alpha1.RenderStatus{RendererVersion: "9.9.9"} })
 			if pr := r.pushed(); pr.HeadSHA != head || *pr.Number != 1 {
 				t.Errorf("status.pr is %+v, want pull request 1 at %s", pr, head)
 			}
 			if branches, prs := r.branches(), r.host.PullRequests(); len(branches) != 1 || len(prs) != 1 || r.repo.Git("rev-parse", branch) != head {
 				t.Errorf("branches %q and pull requests %+v, want one of each at the first commit", branches, prs)
+			}
+			if body := r.host.PullRequests()[0].Body; !strings.Contains(body, "9.9.9") {
+				t.Errorf("the body is the first attempt's:\n%s", body)
+			}
+			statuses := r.host.Statuses()
+			for _, s := range statuses {
+				if s != (githost.Status{SHA: head, Context: "kaddie/static-checks", State: "success", Description: checksPassed}) {
+					t.Errorf("a commit status is %+v", s)
+				}
+			}
+			if len(statuses) == 0 {
+				t.Error("the commit has no status")
 			}
 		})
 	}

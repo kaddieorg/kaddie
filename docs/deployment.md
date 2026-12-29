@@ -405,6 +405,17 @@ The token could also push to other branches, so protect them on the host:
   someone other than kaddie's user to merge.
 - Allow kaddie's user to push only to `kaddie/**`.
 
+### What the pull request shows
+
+Every pull request has the label `kaddie-generated`, which
+kaddie-git-adapter creates in the repository when it is missing. The body names
+the operator who approved the change, and lists the risks that
+kaddie-git-adapter found, the affected deploy paths and the changed files. What
+the agent wrote is in a code block marked untrusted.
+
+The commit has the status `kaddie/static-checks`. It succeeds for a high-risk
+change too, and its description then gives the number of risk findings.
+
 ### When an approved proposal gets no pull request
 
 `status.pushFailure.reason` names a failure that closes the proposal:
@@ -426,7 +437,7 @@ each time. The log line `no pull request yet, will try again` and the metric
 | `GitCredentialRefused` | Check the token's scopes and its user's access. |
 | `PushRejected` | Check that the branch rules let kaddie's user push to `kaddie/**`. |
 | `ForeignBranch` | The proposal's branch holds a commit that kaddie-git-adapter didn't make. Delete the branch. |
-| `PullRequestExists` | Someone opened or changed a pull request from the proposal's branch. Close it. |
+| `PullRequestExists` | Someone opened a pull request from the proposal's branch, or renamed the one that kaddie-git-adapter opened. Close it. |
 
 ### Limits
 

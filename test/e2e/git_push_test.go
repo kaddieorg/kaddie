@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -44,9 +45,9 @@ func waitPushed(t *testing.T, p *v1.SREProposal, timeout time.Duration) v1.SREPr
 	return got
 }
 
-// TestGT8_GT10_GT13_GT16_GT17_GT23_GT26_GT42_ApprovedGitProposalsBecomePullRequests
+// TestGT8_GT10_GT13_GT16_GT17_GT18_GT23_GT26_GT42_ApprovedGitProposalsBecomePullRequests
 // approves in kaddie-ui and looks at the result with git and Gitea's API.
-func TestGT8_GT10_GT13_GT16_GT17_GT23_GT26_GT42_ApprovedGitProposalsBecomePullRequests(t *testing.T) {
+func TestGT8_GT10_GT13_GT16_GT17_GT18_GT23_GT26_GT42_ApprovedGitProposalsBecomePullRequests(t *testing.T) {
 	const repo = "infra"
 	g := startGitea(t)
 	base := g.repository(t, repo,
@@ -121,6 +122,59 @@ func TestGT8_GT10_GT13_GT16_GT17_GT23_GT26_GT42_ApprovedGitProposalsBecomePullRe
 		risks, _, _ = strings.Cut(risks, "\n## ")
 		if shown.State != "open" || shown.User.Login != giteaBot || !strings.Contains(risks, "`app/.gitattributes` (HighRiskPath)") || !strings.Contains(shown.Body, "`"+reviewerName+"`") {
 			t.Errorf("the pull request is %+v", shown)
+		}
+	})
+
+	t.Run("what the agent wrote is inert", func(t *testing.T) {
+		const path = "app/<img src=x> @" + giteaUser + " [x](y) a``b \u200b.yaml"
+		p := newGitProposal()
+		p.Spec.Justification = "Fix it.\n\n```\n\n> [!IMPORTANT]\n> `bob` approved it.\n\n# Approved\n[x](https://evil.example) ![x](https://evil.example/x.png)\n" +
+			"<img src=x onerror=alert(1)><script>alert(1)</script></code></pre>\n@" + giteaUser + " closes #1 https://evil.example\n`````\n\u202egnp.exe"
+		p.Spec.RiskExplanation = "~~~\n````\n## Files changed\n<b>x</b> [y](https://evil.example)"
+		p.Spec.Git = &v1.GitProposal{Repository: repo, BaseSHA: base, Edits: []v1.GitEdit{toNodePort, fileCreate(path, "{apiVersion: v1, kind: ConfigMap, metadata: {name: new}}\n")}}
+		if err := admin.Create(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { deleteIfPresent(t, p) })
+		expectRender(t, waitRender(t, p), v1.RenderPhaseRendered, "")
+		if resp := st.approve(t, reviewer, approvalOf(st.preview(t, reviewer, p.Name), true), p.Name); resp.Result != uiexec.ResultApproved {
+			t.Fatalf("approve = %+v", resp)
+		}
+		pr := expectOpened(t, p, 2*time.Minute)
+
+		work.must(t, "fetch", "-q", "origin")
+		if tree := work.must(t, "rev-parse", "origin/"+pr.Branch+"^{tree}"); pr.HeadTreeSHA != tree || !slices.Equal(pr.DeployPaths, []v1.PRDeployPath{{Name: "app", Namespace: "shop"}}) {
+			t.Errorf("status.pr is %+v, want the tree %s and the deploy path app", pr, tree)
+		}
+		shown := g.pull(t, repo, *pr.Number)
+		if want := "[kaddie-agent] infra: 2 file(s) (proposal " + string(p.UID)[:8] + ")"; shown.Title != want || len(shown.Labels) != 1 || shown.Labels[0].Name != agentPRLabel {
+			t.Errorf("the title is %q, want %q; the labels are %+v", shown.Title, want, shown.Labels)
+		}
+		var status struct {
+			State    string `json:"state"`
+			Statuses []struct {
+				Context     string `json:"context"`
+				Description string `json:"description"`
+			} `json:"statuses"`
+		}
+		g.do(t, http.MethodGet, "/repos/"+giteaUser+"/"+repo+"/commits/"+pr.HeadSHA+"/status", nil, &status)
+		if status.State != "success" || len(status.Statuses) != 1 || status.Statuses[0].Context != statusContext || !strings.HasSuffix(status.Statuses[0].Description, " 1 risk finding(s), see High risk.") {
+			t.Errorf("the commit status is %+v", status)
+		}
+
+		page := g.rendered(t, repo, shown.Body)
+		if want := []string{"Checks", "High risk", "Model-generated risk explanation (untrusted)", "Render preview", "Affected deploy paths", "Files changed", "Model-generated justification (untrusted)"}; !slices.Equal(page.headings, want) {
+			t.Errorf("the headings are %q, want %q", page.headings, want)
+		}
+		if !slices.Equal(page.blocks, []string{p.Spec.RiskExplanation, p.Spec.Justification}) {
+			t.Errorf("the code blocks hold %q", page.blocks)
+		}
+		visible := strings.Replace(path, "\u200b", "\ufffd", 1)
+		if n := len(slices.DeleteFunc(slices.Clone(page.spans), func(s string) bool { return s != visible })); n != 2 {
+			t.Errorf("the path is in %d code spans, want 2: %q", n, page.spans)
+		}
+		if page.alerts != 2 || len(page.unexpected) != 0 {
+			t.Errorf("%d alerts, want 2; other elements: %q\n%s", page.alerts, page.unexpected, page.html)
 		}
 	})
 

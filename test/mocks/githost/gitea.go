@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -15,6 +16,16 @@ type PullRequest struct {
 	Head, Base  string
 	Title, Body string
 	Labels      []string
+}
+
+// Status is a commit status set through the host's Gitea API.
+type Status struct{ SHA, Context, State, Description string }
+
+// Statuses are those of all repositories, oldest first.
+func (h *Host) Statuses() []Status {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]Status(nil), h.statuses...)
 }
 
 // PullRequests are those of all repositories, oldest first. They stay open.
@@ -33,7 +44,8 @@ func giteaVersion(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// gitea answers the part of Gitea's API that opening a pull request takes.
+// gitea answers the part of Gitea's API that opening a pull request with its
+// commit status takes.
 func (h *Host) gitea(w http.ResponseWriter, r *http.Request) bool {
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/repos/"), "/")
 	if !strings.HasPrefix(r.URL.Path, "/api/v1/repos/") || len(parts) < 3 {
@@ -80,6 +92,19 @@ func (h *Host) gitea(w http.ResponseWriter, r *http.Request) bool {
 			return true
 		}
 		answer(w, http.StatusOK, h.encode(*pr, parts))
+	case "PATCH pulls":
+		number, _ := strconv.Atoi(parts[3])
+		if number < 1 || number > len(h.pulls) {
+			http.NotFound(w, r)
+			return true
+		}
+		_ = json.NewDecoder(r.Body).Decode(&h.pulls[number-1])
+		answer(w, http.StatusCreated, h.encode(h.pulls[number-1], parts))
+	case "POST statuses":
+		status := Status{SHA: parts[3]}
+		_ = json.NewDecoder(r.Body).Decode(&status)
+		h.statuses = append(h.statuses, status)
+		answer(w, http.StatusCreated, map[string]string{"context": status.Context})
 	default:
 		http.NotFound(w, r)
 	}

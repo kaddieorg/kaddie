@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -91,23 +92,30 @@ func TestOpenPullRequest_ReusesALabelOnALaterPage(t *testing.T) {
 }
 
 func TestOpenPullRequest_WhenOneIsOpenAlready(t *testing.T) {
+	const correct = "PATCH pulls/3"
 	for _, tc := range []struct {
-		name, state, body string
-		want              error
+		name, state, title, body string
+		corrected                bool
+		want                     error
 	}{
-		{"from an earlier attempt", "open", ask.Body, nil},
-		{"with other content", "open", "approved!", githost.ErrPullRequestExists},
-		{"besides a closed one", "closed", ask.Body, githost.ErrPullRequestExists},
+		{"from an earlier attempt", "open", ask.Title, ask.Body, false, nil},
+		{"from an earlier version", "open", ask.Title, "approved!", true, nil},
+		{"with another title", "open", "mine", ask.Body, false, githost.ErrPullRequestExists},
+		{"besides a closed one", "closed", ask.Title, ask.Body, false, githost.ErrPullRequestExists},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			repo, _ := serve(t, map[string]string{
+			repo, asked := serve(t, map[string]string{
+				correct:                        "201 {}",
 				"GET labels?limit=50&page=1":   `200 [{"id":7,"name":"kaddie-generated"}]`,
 				"POST pulls":                   `409 {"message":"pull request already exists"}`,
-				"GET pulls/main/kaddie%2F0b5c": fmt.Sprintf(`200 {"number":3,"html_url":"https://git.example.com/3","state":%q,"title":%q,"body":%q}`, tc.state, ask.Title, tc.body),
+				"GET pulls/main/kaddie%2F0b5c": fmt.Sprintf(`200 {"number":3,"html_url":"https://git.example.com/3","state":%q,"title":%q,"body":%q}`, tc.state, tc.title, tc.body),
 			})
 			got, err := repo.OpenPullRequest(context.Background(), ask)
 			if !errors.Is(err, tc.want) || (tc.want == nil && got.Number != 3) {
 				t.Errorf("OpenPullRequest = %+v, %v, want %v", got, err, tc.want)
+			}
+			if corrected := slices.Contains(*asked, correct+` {"body":"a body"}`); corrected != tc.corrected {
+				t.Errorf("corrected the body: %v, want %v; asked %q", corrected, tc.corrected, *asked)
 			}
 		})
 	}

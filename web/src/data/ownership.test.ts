@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import { markOf } from './ownership';
+import { markOf, markWords } from './ownership';
 
 const deployment = { group: 'apps', kind: 'Deployment' };
 const service = { group: '', kind: 'Service' };
@@ -42,4 +42,9 @@ it.each([
   ['no labels or annotations', deployment, api],
 ])('finds no mark: %s', (_, type, metadata) => {
   expect(markOf({ metadata }, type)).toBeNull();
+});
+
+it('names the owner for a sentence', () => {
+  expect(markWords({ reconciler: 'Argo CD', application: 'shop-prod' })).toBe('Argo CD (application shop-prod)');
+  expect(markWords({ reconciler: 'Flux Kustomization', application: 'flux-system/apps' })).toBe('Flux Kustomization (flux-system/apps)');
 });

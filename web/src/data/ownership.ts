@@ -9,6 +9,11 @@ export interface Mark {
   application: string;
 }
 
+/** Names the owner after "by": "Argo CD (application shop)", "Flux Kustomization (flux-system/shop)". */
+export function markWords(mark: Mark): string {
+  return mark.reconciler === 'Argo CD' ? `Argo CD (application ${mark.application})` : `${mark.reconciler} (${mark.application})`;
+}
+
 /** An object as the Kubernetes API returns it. Items of a list carry no kind, so the caller says what it is. */
 export interface Markable {
   metadata?: { name?: string; namespace?: unknown; labels?: unknown; annotations?: unknown };

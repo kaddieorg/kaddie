@@ -5,7 +5,7 @@
    permissions, and execute pauses before a later step whose dry run had not passed, leaving the change open for the
    person to continue or stop. */
 import { arr, obj, str } from '../api/decode';
-import type { ExecuteResponse, Finding, Preview, ProposalView, Refusal } from '../api/exec';
+import type { ApproveRequest, ExecuteResponse, Finding, Preview, ProposalView, Refusal } from '../api/exec';
 import type { LiveProposal } from '../api/k8s';
 import type { IconName } from '../ui/icons';
 import { plural } from '../ui/words';
@@ -119,6 +119,19 @@ interface Base {
   count: string | null;
 }
 
+/** What a person may decide about a Git change in review. */
+export interface GitReview {
+  uid: string;
+  /** Why no pull request may be opened. */
+  refusals: Refusal[];
+  /** Why it may not be dismissed. */
+  cannotDismiss: Refusal[];
+  /** What to confirm before a pull request is opened, each once, whether or not its request is on screen. */
+  reasons: string[];
+  /** Approves what the preview shows, and confirms only what `reasons` lists. Null while there is nothing to approve. */
+  approval: ApproveRequest | null;
+}
+
 /** The words of the button beside `count`: `hide` once every row that can open is open. */
 export const STEPS_TOGGLE = { show: 'Show all fields', hide: 'Hide all fields' } as const;
 
@@ -134,6 +147,8 @@ export type ChangeBlock =
       repository: string;
       /** Null for a change that closed before it was rendered. */
       render: { state: 'working' } | { state: 'done' } | { state: 'problem'; lead: string; text: string } | null;
+      /** Null at any other stage. */
+      review: GitReview | null;
     })
   | (Base & {
       state: 'open';
@@ -232,7 +247,8 @@ function actedBy(outcome: ClosedBlock['outcome'], execution: Execution | null, m
   return `${outcome === 'Failed' ? 'Tried' : 'Partly applied'} by ${who}. ${tail}`;
 }
 
-const explanations = (findings: readonly Finding[]): string => [...new Set(findings.map((f) => f.explanation))].join(' ');
+const distinct = (sentences: readonly string[]): string[] => [...new Set(sentences)];
+const explanations = (findings: readonly Finding[]): string => distinct(findings.map((f) => f.explanation)).join(' ');
 
 function countOf(requests: readonly RequestView[]): string | null {
   const fields = requests.reduce((t, r) => t + r.fields.length, 0);
@@ -255,6 +271,28 @@ export function gitEdits(raw: unknown): GitEdit[] {
 export const comparesLive = (stage: GitStage): boolean => stage === 'review' || stage === 'opening' || stage === 'open';
 
 const APPROVED: ReadonlySet<GitStage> = new Set(['opening', 'notopened', 'open', 'merged', 'closed']);
+
+function gitReview(uid: string, preview: Preview | null, notes: readonly string[], problem: { text: string } | null): GitReview {
+  const refusals = preview?.canAct ?? [];
+  const risks = (preview?.reasons ?? []).map((f) => f.explanation);
+  return {
+    uid,
+    refusals,
+    cannotDismiss: preview?.git?.canDismiss ?? [],
+    reasons: distinct([...risks, ...notes, ...(problem ? [problem.text] : [])]),
+    approval:
+      preview?.git && refusals.length === 0
+        ? {
+            uid,
+            headTreeSHA: preview.git.render?.headTreeSHA ?? '',
+            previewHash: preview.previewHash,
+            confirmHighRisk: risks.length > 0,
+            confirmUnrenderable: problem !== null,
+            confirmLiveDiffers: preview.git.liveDiffers > 0,
+          }
+        : null,
+  };
+}
 
 function gitBlock(input: ChangeInput, view: ProposalView): GitBlock {
   const { proposal: p } = view;
@@ -313,6 +351,7 @@ function gitBlock(input: ChangeInput, view: ProposalView): GitBlock {
     render: problem ? { state: 'problem', ...problem } : render?.phase ? { state: 'done' } : stage === 'rendering' ? { state: 'working' } : null,
     requests: views,
     count: countOf(views),
+    review: stage === 'review' ? gitReview(p.metadata.uid ?? '', preview, views.flatMap((v) => v.notes), problem) : null,
   };
 }
 

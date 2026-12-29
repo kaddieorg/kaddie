@@ -13,7 +13,7 @@ import type { Refusal } from '../api/exec';
 import { afterExecute, type ClosedBlock, type OpenBlock } from './change';
 import { AccessTable, ChangeTable, type Folds } from './ChangeTable';
 import { dismissChange } from './dismiss';
-import { GitParts } from './GitChange';
+import { GitActs, GitParts } from './GitChange';
 import { NotAllowed, useMayAct } from './mayAct';
 import { isWorkload, Btn, Failure, Spin, Stale, useWaiting, When } from './parts';
 import { useRollout } from './rollout';
@@ -342,6 +342,7 @@ export function ChangeBlockItem({ name, drafted = '', actions, focus }: { name: 
           )}
         </div>
       )}
+      {block.state === 'git' && <GitActs block={block} preview={preview.value} previewResource={previewResource} reread={reread} />}
       {closed && refused.length > 0 && (
         <div className="cfoot">
           <CannotAct refusals={refused} />

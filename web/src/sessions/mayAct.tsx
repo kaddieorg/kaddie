@@ -18,10 +18,10 @@ export function useMayAct(): { denied: boolean; whyId: string } {
 }
 
 /** Why Apply and Dismiss are off, once for both buttons of a change and once for every card of the Feed. */
-export function NotAllowed({ id }: { id: string }) {
+export function NotAllowed({ id, to = 'apply or dismiss changes' }: { id: string; to?: string }) {
   return (
     <p className="soft" id={id}>
-      You aren’t allowed to apply or dismiss changes (update sreproposals/status).
+      You aren’t allowed to {to} (update sreproposals/status).
     </p>
   );
 }

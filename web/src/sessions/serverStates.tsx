@@ -68,9 +68,9 @@ export function GoneChange({ name, lead, tail }: { name: string; lead: string; t
 }
 
 /** Why a change can't be acted on, where Apply was. */
-export function CannotAct({ refusals }: { refusals: readonly Refusal[] }) {
+export function CannotAct({ refusals, id }: { refusals: readonly Refusal[]; id?: string }) {
   return (
-    <div className="cant" role="status">
+    <div className="cant" role="status" id={id}>
       {refusals.map((r, i) => (
         <p key={i} className={r.reason === 'Halted' ? 'bad' : 'warn'}>
           <Icon name={r.reason === 'ExecutionPaused' ? 'clock' : 'bad'} />

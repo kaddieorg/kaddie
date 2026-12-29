@@ -1,9 +1,9 @@
 import { fireEvent, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import type { LiveComparison, Preview, ProposalView, RenderedPreview } from '../api/exec';
+import type { ApproveRequest, LiveComparison, Preview, ProposalView, Refusal, RenderedPreview } from '../api/exec';
 import type { LiveProposal } from '../api/k8s';
-import { basicRecords, defaultBackend, json, rec, renderApp, serveSession, SESSION_ID, sreConfig, SRECONFIG_PATH, sseStream, summary } from '../test/harness';
+import { basicRecords, defaultBackend, json, rec, renderApp, serveSession, SESSION_ID, sreConfig, SRECONFIG_PATH, SSAR_PATH, sseStream, summary } from '../test/harness';
 
 type Status = NonNullable<LiveProposal['status']>;
 
@@ -41,10 +41,17 @@ interface Served {
   failsOnce?: boolean;
   /** What a read of SREConfig/default answers. */
   config?: object;
+  /** How many of `requests` differ from the live object. */
+  liveDiffers?: number;
+  /** Why it may be neither approved nor dismissed. */
+  refusals?: Refusal[];
+  /** Why it may not be approved, though it may be dismissed. */
+  unapprovable?: Refusal[];
+  mayAct?: boolean;
 }
 
 /** Opens the session that drafted the change, and returns the change's card. */
-async function review({ status, requests = [], reasons = [], edits = [EDIT], justification = 'It runs out of memory.', failsOnce = false, config = sreConfig('Enabled') }: Served) {
+async function review({ status, requests = [], reasons = [], edits = [EDIT], justification = 'It runs out of memory.', failsOnce = false, config = sreConfig('Enabled'), liveDiffers = 0, refusals = [], unapprovable = [], mayAct = true }: Served) {
   const view: ProposalView = {
     proposal: {
       metadata: { name: NAME, uid: 'uid-g', resourceVersion: '1', creationTimestamp: new Date().toISOString() },
@@ -59,17 +66,17 @@ async function review({ status, requests = [], reasons = [], edits = [EDIT], jus
     name: NAME,
     uid: 'uid-g',
     resourceVersion: '1',
-    canAct: [],
+    canAct: [...refusals, ...unapprovable],
     static: [],
     requests: [],
     highRisk: reasons.length > 0,
     reasons,
     previewHash: 'h',
-    git: { ...(status?.render ? { render: status.render } : {}), requests, liveDiffers: 0, canDismiss: [] },
+    git: { ...(status?.render ? { render: status.render } : {}), requests, liveDiffers, canDismiss: refusals },
   };
   const b = defaultBackend();
   const s = summary({ proposals: [NAME] });
-  b.on('GET', '/api/sessions', { sessions: [s] }).on('GET', SRECONFIG_PATH, config);
+  b.on('GET', '/api/sessions', { sessions: [s] }).on('GET', SRECONFIG_PATH, config).on('POST', SSAR_PATH, { status: { allowed: mayAct } });
   serveSession(b, { summary: s, records: [...basicRecords(), rec(9, 'proposal_created', { name: NAME, uid: 'uid-g', spec: {}, evidence: [] }, { run: 'run_01' })] });
   b.on('GET', `/api/sessions/${SESSION_ID}/follow`, (c) => sseStream(c.signal).response)
     .on('GET', '/api/proposals', () => ({ items: [view] }))
@@ -83,7 +90,7 @@ async function review({ status, requests = [], reasons = [], edits = [EDIT], jus
     if (!found) throw new Error('the change is not drawn');
     return found;
   });
-  return { b, card };
+  return { b, card, view, preview };
 }
 
 const cells = (card: HTMLElement) => [...card.querySelectorAll('tbody td')].map((c) => c.textContent);
@@ -238,5 +245,156 @@ describe('after a decision', () => {
     expect(within(card).getByText(label)).toBeTruthy();
     expect(within(card).getByText(by)).toBeTruthy();
     expect(card.querySelector('pre')).toBeTruthy();
+  });
+});
+
+describe('deciding on a change', () => {
+  const APPROVE = `/api/proposals/${NAME}/approve`;
+  const DISMISS = `/api/proposals/${NAME}/dismiss`;
+  const OPEN = 'Open a pull request';
+  const ready = (over: Status['render'] = {}): Status => ({ render: { phase: 'Rendered', headTreeSHA: 'tree-1', requests: [request()], ...over } });
+  const approval = (phase: string) => ({ phase, actedBy: 'alice', actedAt: new Date().toISOString() });
+  const riskOf = (explanation: string) => ({ reason: 'WorkloadField', request: 0, explanation });
+
+  const button = (card: HTMLElement, name: string) => within(card).queryByRole<HTMLButtonElement>('button', { name });
+  const press = async (card: HTMLElement, name: string) => {
+    await waitFor(() => expect(button(card, name)?.disabled).toBe(false));
+    fireEvent.click(button(card, name)!);
+  };
+  const listed = (card: HTMLElement) => [...card.querySelectorAll('.sure li')].map((li) => li.textContent);
+  const sent = (b: Awaited<ReturnType<typeof review>>['b'], path: string) => b.callsTo('POST', path).map((c) => c.body);
+
+  it('opens a pull request at once when there is nothing to confirm, and applies nothing', async () => {
+    const { b, card, view } = await review({ status: ready(), requests: [compared()] });
+    b.on('POST', APPROVE, () => {
+      view.proposal.status = { ...ready(), approval: approval('ReadyForPR') };
+      return { result: 'ReadyForPR', approval: approval('ReadyForPR') };
+    });
+    await press(card, OPEN);
+    await within(card).findByText('Change approved');
+    expect(within(card).getByText('Approved by you for a pull request.')).toBeTruthy();
+    expect(within(card).queryByRole('button')).toBeNull();
+    expect(sent(b, APPROVE)).toEqual([
+      { uid: 'uid-g', headTreeSHA: 'tree-1', previewHash: 'h', confirmHighRisk: false, confirmUnrenderable: false, confirmLiveDiffers: false },
+    ]);
+    expect(b.callsTo('POST', /\/execute$|dryRun/)).toHaveLength(0);
+  });
+
+  const bad = { phase: 'Unrenderable', deployPaths: [{ name: 'eu', rendered: false, reason: 'no such chart' }] };
+  const BAD = 'Kaddie couldn’t render this change. eu: no such chart';
+  const NO_EFFECT = 'This change has no effect: the cluster already holds every value.';
+
+  it.each<[string, Served, string[], Partial<ApproveRequest>]>([
+    ['a risk', { status: ready(), reasons: [riskOf('It replaces every pod.'), riskOf('It replaces every pod.')] }, ['It replaces every pod.'], { confirmHighRisk: true }],
+    ['a deploy path not rendered', { status: ready(bad) }, [BAD], { confirmUnrenderable: true }],
+    ['a difference from the cluster', { status: ready(), requests: [compared({ noEffect: true })], liveDiffers: 1 }, [NO_EFFECT], { confirmLiveDiffers: true }],
+    ['an object not compared', { status: ready(), requests: [compared({ state: 'NotCompared', reason: 'Forbidden' })] }, ['Not compared: you can’t read this object.'], {}],
+    [
+      'all of them',
+      { status: ready(bad), reasons: [riskOf('It replaces every pod.')], requests: [compared({ noEffect: true })], liveDiffers: 1 },
+      ['It replaces every pod.', NO_EFFECT, BAD],
+      { confirmHighRisk: true, confirmUnrenderable: true, confirmLiveDiffers: true },
+    ],
+  ])('asks once with the reasons, and confirms only those: %s', async (_, served, reasons, confirmed) => {
+    const { b, card } = await review(served);
+    b.on('POST', APPROVE, { result: 'ReadyForPR', approval: approval('ReadyForPR') });
+    await press(card, OPEN);
+    expect(listed(card)).toEqual(reasons);
+    fireEvent.click(button(card, 'Cancel')!);
+    expect(sent(b, APPROVE)).toEqual([]);
+    await press(card, OPEN);
+    await press(card, 'Open it anyway');
+    await waitFor(() =>
+      expect(sent(b, APPROVE)).toEqual([
+        { uid: 'uid-g', headTreeSHA: 'tree-1', previewHash: 'h', confirmHighRisk: false, confirmUnrenderable: false, confirmLiveDiffers: false, ...confirmed },
+      ]),
+    );
+  });
+
+  it('lists the reason of a request that the cut hides', async () => {
+    const names = Array.from({ length: 30 }, (_, i) => `api-${i}`);
+    const { card } = await review({
+      status: ready({ requests: names.map((name) => request({ name })) }),
+      requests: names.map((_, index) => compared({ noEffect: index === 25 }, { index })),
+      liveDiffers: 1,
+    });
+    await press(card, OPEN);
+    expect(card.querySelectorAll('ol > li')).toHaveLength(20);
+    expect(listed(card)).toEqual([NO_EFFECT]);
+  });
+
+  it('draws a change that moved again, and asks again before anything is approved', async () => {
+    const { b, card, preview } = await review({ status: ready(), requests: [compared()], reasons: [riskOf('It replaces every pod.')] });
+    const MOVED = 'The proposal, its risks or the live objects changed since you looked at it. Review it again.';
+    const next: Preview = { ...preview, previewHash: 'h2', git: { ...preview.git!, requests: [compared({ noEffect: true })], liveDiffers: 1 } };
+    b.on('POST', APPROVE, { result: 'Changed', refusals: [{ reason: 'ProposalChanged', explanation: MOVED }], preview: next });
+    await press(card, OPEN);
+    await press(card, 'Open it anyway');
+    await within(card).findByText(MOVED);
+    expect(within(card).getByText(NO_EFFECT)).toBeTruthy();
+    expect(button(card, 'Open it anyway')).toBeNull();
+    expect(sent(b, APPROVE)).toHaveLength(1);
+
+    await press(card, OPEN);
+    expect(listed(card)).toEqual(['It replaces every pod.', NO_EFFECT]);
+    await press(card, 'Open it anyway');
+    await waitFor(() => expect(sent(b, APPROVE)[1]).toMatchObject({ previewHash: 'h2', confirmHighRisk: true, confirmLiveDiffers: true }));
+  });
+
+  it.each([
+    [OPEN, APPROVE],
+    ['Dismiss', DISMISS],
+  ])('says in the server’s words why it refused: %s', async (name, path) => {
+    const { b, card } = await review({ status: ready() });
+    b.on('POST', path, { result: 'Refused', refusals: [{ reason: 'AlreadyApproved', explanation: 'A decision is never changed.' }] });
+    await press(card, name);
+    expect(await within(card).findByText('A decision is never changed.')).toBeTruthy();
+    expect(within(card).getByText('Change to review')).toBeTruthy();
+  });
+
+  it('says when the answer never came, and shows what was recorded', async () => {
+    const { b, card, view } = await review({ status: ready() });
+    b.on('POST', APPROVE, () => json({ error: { code: 'UpstreamError', message: 'api down' } }, 502));
+    await press(card, OPEN);
+    expect((await within(card).findByRole('alert')).textContent).toBe('api down');
+    b.on('POST', APPROVE, () => {
+      view.proposal.status = { ...ready(), approval: approval('ReadyForPR') };
+      return json({ error: { code: 'UpstreamError', message: 'api down' } }, 502);
+    });
+    await press(card, OPEN);
+    expect(await within(card).findByText('Change approved')).toBeTruthy();
+  });
+
+  it('dismisses the change that is on screen', async () => {
+    const { b, card, view } = await review({ status: ready() });
+    b.on('POST', DISMISS, () => {
+      view.proposal.status = { ...ready(), approval: approval('Dismissed') };
+      return { result: 'Dismissed' };
+    });
+    await press(card, 'Dismiss');
+    expect(await within(card).findByText('Dismissed by you. Nothing was changed.')).toBeTruthy();
+    expect(sent(b, DISMISS)).toEqual([{ uid: 'uid-g' }]);
+    expect(within(card).queryByRole('button')).toBeNull();
+  });
+
+  const said = (reason: string): Refusal => ({ reason, explanation: `The server says ${reason}.` });
+
+  /* null: the button is not drawn. */
+  it.each<[string, Served, string, boolean | null, boolean | null]>([
+    ['paused', { refusals: [said('ExecutionPaused')] }, 'The server says ExecutionPaused.', false, false],
+    ['paused, where a dismissal is taken', { unapprovable: [said('ExecutionPaused')] }, 'The server says ExecutionPaused.', false, true],
+    ['halted', { refusals: [said('Halted')] }, 'The server says Halted.', null, null],
+    ['not permitted, by the server', { refusals: [said('NotPermitted')], mayAct: false }, 'The server says NotPermitted.', null, null],
+    ['not permitted, by the access review', { mayAct: false }, 'You aren’t allowed to open a pull request or dismiss this change (update sreproposals/status).', null, null],
+    ['the render failed', { status: { render: { phase: 'Failed', reason: 'TooLarge' } }, unapprovable: [said('RenderFailed')] }, 'The server says RenderFailed.', null, true],
+  ])('offers only what the server takes, and says why: %s', async (_, served, line, open, dismiss) => {
+    const { card } = await review({ status: ready(), ...served });
+    expect(await within(card).findByText(line)).toBeTruthy();
+    const works = (name: string) => {
+      const found = button(card, name);
+      return found && !found.disabled;
+    };
+    expect([works(OPEN), works('Dismiss')]).toEqual([open, dismiss]);
+    expect(card.querySelectorAll('.cfoot p')).toHaveLength(1);
   });
 });

@@ -684,14 +684,15 @@ describe('the headline', () => {
   });
 
   it.each([
-    [{ action: 'Add', name: 'platform', url: 'https://git.example.com/platform.git', targetBranch: 'main', deployPaths: [] }, 'Register the repository platform'],
-    [{ action: 'Set', name: 'platform', deployPaths: [] }, 'Set the deploy paths of platform'],
-  ] as const)('names the repository of a repository request, which its block calls one: %o', (repository, words) => {
+    [{ action: 'Add', name: 'platform', url: 'https://git.example.com/platform.git', targetBranch: 'main', deployPaths: [] }, 'Register the repository platform', 'Register this repository'],
+    [{ action: 'Set', name: 'platform', deployPaths: [] }, 'Set the deploy paths of platform', 'Set these deploy paths'],
+  ] as const)('names the repository of a repository request, which its block calls one: %o', (repository, words, button) => {
     const asked = { ...view('x', [req('patch', 'sreconfigs', '', 'default')]), repository: { ...repository, deployPaths: [] } };
     expect(headline(asked, kindOf)).toBe(words);
     expect(changeBlock({ name: 'x', view: asked, preview: null, ran: null, live: () => ({ state: 'loading' }), kindOf, siblings: [], me: 'alice', expirySeconds: 0, now: NOW })).toMatchObject({
       headline: words,
       label: 'Repository request',
+      apply: { label: button },
     });
   });
 

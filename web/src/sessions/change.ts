@@ -193,7 +193,7 @@ export type ChangeBlock =
        */
       fix: string | null;
       apply: {
-        label: 'Apply anyway' | 'Grant this access' | 'Apply this change' | 'Continue';
+        label: 'Apply anyway' | 'Grant this access' | 'Register this repository' | 'Set these deploy paths' | 'Apply this change' | 'Continue';
         primary: boolean;
         /** Execute needs the preview's hash. */
         enabled: boolean;
@@ -537,13 +537,16 @@ export function changeBlock(input: ChangeInput): ChangeBlock {
     dismissLabel: started ? 'Stop here' : 'Dismiss',
     fix: blocked && first ? `The dry run of ${name} failed${failedAt}: ${first.dryRun.message ?? ''}. Draft a change that works.` : null,
     apply: {
-      label: started ? 'Continue' : blocked ? 'Apply anyway' : access ? 'Grant this access' : 'Apply this change',
+      label: started ? 'Continue' : blocked ? 'Apply anyway' : access ? 'Grant this access' : applyWords(view.repository),
       primary: !blocked,
       enabled: !!preview && refusals.length === 0,
       confirm: highRisk ? { lead: 'Apply a high-risk change?', risk } : null,
     },
   };
 }
+
+/** A repository request's button says what applying it does. */
+const applyWords = (r: ProposalView['repository']) => (!r ? 'Apply this change' : r.action === 'Add' ? 'Register this repository' : 'Set these deploy paths');
 
 /** One line of Details > Changes: the headline, then the first field's values and where the change stands. */
 export function changeSummary(block: OpenBlock | ClosedBlock | GitBlock): { name: string; headline: string; detail: string } {

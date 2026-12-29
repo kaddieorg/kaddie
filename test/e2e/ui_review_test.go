@@ -92,7 +92,7 @@ func TestUT7_PermissionsAndRunStateInTheBrowser(t *testing.T) {
 		}
 	})
 
-	t.Run("R7 the system page, a pause lifted and automatic sessions changed as the operator", func(t *testing.T) {
+	t.Run("R7 the system page, a pause lifted and a pause of automatic sessions asked for as the operator", func(t *testing.T) {
 		updateSREConfig(t, func(c *v1.SREConfig) { c.Spec.Mode = v1.ModeExecutionPaused })
 		st.playwrightCase(t, "e2e/review.spec.ts", "R7", func(name string) {
 			switch name {
@@ -101,18 +101,18 @@ func TestUT7_PermissionsAndRunStateInTheBrowser(t *testing.T) {
 				if cfg.Spec.Mode != v1.ModeEnabled || cfg.Spec.ChangedBy != oidcInfo.UsernamePrefix+operatorEmail || cfg.Spec.Reason != "e2e: resuming" {
 					t.Errorf("SREConfig after %s = mode %s by %s (%q), want Enabled by the operator (e2e: resuming)", name, cfg.Spec.Mode, cfg.Spec.ChangedBy, cfg.Spec.Reason)
 				}
-			case "triggers-paused":
-				if cfg := sreConfig(t); !cfg.Spec.TriggersPaused || cfg.Spec.Mode != v1.ModeEnabled {
-					t.Errorf("SREConfig after pausing triggers = %+v, want triggersPaused with the mode untouched", cfg.Spec)
+			case "triggers-asked":
+				if cfg := sreConfig(t); cfg.Spec.TriggersPaused || cfg.Spec.Mode != v1.ModeEnabled {
+					t.Errorf("SREConfig after the page wrote the request to Kaddie = %+v, want it untouched", cfg.Spec)
 				}
 			}
 		})
 		writes := auditEvents(t, func(e auditEvent) bool {
 			return e.Verb == "patch" && e.ObjectRef != nil && e.ObjectRef.Resource == "sreconfigs" && !strings.Contains(e.RequestURI, "dryRun") &&
 				e.User.Username == oidcInfo.UsernamePrefix+operatorEmail && e.ResponseStatus != nil && e.ResponseStatus.Code == http.StatusOK
-		}, 2)
-		if len(writes) < 2 {
-			t.Errorf("the audit log has %d patches of sreconfigs by the operator, want the run state and the switch", len(writes))
+		}, 1)
+		if len(writes) < 1 {
+			t.Errorf("the audit log has %d patches of sreconfigs by the operator, want only the run state", len(writes))
 		}
 	})
 }

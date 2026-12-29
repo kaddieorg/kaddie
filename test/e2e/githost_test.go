@@ -236,3 +236,55 @@ func TestGithost_OneBranchAndOnePullRequest(t *testing.T) {
 		t.Errorf("main moved from %s to %s", tip, got)
 	}
 }
+
+// TestGithost_Distance asks Gitea about commits on both sides of the 500 that
+// a proposal's base may be behind its branch.
+func TestGithost_Distance(t *testing.T) {
+	const repo, behind = "infra", 600
+	g := startGitea(t)
+	root := plumbing.NewHash(g.repository(t, repo, newFile("app.yaml", "replicas: 2\n")))
+	work := g.clone(t, repo, g.newToken(t, giteaUser, "write:repository"))
+	tree := plumbing.NewHash(work.must(t, "rev-parse", "HEAD^{tree}"))
+	history := []plumbing.Hash{root}
+	for i := range behind {
+		history = append(history, work.commit(t, tree, fmt.Sprint(i), history[i]))
+	}
+	tip, forced := history[behind], work.commit(t, tree, "forced", history[behind-10])
+	merge := work.commit(t, tree, "merge", tip, work.commit(t, tree, "merged", history[behind-1]))
+	side, unrelated := work.commit(t, tree, "side", history[300]), work.commit(t, tree, "unrelated")
+	work.must(t, "push", "-q", "origin", forced.String()+":refs/heads/main")
+	work.must(t, "push", "-q", "--force", "origin", tip.String()+":refs/heads/main",
+		merge.String()+":refs/heads/merge", side.String()+":refs/heads/side", unrelated.String()+":refs/heads/unrelated")
+
+	r := g.adapter(t, repo, g.token)
+	for _, tc := range []struct {
+		name      string
+		base, tip plumbing.Hash
+		commits   int
+		ancestor  bool
+	}{
+		{"the tip", tip, tip, 0, true},
+		{"1 behind", history[behind-1], tip, 1, true},
+		{"499 behind", history[behind-499], tip, 499, true},
+		{"500 behind", history[behind-500], tip, 500, true},
+		{"501 behind", history[behind-501], tip, 501, true},
+		{"600 behind", root, tip, behind, true},
+		{"behind a merge", history[behind-1], merge, 3, true},
+		{"ahead of the tip", tip, history[behind-1], 0, false},
+		{"on another branch", side, tip, 0, false},
+		{"the tip before a force-push", forced, tip, 0, false},
+		{"with no common history", unrelated, tip, 0, false},
+		{"unknown to the host", plumbing.NewHash(strings.Repeat("1", 40)), tip, 0, false},
+	} {
+		commits, ancestor, err := r.Distance(ctx, tc.base, tc.tip)
+		if err != nil || commits != tc.commits || ancestor != tc.ancestor {
+			t.Errorf("%s: Distance = %d, %v, %v, want %d, %v", tc.name, commits, ancestor, err, tc.commits, tc.ancestor)
+		}
+	}
+	if _, _, err := r.Distance(ctx, tip, plumbing.NewHash(strings.Repeat("1", 40))); err == nil {
+		t.Error("a tip unknown to the host gave no error")
+	}
+	if _, _, err := g.adapter(t, "nope", g.token).Distance(ctx, root, tip); err == nil {
+		t.Error("a repository unknown to the host gave no error")
+	}
+}

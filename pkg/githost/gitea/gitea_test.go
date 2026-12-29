@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-git/go-git/v5/plumbing"
+
 	"github.com/kaddieorg/kaddie/pkg/githost"
 	"github.com/kaddieorg/kaddie/pkg/githost/gitea"
 	"github.com/kaddieorg/kaddie/pkg/gitrepo"
@@ -22,8 +24,11 @@ const token = "test-token"
 
 var ask = githost.NewPullRequest{Branch: "kaddie/0b5c", Target: "main", Title: "a title", Body: "a body", Label: "kaddie-generated"}
 
+const totalCount = "X-Total-Count"
+
 // serve answers requests, keyed by method and URI below the repository's API,
-// and returns the repository and what was asked.
+// and returns the repository and what was asked. An answer is a status and a
+// body, or a status and the header X-Total-Count.
 func serve(t *testing.T, answers map[string]string) (repo *gitea.Repository, asked *[]string) {
 	t.Helper()
 	asked = &[]string{}
@@ -37,8 +42,13 @@ func serve(t *testing.T, answers map[string]string) (repo *gitea.Repository, ask
 		}
 		var status int
 		_, _ = fmt.Sscan(answer, &status)
+		content := answer[min(4, len(answer)):]
+		if count, ok := strings.CutPrefix(content, totalCount+": "); ok {
+			w.Header().Set(totalCount, count)
+			content = "[]"
+		}
 		w.WriteHeader(status)
-		_, _ = io.WriteString(w, answer[min(4, len(answer)):])
+		_, _ = io.WriteString(w, content)
 	}))
 	t.Cleanup(srv.Close)
 	return newRepository(t, srv.URL+"/git/owner/app.git", srv.Client()), asked
@@ -134,6 +144,40 @@ func TestWrites_MapTheHostsRefusals(t *testing.T) {
 		if err := repo.Comment(context.Background(), 3, "hello"); err == nil || strings.Contains(err.Error(), token) {
 			t.Errorf("HTTP %s: err = %v, want one without the host's text", status, err)
 		}
+	}
+}
+
+func TestDistance(t *testing.T) {
+	base, tip := plumbing.NewHash(strings.Repeat("a", 40)), plumbing.NewHash(strings.Repeat("b", 40))
+	count := func(sha, not plumbing.Hash) string {
+		return fmt.Sprintf("GET commits?files=false&limit=1&not=%s&sha=%s&stat=false&verification=false", not, sha)
+	}
+	onlyInBase, onlyInTip, tipItself := count(base, tip), count(tip, base), count(tip, tip)
+	const none = "200 X-Total-Count: 0"
+	for _, tc := range []struct {
+		name     string
+		answers  map[string]string
+		commits  int
+		ancestor bool
+		fails    bool
+	}{
+		{name: "the tip", answers: map[string]string{onlyInBase: none, onlyInTip: none}, ancestor: true},
+		{name: "an ancestor", answers: map[string]string{onlyInBase: none, onlyInTip: "200 X-Total-Count: 501"}, commits: 501, ancestor: true},
+		{name: "a commit beside the branch", answers: map[string]string{onlyInBase: "200 X-Total-Count: 1"}},
+		{name: "a commit the host lacks", answers: map[string]string{onlyInBase: "404 {}", tipItself: none}},
+		{name: "a repository the host lacks", answers: map[string]string{onlyInBase: "404 {}", tipItself: "404 {}"}, fails: true},
+		{name: "a tip the host lacks", answers: map[string]string{onlyInBase: "500 {}"}, fails: true},
+		{name: "no first count", answers: map[string]string{onlyInBase: "200 []"}, fails: true},
+		{name: "no second count", answers: map[string]string{onlyInBase: none, onlyInTip: "200 []"}, fails: true},
+		{name: "a count that is no number", answers: map[string]string{onlyInBase: "200 X-Total-Count: -1"}, fails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, _ := serve(t, tc.answers)
+			commits, ancestor, err := repo.Distance(context.Background(), base, tip)
+			if commits != tc.commits || ancestor != tc.ancestor || (err != nil) != tc.fails {
+				t.Errorf("Distance = %d, %v, %v, want %d, %v, error %v", commits, ancestor, err, tc.commits, tc.ancestor, tc.fails)
+			}
+		})
 	}
 }
 

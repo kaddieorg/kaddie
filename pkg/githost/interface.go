@@ -19,6 +19,11 @@ type Repository interface {
 	Tip(ctx context.Context, branch string) (plumbing.Hash, error)
 	// Fetch writes the tree of commit sha to dir, for gitrepo.Open to read.
 	Fetch(ctx context.Context, sha plumbing.Hash, dir string, maxPackBytes int64) error
+	// Distance says whether base is an ancestor of tip, or tip itself, and
+	// then how many commits tip has that base lacks, those of merged branches
+	// included. A base that the host doesn't have is no ancestor; a tip it
+	// doesn't have is an error.
+	Distance(ctx context.Context, base, tip plumbing.Hash) (commits int, ancestor bool, err error)
 	// Push makes branch, which must not exist, at commit. See the function Push.
 	Push(ctx context.Context, branch string, commit *object.Commit, objects []plumbing.EncodedObject) (plumbing.Hash, error)
 	// OpenPullRequest can be repeated: it returns the open pull request that

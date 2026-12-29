@@ -1,9 +1,7 @@
 package gitrepo
 
 import (
-	"errors"
 	"fmt"
-	"io"
 	"strings"
 
 	"github.com/go-git/go-billy/v5/osfs"
@@ -155,16 +153,8 @@ func (t *Tree) ReadText(path string, max int64) ([]byte, error) {
 	if size > max {
 		return nil, fmt.Errorf("the file has %d bytes, %w of %d", size, ErrTooLarge, max)
 	}
-	blob, err := object.GetBlob(t.objects, e.Hash)
+	b, err := t.blob(e.Hash)
 	if err != nil {
-		return nil, fmt.Errorf("file %q: %w", path, err)
-	}
-	r, err := blob.Reader()
-	if err != nil {
-		return nil, fmt.Errorf("file %q: %w", path, err)
-	}
-	b, err := io.ReadAll(r)
-	if err = errors.Join(err, r.Close()); err != nil {
 		return nil, fmt.Errorf("file %q: %w", path, err)
 	}
 	if encrypted(b) {
@@ -174,6 +164,15 @@ func (t *Tree) ReadText(path string, max int64) ([]byte, error) {
 		return nil, ErrBinary
 	}
 	return b, nil
+}
+
+// Directory returns the entries of the directory at path; "" is the root.
+func (t *Tree) Directory(path string) ([]object.TreeEntry, error) {
+	e, err := t.find(path)
+	if err != nil {
+		return nil, err
+	}
+	return t.entries(path, e.Hash)
 }
 
 // find returns the entry at path; "" is the root directory.

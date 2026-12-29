@@ -62,6 +62,42 @@ func join(u *url.URL, segments ...string) *url.URL {
 	return u.JoinPath(escaped...)
 }
 
+func (r *Repository) Distance(ctx context.Context, base, tip plumbing.Hash) (commits int, ancestor bool, err error) {
+	outside, err := r.countCommits(ctx, base, tip)
+	if answered(err, http.StatusNotFound) {
+		// Gitea says the same when it is the repository that it can't find.
+		_, err = r.countCommits(ctx, tip, tip)
+		return 0, false, err
+	}
+	if err != nil || outside > 0 {
+		return 0, false, err
+	}
+	commits, err = r.countCommits(ctx, tip, base)
+	return commits, err == nil, err
+}
+
+// countCommits counts the commits reachable from sha and not from not. It
+// doesn't use Gitea's compare, which says that two commits with no common
+// ancestor are 0 commits apart, and sends every commit between any others.
+func (r *Repository) countCommits(ctx context.Context, sha, not plumbing.Hash) (int, error) {
+	const doing = "count the commits"
+	u := r.path("commits")
+	u.RawQuery = url.Values{
+		"sha": {sha.String()}, "not": {not.String()}, "limit": {"1"},
+		"stat": {"false"}, "verification": {"false"}, "files": {"false"},
+	}.Encode()
+	resp, err := r.send(ctx, doing, http.MethodGet, u, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	n, err := strconv.ParseUint(resp.Header.Get("X-Total-Count"), 10, 31)
+	if err != nil {
+		return 0, errors.New(doing + ": the git host's answer has no valid X-Total-Count")
+	}
+	return int(n), nil
+}
+
 func (r *Repository) Push(ctx context.Context, branch string, commit *object.Commit, objects []plumbing.EncodedObject) (plumbing.Hash, error) {
 	return githost.Push(ctx, r.Remote, branch, commit, objects)
 }
@@ -165,9 +201,26 @@ func answered(err error, status int) bool {
 }
 
 // call sends in as JSON, unless it is nil, and decodes the answer into out,
-// unless it is nil. Gitea answers every write used here with 201; anything
-// else, such as the page a redirect turned the write into, is an error.
+// unless it is nil.
 func (r *Repository) call(ctx context.Context, doing, method string, u *url.URL, in, out any) error {
+	resp, err := r.send(ctx, doing, method, u, in)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if out == nil {
+		return nil
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(out); err != nil {
+		return fmt.Errorf("%s: read the git host's answer: %w", doing, err)
+	}
+	return nil
+}
+
+// send sends in as JSON, unless it is nil. Gitea answers every write used here
+// with 201; anything else, such as the page a redirect turned the write into,
+// is an error. The caller closes the body.
+func (r *Repository) send(ctx context.Context, doing, method string, u *url.URL, in any) (*http.Response, error) {
 	want := http.StatusCreated
 	if method == http.MethodGet {
 		want = http.StatusOK
@@ -176,33 +229,26 @@ func (r *Repository) call(ctx context.Context, doing, method string, u *url.URL,
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
-			return fmt.Errorf("%s: %w", doing, err)
+			return nil, fmt.Errorf("%s: %w", doing, err)
 		}
 		body = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
-		return fmt.Errorf("%s: %w", doing, err)
+		return nil, fmt.Errorf("%s: %w", doing, err)
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := r.Do(req)
 	if err != nil {
-		return fmt.Errorf("%s: %w", doing, err)
+		return nil, fmt.Errorf("%s: %w", doing, err)
 	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case want:
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return fmt.Errorf("%s: %w", doing, gitrepo.ErrUnauthorized)
-	default:
-		return fmt.Errorf("%s: %w", doing, statusError(resp.StatusCode))
+	if resp.StatusCode == want {
+		return resp, nil
 	}
-	if out == nil {
-		return nil
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil, fmt.Errorf("%s: %w", doing, gitrepo.ErrUnauthorized)
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(out); err != nil {
-		return fmt.Errorf("%s: read the git host's answer: %w", doing, err)
-	}
-	return nil
+	return nil, fmt.Errorf("%s: %w", doing, statusError(resp.StatusCode))
 }

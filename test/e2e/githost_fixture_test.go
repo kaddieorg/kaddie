@@ -14,8 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-git/go-billy/v5/osfs"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/cache"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/go-git/go-git/v5/storage/filesystem"
 
 	"github.com/kaddieorg/kaddie/pkg/githost"
 	giteahost "github.com/kaddieorg/kaddie/pkg/githost/gitea"
@@ -51,10 +54,16 @@ func (g *gitea) bot(t *testing.T, repository string) (token string) {
 		rule["priority"] = i + 1
 		g.must(t, http.MethodPost, repo+"/branch_protections", rule)
 	}
+	return g.newToken(t, giteaBot, "write:repository", "write:issue")
+}
+
+// newToken returns a token of user's.
+func (g *gitea) newToken(t *testing.T, user string, scopes ...string) string {
+	t.Helper()
 	var out struct {
 		SHA1 string `json:"sha1"`
 	}
-	g.do(t, http.MethodPost, "/users/"+giteaBot+"/tokens", map[string]any{"name": "kaddie", "scopes": []string{"write:repository", "write:issue"}}, &out)
+	g.do(t, http.MethodPost, "/users/"+user+"/tokens", map[string]any{"name": "e2e", "scopes": scopes}, &out)
 	if out.SHA1 == "" {
 		t.Fatal("Gitea returned no token")
 	}
@@ -145,6 +154,24 @@ func (g *gitea) clone(t *testing.T, repository, token string) clone {
 	c := clone{dir: t.TempDir(), token: token}
 	c.must(t, "clone", "-q", "http://"+g.api+"/"+giteaUser+"/"+repository+".git", ".")
 	return c
+}
+
+// commit makes a commit in the clone without running git, which would take
+// long for hundreds of them.
+func (c clone) commit(t *testing.T, tree plumbing.Hash, message string, parents ...plumbing.Hash) plumbing.Hash {
+	t.Helper()
+	who := object.Signature{Name: "t", Email: "t@example.com", When: time.Now()}
+	store := filesystem.NewStorage(osfs.New(filepath.Join(c.dir, ".git")), cache.NewObjectLRUDefault())
+	o := store.NewEncodedObject()
+	commit := object.Commit{Author: who, Committer: who, Message: message, TreeHash: tree, ParentHashes: parents}
+	if err := commit.Encode(o); err != nil {
+		t.Fatal(err)
+	}
+	sha, err := store.SetEncodedObject(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sha
 }
 
 func (c clone) git(args ...string) (string, error) {

@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { arr } from '../api/decode';
 import type { Refusal, RepositoryRequest } from '../api/exec';
 import type { LiveProposal, PRStatus } from '../api/k8s';
+import { HostLink } from '../components/AppLink';
 import { Text } from '../components/Text/Text';
 import { routes } from '../routes';
 import { useData, useExecApi, useServices } from '../services';
@@ -182,7 +183,7 @@ function useDismiss({ item, actions }: { item: ChangeItem; actions: FeedActions 
   return { send, writing, refused, failure };
 }
 
-function ChangeFoot({ item, actions, dismissing, children }: { item: ChangeItem; actions: FeedActions; dismissing: Dismissing; children?: ReactNode }) {
+function ChangeFoot({ item, actions, dismissing, first, children }: { item: ChangeItem; actions: FeedActions; dismissing: Dismissing; first?: ReactNode; children?: ReactNode }) {
   const { refused, failure } = dismissing;
   const redo = item.kind === 'failed';
   const words = { review: 'Review change', access: 'Review request', repo: 'Review request', pr: 'Open change', failed: 'Open change' }[item.kind];
@@ -195,6 +196,7 @@ function ChangeFoot({ item, actions, dismissing, children }: { item: ChangeItem;
             Ask Kaddie for a new change
           </Btn>
         )}
+        {first}
         <Btn act={`prop:${item.name}`} pri={!redo && item.kind !== 'pr'} onClick={() => actions.review(item)}>
           {words}
         </Btn>
@@ -426,7 +428,19 @@ function GitCard(props: CardProps & { item: ChangeItem }) {
       }
       origin={<OriginLine item={item} actions={actions} />}
       foot={
-        <ChangeFoot item={item} actions={actions} dismissing={dismissing}>
+        <ChangeFoot
+          item={item}
+          actions={actions}
+          dismissing={dismissing}
+          first={
+            item.kind === 'pr' &&
+            link && (
+              <HostLink href={link} className="btn pri">
+                View pull request
+              </HostLink>
+            )
+          }
+        >
           {canDismiss(item) && run.value?.mode !== 'Halted' && (
             <>
               <Btn

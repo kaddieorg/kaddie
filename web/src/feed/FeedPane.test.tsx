@@ -357,7 +357,7 @@ describe('a change that goes through a pull request', () => {
     ['in review', { render }, undefined, ['Review change', 'Dismiss']],
     ['in review while changes are paused', { render }, 'ExecutionPaused', ['Review change', 'Dismiss (off)']],
     ['in review while Kaddie is halted', { render }, 'Halted', ['Review change']],
-    ['pull request open', pr('https://git.example.com/ops/platform/pulls/12'), undefined, ['Open change']],
+    ['pull request open', pr('https://git.example.com/ops/platform/pulls/12'), undefined, ['View pull request', 'Open change']],
     ['pull request not opened', { render, approval, pushFailure: { reason: 'BaseTooOld' } }, undefined, ['Ask Kaddie for a new change', 'Open change']],
   ])('%s: its buttons', async (_name, status, mode, want) => {
     renderApp({ backend: serving(status, mode) });
@@ -399,13 +399,14 @@ describe('a change that goes through a pull request', () => {
     ['https://git.example.com/ops/platform/pulls/12', false],
     ['https://git.example.net/ops/platform/pulls/12', true],
     ['javascript:alert(1)', true],
-  ])('an open pull request says its number and address %s, and warns when the address is not the repository’s: %s', async (url, warns) => {
+  ])('an open pull request says its number and address %s, links to it, or warns when the address is not the repository’s: %s', async (url, warns) => {
     renderApp({ backend: serving(pr(url)) });
     await read();
     await waitFor(() => expect(card().textContent).toContain('Target branchmain'));
     expect(card().textContent).toContain('#12');
     expect(card().textContent).toContain(url);
     expect(card().textContent!.includes(NOT_A_LINK)).toBe(warns);
+    expect(card().querySelector('a.btn')?.getAttribute('href') ?? null).toBe(warns ? null : url);
   });
 
   it('that was not opened says why, and asks for a new change in the session that drafted it', async () => {

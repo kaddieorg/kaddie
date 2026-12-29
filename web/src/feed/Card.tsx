@@ -4,25 +4,25 @@ import { useId, useMemo, useState, type MouseEvent, type ReactNode } from 'react
 import { useNavigate } from 'react-router-dom';
 
 import { arr } from '../api/decode';
-import type { Refusal, RepositoryRequest } from '../api/exec';
+import type { Refusal } from '../api/exec';
 import type { LiveProposal, PRStatus } from '../api/k8s';
 import { HostLink } from '../components/AppLink';
 import { Text } from '../components/Text/Text';
 import { routes } from '../routes';
 import { useData, useExecApi, useServices } from '../services';
+import { Asked } from '../sessions/Asked';
 import { changeBlock, failedChecks, gitEdits, type OpenBlock } from '../sessions/change';
-import { AccessTable, ChangeTable, Warned, type Folds } from '../sessions/ChangeTable';
+import { Warned, type Folds } from '../sessions/ChangeTable';
 import { notOpenedLine } from '../sessions/changeWords';
 import { dismissChange } from '../sessions/dismiss';
 import { changeRequest, type LiveRead } from '../sessions/fields';
 import { Repository } from '../sessions/GitChange';
 import { GitEdits } from '../sessions/GitEdits';
-import { Btn, ObjectName } from '../sessions/parts';
+import { Btn, Code, ObjectName, Rows, type Row } from '../sessions/parts';
 import { pullRequestLink } from '../sessions/prLink';
 import { CannotAct, refusesDismiss } from '../sessions/serverStates';
 import { when } from '../sessions/time';
 import { useLiveObjects, useMe } from '../sessions/useChange';
-import { DeployPaths } from '../settings/RepositoriesPage';
 import { useResource } from '../state/resource';
 import { useStore } from '../state/store';
 import { isNarrow } from '../state/ui';
@@ -30,7 +30,7 @@ import { Icon } from '../ui/Icon';
 import type { FeedActions } from './actions';
 import { canDismiss, faceOf, type ChangeItem, type FeedItem, type Signal } from './feed';
 import type { Feed } from './useFeed';
-import { brokenLine, lookedLine, syncNote, times } from './words';
+import { brokenLine, lookedLine, times } from './words';
 
 /** The id of a card's element: how the card pinned above a conversation finds it again. */
 export const cardId = (key: string): string => `fi-${key.replace(/[/:]/g, '-')}`;
@@ -267,7 +267,6 @@ function ChangeCard(props: CardProps & { item: ChangeItem }) {
   const block = changeBlock({ name: item.name, view: item.view, preview: null, ran: null, live, kindOf: feed.kindOf, siblings: feed.siblings, me, expirySeconds: feed.expirySeconds, now: feed.now });
   if (block.state !== 'open' && block.state !== 'closed') return null;
 
-  const { repository } = item.view;
   return (
     <Frame
       {...props}
@@ -279,7 +278,7 @@ function ChangeCard(props: CardProps & { item: ChangeItem }) {
           {block.state === 'open' && <Risk text={block.risk} />}
         </>
       }
-      right={block.access ? <AccessTable access={block.access} /> : repository ? <RepositoryTable request={repository} open={block.state === 'open'} /> : <ChangeTable block={block} folds={folds} cut />}
+      right={<Asked block={block} repository={item.view.repository} folds={folds} cut />}
       origin={<OriginLine item={item} actions={actions} />}
       foot={
         <ChangeFoot item={item} actions={actions} dismissing={dismissing}>
@@ -298,35 +297,6 @@ function ChangeCard(props: CardProps & { item: ChangeItem }) {
         </ChangeFoot>
       }
     />
-  );
-}
-
-/** What a repository request asks for, in place of its patch. `open`: it still waits for someone. */
-function RepositoryTable({ request, open }: { request: RepositoryRequest; open: boolean }) {
-  const mark = useResource(useData().runState).value?.mark;
-  const { name, deployPaths, action } = request;
-  return (
-    <Rows
-      rows={[
-        ['Name', <Code key="n" value={name} />],
-        ...(action === 'Add'
-          ? ([
-              ['Address', <Code key="a" value={request.url} />],
-              ['Target branch', <Code key="b" value={request.targetBranch} />],
-            ] satisfies Row[])
-          : []),
-        ['Deploy paths', deployPaths.length ? <DeployPaths paths={deployPaths} /> : action === 'Add' ? 'None yet' : 'None'],
-      ]}
-    >
-      {open && mark && (
-        <p className="kube">
-          <Icon name="clock" />
-          <span>
-            <Text value={syncNote(mark, action)} />
-          </span>
-        </p>
-      )}
-    </Rows>
   );
 }
 
@@ -386,13 +356,7 @@ function GitCard(props: CardProps & { item: ChangeItem }) {
         ) : (
           <>
             <Repository name={repositoryName} />
-            {block.access ? (
-              <AccessTable access={block.access} />
-            ) : block.requests.length > 0 ? (
-              <ChangeTable block={block} folds={folds} cut />
-            ) : (
-              <GitEdits name={item.name} edits={edits} folds={folds} cut />
-            )}
+            {block.requests.length > 0 ? <Asked block={block} folds={folds} cut /> : <GitEdits name={item.name} edits={edits} folds={folds} cut />}
           </>
         )
       }
@@ -463,14 +427,6 @@ function PullRequestTable({ pr, repository, branch }: { pr: PRStatus; repository
   return <Rows rows={rows} />;
 }
 
-function Code({ value }: { value: string }) {
-  return (
-    <code>
-      <Text value={value} />
-    </code>
-  );
-}
-
 function OriginLine({ item, actions }: { item: ChangeItem; actions: FeedActions }) {
   const o = item.origin;
   if (o.from === 'reading') return null;
@@ -490,26 +446,6 @@ function OriginLine({ item, actions }: { item: ChangeItem; actions: FeedActions 
 }
 
 /* ---------- A warning ---------- */
-
-type Row = [string, ReactNode];
-
-function Rows({ rows, children }: { rows: Row[]; children?: ReactNode }) {
-  return (
-    <div className="req">
-      <table>
-        <tbody>
-          {rows.map(([name, value]) => (
-            <tr key={name}>
-              <th scope="row">{name}</th>
-              <td>{value}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {children}
-    </div>
-  );
-}
 
 function WarningCard(props: CardProps & { item: Extract<FeedItem, { kind: 'warning' }> }) {
   const { item, feed, actions } = props;

@@ -10,8 +10,9 @@ import { say } from '../state/ui';
 import { Icon } from '../ui/Icon';
 import { plural } from '../ui/words';
 import type { Refusal } from '../api/exec';
+import { Asked } from './Asked';
 import { afterExecute, type ClosedBlock, type OpenBlock } from './change';
-import { AccessTable, ChangeTable, type Folds } from './ChangeTable';
+import type { Folds } from './ChangeTable';
 import { dismissChange } from './dismiss';
 import { GitActs, GitParts } from './GitChange';
 import { NotAllowed, useMayAct } from './mayAct';
@@ -266,10 +267,8 @@ export function ChangeBlockItem({ name, drafted = '', actions, focus }: { name: 
         <div className="cright">
           {block.state === 'git' ? (
             <GitParts block={block} edits={edits} folds={folds} preview={preview} />
-          ) : block.access ? (
-            <AccessTable access={block.access} />
           ) : (
-            <ChangeTable block={block} folds={folds} />
+            <Asked block={block} repository={view.value?.repository} folds={folds} />
           )}
           {rollout && (
             <p className="roll">

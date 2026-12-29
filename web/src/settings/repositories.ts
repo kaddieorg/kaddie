@@ -1,6 +1,5 @@
-/* Settings, Repositories: the rules of the form, what the page asks Kaddie for and the command that renders a deploy
-   path. Pure. */
-import type { DeployPath, Repository } from '../api/k8s';
+/* Settings, Repositories: the rules of the form, what the page asks Kaddie for. Pure. */
+import type { Repository } from '../api/k8s';
 
 export interface RepositoryForm {
   url: string;
@@ -68,16 +67,6 @@ export const registerAsk = ({ name, url, branch }: RepositoryForm): string =>
 
 export const deployPathsAsk = (name: string): string =>
   `Check the deploy paths of the repository ${name} against what deploys from it to this cluster, and propose a change if they differ.`;
-
-/** One word of a shell command, quoted unless every shell reads it as it is. */
-const word = (s: string): string => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
-
-/** What kaddie-git-adapter runs in the folder of a deploy path (pkg/render), or '' when it reads the files as they are. */
-export function renderCommand({ tool, namespace, extraArgs = [] }: DeployPath): string {
-  if (tool === 'Helm') return ['helm', 'template', '.', '--namespace', namespace || 'default', ...extraArgs].map(word).join(' ');
-  if (tool === 'Kustomize') return ['kubectl', 'kustomize', '.', ...extraArgs].map(word).join(' ');
-  return '';
-}
 
 /** What is known of whether Kaddie can read a repository. */
 export interface Health {

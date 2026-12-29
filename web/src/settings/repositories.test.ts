@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Repository } from '../api/k8s';
-import { deployPathsAsk, hostOf, isComplete, registerAsk, renderCommand, repositoryProblems } from './repositories';
+import { deployPathsAsk, hostOf, isComplete, registerAsk, repositoryProblems } from './repositories';
 
 const FORM = { url: 'https://git.example.com/acme/platform-apps', name: 'platform-apps', branch: 'main' };
 const REGISTERED: Repository[] = [{ name: 'shop', url: 'https://git.example.com/acme/shop.git', targetBranch: 'main' }];
@@ -52,19 +52,4 @@ it('asks Kaddie in full sentences', () => {
     'Register the git repository platform-apps (https://git.example.com/acme/platform-apps, target branch main). The token for git.example.com is in the Secret kaddie-git-credentials. Find what deploys from it to this cluster and include its deploy paths.',
   );
   expect(deployPathsAsk('shop')).toBe('Check the deploy paths of the repository shop against what deploys from it to this cluster, and propose a change if they differ.');
-});
-
-describe('the command of a deploy path', () => {
-  const path = { name: 'web', path: 'web' };
-  it('keeps each argument one word', () => {
-    expect(renderCommand({ ...path, tool: 'Helm', namespace: 'shop', extraArgs: ['--name-template', 'web', '--set', "motd=it's $HOME; ls", ''] })).toBe(
-      "helm template . --namespace shop --name-template web --set 'motd=it'\\''s $HOME; ls' ''",
-    );
-    expect(renderCommand({ ...path, tool: 'Kustomize', namespace: 'shop', extraArgs: ['--enable-alpha-plugins'] })).toBe('kubectl kustomize . --enable-alpha-plugins');
-  });
-
-  it('names the namespace Helm renders into when the path has none, and has nothing to run for plain files', () => {
-    expect(renderCommand({ ...path, tool: 'Helm' })).toBe('helm template . --namespace default');
-    expect(renderCommand({ ...path, tool: 'Plain' })).toBe('');
-  });
 });

@@ -2,12 +2,14 @@
    nothing itself: it gives the commands for the Secret and hands the rest to Kaddie. */
 import { useEffect, useId, useRef, type RefObject } from 'react';
 
-import type { DeployPath, Repository } from '../api/k8s';
+import type { Repository } from '../api/k8s';
 import { DocsLink } from '../components/AppLink/DocsLink';
 import { Text } from '../components/Text';
 import { markWords } from '../data/ownership';
 import { useFeedActions } from '../feed/actions';
 import { useData, useServices } from '../services';
+import { DeployPaths } from '../sessions/DeployPaths';
+import { Code } from '../sessions/parts';
 import { useResource } from '../state/resource';
 import { say } from '../state/ui';
 import { Icon } from '../ui/Icon';
@@ -22,7 +24,6 @@ import {
   isRegistered,
   patchSecret,
   registerAsk,
-  renderCommand,
   repositoryProblems,
   UNCHECKED,
   type Health,
@@ -203,46 +204,6 @@ function RepositoryBody({ repository, health }: Pick<RepositoryRowProps, 'reposi
         To remove a repository, <DocsLink onClick={() => say(ui, 'The docs page for this isn’t written yet.')}>see the docs</DocsLink>.
       </p>
     </div>
-  );
-}
-
-export function DeployPaths({ paths }: { paths: readonly DeployPath[] }) {
-  return (
-    <ul className="dpaths">
-      {paths.map((d, i) => {
-        const command = renderCommand(d);
-        return (
-          <li key={i}>
-            <b>
-              <Code value={d.name} />
-            </b>
-            <span className="soft">
-              Folder <Code value={d.path} />
-              {d.namespace && (
-                <>
-                  , namespace <Code value={d.namespace} />
-                </>
-              )}
-            </span>
-            {command ? (
-              <code className="cmd">
-                <Text value={command} />
-              </code>
-            ) : (
-              <span className="soft">Plain YAML files, read as they are</span>
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-function Code({ value }: { value: string }) {
-  return (
-    <code>
-      <Text value={value} />
-    </code>
   );
 }
 

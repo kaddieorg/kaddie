@@ -7,6 +7,8 @@ import type { ObjectRefData } from '../api/types';
 import { plural } from '../ui/words';
 import type { RequestResult } from './change';
 import { changeRequest, parsedBody, requestFields, type ChangeRequest, type Field } from './fields';
+import { gitStage } from './gitStage';
+import { lineDiff } from './lineDiff';
 
 /** The requests of a change. Those of a Git change are the rendered ones: none until it is rendered. */
 export const requestsOf = ({ spec, status }: LiveProposal): ChangeRequest[] =>
@@ -244,6 +246,7 @@ const ruleKey = (rule: unknown): string => {
  * The one type a Git change lets Kaddie read. Its rendered patch holds every rule of the read role, so the rule it
  * adds is the one that `live`, the rules of the role in the cluster, lacks. None for a change that does anything
  * else as well, such as drop a live rule.
+ * `useReadTypes` puts it on a view.
  */
 export function addedReadType(p: LiveProposal, live: readonly RbacRule[]): ReadType | undefined {
   const [request, more] = p.spec.type === 'Git' ? requestsOf(p) : [];
@@ -252,13 +255,30 @@ export function addedReadType(p: LiveProposal, live: readonly RbacRule[]): ReadT
   if (Object.keys(rest).length > 0) return undefined;
   const had = new Set(live.map(ruleKey));
   const has = new Set(arr(rules).map(ruleKey));
+  if ([...had].some((key) => !has.has(key))) return undefined;
   const added = arr(rules).filter((r) => !had.has(ruleKey(r)));
-  if (added.length !== 1 || [...had].some((key) => !has.has(key))) return undefined;
-  const [group] = strings(obj(added[0]).apiGroups);
-  const [resource] = strings(obj(added[0]).resources);
+  if (added.length === 0 && gitStage(p, 0, 0) === 'merged') return mergedReadType(p, arr(rules));
+  return added.length === 1 ? readRuleType(added[0]) : undefined;
+}
+
+/** The type of a rule that lets Kaddie read one type and nothing else. */
+function readRuleType(rule: unknown): ReadType | undefined {
+  const [group] = strings(obj(rule).apiGroups);
+  const [resource] = strings(obj(rule).resources);
   if (group === undefined || !resource) return undefined;
   const read: RbacRule = { apiGroups: [group], resources: [resource], verbs: ['get', 'list', 'watch'] };
-  return ruleKey(added[0]) === ruleKey(read) ? { group, resource } : undefined;
+  return ruleKey(rule) === ruleKey(read) ? { group, resource } : undefined;
+}
+
+/** Once a merged change is synced the live role lacks nothing. The rule it added is then the one its edits name in agentRead.extraResources. */
+function mergedReadType(p: LiveProposal, rules: readonly unknown[]): ReadType | undefined {
+  const written = arr(p.spec.git?.edits)
+    .map(obj)
+    .flatMap((e) => lineDiff(str(e.oldText), str(e.newText)))
+    .filter((line) => line.mark === '+')
+    .map((line) => /^[\s-]*resource:\s*["']?([\w./-]+)/.exec(line.text)?.[1]);
+  const named = rules.flatMap((r) => readRuleType(r) ?? []).filter((t) => written.includes(t.resource));
+  return named.length === 1 ? named[0] : undefined;
 }
 
 function headlineOf(requests: readonly Named[], readType: string | undefined, removedType?: string): string {
@@ -323,13 +343,13 @@ export interface Failed {
   waiting: boolean;
 }
 
-/** `done` is how many requests are already applied. */
-export function dryRunLine(fails: readonly Failed[], count: number, done: number, access: boolean): DryRunLine | null {
+/** `done` is how many requests are already applied. `whole`: the change is drawn as what it asks for, not as its request. */
+export function dryRunLine(fails: readonly Failed[], count: number, done: number, whole: boolean): DryRunLine | null {
   const stuck = fails.find((f) => !f.waiting);
   if (stuck) {
     const i = stuck.index;
     if (count === 1) {
-      if (!access) return null;
+      if (!whole) return null;
       const t = testLine(stuck.dryRun, false, true);
       return { kind: 'failed', lead: t.lead, text: t.text, message: t.message };
     }
@@ -347,7 +367,7 @@ export function dryRunLine(fails: readonly Failed[], count: number, done: number
       message: null,
     };
   }
-  return { kind: 'passed', lead: 'Dry run passed.', text: `The cluster would accept ${access ? 'this' : plural(count - done, 'request')} with your permissions.`, message: null };
+  return { kind: 'passed', lead: 'Dry run passed.', text: `The cluster would accept ${whole ? 'this' : plural(count - done, 'request')} with your permissions.`, message: null };
 }
 
 /** A dry run the preview really made: not one it skipped or a request already applied. */

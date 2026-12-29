@@ -14,6 +14,7 @@ import { ObjectName, Spin, When } from './parts';
 import { PullRequest } from './PullRequest';
 import { momentOf, stamp } from './time';
 import { resultHead, toolBadge, type ToolCall } from './toolCalls';
+import { useReadType } from './useReadType';
 
 export function TriggerName({ name }: { name: string }) {
   const navigate = useNavigate();
@@ -100,7 +101,7 @@ function Work({ sid, entry, opened }: { sid: string; entry: Extract<Entry, { kin
 
 function Outcome({ entry }: { entry: Extract<Entry, { kind: 'outcome' }> }) {
   const data = useData();
-  const view = useResource(data.proposal(entry.proposal)).value;
+  const { view } = useReadType(useResource(data.proposal(entry.proposal)).value);
   const kinds = useResource(data.kinds).value;
   const line = outcomeLine(entry, view ? headline(view, kinds ?? (() => undefined)) : null);
   const at = momentOf(entry.ts, Date.now());

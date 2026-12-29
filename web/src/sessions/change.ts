@@ -490,7 +490,7 @@ export function changeBlock(input: ChangeInput): ChangeBlock {
       ? { kind: 'checking', lead: '', text: 'Checking…', message: null }
       : refusals.length
         ? null
-        : dryRunLine(fails, requests.length, done, access),
+        : dryRunLine(fails, requests.length, done, access || !!view.repository),
     refusals,
     paused,
     started,

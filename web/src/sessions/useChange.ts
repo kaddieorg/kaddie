@@ -10,6 +10,7 @@ import { changeBlock, comparesLive, executionOf, gitEdits, isOpenChange, openSta
 import { changeRequest, type ChangeRequest, type LiveRead } from './fields';
 import type { GitEdit } from './GitEdits';
 import { gitStage } from './gitStage';
+import { useReadType } from './useReadType';
 
 export type Ran = Extract<AfterExecute, { kind: 'ran' }>;
 
@@ -76,6 +77,7 @@ export function useChange(name: string, previewing: boolean, ran: Ran | null, dr
   const data = useData();
   const me = useMe();
   const view = useResource(data.proposal(name));
+  const typed = useReadType(view.value);
   const all = useResource(data.proposals).value;
   const kinds = useResource(data.kinds);
   const config = useResource(data.config).value;
@@ -104,12 +106,12 @@ export function useChange(name: string, previewing: boolean, ran: Ran | null, dr
 
   const known = kinds.value !== undefined || kinds.error !== null;
   const block =
-    view.value === undefined || !known || config === undefined
+    typed.view === undefined || !typed.known || !known || config === undefined
       ? null
       : changeBlock({
           name,
           drafted,
-          view: view.value,
+          view: typed.view,
           preview: preview.value ?? null,
           ran: applied,
           live: liveOf,

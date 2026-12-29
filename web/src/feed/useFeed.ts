@@ -5,8 +5,9 @@ import { useEffect } from 'react';
 import type { ApiError } from '../api/errors';
 import { useData, useServices } from '../services';
 import { useMe } from '../sessions/useChange';
-import { addedReadType, patchesReadRole, requestsOf, type KindOf } from '../sessions/changeWords';
+import type { KindOf } from '../sessions/changeWords';
 import { useWaiting } from '../sessions/parts';
+import { useReadTypes } from '../sessions/useReadType';
 import { useResource, useResources } from '../state/resource';
 import { useStore } from '../state/store';
 import { useUi } from '../state/ui';
@@ -72,13 +73,7 @@ export function useFeed(): Feed {
   const shadows = (triggers.value ?? []).filter(isShadowFiring).map((t) => data.shadowInstances(t.metadata.name));
   const instances = useResources(shadows);
 
-  const writesRole = (proposals.value ?? []).some(({ proposal: p }) => p.spec.type === 'Git' && requestsOf(p).some(patchesReadRole));
-  const role = useResource(writesRole ? data.readRole : null);
-  const rules = role.value?.rules;
-  const views = (proposals.value ?? []).map((view) => {
-    const readType = rules && addedReadType(view.proposal, rules);
-    return readType ? { ...view, readType } : view;
-  });
+  const { views, known: typesKnown } = useReadTypes(proposals.value ?? []);
 
   const expirySeconds = config.value?.proposalExpirySeconds ?? 0;
   const kindOf: KindOf = kinds.value ?? (() => undefined);
@@ -124,7 +119,7 @@ export function useFeed(): Feed {
     ...(short && !pages.error ? ['the sessions'] : []),
     ...(answered({ what: '', ...kinds, retry: kinds.refresh }) ? [] : ['the API types']),
     ...(answered({ what: '', ...config, retry: config.refresh }) ? [] : ['the settings']),
-    ...(!writesRole || answered({ what: '', ...role, retry: role.refresh }) ? [] : ['what Kaddie can read']),
+    ...(typesKnown ? [] : ['what Kaddie can read']),
   ];
   const ready = memory.readOnce || pending.length === 0;
   useEffect(() => {

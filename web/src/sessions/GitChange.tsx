@@ -5,8 +5,9 @@ import type { ApproveRequest, Preview, Refusal } from '../api/exec';
 import { Text } from '../components/Text/Text';
 import { useData, useExecApi, useUiStore } from '../services';
 import { useResource, type ReadView, type Resource } from '../state/resource';
+import { Asked } from './Asked';
 import type { GitBlock } from './change';
-import { ChangeTable, Warned, type Folds } from './ChangeTable';
+import { Warned, type Folds } from './ChangeTable';
 import { dismissChange } from './dismiss';
 import { GitEdits, type GitEdit } from './GitEdits';
 import { GIT_STAGES } from './gitStage';
@@ -38,7 +39,7 @@ function InCluster({ block, folds }: { block: GitBlock; folds: Folds }) {
           <Text value={render.text} />
         </Warned>
       )}
-      {requests.length > 0 && <ChangeTable block={block} folds={folds} />}
+      {requests.length > 0 && <Asked block={block} folds={folds} />}
       {render?.state === 'done' && requests.length === 0 && <p className="soft">Nothing changes in the cluster.</p>}
     </>
   );

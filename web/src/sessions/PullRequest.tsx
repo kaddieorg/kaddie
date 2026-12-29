@@ -16,10 +16,11 @@ import { Warned } from './ChangeTable';
 import { andList, headline, notOpenedLine, REDO_PULL_REQUEST, target, wordsFor } from './changeWords';
 import { changeRequest } from './fields';
 import { GIT_STAGES, gitStage, isApproved, type PullRequestStage } from './gitStage';
-import { Btn, isWorkload, Spin, When } from './parts';
+import { Btn, Code, isWorkload, Spin, When } from './parts';
 import { pullRequestLink } from './prLink';
 import { useAfterMerge, type AfterMerge } from './rollout';
 import { momentOf } from './time';
+import { useReadType } from './useReadType';
 
 /** After this long, an approved change without a pull request says where to look. */
 const SLOW_TO_OPEN_MS = 2 * 60 * 1000;
@@ -48,12 +49,6 @@ function outcomeOf(stage: PullRequestStage, { pr, pushFailure }: NonNullable<Liv
       return null;
   }
 }
-
-const Code = ({ value }: { value: string }) => (
-  <code>
-    <Text value={value} />
-  </code>
-);
 
 function Row({ name, children }: { name: string; children: ReactNode }) {
   return (
@@ -158,7 +153,7 @@ function Landing({ after: { waiting, rollout } }: { after: AfterMerge }) {
 export function PullRequest({ name, actions }: { name: string; actions: BlockActions }) {
   const data = useData();
   const navigate = useNavigate();
-  const view = useResource(data.proposal(name)).value;
+  const { view, known } = useReadType(useResource(data.proposal(name)).value);
   const siblings = useResource(data.proposals).value;
   const kinds = useResource(data.kinds);
   const p = view?.proposal;
@@ -166,7 +161,7 @@ export function PullRequest({ name, actions }: { name: string; actions: BlockAct
   const li = useRef<HTMLLIElement>(null);
   const [pointed, setPointed] = useState(false);
   const after = useAfterMerge(stage === 'merged' ? name : null);
-  if (!p || !stage || !isApproved(stage) || (kinds.value === undefined && !kinds.error)) return null;
+  if (!p || !stage || !isApproved(stage) || !known || (kinds.value === undefined && !kinds.error)) return null;
 
   const kindOf = kinds.value ?? (() => undefined);
   const { strip, icon, tone } = GIT_STAGES[stage];

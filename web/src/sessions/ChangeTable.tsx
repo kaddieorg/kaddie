@@ -114,12 +114,11 @@ export function Warned({ children }: { children: ReactNode }) {
   );
 }
 
-function Body({ request, id, folds }: { request: RequestView; id: string; folds: Folds }) {
-  const { result, test } = request;
+/** What comparing a request with the cluster found, and what became of it. */
+export function Said({ request: { notes, result } }: { request: RequestView }) {
   return (
     <>
-      <Fields request={request} id={id} folds={folds} />
-      {request.notes.map((note) => (
+      {notes.map((note) => (
         <Warned key={note}>
           <Text value={note} />
         </Warned>
@@ -132,6 +131,16 @@ function Body({ request, id, folds }: { request: RequestView; id: string; folds:
           </span>
         </p>
       )}
+    </>
+  );
+}
+
+function Body({ request, id, folds }: { request: RequestView; id: string; folds: Folds }) {
+  const { test } = request;
+  return (
+    <>
+      <Fields request={request} id={id} folds={folds} />
+      <Said request={request} />
       {test && (
         <>
           <p className={`res1 ${test.tone}`}>
@@ -198,7 +207,7 @@ export function AccessTable({ access }: { access: NonNullable<OpenBlock['access'
 }
 
 /** `cut` is how a Feed card draws it: no button for every row at once, and a long list stops after six rows, not twenty. */
-export function ChangeTable({ block, folds, cut = false }: { block: Pick<OpenBlock, 'name' | 'requests' | 'count'>; folds: Folds; cut?: boolean }) {
+export function ChangeTable({ block, folds, cut = false }: { block: Pick<OpenBlock, 'name' | 'requests' | 'count'>; folds: Folds; cut?: boolean | undefined }) {
   const { requests, name, count } = block;
   const isOpen = (r: RequestView) => !hasBody(r) || (folds.get(`req:${name}:${r.index}`) ?? r.startsOpen);
   const [only] = requests;

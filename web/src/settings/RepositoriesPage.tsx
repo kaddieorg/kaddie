@@ -14,6 +14,7 @@ import { useResource } from '../state/resource';
 import { say } from '../state/ui';
 import { Icon } from '../ui/Icon';
 import { plural } from '../ui/words';
+import { ChangeDeck } from './ChangeDeck';
 import { AskKaddie, CopyBlock, Field, PageHeader, Read, stopOf, WhyOff } from './parts';
 import {
   BLANK_REPOSITORY,
@@ -81,6 +82,7 @@ export function RepositoriesPage({ view, onView, scroller }: RepositoriesPagePro
           manifest that declares them.
         </p>
       )}
+      <ChangeDeck page="repos" />
       {view.adding && <AddRepository form={view.form} onForm={(form) => onView({ ...view, form })} onClose={() => show(false)} registered={registered} />}
       <section aria-labelledby="h-repos">
         <div className="shead">

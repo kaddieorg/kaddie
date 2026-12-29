@@ -219,10 +219,8 @@ interface Named {
 export const patchesReadRole = (r: ChangeRequest): boolean =>
   r.verb === 'patch' && r.resource === 'clusterroles' && r.name === AGENT_READ_ROLE && splitApiVersion(r.apiVersion).group === 'rbac.authorization.k8s.io';
 
-/**
- * The one type a change stops Kaddie reading.
- */
-export function removedReadType(requests: readonly ChangeRequest[]): ReadType | undefined {
+/** The one type an Api change stops Kaddie reading. */
+function removedReadType(requests: readonly ChangeRequest[]): ReadType | undefined {
   const [request] = requests;
   if (requests.length !== 1 || !request || !patchesReadRole(request) || request.patchType !== 'application/json-patch+json') return undefined;
   const ops = arr(parsedBody(request)).map(obj);
@@ -243,22 +241,33 @@ const ruleKey = (rule: unknown): string => {
 };
 
 /**
- * The one type a Git change lets Kaddie read. Its rendered patch holds every rule of the read role, so the rule it
- * adds is the one that `live`, the rules of the role in the cluster, lacks. None for a change that does anything
- * else as well, such as drop a live rule.
- * `useReadTypes` puts it on a view.
+ * How a Git change differs from `live`, the rules of the read role in the cluster. Its rendered patch holds every rule
+ * of the role. Null for a change that does anything else as well.
  */
-export function addedReadType(p: LiveProposal, live: readonly RbacRule[]): ReadType | undefined {
+function roleChange(p: LiveProposal, live: readonly RbacRule[]) {
   const [request, more] = p.spec.type === 'Git' ? requestsOf(p) : [];
-  if (!request || more || !patchesReadRole(request)) return undefined;
+  if (!request || more || !patchesReadRole(request)) return null;
   const { rules, ...rest } = obj(parsedBody(request));
-  if (Object.keys(rest).length > 0) return undefined;
+  if (Object.keys(rest).length > 0) return null;
+  const all = arr(rules);
   const had = new Set(live.map(ruleKey));
-  const has = new Set(arr(rules).map(ruleKey));
-  if ([...had].some((key) => !has.has(key))) return undefined;
-  const added = arr(rules).filter((r) => !had.has(ruleKey(r)));
-  if (added.length === 0 && gitStage(p, 0, 0) === 'merged') return mergedReadType(p, arr(rules));
+  const has = new Set(all.map(ruleKey));
+  return { all, added: all.filter((r) => !had.has(ruleKey(r))), dropped: live.filter((r) => !has.has(ruleKey(r))) };
+}
+
+/** The one type a Git change lets Kaddie read. `useReadTypes` puts it on a view. */
+export function addedReadType(p: LiveProposal, live: readonly RbacRule[]): ReadType | undefined {
+  const change = roleChange(p, live);
+  if (!change || change.dropped.length > 0) return undefined;
+  const { all, added } = change;
+  if (added.length === 0 && gitStage(p, 0, 0) === 'merged') return mergedReadType(p, all);
   return added.length === 1 ? readRuleType(added[0]) : undefined;
+}
+
+/** The one type a Git change stops Kaddie reading. `useReadTypes` puts it on a view. */
+export function droppedReadType(p: LiveProposal, live: readonly RbacRule[]): ReadType | undefined {
+  const change = roleChange(p, live);
+  return change?.added.length === 0 && change.dropped.length === 1 ? readRuleType(change.dropped[0]) : undefined;
 }
 
 /** The type of a rule that lets Kaddie read one type and nothing else. */
@@ -297,8 +306,35 @@ function headlineOf(requests: readonly Named[], readType: string | undefined, re
 
 const repositoryHead = (r: RepositoryRequest): string => `${r.action === 'Add' ? 'Register the repository' : 'Set the deploy paths of'} ${r.name}`;
 
+/** A request about SREConfig/default. */
+export const setsConfig = (r: ChangeRequest): boolean => r.resource === 'sreconfigs' && r.name === 'default' && splitApiVersion(r.apiVersion).group === 'kaddie.org';
+
+const RUN_STATE_HEADS: ReadonlyMap<unknown, string> = new Map([
+  ['Enabled', 'Resume changes'],
+  ['ExecutionPaused', 'Pause changes'],
+  ['Halted', 'Halt Kaddie'],
+]);
+
+/** The head of a Git change that only sets the run state, or only turns automatic sessions on or off. */
+function configHead([request, more]: readonly ChangeRequest[]): string | undefined {
+  if (!request || more || !setsConfig(request)) return undefined;
+  const set = obj(obj(parsedBody(request)).spec);
+  const [other, another] = Object.keys(set).filter((k) => !['mode', 'reason', 'changedBy'].includes(k));
+  if (other === undefined) return RUN_STATE_HEADS.get(set.mode);
+  if (other !== 'triggersPaused' || another || set.mode !== undefined) return undefined;
+  return set.triggersPaused ? 'Pause automatic sessions' : 'Turn automatic sessions on';
+}
+
+/** A change as it is named. `useReadTypes` adds the type that a Git change stops Kaddie reading. */
+export interface NamedView extends ProposalView {
+  removedType?: ReadType;
+}
+
+/** The one type a change stops Kaddie reading, however it is made. */
+export const removedTypeOf = (view: NamedView): ReadType | undefined => view.removedType ?? removedReadType(requestsOf(view.proposal));
+
 /** The name a change goes by everywhere. SREProposal has no title field. */
-export function headline(view: ProposalView, kindOf: KindOf): string {
+export function headline(view: NamedView, kindOf: KindOf): string {
   if (view.repository) return repositoryHead(view.repository);
   const { spec } = view.proposal;
   const requests = requestsOf(view.proposal);
@@ -306,10 +342,12 @@ export function headline(view: ProposalView, kindOf: KindOf): string {
     const edits = arr(spec.git?.edits);
     return edits.length === 1 ? `Edit ${str(obj(edits[0]).path)}` : `Edit ${edits.length} files in ${spec.git?.repository ?? ''}`;
   }
+  const settings = spec.type === 'Git' && configHead(requests);
+  if (settings) return settings;
   return headlineOf(
     requests.map((r) => ({ verb: r.verb, object: target(r, kindOf), paths: requestFields(r, null).map((f) => f.path) })),
     view.readType?.resource,
-    removedReadType(requests)?.resource,
+    removedTypeOf(view)?.resource,
   );
 }
 

@@ -435,7 +435,7 @@ dialog > header { display: flex; align-items: center; gap: var(--space-4); paddi
 .opts .st { margin: 0; } .opts .it b { font: 500 15px/22px var(--font-sans); }
 .opts button::after { content: ""; flex: none; box-sizing: border-box; width: 18px; height: 18px; margin-top: 7px; border: 2px solid var(--ink-muted); border-radius: 50%; }
 .opts [aria-checked=true]::after { border-color: var(--true-blue); background: radial-gradient(circle, var(--true-blue) 0 4px, transparent 4.5px); }
-.opts + .confirm, .opts + .soft { margin-top: var(--space-3); }
+.opts + .confirm, .opts + .soft, div:has(> .prop) + .opts { margin-top: var(--space-3); }
 .confirm { display: grid; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-subtle); } .confirm label { font: 600 14px/20px var(--font-sans); } .confirm p { max-width: 68ch; }
 .confirm textarea, .inp { box-sizing: border-box; width: 100%; padding: 8px 12px; border: 1px solid var(--ink-muted); border-radius: var(--radius-sm); background: var(--surface); font: 400 14px/20px var(--font-sans); } .inp { height: 40px; padding-block: 0; } .confirm textarea { resize: vertical; min-height: 60px; }
 .setrow { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); } .setrow + .setrow { margin-top: var(--space-2); } .setrow .it b { font: 500 15px/22px var(--font-sans); }

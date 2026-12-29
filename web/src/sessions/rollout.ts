@@ -5,7 +5,7 @@ import type { LiveComparison, Preview } from '../api/exec';
 import type { ResourceAddress } from '../api/resources';
 import { rolloutOf, type Rollout } from '../data';
 import { useData, useExecApi } from '../services';
-import { Resource, useResource } from '../state/resource';
+import { Resource, resourceFamily, useResource, useResources } from '../state/resource';
 import type { ClosedBlock } from './change';
 import { changeRequest, type ChangeRequest } from './fields';
 
@@ -64,20 +64,36 @@ export interface AfterMerge {
   held: readonly ChangeRequest[];
 }
 
-/** What the cluster made of a merged change. It is compared again until it holds every request. `name` is null for a change that is not merged. */
-export function useAfterMerge(name: string | null): AfterMerge {
+/** What the cluster made of each merged change, by name. One is compared again until the cluster holds every request. */
+export function useAfterMerges(names: readonly string[]): AfterMerge[] {
   const data = useData();
   const exec = useExecApi();
-  const comparison = useMemo(() => {
-    if (name === null) return null;
-    const read: Resource<Synced> = new Resource<Synced>((signal) => exec.preview(name, signal).then(syncedOf), {
-      pollMs: () => (read.get().value?.all ? 0 : data.pollMs()),
-    });
-    return read;
-  }, [name, exec, data]);
-  const { value, error } = useResource(comparison);
-  const held = value?.held ?? [];
-  const address = workloadOf(held);
-  const rollout = rolloutOf(useResource(address ? data.workload(address) : null).value);
-  return { waiting: !rollout && (value ? !value.all : error !== null), rollout, held };
+  const comparison = useMemo(
+    () =>
+      resourceFamily((name: string) => {
+        const read: Resource<Synced> = new Resource<Synced>((signal) => exec.preview(name, signal).then(syncedOf), {
+          pollMs: () => (read.get().value?.all ? 0 : data.pollMs()),
+        });
+        return read;
+      }),
+    [exec, data],
+  );
+  const reads = useResources(names.map(comparison));
+  const held = reads.map((read) => read?.value?.held ?? []);
+  const workloads = useResources(
+    held.map((requests) => {
+      const address = workloadOf(requests);
+      return address ? data.workload(address) : null;
+    }),
+  );
+  return names.map((_, i) => {
+    const { value, error } = reads[i] ?? { value: undefined, error: null };
+    const rollout = rolloutOf(workloads[i]?.value);
+    return { waiting: !rollout && (value ? !value.all : error !== null), rollout, held: held[i] ?? [] };
+  });
 }
+
+const NOT_MERGED: AfterMerge = { waiting: false, rollout: null, held: [] };
+
+/** The same for one change. `name` is null for a change that is not merged. */
+export const useAfterMerge = (name: string | null): AfterMerge => useAfterMerges(name === null ? [] : [name])[0] ?? NOT_MERGED;

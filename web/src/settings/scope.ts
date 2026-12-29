@@ -1,10 +1,10 @@
 /* Settings, Read access: which kinds there are, which Kaddie can read, and which it can ask for. */
-import type { ProposalView, ReadType } from '../api/exec';
 import type { RbacRule } from '../api/k8s';
 import type { ResourceType } from '../api/resources';
 import type { Mark } from '../data/ownership';
-import { removedReadType } from '../sessions/changeWords';
-import { newestFirst, requestsOf } from './waiting';
+import { isUndecided } from '../sessions/change';
+import { removedTypeOf } from '../sessions/changeWords';
+import type { PageChange } from './waiting';
 
 /* The only subresource a Kaddie tool reads. Discovery lists no subresource, so it is the one fixed row. */
 const POD_LOGS = { group: '', resource: 'pods/log', kind: 'Pod logs' };
@@ -16,8 +16,8 @@ export interface KindRow {
   read: boolean;
   /** Kaddie can't ask for a change to it: a person edits the role. */
   byHand: boolean;
-  /** The open change for this kind, so that no second one is asked for. */
-  request: { name: string; sessionId: string } | null;
+  /** The change for this kind that is still to land, so that no second one is asked for. `review`: a person has yet to decide on it. */
+  request: { name: string; sessionId: string; review: boolean } | null;
 }
 
 export type ScopeTab = 'all' | 'yes' | 'no';
@@ -39,22 +39,22 @@ export function canRead(rules: readonly RbacRule[], group: string, resource: str
   return rules.some((r) => !r.resourceNames?.length && names(r.apiGroups, group) && names(r.resources, resource) && names(r.verbs, verb));
 }
 
-function requestsByKind(open: readonly ProposalView[]): Map<string, KindRow['request']> {
+function requestsByKind(changes: readonly PageChange[]): Map<string, KindRow['request']> {
   const out = new Map<string, KindRow['request']>();
-  for (const view of [...open].sort(newestFirst)) {
-    const type: ReadType | undefined = view.readType ?? removedReadType(requestsOf(view));
+  for (const { view, stage } of changes) {
+    const type = view.readType ?? removedTypeOf(view);
     const key = type ? kindKey(type.group, type.resource) : '';
-    if (key && !out.has(key)) out.set(key, { name: view.proposal.metadata.name, sessionId: view.proposal.spec.sessionId ?? '' });
+    if (key && !out.has(key)) out.set(key, { name: view.proposal.metadata.name, sessionId: view.proposal.spec.sessionId ?? '', review: isUndecided(stage) });
   }
   return out;
 }
 
 /**
  * One row per type that can be listed (discovery, subresources left out), and pods/log. Groups by name with the
- * core group first, rows by resource. `open` are the changes still waiting.
+ * core group first, rows by resource. `changes` are those of the page, newest first.
  */
-export function kindRows(types: readonly ResourceType[], rules: readonly RbacRule[], open: readonly ProposalView[]): KindRow[] {
-  const requests = requestsByKind(open);
+export function kindRows(types: readonly ResourceType[], rules: readonly RbacRule[], changes: readonly PageChange[]): KindRow[] {
+  const requests = requestsByKind(changes);
   return [...types.filter((t) => t.listable), POD_LOGS]
     .map(({ group, resource, kind }) => ({
       group,

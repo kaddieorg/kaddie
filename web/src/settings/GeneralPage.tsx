@@ -19,6 +19,7 @@ import { useResource } from '../state/resource';
 import { say } from '../state/ui';
 import { Icon } from '../ui/Icon';
 import { plural } from '../ui/words';
+import { ChangeDeck } from './ChangeDeck';
 import { Halted } from './Halted';
 import { CAN_CONFIG, CAN_ROLE, CAN_TRIGGERS, CopyBlock, Gate, PageHeader, Read, Refused, useWrite } from './parts';
 import { modeMessage, modeYaml, wayOf } from './runState';
@@ -101,6 +102,7 @@ function RunStates({ state }: { state: RunState }) {
           Kaddie’s settings are deployed from git by <Text value={markWords(mark)} />. The run state is changed in the manifest that declares them.
         </p>
       )}
+      <ChangeDeck page="general" />
       <div className={way === 'outside' ? 'opts fixed' : 'opts'} role="radiogroup" aria-labelledby="h-run" ref={rows}>
         {MODES.map((mode) => (
           <button key={mode} type="button" role="radio" aria-checked={mode === (pick ?? now)} data-do={`modepick:${mode}`} disabled={off || write.busy} onClick={() => choose(mode)}>

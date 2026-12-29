@@ -1,7 +1,5 @@
 /* Settings, Read access: every kind the cluster serves, whether Kaddie can read it, and the button that asks for
    that to change. The page writes nothing. */
-import { useMemo } from 'react';
-
 import { useAccess } from '../api/access';
 import { PermissionError } from '../api/errors';
 import { DocsLink } from '../components/AppLink';
@@ -10,16 +8,16 @@ import type { Discovery, ReadRole } from '../data';
 import { markWords, type Mark } from '../data/ownership';
 import { useFeedActions } from '../feed/actions';
 import { useData, useServices } from '../services';
-import { isOpenChange } from '../sessions/change';
 import { CAN_ACT } from '../sessions/mayAct';
 import { Btn, failureText } from '../sessions/parts';
 import { useResource, type ReadView } from '../state/resource';
 import { say } from '../state/ui';
 import { Icon } from '../ui/Icon';
 import { plural } from '../ui/words';
-import { ChangeDeck } from './ChangeDeck';
+import { Deck } from './ChangeDeck';
 import { CAN_ROLE, Gate, PageHeader, Read, useReadAgainWhenApplied } from './parts';
 import { byGroup, filterKinds, kindKey, kindRows, scopeAsk, type KindRow, type ScopeTab } from './scope';
+import { usePageChanges } from './usePageChanges';
 
 /** What the person has set on the page. It is kept while they look at another Settings page. */
 export interface ScopeView {
@@ -54,16 +52,12 @@ export function ScopePage({ view, onView }: ScopePageProps) {
   const data = useData();
   const types = useResource(data.apiTypes);
   const role = useResource(data.readRole);
-  const proposals = useResource(data.proposals).value;
-  const expiry = useResource(data.config).value?.proposalExpirySeconds ?? 0;
+  const waiting = usePageChanges('scope');
   const mark = role.value?.mark ?? null;
   const access = useAccess(mark ? CAN_ACT : CAN_ROLE);
   useReadAgainWhenApplied('scope', () => void role.refresh());
 
-  const rows = useMemo(
-    () => (types.value && role.value ? kindRows(types.value.types, role.value.rules, (proposals ?? []).filter((v) => isOpenChange(v.proposal, expiry, Date.now()))) : null),
-    [types.value, role.value, proposals, expiry],
-  );
+  const rows = types.value && role.value ? kindRows(types.value.types, role.value.rules, waiting.changes) : null;
   const can = rows?.filter((r) => r.read).length ?? 0;
   const counted = (n: number) => (rows ? ` ${n}` : '');
   const tabs: [ScopeTab, string][] = [
@@ -83,7 +77,7 @@ export function ScopePage({ view, onView }: ScopePageProps) {
           The role kaddie-agent-read is deployed from git by <Text value={markWords(mark)} />. A change of access is a pull request to the chart’s values.
         </p>
       )}
-      <ChangeDeck page="scope" />
+      <Deck page="scope" {...waiting} />
       {instead ? (
         <p className="soft">{instead}</p>
       ) : (
@@ -209,8 +203,13 @@ function Row({ row, mark }: { row: KindRow; mark: Mark | null }) {
       </span>
       <span className="act">
         {row.byHand ? null : row.request ? (
-          <button type="button" className="btn pri small" data-do={`prop:${row.request.name}`} onClick={() => showChange(row.request!.sessionId, row.request!.name)}>
-            Review change
+          <button
+            type="button"
+            className={row.request.review ? 'btn pri small' : 'btn small'}
+            data-do={`prop:${row.request.name}`}
+            onClick={() => showChange(row.request!.sessionId, row.request!.name)}
+          >
+            {row.request.review ? 'Review change' : 'Open change'}
           </button>
         ) : (
           <button type="button" className="btn small" data-do={`scopeask:${kindKey(row.group, row.resource)}`} onClick={() => compose(scopeAsk(row, mark))}>

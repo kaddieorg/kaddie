@@ -94,6 +94,19 @@ export function isOpenChange(p: LiveProposal, expirySeconds: number, now: number
   return p.spec.type !== 'Git' && !execution?.phase && !expired(p, execution, expirySeconds, now);
 }
 
+/** Where a change is that still holds its session: an Api change that waits for someone, or a Git change at a held stage. */
+export type OpenStage = 'api' | GitStage;
+
+/** Null once nothing more is to come for the change. */
+export function openStage(p: LiveProposal, expirySeconds: number, now: number): OpenStage | null {
+  if (p.spec.type !== 'Git') return isOpenChange(p, expirySeconds, now) ? 'api' : null;
+  const stage = gitStage(p, expirySeconds, now);
+  return GIT_STAGES[stage].held ? stage : null;
+}
+
+/** Whether a person still has to decide on it in the session. */
+export const isUndecided = (stage: OpenStage): boolean => stage === 'api' || !isApproved(stage);
+
 /** Whether a newer change from the same session already took this one's place. */
 export function replaced(p: LiveProposal, actedAt: string, siblings: readonly LiveProposal[]): boolean {
   const session = p.spec.sessionId;
@@ -484,9 +497,10 @@ export function changeBlock(input: ChangeInput): ChangeBlock {
 }
 
 /** One line of Details > Changes: the headline, then the first field's values and where the change stands. */
-export function changeSummary(block: OpenBlock | ClosedBlock): { name: string; headline: string; detail: string } {
+export function changeSummary(block: OpenBlock | ClosedBlock | GitBlock): { name: string; headline: string; detail: string } {
   const field = block.requests[0]?.fields[0];
   const values = field?.now?.kind === 'value' && field.proposed.kind === 'value' ? `${field.now.text} to ${field.proposed.text} · ` : '';
   const words = { Executed: 'Applied', Dismissed: 'Dismissed', Failed: 'Failed', PartiallyExecuted: 'Partly applied', Expired: 'Expired' };
-  return { name: block.name, headline: block.headline, detail: `${values}${block.state === 'open' ? 'Waiting for review' : words[block.outcome]}` };
+  const word = block.state === 'git' ? GIT_STAGES[block.stage].details : block.state === 'open' ? 'Waiting for review' : words[block.outcome];
+  return { name: block.name, headline: block.headline, detail: `${values}${word}` };
 }

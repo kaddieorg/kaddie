@@ -32,7 +32,7 @@ function Row({ row, current, open }: { row: SessionRow; current: boolean; open: 
           )}
           <time dateTime={row.time.iso}>{row.time.text}</time>
         </span>
-        {(row.run || row.toReview) && (
+        {(row.run || row.toReview || row.pullRequest) && (
           <span className="ss">
             {(row.run === 'Queued' || row.run === 'Working') && (
               <span className="run">
@@ -50,6 +50,12 @@ function Row({ row, current, open }: { row: SessionRow; current: boolean; open: 
               <span className="wait">
                 <Icon name="proposed" />
                 {row.toReview}
+              </span>
+            )}
+            {row.pullRequest && (
+              <span className="wait">
+                <Icon name="clock" />
+                {row.pullRequest}
               </span>
             )}
           </span>

@@ -198,11 +198,15 @@ describe('conversation', () => {
     const line = outcomeLine(applied, 'Change the memory limit of checkout');
     expect(`${line.lead}${line.change.text}${line.tail}`).toBe('Applied: “Change the memory limit of checkout”. Kaddie was told.');
     expect(outcomeLine(applied, null).change).toEqual({ code: true, text: 'checkout-memory' });
-    expect(['Failed', 'PartiallyExecuted', 'Dismissed', 'Merged'].map((o) => only(fold([signal(o)]), 'outcome')[0])).toMatchObject([
+    expect(['Failed', 'PartiallyExecuted', 'Dismissed', 'Merged', 'Closed', 'PushFailed', 'RenderFailed', 'Later'].map((o) => only(fold([signal(o)]), 'outcome')[0])).toMatchObject([
       { verb: 'Failed', icon: 'bad' },
       { verb: 'Partly applied', icon: 'bad' },
       { verb: 'Dismissed', icon: 'close' },
-      { verb: 'Merged', icon: 'bad' },
+      { verb: 'Merged', icon: 'check' },
+      { verb: 'Pull request closed', icon: 'close' },
+      { verb: 'Pull request not opened', icon: 'bad' },
+      { verb: 'Couldn’t be rendered', icon: 'bad' },
+      { verb: 'Later', icon: 'bad' },
     ]);
   });
 
@@ -228,6 +232,13 @@ describe('tool call lines', () => {
     ['propose_read', { resource: 'poddisruptionbudgets' }, 'Asked to read poddisruptionbudgets'],
     ['get_proposal', { name: 'p-1' }, 'Read the outcome of the change p-1'],
     ['recall_records', {}, 'Read back earlier records of this session'],
+    ['list_repositories', {}, 'Listed the registered repositories'],
+    ['list_deploy_paths', { repository: 'config' }, 'Listed the deploy paths of config'],
+    ['git__list_repo_files', { repository: 'config', path: 'apps/api' }, 'Listed the files under apps/api in config'],
+    ['git__list_repo_files', { repository: 'config', path: '' }, 'Listed the files in config'],
+    ['git__read_repo_file', { repository: 'config', path: 'apps/api/values.yaml' }, 'Read apps/api/values.yaml in config'],
+    ['propose_git', { repository: 'config', edits: [{}, {}] }, 'Drafted edits to 2 files in config'],
+    ['propose_repository', { name: 'config', url: 'https://git.example.com/config' }, 'Drafted the registration of config'],
   ])('%s reads as %j', (name, args, label) => {
     expect(toolLabel(name, args)).toBe(label);
   });

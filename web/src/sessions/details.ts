@@ -3,6 +3,7 @@
    changeSummary). */
 import { arr, num, obj, str, strs } from '../api/decode';
 import type { ObjectRefData, SessionSummary, WireRecord } from '../api/types';
+import { isUndecided, type OpenStage } from './change';
 
 export type HypothesisStatus = 'Open' | 'Confirmed' | 'Rejected';
 
@@ -107,6 +108,10 @@ export interface Deletion {
   why: string | null;
 }
 
-export function deletion(open: number): Deletion {
-  return { allowed: open === 0, why: open === 0 ? null : `Apply or dismiss its open ${open === 1 ? 'change' : 'changes'} first.` };
+/** `open` is where each of the session's open changes is. */
+export function deletion(open: readonly OpenStage[]): Deletion {
+  if (open.length === 0) return { allowed: true, why: null };
+  const undecided = open.filter(isUndecided);
+  if (undecided.length === 0) return { allowed: false, why: 'Its pull request is still open.' };
+  return { allowed: false, why: `${undecided.includes('api') ? 'Apply or dismiss' : 'Dismiss'} its open ${undecided.length === 1 ? 'change' : 'changes'} first.` };
 }

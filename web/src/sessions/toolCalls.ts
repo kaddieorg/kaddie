@@ -32,6 +32,8 @@ function named(a: Obj): string | null {
 
 const both = (verb: string, a: string, b: string | null): string | null => (a && b ? `${verb} ${a} ${b}` : null);
 
+const isRoot = (path: string): boolean => path === '' || path === '.';
+
 type Phrase = (a: Obj) => string | null;
 
 const PHRASES: Record<string, Phrase> = {
@@ -47,6 +49,13 @@ const PHRASES: Record<string, Phrase> = {
   propose: (a) => (Array.isArray(a.requests) ? `Drafted a change with ${plural(arr(a.requests).length, 'request')}` : null),
   propose_read: (a) => (str(a.resource) ? `Asked to read ${str(a.resource)}` : null),
   get_proposal: (a) => (str(a.name) ? `Read the outcome of the change ${str(a.name)}` : null),
+  list_repositories: () => 'Listed the registered repositories',
+  list_deploy_paths: (a) => (str(a.repository) ? `Listed the deploy paths of ${str(a.repository)}` : null),
+  // The tools of the source `git` carry its name.
+  git__list_repo_files: (a) => (str(a.repository) ? `Listed the files ${isRoot(str(a.path)) ? '' : `under ${str(a.path)} `}in ${str(a.repository)}` : null),
+  git__read_repo_file: (a) => (str(a.path) && str(a.repository) ? `Read ${str(a.path)} in ${str(a.repository)}` : null),
+  propose_git: (a) => (Array.isArray(a.edits) && str(a.repository) ? `Drafted edits to ${plural(arr(a.edits).length, 'file')} in ${str(a.repository)}` : null),
+  propose_repository: (a) => (str(a.name) ? `Drafted the registration of ${str(a.name)}` : null),
   update_case_file: () => 'Updated the case file',
   recall_records: () => 'Read back earlier records of this session',
   search_tools: () => 'Searched for more tools',

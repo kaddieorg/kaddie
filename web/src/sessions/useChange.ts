@@ -6,7 +6,7 @@ import type { ResourceAddress } from '../api/resources';
 import { useAuth } from '../auth/AuthProvider';
 import { useData } from '../services';
 import { useResource, useResources, type ReadView, type Resource } from '../state/resource';
-import { changeBlock, comparesLive, executionOf, gitEdits, isOpenChange, type AfterExecute, type ChangeBlock } from './change';
+import { changeBlock, comparesLive, executionOf, gitEdits, isOpenChange, openStage, type AfterExecute, type ChangeBlock, type OpenStage } from './change';
 import { changeRequest, type ChangeRequest, type LiveRead } from './fields';
 import type { GitEdit } from './GitEdits';
 import { gitStage } from './gitStage';
@@ -15,13 +15,18 @@ export type Ran = Extract<AfterExecute, { kind: 'ran' }>;
 
 export const useMe = (): string => useAuth().whoami?.username ?? '';
 
-/** The names of the changes that still wait for someone. */
-export function useOpenChanges(): ReadonlySet<string> {
+/** The changes that hold their session, by name. */
+export function useOpenChanges(): ReadonlyMap<string, OpenStage> {
   const data = useData();
   const all = useResource(data.proposals).value;
   const expiry = useResource(data.config).value?.proposalExpirySeconds ?? 0;
   const now = Date.now();
-  return new Set((all ?? []).filter((v) => isOpenChange(v.proposal, expiry, now)).map((v) => v.proposal.metadata.name));
+  return new Map(
+    (all ?? []).flatMap(({ proposal }): [string, OpenStage][] => {
+      const stage = openStage(proposal, expiry, now);
+      return stage ? [[proposal.metadata.name, stage]] : [];
+    }),
+  );
 }
 
 const addressOf = (r: ChangeRequest): ResourceAddress => {

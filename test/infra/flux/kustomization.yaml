@@ -1,0 +1,49 @@
+# Flux's source-controller and helm-controller with their CRDs, from the
+# release's install.yaml: what `flux install
+# --components=source-controller,helm-controller` installs.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - https://github.com/fluxcd/flux2/releases/download/v2.10.2/install.yaml
+patches:
+  - target:
+      labelSelector: app.kubernetes.io/component in (kustomize-controller, notification-controller, image-reflector-controller, image-automation-controller, source-watcher)
+    patch: |
+      $patch: delete
+      kind: any
+      metadata:
+        name: any
+  - target:
+      kind: NetworkPolicy
+      name: allow-webhooks
+    patch: |
+      $patch: delete
+      kind: NetworkPolicy
+      metadata:
+        name: allow-webhooks
+  - target:
+      kind: ClusterRoleBinding
+      name: cluster-reconciler
+    patch: |
+      - op: replace
+        path: /subjects
+        value:
+          - {kind: ServiceAccount, name: helm-controller, namespace: flux-system}
+  - target:
+      kind: ClusterRoleBinding
+      name: crd-controller
+    patch: |
+      - op: replace
+        path: /subjects
+        value:
+          - {kind: ServiceAccount, name: helm-controller, namespace: flux-system}
+          - {kind: ServiceAccount, name: source-controller, namespace: flux-system}
+  # There is no notification-controller to send events to.
+  - target:
+      kind: Deployment
+    patch: |
+      - op: test
+        path: /spec/template/spec/containers/0/args/0
+        value: --events-addr=http://notification-controller.flux-system.svc.cluster.local./
+      - op: remove
+        path: /spec/template/spec/containers/0/args/0

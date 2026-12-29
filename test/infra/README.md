@@ -15,6 +15,10 @@
   accepts, and v1.21.3 on `latest`. Run `cert-manager-up.sh` on a cluster made
   before cert-manager joined `kind-up`; `CERT_MANAGER_VERSION` picks the
   release.
+- Flux's source-controller and helm-controller in `flux-system`, which the test
+  that deploys the chart from git needs (`flux-up.sh`, from the release
+  `flux/kustomization.yaml` pins). Run `flux-up.sh` on a cluster made before
+  Flux joined `kind-up`.
 
 `gitea/gitea.yaml` is the git host of the repository tests: one Gitea pod in a
 namespace of its own, with an image pinned by digest. The tests apply it and

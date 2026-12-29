@@ -17,6 +17,10 @@ export interface FeedActions {
   /** Picks a card: what it names is ringed on the Cluster page. Picking it again clears it. */
   pick: (key: string) => void;
   clearPick: () => void;
+  /** A press on a card's own controls. While another card is picked, the pick moves to this one, or clears when this one names no object. */
+  movePick: (item: FeedItem) => void;
+  /** Clears the pick if it is on this card, as when the card is dismissed. */
+  dropPick: (key: string) => void;
   /** Opens the session that drafted a change, at the change. Nothing is pinned above it: the change itself is there, in full. */
   review: (change: ChangeItem) => void;
   /** The same for a change the Feed no longer lists, as one that is rolling out. */
@@ -78,6 +82,8 @@ export function useFeedActions(): FeedActions {
       compose,
       pick: (key) => feed.ui.set((s) => ({ ...s, pick: s.pick === key ? null : key })),
       clearPick: () => feed.ui.set((s) => (s.pick ? { ...s, pick: null } : s)),
+      movePick: ({ key, marks }) => feed.ui.set((s) => (s.pick && s.pick !== key ? { ...s, pick: marks.length ? key : null } : s)),
+      dropPick: (key) => feed.ui.set((s) => (s.pick === key ? { ...s, pick: null } : s)),
       review: (change) => void openAt(change),
       showChange: (session, change) => void showChange(session, change),
       investigate: (about) => compose(`Investigate ${about}: `),

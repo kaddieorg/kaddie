@@ -170,6 +170,66 @@ describe('what is kept', () => {
   });
 });
 
+describe('the picked card follows the card acted on', () => {
+  const pickedKeys = () => cards().filter((c) => c.classList.contains('picked')).map((c) => c.dataset.key);
+  const creating = () => {
+    const view = proposal('new');
+    const request = { verb: 'create', apiVersion: 'v1', resource: 'configmaps', namespace: 'payments', name: '', body: '{"kind":"ConfigMap","metadata":{"name":"limits"}}' };
+    return { ...view, proposal: { ...view.proposal, spec: { ...view.proposal.spec, api: { requests: [request] } } } };
+  };
+
+  it('moves to another card when its button is pressed, and stays when its own is', async () => {
+    renderApp({ backend: backend() });
+    await read();
+    press(`sel:${WARNING}`);
+    press('prop:limit');
+    press('drawer:feed');
+    expect(pickedKeys()).toEqual(['review:limit']);
+    press('prop:limit');
+    press('drawer:feed');
+    expect(pickedKeys()).toEqual(['review:limit']);
+  });
+
+  it('picks nothing when no card was picked', async () => {
+    renderApp({ backend: backend() });
+    await read();
+    press('prop:limit');
+    press('drawer:feed');
+    expect(pickedKeys()).toEqual([]);
+  });
+
+  it('clears when the other card names no object', async () => {
+    renderApp({ backend: backend().on('GET', '/api/proposals', { items: [creating()] }) });
+    await read();
+    press(`sel:${WARNING}`);
+    press('prop:new');
+    press('drawer:feed');
+    expect(cards()).toHaveLength(2);
+    expect(pickedKeys()).toEqual([]);
+  });
+
+  it.each(['review:limit', WARNING])('clears when a change is dismissed while %s is picked', async (key) => {
+    // The list still has the change, so its card is there to show that it isn't picked.
+    const b = backend().on('POST', DISMISS, { result: 'Dismissed' });
+    renderApp({ backend: b });
+    await read();
+    press(`sel:${key}`);
+    press('dismiss:limit');
+    expect(pickedKeys()).toEqual(['review:limit']);
+    await waitFor(() => expect(pickedKeys()).toEqual([]));
+    expect(cards()).toHaveLength(2);
+  });
+
+  it('stays on a card whose Dismiss failed', async () => {
+    renderApp({ backend: backend().on('POST', DISMISS, () => apiError(409, 'Conflict', 'someone else is applying it')) });
+    await read();
+    press(`sel:${WARNING}`);
+    press('dismiss:limit');
+    await screen.findByText('someone else is applying it');
+    expect(pickedKeys()).toEqual(['review:limit']);
+  });
+});
+
 describe('what a card does', () => {
   it('Investigate pins the card and writes the message, and sends nothing', async () => {
     const b = backend();

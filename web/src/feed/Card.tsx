@@ -59,10 +59,14 @@ function Frame({ item, feed, actions, picked, lit, onCluster, left, right, origi
   const on = can && picked;
   const ago = when(item.at, feed.now);
 
-  // A click on the body of a card picks it, unless it was on a control or selected some text.
+  // A click on the body of a card picks it, unless it selected some text. One on a control has already done its own work by now.
   const click = (e: MouseEvent) => {
-    if (!can || (e.target as Element).closest('a,button,input,label') || window.getSelection()?.isCollapsed === false) return;
-    actions.pick(item.key);
+    const control = (e.target as Element).closest('a,button,input,label');
+    if (control) {
+      if (!control.matches(':disabled')) actions.movePick(item);
+      return;
+    }
+    if (can && window.getSelection()?.isCollapsed !== false) actions.pick(item.key);
   };
 
   const toCluster = () => {
@@ -170,6 +174,7 @@ function ChangeCard(props: CardProps & { item: ChangeItem }) {
     const done = await dismissChange({ exec, ui, name: item.name, uid, headline: item.head, label: block.dismissLabel });
     if (done.kind === 'refused') setRefused(done.refusals);
     if (done.kind === 'failed') setFailure(done.message);
+    if (done.kind === 'done' || (done.kind === 'failed' && done.gone)) actions.dropPick(item.key);
     if (done.kind !== 'failed' || done.gone) await data.proposals.refresh();
     setWriting(false);
   };

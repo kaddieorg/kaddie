@@ -187,6 +187,7 @@ spec:
                     state: { type: string, enum: [Open, Merged, Closed] }
                     closedReason: { type: string }
                     mergeCommitSHA: { type: string }
+                    mergedAt: { type: string, format: date-time }
                     mergedBy: { type: string }
                     approvedBy: { type: array, items: { type: string } }
                     deployPaths:

@@ -76,8 +76,10 @@ type PullRequest struct {
 	// These are of a PullRequestMerged. ApprovedBy are the users whose approval
 	// counts on the host and stands.
 	MergeCommit string
-	MergedBy    string
-	ApprovedBy  []string
+	// MergedAt has the host's clock. It is zero when the host names no time.
+	MergedAt   time.Time
+	MergedBy   string
+	ApprovedBy []string
 }
 
 type Comment struct {

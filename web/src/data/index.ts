@@ -196,9 +196,9 @@ export function createData(deps: DataDeps): Data {
     return new Resource<Preview>((signal) => deps.exec.preview(name, signal), { keep: true });
   });
   const merges = resourceFamily((key: string) => {
-    const [name = '', approvedAt] = key.split('\n');
+    const [name = '', mergedAt] = key.split('\n');
     const r: Resource<Synced> = new Resource<Synced>((signal) => deps.exec.preview(name, signal).then(syncedOf), {
-      pollMs: () => (r.get().value?.settled || !isFollowed(approvedAt, Date.now()) ? 0 : pollMs()),
+      pollMs: () => (r.get().value?.settled || !isFollowed(mergedAt, Date.now()) ? 0 : pollMs()),
     });
     return r;
   });
@@ -356,7 +356,7 @@ export function createData(deps: DataDeps): Data {
     proposals,
     proposal,
     preview: (name, resourceVersion) => previews(`${name}\n${resourceVersion}`),
-    merged: ({ metadata, status }) => merges(`${metadata.name}\n${status?.approval?.actedAt ?? ''}`),
+    merged: ({ metadata, status }) => merges(`${metadata.name}\n${status?.pr?.mergedAt ?? ''}`),
     liveObject,
     workload,
     kinds,

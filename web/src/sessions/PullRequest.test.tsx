@@ -40,7 +40,7 @@ interface Served {
   compared?: () => LiveComparison[];
   run?: object;
   integrity?: 'IntegrityFailed';
-  /** Seconds since the approval. */
+  /** Seconds since the approval, or since the merge of a change that was approved a week before it. */
   age?: number;
   /** A newer change of the same session. */
   newer?: boolean;
@@ -51,7 +51,10 @@ interface Served {
 }
 
 async function show({ status = {}, requests = [request()], phase = 'Rendered', compared = () => [live()], run = config(), integrity, age = 30, newer = false, inReview = false, onSettings = false }: Served) {
-  const actedAt = new Date(Date.now() - age * 1000).toISOString();
+  const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
+  const merged = status.pr?.state === 'Merged';
+  const actedAt = ago(merged ? age + 7 * 24 * 3600 : age);
+  if (merged) status = { ...status, pr: { ...status.pr, mergedAt: ago(age) } };
   const render = { phase, headTreeSHA: 'tree-1', requests };
   const edits = [{ operation: 'Edit', path: 'apps/api/values.yaml', oldText: 'a\n', newText: 'b\n' }];
   const view: ProposalView = {
@@ -133,16 +136,23 @@ it.each<[string, Status, string, string | null]>([
   ['another commit', pr({ state: 'Closed', closedReason: 'ForeignCommit' }), 'Pull request closed', 'Closed because its branch got a commit Kaddie did not write.'],
   ['an unknown close', pr({ state: 'Closed', closedReason: 'Later' }), 'Pull request closed', 'The pull request was closed: Later.'],
   ['a close without a reason', pr({ state: 'Closed' }), 'Pull request closed', 'The pull request was closed.'],
-  ['a merge', pr({ state: 'Merged', mergedBy: 'sam', approvedBy: ['ana', 'li'] }), 'Pull request merged', 'Merged by sam, approved by ana and li.'],
-  ['a merge by someone unknown', pr({ state: 'Merged' }), 'Pull request merged', 'Merged.'],
+  ['a merge', pr({ state: 'Merged', mergedBy: 'sam', approvedBy: ['ana', 'li'] }), 'Merged, rolling out', 'Merged by sam, approved by ana and li.'],
+  ['a merge by someone unknown', pr({ state: 'Merged' }), 'Merged, rolling out', 'Merged.'],
   ['still open', pr(), 'Pull request open', null],
 ])('says how it went: %s', async (_, status, strip, line) => {
   const { drawn } = await show({ status });
   const block = await drawn();
   expect(block.querySelector('.strip b')?.textContent).toBe(strip);
   expect(block.querySelector('.cleft .by')?.textContent ?? null).toBe(line);
-  // The status holds no time for a pull request that was opened, merged or closed.
-  expect(!!block.querySelector('.strip time')).toBe('pushFailure' in status);
+  // The status holds no time for a pull request that was opened or closed.
+  expect(!!block.querySelector('.strip time')).toBe('pushFailure' in status || status.pr?.state === 'Merged');
+});
+
+it('shows when the git host merged it', async () => {
+  const { view, drawn } = await show({ status: pr({ state: 'Merged' }), age: 6 * 60 });
+  const time = (await drawn()).querySelector('.strip time');
+  expect(time?.getAttribute('datetime')).toBe(view.proposal.status?.pr?.mergedAt);
+  expect(time?.textContent).toBe('6 min ago');
 });
 
 it('names the file of each check that failed', async () => {
@@ -202,7 +212,13 @@ it.each<[string, Served, boolean]>([
   expect(within(block).getByRole('button', { name: 'Ask Kaddie to undo' })).toBeTruthy();
 });
 
-it('follows a merged change from the wait to its rollout, and then to nothing more to say', async () => {
+/** What the strip of the pull request says, and whether it spins and is green. */
+const strip = (block: HTMLElement) => [block.querySelector('.strip b')?.textContent, !!block.querySelector('.strip .spin'), block.classList.contains('ok')];
+const ROLLING = ['Merged, rolling out', true, false];
+const LIVE = ['Merged and live', false, true];
+const MERGED = ['Pull request merged', false, false];
+
+it('spins from the merge until the cluster holds the change and its pods are updated', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     let held = false;
@@ -211,14 +227,17 @@ it('follows a merged change from the wait to its rollout, and then to nothing mo
     b.on('GET', DEPLOYMENT, () => ({ kind: 'Deployment', metadata: { name: 'api', generation: 2 }, spec: { replicas: 3 }, status: { observedGeneration: 2, updatedReplicas: updated, availableReplicas: 3 } }));
     const block = await drawn();
     await within(block).findByText(NEXT_SYNC);
+    expect(strip(block)).toEqual(ROLLING);
 
     held = true;
     await act(() => vi.advanceTimersByTimeAsync(31_000));
+    expect(strip(block)).toEqual(ROLLING);
     expect(block.querySelector('.roll')?.textContent).toBe('Rolling out: 1 of 3 pods updated');
     expect(within(block).queryByText(NEXT_SYNC)).toBeNull();
 
     updated = 3;
     await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(strip(block)).toEqual(LIVE);
     expect(block.querySelector('.roll')).toBeNull();
     expect(within(block).queryByText(NEXT_SYNC)).toBeNull();
     const asked = b.callsTo('POST', PREVIEW).length;
@@ -242,22 +261,25 @@ it.each([
 
 const uncompared = (reason: string) => live({ state: 'NotCompared', reason });
 const DAY = 24 * 3600;
-const LATE = 'The cluster doesn’t hold all of this change. It was approved more than a day ago, so a later change may have replaced it.';
+const LATE = 'The cluster doesn’t hold all of this change. It was merged more than a day ago, so a later change may have replaced it.';
 
 /* `again`: whether it is compared again after a poll. */
-it.each<[string, Served, string[], boolean]>([
-  ['a request that never can be compared', { requests: [configMap, configMap, configMap], compared: () => [HELD, uncompared('Secret'), uncompared('Unnamed')] }, ['2 of 3 requests can’t be compared with the cluster from here.'], false],
-  ['a read that failed', { requests: [configMap], compared: () => [uncompared('ReadFailed')] }, ['1 of 1 request can’t be compared with the cluster from here.'], true],
-  ['a part that was not rendered', { requests: [configMap], phase: 'Unrenderable', compared: () => [HELD] }, ['Part of this change wasn’t rendered, so that part can’t be compared with the cluster.'], false],
-  ['a value that something overrode', { requests: [configMap] }, [NEXT_SYNC], true],
-  ['the same a day later', { requests: [configMap], age: DAY + 60 }, [LATE], false],
-  ['an approval dated far ahead', { requests: [configMap], age: -365 * DAY }, [LATE], false],
-])('follows a merged change no longer than it can learn something: %s', async (_, served, lines, again) => {
+it.each<[string, Served, string[], boolean, (string | boolean)[]]>([
+  ['a request that never can be compared', { requests: [configMap, configMap, configMap], compared: () => [HELD, uncompared('Secret'), uncompared('Unnamed')] }, ['2 of 3 requests can’t be compared with the cluster from here.'], false, LIVE],
+  ['only requests that never can be compared', { requests: [configMap], compared: () => [uncompared('Secret')] }, ['1 of 1 request can’t be compared with the cluster from here.'], false, MERGED],
+  ['a read that failed', { requests: [configMap], compared: () => [uncompared('ReadFailed')] }, ['1 of 1 request can’t be compared with the cluster from here.'], true, ROLLING],
+  ['a part that was not rendered', { requests: [configMap], phase: 'Unrenderable', compared: () => [HELD] }, ['Part of this change wasn’t rendered, so that part can’t be compared with the cluster.'], false, LIVE],
+  ['a value that something overrode', { requests: [configMap] }, [NEXT_SYNC], true, ROLLING],
+  ['the same a day later', { requests: [configMap], age: DAY + 60 }, [LATE], false, MERGED],
+  ['a change that is live a day later', { requests: [configMap], compared: () => [HELD], age: DAY + 60 }, [], false, LIVE],
+  ['a merge dated far ahead', { requests: [configMap], age: -365 * DAY }, [LATE], false, MERGED],
+])('follows a merged change no longer than it can learn something: %s', async (_, served, lines, again, look) => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     const { b, drawn } = await show({ status: pr({ state: 'Merged' }), ...served });
     const block = await drawn();
     await waitFor(() => expect([...block.querySelectorAll('.cright .by')].map((p) => p.textContent)).toEqual(lines));
+    await waitFor(() => expect(strip(block)).toEqual(look));
     // The card of the change itself reads no preview once it is merged.
     expect(b.callsTo('POST', PREVIEW)).toHaveLength(1);
     await act(() => vi.advanceTimersByTimeAsync(95_000));
@@ -276,7 +298,7 @@ it('compares a merged change once for its card in the conversation and the one o
   expect(b.callsTo('POST', PREVIEW)).toHaveLength(1);
 });
 
-it('stops following a merged change a day after it was approved, while it is on screen', async () => {
+it('stops following a merged change a day after the merge, while it is on screen', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     const { b, drawn } = await show({ status: pr({ state: 'Merged' }), requests: [configMap], age: DAY - 60 });
@@ -284,6 +306,7 @@ it('stops following a merged change a day after it was approved, while it is on 
     await within(block).findByText(NEXT_SYNC);
     await act(() => vi.advanceTimersByTimeAsync(130_000));
     expect(within(block).getByText(LATE)).toBeTruthy();
+    expect(strip(block)).toEqual(MERGED);
     const asked = b.callsTo('POST', PREVIEW).length;
     await act(() => vi.advanceTimersByTimeAsync(300_000));
     expect(b.callsTo('POST', PREVIEW)).toHaveLength(asked);

@@ -33,6 +33,13 @@ const CLOSED: Record<string, string> = {
   ForeignCommit: 'Closed because its branch got a commit Kaddie did not write.',
 };
 
+/** The strip of a merged change. Only what the cluster holds makes it green. */
+const AFTER_MERGE = {
+  rolling: { strip: 'Merged, rolling out', icon: 'spin', tone: 'calm' },
+  live: { strip: 'Merged and live', icon: 'check', tone: 'ok' },
+  unknown: GIT_STAGES.merged,
+} as const;
+
 /** Who did what, or why it stopped. The names are those of the git host, which can differ from the ones used here. */
 function outcomeOf(stage: PullRequestStage, { pr, pushFailure }: NonNullable<LiveProposal['status']>): string | null {
   switch (stage) {
@@ -144,7 +151,7 @@ function Opening({ repository, approvedAt }: { repository: string; approvedAt: s
 
 const SYNC = {
   waiting: 'The cluster changes at the next sync.',
-  late: 'The cluster doesn’t hold all of this change. It was approved more than a day ago, so a later change may have replaced it.',
+  late: 'The cluster doesn’t hold all of this change. It was merged more than a day ago, so a later change may have replaced it.',
 } as const;
 
 function Landing({ after: { sync, rollout, synced } }: { after: AfterMerge }) {
@@ -184,11 +191,11 @@ export function PullRequest({ name, actions }: { name: string; actions: BlockAct
   if (!p || !stage || !isApproved(stage) || !known || (kinds.value === undefined && !kinds.error)) return null;
 
   const kindOf = kinds.value ?? (() => undefined);
-  const { strip, icon, tone } = GIT_STAGES[stage];
+  const { strip, icon, tone } = stage === 'merged' ? AFTER_MERGE[after.state] : GIT_STAGES[stage];
   const { approval, pr, pushFailure, render } = p.status ?? {};
   const repository = p.spec.git?.repository ?? '';
-  /* The status holds no time for a pull request that was opened, merged or closed. */
-  const at = stage === 'opening' ? approval?.actedAt : stage === 'notopened' ? pushFailure?.at || approval?.actedAt : undefined;
+  /* The status holds no time for a pull request that was opened or closed. */
+  const at = stage === 'opening' ? approval?.actedAt : stage === 'notopened' ? pushFailure?.at || approval?.actedAt : stage === 'merged' ? pr?.mergedAt : undefined;
   const time = momentOf(at, Date.now());
   const outcome = outcomeOf(stage, p.status ?? {});
   const checks = stage === 'notopened' ? failedChecks(p) : '';

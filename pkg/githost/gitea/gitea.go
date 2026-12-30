@@ -150,6 +150,7 @@ type pullRequest struct {
 	Body        string    `json:"body"`
 	Merged      bool      `json:"merged"`
 	MergeCommit string    `json:"merge_commit_sha"`
+	MergedAt    time.Time `json:"merged_at"`
 	MergedBy    user      `json:"merged_by"`
 	ClosedAt    time.Time `json:"closed_at"`
 	Head        struct {
@@ -176,7 +177,7 @@ func (p pullRequest) checked(doing string) (githost.PullRequest, error) {
 	}
 	switch {
 	case p.Merged:
-		out.State, out.MergeCommit, out.MergedBy = githost.PullRequestMerged, p.MergeCommit, p.MergedBy.Login
+		out.State, out.MergeCommit, out.MergedAt, out.MergedBy = githost.PullRequestMerged, p.MergeCommit, p.MergedAt, p.MergedBy.Login
 	case p.State == "closed":
 		out.State = githost.PullRequestClosed
 	case p.State == "open":

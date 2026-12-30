@@ -213,6 +213,10 @@ func TestGT20_GT24_GT25_GT26_GT27_GT28_GT34_TheLifeOfAnAgentPullRequest(t *testi
 		g.must(t, http.MethodPost, pulls+"/reviews", map[string]any{"event": "APPROVED", "body": "ok"})
 		waitFor(t, time.Minute, "the pull request to be mergeable", func() bool { return g.pull(t, repo, *mergedPR.Number).Mergeable })
 		g.must(t, http.MethodPost, pulls+"/merge", map[string]any{"Do": "merge"})
+		var onHost struct {
+			MergedAt time.Time `json:"merged_at"`
+		}
+		g.do(t, http.MethodGet, pulls, nil, &onHost)
 
 		waitPR(t, foreign, v1.PRStateClosed, "ForeignCommit", withinInterval)
 		r := g.adapter(t, repo, g.token)
@@ -230,6 +234,9 @@ func TestGT20_GT24_GT25_GT26_GT27_GT28_GT34_TheLifeOfAnAgentPullRequest(t *testi
 		got := waitPR(t, merged, v1.PRStateMerged, "", withinInterval)
 		if main := mustTip(t, r, "main"); got.MergeCommitSHA != main || got.MergedBy != giteaUser || !slices.Equal(got.ApprovedBy, []string{giteaUser}) {
 			t.Errorf("status.pr is %+v, want the merge commit %s by %s, who approved it too", got, main, giteaUser)
+		}
+		if onHost.MergedAt.IsZero() || got.MergedAt == nil || !got.MergedAt.Time.Equal(onHost.MergedAt) {
+			t.Errorf("status.pr.mergedAt is %v, want the host's %s", got.MergedAt, onHost.MergedAt)
 		}
 	})
 

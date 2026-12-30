@@ -123,7 +123,9 @@ func TestGT20_GT24_TheIntervalFindsWhatHappenedOnTheGitHost(t *testing.T) {
 	r.repo.Git("checkout", "-q", foreignPR.Branch)
 	r.repo.Commit("plain/web.yaml", "{}\n")
 	r.repo.Git("checkout", "-q", "main")
+	mergedAt := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
 	r.host.Change(*mergedPR.Number, func(p *githost.PullRequest) {
+		p.MergedAt = mergedAt
 		p.State, p.ClosedBy, p.MergeCommit, p.Reviews = "merged", "dave", "478762dc", []githost.Review{{User: "erin", Official: true}}
 	})
 	r.host.Change(*declinedPR.Number, func(p *githost.PullRequest) { p.State, p.ClosedBy = "closed", "dave" })
@@ -133,7 +135,7 @@ func TestGT20_GT24_TheIntervalFindsWhatHappenedOnTheGitHost(t *testing.T) {
 		t.Errorf("the pull request with a foreign commit is %+v", got)
 	}
 	r.waitPR(t, declined, v1.PRStateClosed, "ClosedByReviewer")
-	if got := r.waitPR(t, merged, v1.PRStateMerged, ""); got.MergeCommitSHA != "478762dc" || got.MergedBy != "dave" || len(got.ApprovedBy) != 1 || got.ApprovedBy[0] != "erin" {
+	if got := r.waitPR(t, merged, v1.PRStateMerged, ""); got.MergeCommitSHA != "478762dc" || got.MergedAt == nil || !got.MergedAt.Time.Equal(mergedAt) || got.MergedBy != "dave" || len(got.ApprovedBy) != 1 || got.ApprovedBy[0] != "erin" {
 		t.Errorf("status.pr of the merged pull request is %+v", got)
 	}
 	if got := stored(t, untouched).Status.PR; got.State != v1.PRStateOpen || r.pull(untouchedPR).State != "open" {

@@ -581,7 +581,7 @@ one.
 
 | Event | On the git host | `status.pr` |
 |---|---|---|
-| Someone merges it | Nothing | `Merged`, with the merge commit, who merged it and who approved it |
+| Someone merges it | Nothing | `Merged`, with the merge commit, when it was merged, who merged it and who approved it |
 | Someone else pushes to its branch, and it is merged before the next check | The status fails on that commit, and a comment names it and the commit that kaddie pushed | `Merged`, as for any merge |
 | Someone closes it, or deletes its branch | Nothing | `Closed`, `ClosedByReviewer` |
 | Someone else pushes to its branch | The status fails, a comment names the commit, and the pull request is closed | `Closed`, `ForeignCommit` |

@@ -88,8 +88,8 @@ describe('the page a Git change is shown on', () => {
   });
 });
 
-const approval = { phase: 'ReadyForPR', actedBy: 'sam', actedAt: ago(HOUR) };
-const pr = (state: string) => ({ approval, pr: { state, number: 7 } });
+const approval = { phase: 'ReadyForPR', actedBy: 'sam', actedAt: ago(7 * 24 * HOUR) };
+const pr = (state: string, mergedAt = ago(HOUR)) => ({ approval, pr: { state, number: 7, ...(state === 'Merged' ? { mergedAt } : {}) } });
 
 describe('how long a Git change is shown', () => {
   it.each<[string, Status, string | null, string?, boolean?]>([
@@ -97,7 +97,7 @@ describe('how long a Git change is shown', () => {
     ['open as a pull request', pr('Open'), 'Pull request open', 'prop waiting'],
     ['merged and not synced', pr('Merged'), 'Merged, rolling out', 'prop landing'],
     ['merged and live', pr('Merged'), null, '', true],
-    ['merged long ago', { ...pr('Merged'), approval: { ...approval, actedAt: ago(48 * HOUR) } }, null],
+    ['merged long ago', pr('Merged', ago(48 * HOUR)), null],
     ['not opened', { approval, pushFailure: { reason: 'BaseTooOld' } }, null],
     ['closed', pr('Closed'), null],
     ['dismissed', { approval: { ...approval, phase: 'Dismissed' } }, null],

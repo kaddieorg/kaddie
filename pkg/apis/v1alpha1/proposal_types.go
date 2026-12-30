@@ -419,6 +419,9 @@ type PRStatus struct {
 	ClosedReason string `json:"closedReason,omitempty"`
 	// +optional
 	MergeCommitSHA string `json:"mergeCommitSHA,omitempty"`
+	// MergedAt is when the pull request was merged, by the git host's clock.
+	// +optional
+	MergedAt *metav1.Time `json:"mergedAt,omitempty"`
 	// +optional
 	MergedBy string `json:"mergedBy,omitempty"`
 	// +optional

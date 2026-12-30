@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-git/go-git/v5/plumbing"
 	"k8s.io/apimachinery/pkg/api/equality"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
@@ -123,6 +124,9 @@ func (s *Step) track(ctx context.Context, host githost.Repository, in *inputs, f
 			}
 		}
 		st.State, st.MergeCommitSHA, st.MergedBy, st.ApprovedBy = v1alpha1.PRStateMerged, found.MergeCommit, found.MergedBy, found.ApprovedBy
+		if !found.MergedAt.IsZero() {
+			st.MergedAt = &metav1.Time{Time: found.MergedAt}
+		}
 		return true, s.recordPR(ctx, in.proposal, st, k, log)
 	case found.State == githost.PullRequestClosed && found.ClosedBy != found.Author:
 		reason = closedByReviewer

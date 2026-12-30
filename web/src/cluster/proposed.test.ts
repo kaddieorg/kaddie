@@ -33,14 +33,14 @@ describe('the objects open changes would create', () => {
   });
 
   const render = { phase: 'Rendered', requests: [create({ name: 'search-cache' }), create({ verb: 'patch', name: 'web' })] };
-  const approval = { phase: 'ReadyForPR', actedBy: 'alice', actedAt: '2026-07-01T11:59:30Z' };
+  const approval = { phase: 'ReadyForPR', actedBy: 'alice', actedAt: '2026-06-24T11:59:30Z' };
   it.each<[string, LiveProposal['status'], string[]]>([
     ['not rendered yet', {}, []],
     ['in review', { render }, ['search-cache']],
     ['pull request being opened', { render, approval }, ['search-cache']],
     ['pull request open', { render, approval, pr: { state: 'Open' } }, ['search-cache']],
     ['pull request not opened', { render, approval, pushFailure: { reason: 'BaseTooOld' } }, []],
-    ['merged', { render, approval, pr: { state: 'Merged' } }, ['search-cache']],
+    ['merged', { render, approval, pr: { state: 'Merged', mergedAt: '2026-07-01T11:59:30Z' } }, ['search-cache']],
     ['closed', { render, approval, pr: { state: 'Closed' } }, []],
     ['dismissed', { render, approval: { ...approval, phase: 'Dismissed' } }, []],
   ])('draws what a rendered Git change creates while it may still come: %s', (_, status, want) => {

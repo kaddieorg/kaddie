@@ -61,6 +61,7 @@ status:
     state: Merged
     closedReason: ""
     mergeCommitSHA: 5b8e1d4a7c0f3e6b9d2a5c8f1e4b7d0a3c6f9e2b
+    mergedAt: "2026-11-11T09:42:18Z"
     mergedBy: carol
     approvedBy: [dave, erin]
     deployPaths:

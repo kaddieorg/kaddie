@@ -62,9 +62,9 @@ func NewDeletedCounter() *prometheus.CounterVec {
 // proposals never expire. A proposal expires at creationTimestamp+expiry,
 // unless one of its requests was applied.
 //
-// The status records no time for a Merged or Closed PR. Those, and any
-// outcome recorded without a time, are timed by the latest status-subresource
-// write in managedFields, then by creationTimestamp.
+// A Merged or Closed PR is timed by when kaddie recorded it, not by
+// status.pr.mergedAt. It, and any outcome recorded without a time, takes the
+// latest status-subresource write in managedFields, then creationTimestamp.
 func ClosedAt(p *v1alpha1.SREProposal, expiry time.Duration, now time.Time) (time.Time, Reason, bool) {
 	var (
 		at     time.Time

@@ -228,6 +228,10 @@ func (in *PRStatus) DeepCopyInto(out *PRStatus) {
 		*out = new(int64)
 		**out = **in
 	}
+	if in.MergedAt != nil {
+		in, out := &in.MergedAt, &out.MergedAt
+		*out = (*in).DeepCopy()
+	}
 	if in.ApprovedBy != nil {
 		in, out := &in.ApprovedBy, &out.ApprovedBy
 		*out = make([]string, len(*in))

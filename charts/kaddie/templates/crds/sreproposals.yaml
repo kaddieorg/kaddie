@@ -391,6 +391,11 @@ spec:
                     type: string
                   mergeCommitSHA:
                     type: string
+                  mergedAt:
+                    description: MergedAt is when the pull request was merged, by
+                      the git host's clock.
+                    format: date-time
+                    type: string
                   mergedBy:
                     type: string
                   number:

@@ -79,8 +79,11 @@ func (r *rig) expectIdle(step *gitpush.Step) {
 	}
 }
 
+// mergedAt is long before any test runs.
+var mergedAt = metav1.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
+
 func merge(p *githost.PullRequest) {
-	p.State, p.ClosedBy, p.MergeCommit = "merged", "dave", "478762dc"
+	p.State, p.ClosedBy, p.MergeCommit, p.MergedAt = "merged", "dave", "478762dc", mergedAt.Time
 	p.Reviews = []githost.Review{{User: "dave", Official: true}, {User: "erin"}, {User: "frank", Official: true, Dismissed: true}}
 }
 
@@ -92,7 +95,7 @@ func TestGT20_GT24_GT26_GT27_EachEventOfAnOpenPullRequestHasOneOutcome(t *testin
 	closed := func(reason string) v1alpha1.PRStatus {
 		return v1alpha1.PRStatus{State: v1alpha1.PRStateClosed, ClosedReason: reason}
 	}
-	merged := v1alpha1.PRStatus{State: v1alpha1.PRStateMerged, MergeCommitSHA: "478762dc", MergedBy: "dave", ApprovedBy: []string{"dave"}}
+	merged := v1alpha1.PRStatus{State: v1alpha1.PRStateMerged, MergeCommitSHA: "478762dc", MergedAt: &mergedAt, MergedBy: "dave", ApprovedBy: []string{"dave"}}
 	for name, tc := range map[string]struct {
 		event func(*rig)
 		want  v1alpha1.PRStatus
@@ -123,7 +126,7 @@ func TestGT20_GT24_GT26_GT27_EachEventOfAnOpenPullRequestHasOneOutcome(t *testin
 				r.approveScale()
 				want := r.pushed().DeepCopy()
 				want.State, want.ClosedReason = tc.want.State, tc.want.ClosedReason
-				want.MergeCommitSHA, want.MergedBy, want.ApprovedBy = tc.want.MergeCommitSHA, tc.want.MergedBy, tc.want.ApprovedBy
+				want.MergeCommitSHA, want.MergedAt, want.MergedBy, want.ApprovedBy = tc.want.MergeCommitSHA, tc.want.MergedAt, tc.want.MergedBy, tc.want.ApprovedBy
 				tc.event(r)
 				tip := r.repo.Git("rev-parse", branch)
 

@@ -125,7 +125,7 @@ func TestPullRequest(t *testing.T) {
 			"GET issues/3/timeline?limit=50&page=2" + since: none,
 		}, func(p *githost.PullRequest) { p.State, p.ClosedBy = githost.PullRequestClosed, "dave" }},
 		{"merged", map[string]string{
-			"GET pulls/3": pull + `"state":"closed","merged":true,"merge_commit_sha":"478762dc","merged_by":{"login":"dave"},"closed_at":"2026-12-29T18:18:01Z"}`,
+			"GET pulls/3": pull + `"state":"closed","merged":true,"merge_commit_sha":"478762dc","merged_at":"2026-12-29T18:17:59Z","merged_by":{"login":"dave"},"closed_at":"2026-12-29T18:18:01Z"}`,
 			"GET pulls/3/reviews?limit=50&page=1": `200 [{"user":{"login":"erin"},"state":"APPROVED","official":false,"dismissed":false},` +
 				`{"user":{"login":"dave"},"state":"APPROVED","official":false,"dismissed":true},{"user":{"login":"frank"},"state":"APPROVED","official":true,"dismissed":true},` +
 				`{"user":{"login":"grace"},"state":"REQUEST_CHANGES","official":true,"dismissed":false},{"user":{"login":"dave"},"state":"APPROVED","official":true,"dismissed":false}]`,
@@ -133,6 +133,7 @@ func TestPullRequest(t *testing.T) {
 			"GET pulls/3/reviews?limit=50&page=3": none,
 		}, func(p *githost.PullRequest) {
 			p.State, p.MergeCommit, p.MergedBy, p.ApprovedBy = githost.PullRequestMerged, "478762dc", "dave", []string{"dave", "heidi"}
+			p.MergedAt = time.Date(2026, 12, 29, 18, 17, 59, 0, time.UTC)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -46,6 +46,8 @@ export interface PRStatus {
   headSHA?: string;
   closedReason?: string;
   mergeCommitSHA?: string;
+  /** The git host's own time. */
+  mergedAt?: string;
   mergedBy?: string;
   approvedBy?: string[];
   deployPaths?: { name?: string; namespace?: string }[];

@@ -27,6 +27,7 @@ type PullRequest struct {
 	// ClosedBy is who closed or merged it last.
 	ClosedBy    string
 	MergeCommit string
+	MergedAt    time.Time
 	Reviews     []Review
 	Comments    []Comment
 }
@@ -271,7 +272,7 @@ func (h *Host) encode(pr PullRequest) map[string]any {
 		out["state"], out["closed_at"] = "closed", time.Unix(1_800_000_000, 0).UTC()
 	}
 	if pr.State == "merged" {
-		out["merge_commit_sha"], out["merged_by"] = pr.MergeCommit, login(pr.ClosedBy)
+		out["merge_commit_sha"], out["merged_at"], out["merged_by"] = pr.MergeCommit, pr.MergedAt, login(pr.ClosedBy)
 	}
 	return out
 }

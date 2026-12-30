@@ -42,7 +42,7 @@ export const GIT_STAGES: Record<GitStage, StageLook> = {
   opening: { strip: 'Opening pull request', icon: 'spin', tone: 'calm', details: 'Opening pull request', ahead: true, held: true },
   notopened: { strip: 'Pull request not opened', icon: 'bad', tone: 'bad', details: 'Pull request not opened', ahead: false, held: false },
   open: { strip: 'Pull request open', icon: 'clock', tone: 'ask', details: 'Pull request open', ahead: true, held: true },
-  merged: { strip: 'Pull request merged', icon: 'check', tone: 'ok', details: 'Merged', ahead: false, held: false },
+  merged: { strip: 'Pull request merged', icon: 'check', tone: 'calm', details: 'Merged', ahead: false, held: false },
   closed: { strip: 'Pull request closed', icon: 'close', tone: 'calm', details: 'Pull request closed', ahead: false, held: false },
   dismissed: { strip: 'Change dismissed', icon: 'close', tone: 'calm', details: 'Dismissed', ahead: false, held: false },
   expired: { strip: 'Change expired', icon: 'clock', tone: 'calm', details: 'Expired', ahead: false, held: false },

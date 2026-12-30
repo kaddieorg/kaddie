@@ -130,7 +130,10 @@ const (
 		"read its reason and the reason of each deploy path, then redraft or stop. " +
 		"`approval` is an operator's decision: ReadyForPR, or Dismissed when they declined it, and then don't propose the same edits again. " +
 		"`pr` is the pull request. Merged means the change is on the target branch, not that it was deployed: read the live objects to see that. " +
-		"`pushFailure` means the edits were not pushed, and why. Nobody declined them: read its reason, then redraft or stop."
+		"`pushFailure` means the edits were not pushed, and why. Nobody declined them: read its reason, then redraft or stop. " +
+		"After PushRejected (a branch rule or a hook of the git host refuses the push) or HostNotSupported (kaddie can't open pull requests on that git host), " +
+		"the same happens to a new proposal until a person changes the git host or the registered repository: say so, and redraft only when someone says that it was changed. " +
+		"After ForeignBranch (someone else pushed to the proposal's branch), a new proposal gets a new branch."
 
 	nameFragment = `"type":"string","minLength":1,"maxLength":253`
 )

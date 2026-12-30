@@ -440,8 +440,8 @@ type PRDeployPath struct {
 
 // PushFailure says why an approved proposal couldn't be pushed.
 type PushFailure struct {
-	// Reason is a stable code: BaseTooOld, EditsDontApply, TreeMismatch or
-	// TooLarge.
+	// Reason is a stable code: BaseTooOld, EditsDontApply, TreeMismatch,
+	// TooLarge, PushRejected, ForeignBranch or HostNotSupported.
 	// +optional
 	Reason string `json:"reason,omitempty"`
 	// Details say which edit failed which check.

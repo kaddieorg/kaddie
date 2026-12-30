@@ -222,6 +222,21 @@ func (r *rig) retries(reason string) {
 	}
 }
 
+// fails reconciles once and fails unless the proposal ends with reason,
+// counted, and gets no other attempt.
+func (r *rig) fails(reason string) {
+	r.t.Helper()
+	step := gitpush.New(r.config)
+	r.ok(step)
+	if got := r.stored().Status; got.PushFailure == nil || got.PushFailure.Reason != reason || got.PushFailure.At == nil || got.PR != nil {
+		r.t.Fatalf("status.pushFailure %+v, status.pr %+v, want %s\n%s", got.PushFailure, got.PR, reason, r.logs.String())
+	}
+	if got := r.failures(reason); got != 1 {
+		r.t.Errorf("%v failures counted as %s, want 1", got, reason)
+	}
+	r.expectIdle(step)
+}
+
 func (r *rig) failures(reason string) float64 {
 	return r.count("kaddie_git_adapter_push_failures_total", reason)
 }
@@ -622,7 +637,7 @@ func TestGT17_ABranchWithAnotherCommitIsLeftAlone(t *testing.T) {
 	r := newRig(t)
 	base := r.approveScale()
 	r.repo.Git("branch", branch, base)
-	r.retries("ForeignBranch")
+	r.fails("ForeignBranch")
 	if got := r.repo.Git("rev-parse", branch); got != base {
 		t.Errorf("the branch moved to %s", got)
 	}
@@ -631,22 +646,41 @@ func TestGT17_ABranchWithAnotherCommitIsLeftAlone(t *testing.T) {
 	}
 }
 
-func TestGT17_APushTheHostRejectsIsTriedAgain(t *testing.T) {
+func TestGT17_APushThatARuleRefusesIsRecorded(t *testing.T) {
 	r := newRig(t)
 	r.approveScale()
-	hook := filepath.Join(r.repo.Dir, ".git", "hooks", "pre-receive")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho a-secret-rule >&2\nexit 1\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	r.retries("PushRejected")
+	r.repo.Hook("pre-receive", "echo a-secret-rule >&2; exit 1")
+	r.fails("PushRejected")
 	r.expectNothingPushed()
 	if strings.Contains(r.logs.String(), "a-secret-rule") {
 		t.Errorf("the log quotes the git host:\n%s", r.logs.String())
 	}
-	if err := os.Remove(hook); err != nil {
+}
+
+func TestGT17_APushThatFailsWithoutARuleIsTriedAgain(t *testing.T) {
+	r := newRig(t)
+	r.approveScale()
+	remove := r.repo.Hook("pre-receive", "echo 'error: Internal Server Connection Error' >&2; exit 1")
+	r.retries("BranchNotMade")
+	r.expectNothingPushed()
+	remove()
+	r.pushed()
+}
+
+func TestGT17_AnApprovalWithdrawnDuringARefusedPushRecordsNoFailure(t *testing.T) {
+	r := newRig(t)
+	r.approveScale()
+	r.repo.Hook("pre-receive", "echo no >&2; exit 1")
+	r.on(func(q *http.Request) bool { return strings.HasSuffix(q.URL.Path, "/git-receive-pack") }, func(http.ResponseWriter) bool {
+		r.setStatus(func(s *v1alpha1.SREProposalStatus) { s.Approval.Phase = v1alpha1.ApprovalPhaseDismissed })
+		return false
+	})
+	if err := r.reconcile(); err != nil {
 		t.Fatal(err)
 	}
-	r.pushed()
+	if got := r.stored().Status.PushFailure; got != nil {
+		t.Errorf("status.pushFailure is %+v", got)
+	}
 }
 
 func TestGT23_AnApprovedProposalWaitsForTheGitCredential(t *testing.T) {
@@ -700,7 +734,7 @@ func TestAHostWithAnotherAPIGetsNoPushAndNoCredential(t *testing.T) {
 	r := newRig(t)
 	r.host.Gitea = false
 	r.approveScale()
-	r.retries("GitHostNotSupported")
+	r.fails("HostNotSupported")
 	r.expectNothingPushed()
 	for _, q := range r.host.Requests() {
 		if q.Authenticated {

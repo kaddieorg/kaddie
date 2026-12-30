@@ -188,6 +188,9 @@ const NOT_OPENED: Record<string, string> = {
   EditsDontApply: 'The edits no longer fit the files.',
   TreeMismatch: 'What would be pushed is not what was reviewed.',
   TooLarge: 'It is too large for one pull request.',
+  PushRejected: 'The git host refused the push. Check its branch rules and hooks.',
+  ForeignBranch: 'Someone else pushed to the branch for this change.',
+  HostNotSupported: 'Kaddie can’t open pull requests on this git host.',
 };
 
 export const notOpenedLine = (reason: string | undefined): string => wordsFor(NOT_OPENED, reason, 'The pull request couldn’t be opened');

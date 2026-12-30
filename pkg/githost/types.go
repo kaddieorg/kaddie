@@ -18,9 +18,11 @@ var (
 
 	// ErrBranchExists: the host has the branch already, whoever made it.
 	ErrBranchExists = errors.New("the branch already exists")
-	// ErrPushRejected: the host refused the push for another reason, such as a
-	// protection rule.
+	// ErrPushRejected: a branch rule or a hook of the host refuses the push.
 	ErrPushRejected = errors.New("the git host rejected the push")
+	// ErrBranchNotMade: the host reported a failed push and no rule that
+	// refuses it, so the same push may work later.
+	ErrBranchNotMade = errors.New("the git host didn't make the branch and named no rule against it")
 	// ErrOtherHost: the host doesn't have the API that the adapter speaks.
 	ErrOtherHost = errors.New("the git host is of another kind")
 	// ErrPullRequestExists: another pull request is open from the branch.

@@ -293,7 +293,8 @@ Filter the log for kaddie's user. Alert on:
 
 - A push to a branch outside `kaddie/`, or to a tag.
 - A push to `kaddie/` that has no `branch pushed` line in the kaddie-git-adapter
-  log. The line has the `branch` and the `headSHA`.
+  log. The line has the `branch` and the `headSHA`. If the push came before
+  kaddie-git-adapter's own, the proposal closes with `ForeignBranch`.
 - A merge or an approval of any pull request.
 
 kaddie-tools reads with the same credential, so expect fetches.

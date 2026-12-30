@@ -20,10 +20,13 @@ import (
 
 // Reasons of status.pushFailure.
 const (
-	reasonBaseTooOld     = "BaseTooOld"
-	reasonEditsDontApply = "EditsDontApply"
-	reasonTreeMismatch   = "TreeMismatch"
-	reasonTooLarge       = "TooLarge"
+	reasonBaseTooOld       = "BaseTooOld"
+	reasonEditsDontApply   = "EditsDontApply"
+	reasonTreeMismatch     = "TreeMismatch"
+	reasonTooLarge         = "TooLarge"
+	reasonPushRejected     = "PushRejected"
+	reasonForeignBranch    = "ForeignBranch"
+	reasonHostNotSupported = "HostNotSupported"
 )
 
 // checkMalformedTree is a detail's check for a base whose tree can't be read.
@@ -32,15 +35,13 @@ const checkMalformedTree = "MalformedTree"
 // Reasons why an attempt is repeated, besides those of package source.
 const (
 	reasonInputsChanged     = "InputsChanged"
-	reasonHostNotSupported  = "GitHostNotSupported"
-	reasonPushRejected      = "PushRejected"
-	reasonForeignBranch     = "ForeignBranch"
+	reasonBranchNotMade     = "BranchNotMade"
 	reasonPullRequestExists = "PullRequestExists"
 	reasonNoPullRequest     = "PullRequestNotFound"
 	reasonOtherCommit       = "PullRequestOfAnotherCommit"
 )
 
-// failure is a push precondition that the proposal fails.
+// failure is why the proposal can't be pushed, now or later.
 type failure struct {
 	reason  string
 	details []v1alpha1.PushFailureDetail
@@ -81,7 +82,7 @@ func pushError(err error) error {
 		reason string
 	}{
 		{githost.ErrOtherHost, reasonHostNotSupported},
-		{githost.ErrPushRejected, reasonPushRejected},
+		{githost.ErrBranchNotMade, reasonBranchNotMade},
 		{githost.ErrPullRequestExists, reasonPullRequestExists},
 		{githost.ErrNoPullRequest, reasonNoPullRequest},
 	} {

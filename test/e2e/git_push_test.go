@@ -192,6 +192,25 @@ func TestGT8_GT10_GT13_GT16_GT17_GT18_GT23_GT26_GT42_ApprovedGitProposalsBecomeP
 		}
 	})
 
+	t.Run("a push that a branch rule refuses, or whose branch is taken", func(t *testing.T) {
+		mayPush := func(users ...string) {
+			g.must(t, http.MethodPatch, "/repos/"+giteaUser+"/"+repo+"/branch_protections/kaddie%2F%2A%2A", map[string]any{"push_whitelist_usernames": users})
+		}
+		t.Cleanup(func() { mayPush(giteaBot) })
+		mayPush(giteaUser)
+		refused, taken := proposeEdits(t, repo, base, toNodePort), proposeEdits(t, repo, base, toNodePort)
+		foreign := g.commit(t, repo, "kaddie/"+string(taken.UID), newFile("a.txt", "a\n"))
+		for reason, p := range map[string]*v1.SREProposal{"PushRejected": refused, "ForeignBranch": taken} {
+			recordApproval(t, p, v1.ApprovalPhaseReadyForPR, waitRender(t, p).HeadTreeSHA)
+			if s := waitPushed(t, p, 2*time.Minute); s.PushFailure == nil || s.PushFailure.Reason != reason || s.PR != nil {
+				t.Errorf("status.pushFailure %+v, status.pr %+v, want %s", s.PushFailure, s.PR, reason)
+			}
+		}
+		if got := branches(t); strings.Contains(got, string(refused.UID)) || !strings.Contains(got, foreign+"\trefs/heads/kaddie/"+string(taken.UID)) {
+			t.Errorf("branches\n%s\nwant none for the refused push and the other one at %s", got, foreign)
+		}
+	})
+
 	t.Run("dismissed, or approved while paused", func(t *testing.T) {
 		t.Cleanup(func() { updateSREConfig(t, func(c *v1.SREConfig) { c.Spec.Mode = v1.ModeEnabled }) })
 		updateSREConfig(t, func(c *v1.SREConfig) { c.Spec.Mode = v1.ModeExecutionPaused })

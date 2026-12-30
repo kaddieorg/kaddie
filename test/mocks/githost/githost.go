@@ -82,7 +82,7 @@ func New(t *testing.T) *Host {
 		h.mu.Lock()
 		h.requests = append(h.requests, Request{r.Method, r.URL.RequestURI(), string(body), r.Header.Get("Authorization") != ""})
 		h.mu.Unlock()
-		if h.Gitea && giteaVersion(w, r) {
+		if h.version(w, r) {
 			return
 		}
 		if _, password, _ := r.BasicAuth(); password != Token {
@@ -149,6 +149,21 @@ func (r Repo) Git(args ...string) string {
 		r.T.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, stderr.String())
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// Hook makes git run the shell script on each push, as the hook name, until
+// remove is called.
+func (r Repo) Hook(name, script string) (remove func()) {
+	r.T.Helper()
+	path := filepath.Join(r.Dir, ".git", "hooks", name)
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+		r.T.Fatal(err)
+	}
+	return func() {
+		if err := os.Remove(path); err != nil {
+			r.T.Error(err)
+		}
+	}
 }
 
 // Commit writes files, path and content in turn, and commits everything in

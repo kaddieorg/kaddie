@@ -156,18 +156,36 @@ func TestPush_NeverMovesABranch(t *testing.T) {
 }
 
 func TestPush_Failures(t *testing.T) {
-	t.Run("the host rejects it", func(t *testing.T) {
+	for name, tc := range map[string]struct {
+		hook, script string
+		want         error
+	}{
+		"a rule refuses it":             {"pre-receive", "echo 'error: Not allowed to push to protected branch' >&2; exit 1", githost.ErrPushRejected},
+		"a rule for the branch does":    {"update", "echo no such names here >&2; exit 1", githost.ErrPushRejected},
+		"a long refusal":                {"pre-receive", "i=0; while [ $i -lt 3000 ]; do echo 'a rule that takes many words to state'; i=$((i+1)); done >&2; exit 1", githost.ErrPushRejected},
+		"the rules couldn't be checked": {"pre-receive", "echo 'error: Internal Server Connection Error' >&2; exit 1", githost.ErrBranchNotMade},
+		"the hook was killed":           {"pre-receive", "exit 137", githost.ErrBranchNotMade},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.repo.Hook(tc.hook, tc.script)
+			if _, err := r.push(branch); !errors.Is(err, tc.want) {
+				t.Errorf("err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+	t.Run("git can't hold the branch", func(t *testing.T) {
 		r := newRig(t)
-		r.repo.Git("branch", "kaddie") // git can't hold kaddie and kaddie/x
-		if _, err := r.push(branch); !errors.Is(err, githost.ErrPushRejected) {
-			t.Errorf("err = %v, want ErrPushRejected", err)
+		r.repo.Git("branch", "kaddie") // beside kaddie/x
+		if _, err := r.push(branch); !errors.Is(err, githost.ErrBranchNotMade) {
+			t.Errorf("err = %v, want ErrBranchNotMade", err)
 		}
 	})
 	t.Run("an object is missing", func(t *testing.T) {
 		r := newRig(t)
 		r.objects = r.objects[1:]
-		if _, err := r.push(branch); !errors.Is(err, githost.ErrPushRejected) {
-			t.Errorf("err = %v, want ErrPushRejected", err)
+		if _, err := r.push(branch); !errors.Is(err, githost.ErrBranchNotMade) {
+			t.Errorf("err = %v, want ErrBranchNotMade", err)
 		}
 	})
 	t.Run("the answer is lost", func(t *testing.T) {

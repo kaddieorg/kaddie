@@ -2,7 +2,7 @@
 // approved (GitOps §9.2) and follows it until it is merged or closed (§9.4). It
 // fetches the repository again, rebuilds the approved tree, pushes it as one
 // commit on the base to a new branch, and records status.pr, or
-// status.pushFailure when it may not push.
+// status.pushFailure when it can't push.
 //
 // It takes nothing from the render step but what the proposal records.
 package gitpush
@@ -255,15 +255,21 @@ func (s *Step) attempt(ctx context.Context, in *inputs, k *progress, log *slog.L
 	host, err := s.open(ctx, k.home)
 	if err != nil {
 		var retry *source.Retry
-		if refusal != "" && errors.As(err, &retry) {
-			switch retry.Reason {
-			case reasonHostNotSupported:
-				// No pull request was opened there.
-				return true, nil
-			case source.NoCredential:
-				log.Warn("not pushed, and not known whether an earlier attempt opened a pull request", "reason", string(refusal), "detail", retry.Detail)
-				return true, nil
+		if !errors.As(err, &retry) {
+			return false, err
+		}
+		switch {
+		case retry.Reason == reasonHostNotSupported && refusal != "":
+			// No pull request was opened there.
+			return true, nil
+		case retry.Reason == reasonHostNotSupported:
+			if same, err := s.unchanged(ctx, in); err != nil || !same {
+				return false, err
 			}
+			return s.recordFailure(ctx, p, &failure{reason: reasonHostNotSupported}, log)
+		case retry.Reason == source.NoCredential && refusal != "":
+			log.Warn("not pushed, and not known whether an earlier attempt opened a pull request", "reason", string(refusal), "detail", retry.Detail)
+			return true, nil
 		}
 		return false, err
 	}
@@ -428,12 +434,15 @@ func (s *Step) pushAndOpen(ctx context.Context, host githost.Repository, in *inp
 		return s.recordFailure(ctx, in.proposal, failed, log)
 	}
 	head, err := s.push(ctx, host, branch, made, log)
-	if err != nil {
+	if err != nil && !errors.As(err, &failed) {
 		return false, err
 	}
 
 	if same, err := s.unchanged(ctx, in); err != nil || !same {
 		return false, err
+	}
+	if failed != nil {
+		return s.recordFailure(ctx, in.proposal, failed, log)
 	}
 	title, body := template.PullRequest(in.proposal, made.findings)
 	pr, err := pullRequest(ctx, func(ctx context.Context) (githost.PullRequest, error) {

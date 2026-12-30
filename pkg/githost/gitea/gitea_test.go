@@ -261,6 +261,35 @@ func TestDistance(t *testing.T) {
 	}
 }
 
+func TestRecognize(t *testing.T) {
+	const page = "<html>"
+	for _, tc := range []struct {
+		status int
+		body   string
+		// known: Gitea answers. other: another host does. Else it is unknown.
+		known, other bool
+	}{
+		{status: 200, body: `{"version":"1.27.3"}`, known: true},
+		{status: 403, body: `{"message":"Only signed in user is allowed to call APIs."}`, known: true},
+		{status: 404, body: page, other: true},
+		{status: 200, body: page, other: true},
+		{status: 401, body: page},
+		{status: 403, body: page},
+		{status: 429, body: page},
+		{status: 502, body: page},
+	} {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(tc.status)
+			_, _ = io.WriteString(w, tc.body)
+		}))
+		err := newRepository(t, srv.URL+"/git/owner/app.git", srv.Client()).Recognize(context.Background())
+		srv.Close()
+		if (err == nil) != tc.known || errors.Is(err, githost.ErrOtherHost) != tc.other {
+			t.Errorf("HTTP %d %s: err = %v", tc.status, tc.body, err)
+		}
+	}
+}
+
 func TestNew_RefusesAURLWithoutOwnerAndName(t *testing.T) {
 	for _, path := range []string{"", "/", "/app.git", "/owner/.git", "/../app", "/owner//app"} {
 		if _, err := gitea.New(gitrepo.Remote{URL: &url.URL{Scheme: "https", Host: "git.example.com", Path: path}}); err == nil {

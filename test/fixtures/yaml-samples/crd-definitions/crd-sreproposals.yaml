@@ -199,6 +199,8 @@ spec:
                 pushFailure:
                   type: object
                   properties:
+                    # BaseTooOld, EditsDontApply, TreeMismatch, TooLarge,
+                    # PushRejected, ForeignBranch or HostNotSupported
                     reason: { type: string }
                     details:
                       type: array

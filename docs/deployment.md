@@ -506,8 +506,8 @@ runs in the cluster: use the addresses and port of its pods.
 ### Access to the git host
 
 Pull requests need Gitea, or a host with the same API such as Forgejo. For any
-other host, such as github.com, kaddie-git-adapter pushes nothing and logs
-`GitHostNotSupported`.
+other host, such as github.com, kaddie-git-adapter pushes nothing, and an
+approved proposal closes with the reason `HostNotSupported`.
 
 Give kaddie a user of its own on the git host, with write access to the
 registered repositories and no administrator rights. The key in the git
@@ -556,6 +556,11 @@ change too, and its description then gives the number of risk findings.
 | `EditsDontApply` | An edit doesn't apply to that commit. `details` names the edit. |
 | `TreeMismatch` | The files that the edits make aren't the ones that the operator approved. |
 | `TooLarge` | The repository is over `gitAdapter.limits.repoBytes` or `repoFiles`. |
+| `PushRejected` | A branch rule or a hook of the git host refuses the push. Check that the rules let kaddie's user push to `kaddie/**`. |
+| `ForeignBranch` | The proposal's branch holds a commit that kaddie-git-adapter didn't make. Find out who pushed it. |
+| `HostNotSupported` | The git host has no Gitea API. |
+
+Fix the cause, then ask for a new change. A closed proposal isn't tried again.
 
 kaddie-git-adapter tries again after any other failure, at most a minute later
 each time. The log line `no pull request yet, will try again` and the metric
@@ -565,8 +570,7 @@ each time. The log line `no pull request yet, will try again` and the metric
 |---|---|
 | `NoGitCredential` | Add a key for the host to the git credentials Secret. |
 | `GitCredentialRefused` | Check the token's scopes and its user's access. |
-| `PushRejected` | Check that the branch rules let kaddie's user push to `kaddie/**`. |
-| `ForeignBranch` | The proposal's branch holds a commit that kaddie-git-adapter didn't make. Delete the branch. |
+| `BranchNotMade` | The git host didn't make the branch and named no rule against it. Read the git host's log. A branch named `kaddie` also causes this. |
 | `PullRequestExists` | The branch has a pull request with another title than kaddie-git-adapter gives. Restore the title if kaddie-git-adapter opened it. |
 
 ### What happens to an open pull request

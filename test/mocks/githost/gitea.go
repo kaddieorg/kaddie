@@ -70,10 +70,15 @@ func (h *Host) PullRequests() []PullRequest {
 	return out
 }
 
-// giteaVersion answers what Gitea tells anyone.
-func giteaVersion(w http.ResponseWriter, r *http.Request) bool {
+// version answers what Gitea tells anyone, and what a host without its API
+// does.
+func (h *Host) version(w http.ResponseWriter, r *http.Request) bool {
 	if r.URL.Path != "/api/v1/version" {
 		return false
+	}
+	if !h.Gitea {
+		http.NotFound(w, r)
+		return true
 	}
 	_, _ = w.Write([]byte(`{"version":"1.27.3"}`))
 	return true

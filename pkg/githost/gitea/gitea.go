@@ -89,6 +89,10 @@ func (r *Repository) Recognize(ctx context.Context) error {
 	// What Gitea answers when it shows nothing to a visitor who isn't signed in.
 	case decoded && resp.StatusCode == http.StatusForbidden && answer.Message != "":
 		return nil
+	// A proxy in front of the host can ask for a sign-in of its own.
+	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden,
+		resp.StatusCode == http.StatusProxyAuthRequired, resp.StatusCode == http.StatusRequestTimeout:
+		return fmt.Errorf("%s: %w", doing, githost.StatusError(resp.StatusCode))
 	}
 	return githost.ErrOtherHost
 }

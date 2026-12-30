@@ -73,7 +73,8 @@ func approvedCommit(p *v1alpha1.SREProposal, signer *Signer) (plumbing.Hash, err
 }
 
 // push makes the branch at the commit, unless an earlier attempt did, and
-// reads it back over git. It returns the commit's hash.
+// reads it back over git. It returns the commit's hash. It fails with a
+// *failure when the host refuses the branch or has another commit there.
 func (s *Step) push(ctx context.Context, host githost.Repository, branch string, made *checked, log *slog.Logger) (head plumbing.Hash, err error) {
 	err = within(ctx, func(ctx context.Context) (err error) {
 		head, err = host.Push(ctx, branch, made.commit, made.objects)
@@ -82,6 +83,8 @@ func (s *Step) push(ctx context.Context, host githost.Repository, branch string,
 	switch {
 	case err == nil:
 		log.Info("branch pushed", "branch", branch, "headSHA", head.String())
+	case errors.Is(err, githost.ErrPushRejected):
+		return head, &failure{reason: reasonPushRejected}
 	case !errors.Is(err, githost.ErrBranchExists):
 		return head, pushError(err)
 	}
@@ -90,7 +93,8 @@ func (s *Step) push(ctx context.Context, host githost.Repository, branch string,
 		return head, pushError(err)
 	}
 	if at != head {
-		return head, &source.Retry{Reason: reasonForeignBranch, Detail: branch + " is at " + at.String() + ", not at " + head.String()}
+		log.Warn("the branch holds another commit", "branch", branch, "foundSHA", at.String(), "headSHA", head.String())
+		return head, &failure{reason: reasonForeignBranch}
 	}
 
 	if err := s.emptyWorkDir(); err != nil {
@@ -103,7 +107,7 @@ func (s *Step) push(ctx context.Context, host githost.Repository, branch string,
 	}
 	tree, err := gitrepo.Open(dir, head)
 	if err != nil || tree.Hash() != made.commit.TreeHash {
-		return head, &source.Retry{Reason: reasonForeignBranch, Detail: branch + " doesn't hold the approved tree"}
+		return head, &source.Retry{Reason: source.Internal, Detail: "the pushed tree can't be read back from " + branch}
 	}
 	return head, nil
 }

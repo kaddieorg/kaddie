@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/format/packfile"
@@ -57,6 +58,19 @@ func Push(ctx context.Context, remote gitrepo.Remote, branch string, commit *obj
 	req := packp.NewReferenceUpdateRequestFromCapabilities(adv.Capabilities)
 	req.Commands = []*packp.Command{{Name: ref, Old: plumbing.ZeroHash, New: head}}
 	req.Packfile = io.NopCloser(pack)
+	said := &hookOutput{}
+	if adv.Capabilities.Supports(capability.Sideband64k) {
+		if err := req.Capabilities.Set(capability.Sideband64k); err != nil {
+			return head, err
+		}
+		req.Progress = said
+	}
+	// Without git's own progress, only hooks say something.
+	if adv.Capabilities.Supports(capability.Quiet) {
+		if err := req.Capabilities.Set(capability.Quiet); err != nil {
+			return head, err
+		}
+	}
 	// go-git leaves the response body open; ending the request's context
 	// closes it.
 	reqCtx, cancel := context.WithCancel(ctx)
@@ -83,7 +97,29 @@ func Push(ctx context.Context, remote gitrepo.Remote, branch string, commit *obj
 	if has(adv, ref) {
 		return head, ErrBranchExists
 	}
-	return head, fmt.Errorf("%w: %w", ErrPushRejected, err)
+	if refused(report, ref, said.text.String()) {
+		return head, fmt.Errorf("%w: %w", ErrPushRejected, err)
+	}
+	return head, fmt.Errorf("%w: %w", ErrBranchNotMade, err)
+}
+
+// refused reports whether a hook declined the branch and gave a reason. A
+// branch rule of Gitea is a hook too. A hook that was killed says nothing, and
+// Gitea's says "Internal Server ..." when Gitea couldn't check its rules.
+func refused(report *packp.ReportStatus, ref plumbing.ReferenceName, said string) bool {
+	return strings.TrimSpace(said) != "" && !strings.Contains(said, "Internal Server") &&
+		slices.ContainsFunc(report.CommandStatuses, func(s *packp.CommandStatus) bool {
+			return s.ReferenceName == ref && strings.HasSuffix(s.Status, "hook declined")
+		})
+}
+
+// hookOutput keeps the start of what the host's hooks say.
+type hookOutput struct{ text strings.Builder }
+
+func (o *hookOutput) Write(p []byte) (int, error) {
+	const maxBytes = 64 << 10
+	o.text.Write(p[:min(len(p), maxBytes-o.text.Len())])
+	return len(p), nil
 }
 
 func encode(commit *object.Commit, objects []plumbing.EncodedObject) (plumbing.Hash, *bytes.Buffer, error) {

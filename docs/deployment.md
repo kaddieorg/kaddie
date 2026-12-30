@@ -672,6 +672,19 @@ change. These differences remain:
   The render shows the text as it is in the repository.
 - The render starts from the commit that the agent read. If the target branch
   has moved since then, the merge can have another result.
+- An edit under a registered deploy path renders only the deploy paths it lies
+  under. Another registered path that reads the same file isn't rendered, and
+  the proposal doesn't name it. Don't register a Kustomize base next to its
+  overlays.
+- A Kustomize base or a values file can also feed a deployment that isn't
+  registered here, such as the overlay of another cluster. The proposal shows
+  only what changes in the registered deploy paths.
+- Kaddie doesn't notice that a Helm chart reads an edited file through a symlink
+  that leads out of the chart. If another deploy path shows the edit, the
+  proposal doesn't name the chart.
+- A proposal can render at most 50 deploy paths. An edit outside every deploy
+  path needs a render of each Kustomize path and of each Helm path with
+  `extraArgs`. Above 50, the proposal shows `TooLarge`.
 - Rendered objects are never sent to the API server, not even as a dry run.
   Defaults, mutating webhooks, validation errors and admission refusals show up
   only at the sync.

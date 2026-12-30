@@ -79,6 +79,11 @@ kaddie-git-adapter renders each deploy path before and after the change. The
 operator sees which objects differ. The render is a prediction of what the
 reconciler will do, and it can be wrong. See
 [What a render can't show](../deployment.md#what-a-render-cant-show).
+
+A change can also edit a file outside every deploy path, such as a Kustomize
+base. Kaddie then renders the deploy paths that can read such a file, and shows
+those that do. If none reads it, the change is high risk and can't be approved.
+
 A sync also leaves most fields that someone added by hand. See
 [What a sync does to a field added by hand](../deployment.md#what-a-sync-does-to-a-field-added-by-hand).
 

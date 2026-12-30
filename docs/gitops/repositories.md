@@ -61,6 +61,14 @@ spec:
 `--name-template`, Helm uses the release name `release-name`, and the render
 doesn't match the live objects.
 
+With Kustomize, register the overlay that is deployed, not its base. Kaddie
+finds the base when it renders the overlay:
+
+```yaml
+        - {name: shop-prod, path: apps/shop/overlays/prod, tool: Kustomize, namespace: shop}
+        - {name: shop-staging, path: apps/shop/overlays/staging, tool: Kustomize, namespace: shop-staging}
+```
+
 ## When `SREConfig` is in git
 
 Kaddie registers the repository in the cluster at once, also when Argo CD or

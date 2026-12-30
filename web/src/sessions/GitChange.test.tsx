@@ -145,6 +145,16 @@ const deployPaths = [
 it.each<[string, Status['render'], string]>([
   ['Unrenderable', { phase: 'Unrenderable', deployPaths }, 'Kaddie couldn’t render this change. eu: values.yaml: bad indent. asia: no such chart'],
   ['Failed for a known reason', { phase: 'Failed', reason: 'TooLarge' }, 'TooLarge The rendered result is too large to show.'],
+  [
+    'Failed for a file that nothing read',
+    { phase: 'Failed', reason: 'UnconsumedPath' },
+    'UnconsumedPath Rendering the deploy paths didn’t use an edited file, so what it does to the cluster is unknown.',
+  ],
+  [
+    'Failed with the error of a deploy path',
+    { phase: 'Failed', reason: 'UnconsumedPath', deployPaths: [{ name: 'eu', rendered: false, reason: 'web.yaml: bad indent.' }, { name: 'us' }] },
+    'UnconsumedPath Rendering the deploy paths didn’t use an edited file, so what it does to the cluster is unknown. eu: web.yaml: bad indent',
+  ],
   ['Failed for another reason', { phase: 'Failed', reason: 'BaseTooOld' }, 'BaseTooOld Rendering this change failed.'],
 ])('says why there is no full render: %s', async (_, render, line) => {
   const { card } = await review({ status: { render } });

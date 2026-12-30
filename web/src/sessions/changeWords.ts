@@ -163,7 +163,7 @@ export function liveNotes({ live, valuesWithheld }: RenderedPreview): string[] {
 /* ---------- Words for the whole change ---------- */
 
 const RENDER_FAILED: Record<string, string> = {
-  UnconsumedPath: 'An edited file isn’t part of any deploy path, so what it does to the cluster is unknown.',
+  UnconsumedPath: 'Rendering the deploy paths didn’t use an edited file, so what it does to the cluster is unknown.',
   TooLarge: 'The rendered result is too large to show.',
   SandboxLimit: 'Rendering hit a limit of its sandbox.',
 };
@@ -171,9 +171,9 @@ const RENDER_FAILED: Record<string, string> = {
 /** Why a render does not say everything the change does. `lead` is a reason code, drawn bold, or empty. */
 export function renderProblem({ phase, reason = '', deployPaths = [] }: RenderStatus): { lead: string; text: string } | null {
   if (phase === 'Rendered') return null;
-  if (phase !== 'Unrenderable') return { lead: reason, text: RENDER_FAILED[reason] ?? 'Rendering this change failed.' };
-  const failed = deployPaths.filter((d) => !d.rendered).map((d) => `${d.name ?? ''}: ${(d.reason ?? '').replace(/\.$/, '')}`);
-  return { lead: '', text: `Kaddie couldn’t render this change. ${failed.join('. ')}` };
+  const errors = deployPaths.filter((d) => d.rendered === false).map((d) => `${d.name ?? ''}: ${(d.reason ?? '').replace(/\.$/, '')}`);
+  const [lead, text] = phase === 'Unrenderable' ? ['', 'Kaddie couldn’t render this change.'] : [reason, RENDER_FAILED[reason] ?? 'Rendering this change failed.'];
+  return { lead, text: [text, errors.join('. ')].filter(Boolean).join(' ') };
 }
 
 /** The words for a reason the server gives, or `other` and the reason itself. */

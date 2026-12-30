@@ -126,7 +126,8 @@ const (
 		"some requests already applied, listed in its status. " +
 		"For a Git proposal `status` comes before the proposal, and a part that is missing hasn't happened yet. " +
 		"`render` is what the edits change in the cluster: its phase and reason, and how many requests each deploy path rendered. " +
-		"A Failed render leaves the proposal open but high risk, so a person can still approve it. " +
+		"A Failed render leaves the proposal open and high risk, and a person can't approve it: " +
+		"read its reason and the reason of each deploy path, then redraft or stop. " +
 		"`approval` is an operator's decision: ReadyForPR, or Dismissed when they declined it, and then don't propose the same edits again. " +
 		"`pr` is the pull request. Merged means the change is on the target branch, not that it was deployed: read the live objects to see that. " +
 		"`pushFailure` means the edits were not pushed, and why. Nobody declined them: read its reason, then redraft or stop."

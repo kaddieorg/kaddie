@@ -85,17 +85,11 @@ export function ToolsPage({ view, onView, scroller }: ToolsPageProps) {
           )}
         </div>
         <Read of={catalog} what="the tools" rows={3}>
-          {(value) =>
-            value ? (
-              <Sources sources={value.sources} open={view.open} onOpen={(open) => onView({ ...view, open })} />
-            ) : (
-              <p className="soft">This version of Kaddie can’t list its tools here yet.</p>
-            )
-          }
+          {(value) => <Sources sources={value.sources} open={view.open} onOpen={(open) => onView({ ...view, open })} />}
         </Read>
       </section>
       {/* The route's one answer covers both lists, so what stands in for them is said once, above. */}
-      {(found || (found === undefined && !catalog.error)) && (
+      {(found || !catalog.error) && (
         <section aria-labelledby="h-own">
           <h2 id="h-own">Built in</h2>
           <BuiltIn catalog={found} loading={catalog.loading} />
@@ -211,7 +205,7 @@ function ToolList({ tools, flat }: { tools: readonly Tool[]; flat?: boolean }) {
   );
 }
 
-function BuiltIn({ catalog, loading }: { catalog: ToolCatalog | undefined | null; loading: boolean }) {
+function BuiltIn({ catalog, loading }: { catalog: ToolCatalog | undefined; loading: boolean }) {
   if (!catalog) {
     return loading ? (
       <div className="holds" aria-hidden="true">

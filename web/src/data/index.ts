@@ -4,6 +4,7 @@ import { ApiError } from '../api/errors';
 import type { EventsApi, WarningEvent } from '../api/events';
 import type { ExecApi, Preview, ProposalView } from '../api/exec';
 import type { DeploymentItem, K8sApi, LiveProposal, QuotaItem, RbacRule, Repository, SreConfig, TriggerItem } from '../api/k8s';
+import type { RepositoriesApi, RepositoriesHealth } from '../api/repositories';
 import type { KubeObject, ResourceAddress, ResourcesApi, ResourceType } from '../api/resources';
 import type { SessionsApi } from '../api/sessions';
 import type { ToolCatalog, ToolsApi } from '../api/tools';
@@ -74,7 +75,8 @@ export interface Data {
   readRole: Resource<ReadRole | null>;
   systemConfig: (name: string) => Resource<SystemConfig | null>;
   proposalQuota: Resource<QuotaItem | null>;
-  toolCatalog: Resource<ToolCatalog | null>;
+  toolCatalog: Resource<ToolCatalog>;
+  repositoriesHealth: Resource<RepositoriesHealth>;
   events: Resource<Events>;
   triggers: Resource<TriggerItem[]>;
   shadowInstances: (trigger: string) => Resource<TriggerInstance[]>;
@@ -157,6 +159,7 @@ export interface DataDeps {
   events: EventsApi;
   cluster: ClusterApi;
   tools: ToolsApi;
+  repositories: RepositoriesApi;
 }
 
 export function createData(deps: DataDeps): Data {
@@ -267,7 +270,8 @@ export function createData(deps: DataDeps): Data {
     (signal) => deps.k8s.listSystemQuotas(signal).then((l) => l.items?.find((q) => q.metadata.name === 'kaddie-proposals') ?? null),
     { pollMs },
   );
-  const toolCatalog = new Resource<ToolCatalog | null>((signal) => deps.tools.catalog(signal).catch(orNull), { pollMs });
+  const toolCatalog = new Resource<ToolCatalog>((signal) => deps.tools.catalog(signal), { pollMs });
+  const repositoriesHealth = new Resource<RepositoriesHealth>((signal) => deps.repositories.health(signal), { pollMs });
 
   const events = new Resource<Events>(
     (signal) =>
@@ -361,6 +365,7 @@ export function createData(deps: DataDeps): Data {
     systemConfig,
     proposalQuota,
     toolCatalog,
+    repositoriesHealth,
     events,
     triggers,
     shadowInstances,

@@ -54,8 +54,8 @@ it('keeps a name that holds a sentence apart from the request', () => {
 });
 
 it('asks Kaddie in full sentences', () => {
-  expect(registerAsk(FORM)).toBe(
-    'Register the git repository platform-apps (https://git.example.com/acme/platform-apps, target branch main). The token for git.example.com is in the Secret kaddie-git-credentials. Find what deploys from it to this cluster and include its deploy paths.',
+  expect(registerAsk(FORM, 'acme-git')).toBe(
+    'Register the git repository platform-apps (https://git.example.com/acme/platform-apps, target branch main). The token for git.example.com is in the Secret acme-git. Find what deploys from it to this cluster and include its deploy paths.',
   );
   expect(deployPathsAsk('shop')).toBe('Check the deploy paths of the repository shop against what deploys from it to this cluster, and propose a change if they differ.');
 });

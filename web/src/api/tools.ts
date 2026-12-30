@@ -1,10 +1,7 @@
 /* The tools Kaddie can call, for Settings, Tools.
 
-   GET /api/tools does not exist yet. kaddie-ui answers any route it does not have with 404
-   (pkg/ui/server, notFoundAPI), and the page says it can't list the tools.
-
-   The contract read here: kaddie-ui passes on the kaddie-tools catalog (pkg/tools/api Catalog, served
-   to the agent at GET /v1/catalog) as it is.
+   GET /api/tools passes on the kaddie-tools catalog (pkg/tools/api Catalog, served to the agent at
+   GET /v1/catalog) as it is.
 
      { "tools":       [ToolDef],  // offered to every run: the built-ins and every http source's tools
        "deferred":    [ToolDef],  // loaded when a session needs them: every mcp source's tools
@@ -13,9 +10,7 @@
 
      ToolDef = { "wireName", "displayName", "source", "kind": "builtin"|"external", "description", "inputSchema" }
 
-   One field is not in kaddie-tools' catalog today: unavailable[].type ("mcp"|"http"). A source that is not
-   served has no tools to tell its kind by, and the page draws the kind beside its name. Without the field the
-   row has no kind. kaddie-tools must also accept kaddie-ui as a caller: today it accepts only the agent. */
+   unavailable[].type ("mcp"|"http") is set for a whole source that is not served: it has no tools to tell its kind by. */
 import { arr, obj, str } from './decode';
 import type { ApiClient } from './client';
 

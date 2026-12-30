@@ -11,13 +11,16 @@ a credential for its git host, and an entry in `SREConfig/default`. Read
    `https://`. `http://` is allowed only for a host in the cluster.
 3. Create a token on the git host. See
    [Access to the git host](../deployment.md#access-to-the-git-host).
-4. Add the token to the git credentials Secret with one of the two commands
-   that the page shows. The first creates the Secret. The second adds a key to
-   a Secret that exists. Skip this step if the Secret has a key for the host,
-   and its token can reach the new repository.
+4. Add the token to the git credentials Secret with the command that the page
+   shows. When a registered repository's host has a key, the Secret exists, and
+   the page shows the command that adds a key. Otherwise it shows the command
+   that creates the Secret first, and then the one that adds a key. Skip this
+   step if the Secret has a key for the host, and its token can reach the new
+   repository.
 
-   The commands name the Secret `kaddie-git-credentials`. If you set
-   `gitCredentialsSecretName`, use that name instead.
+   The commands name the Secret that your install uses. If the page couldn't
+   check the repositories, they name `kaddie-git-credentials`. If you set
+   `gitCredentialsSecretName`, use that name then.
 5. Select **Ask Kaddie**. The request goes into the message box, and you send
    it.
 6. Review the proposal and apply it. It shows the whole entry, with the

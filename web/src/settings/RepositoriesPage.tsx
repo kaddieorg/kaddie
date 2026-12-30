@@ -3,27 +3,32 @@
 import { useEffect, useId, useRef, type RefObject } from 'react';
 
 import type { Repository } from '../api/k8s';
+import type { RepositoriesHealth } from '../api/repositories';
 import { DocsLink } from '../components/AppLink/DocsLink';
 import { Text } from '../components/Text';
 import { markWords } from '../data/ownership';
 import { useFeedActions } from '../feed/actions';
 import { useData, useServices } from '../services';
 import { DeployPaths } from '../sessions/DeployPaths';
-import { Code } from '../sessions/parts';
+import { Code, Failure, Stale } from '../sessions/parts';
 import { useResource } from '../state/resource';
 import { say } from '../state/ui';
 import { Icon } from '../ui/Icon';
 import { plural } from '../ui/words';
 import { ChangeDeck } from './ChangeDeck';
-import { AskKaddie, CopyBlock, Field, PageHeader, Read, stopOf, WhyOff } from './parts';
+import { AskKaddie, CopyBlock, Field, PageHeader, Read, stopOf, useReadAgainWhenApplied, WhyOff } from './parts';
 import {
   BLANK_REPOSITORY,
+  CHECKING,
   createSecret,
   deployPathsAsk,
+  healthOf,
+  hostsWithKey,
   hostOf,
   isComplete,
   isRegistered,
   patchSecret,
+  readableWords,
   registerAsk,
   repositoryProblems,
   UNCHECKED,
@@ -49,7 +54,10 @@ export interface RepositoriesPageProps {
 const NONE: readonly Repository[] = [];
 
 export function RepositoriesPage({ view, onView, scroller }: RepositoriesPageProps) {
-  const run = useResource(useData().runState);
+  const data = useData();
+  const run = useResource(data.runState);
+  const health = useResource(data.repositoriesHealth);
+  useReadAgainWhenApplied('repos', () => void health.refresh());
   const registered = run.value?.repositories ?? NONE;
   const mark = run.value?.mark;
   const opener = useRef<HTMLButtonElement>(null);
@@ -83,7 +91,7 @@ export function RepositoriesPage({ view, onView, scroller }: RepositoriesPagePro
         </p>
       )}
       <ChangeDeck page="repos" />
-      {view.adding && <AddRepository form={view.form} onForm={(form) => onView({ ...view, form })} onClose={() => show(false)} registered={registered} />}
+      {view.adding && <AddRepository form={view.form} onForm={(form) => onView({ ...view, form })} onClose={() => show(false)} registered={registered} health={health.value} />}
       <section aria-labelledby="h-repos">
         <div className="shead">
           <h2 id="h-repos">Repositories</h2>
@@ -95,23 +103,33 @@ export function RepositoriesPage({ view, onView, scroller }: RepositoriesPagePro
           )}
         </div>
         <Read of={run} what="the repositories" rows={2}>
-          {({ repositories }) =>
-            repositories.length ? (
-              <ul className="trigs repos">
-                {repositories.map((r) => (
-                  <RepositoryRow
-                    key={r.name}
-                    repository={r}
-                    health={UNCHECKED}
-                    open={view.open === r.name}
-                    onToggle={() => onView({ ...view, open: view.open === r.name ? '' : r.name })}
-                  />
-                ))}
-              </ul>
-            ) : (
-              <p className="none">No repository is registered yet.</p>
-            )
-          }
+          {({ repositories }) => {
+            if (!repositories.length) return <p className="none">No repository is registered yet.</p>;
+            const rows = repositories.map((repository) => ({
+              repository,
+              health: health.value ? healthOf(repository, health.value, Date.now()) : health.error ? UNCHECKED : CHECKING,
+            }));
+            const readable = readableWords(rows.map((r) => r.health));
+            const retry = () => void health.refresh();
+            return (
+              <>
+                {readable && <p className="lead">{readable}</p>}
+                {health.error && health.readAt === null && <Failure error={health.error} what="the health of the repositories" retry={retry} />}
+                <ul className="trigs repos">
+                  {rows.map((r) => (
+                    <RepositoryRow
+                      key={r.repository.name}
+                      {...r}
+                      secret={health.value?.credentialsSecret ?? ''}
+                      open={view.open === r.repository.name}
+                      onToggle={() => onView({ ...view, open: view.open === r.repository.name ? '' : r.repository.name })}
+                    />
+                  ))}
+                </ul>
+                {health.error && health.readAt !== null && !run.error && <Stale readAt={health.readAt} retry={retry} />}
+              </>
+            );
+          }}
         </Read>
       </section>
     </>
@@ -121,11 +139,13 @@ export function RepositoriesPage({ view, onView, scroller }: RepositoriesPagePro
 interface RepositoryRowProps {
   repository: Repository;
   health: Health;
+  /** The name of the git credentials Secret, or '' when it isn't known. */
+  secret: string;
   open: boolean;
   onToggle: () => void;
 }
 
-function RepositoryRow({ repository, health, open, onToggle }: RepositoryRowProps) {
+function RepositoryRow({ repository, health, secret, open, onToggle }: RepositoryRowProps) {
   const { name, url = '', targetBranch, deployPaths = [] } = repository;
   return (
     <li>
@@ -140,7 +160,11 @@ function RepositoryRow({ repository, health, open, onToggle }: RepositoryRowProp
               <Text value={url.replace(/^\w+:\/\//, '')} />
             </small>
           </b>
-          {health.words && <span className="goal">{health.words}</span>}
+          {health.words && (
+            <span className="goal">
+              <Text value={health.words} />
+            </span>
+          )}
           <span className="meta">
             <span>
               Target branch <Code value={targetBranch} />
@@ -150,12 +174,12 @@ function RepositoryRow({ repository, health, open, onToggle }: RepositoryRowProp
         </span>
         <Icon name="down" className="chev" />
       </button>
-      {open && <RepositoryBody repository={repository} health={health} />}
+      {open && <RepositoryBody repository={repository} health={health} secret={secret} />}
     </li>
   );
 }
 
-function RepositoryBody({ repository, health }: Pick<RepositoryRowProps, 'repository' | 'health'>) {
+function RepositoryBody({ repository, health, secret }: Pick<RepositoryRowProps, 'repository' | 'health' | 'secret'>) {
   const { name, url = '', targetBranch, deployPaths = [] } = repository;
   const { ui } = useServices();
   const { compose } = useFeedActions();
@@ -177,12 +201,19 @@ function RepositoryBody({ repository, health }: Pick<RepositoryRowProps, 'reposi
           <>
             <dt>Credential</dt>
             <dd>
-              Key <Code value={host} /> in the Secret <code>kaddie-git-credentials</code>, {health.credential}
+              Key <Code value={host} /> in the {secret ? <>Secret <Code value={secret} /></> : 'git credentials Secret'}, {health.credential}
             </dd>
           </>
         )}
         <dt>Last read</dt>
-        <dd>{health.lastRead}</dd>
+        <dd>
+          {health.commit && (
+            <>
+              <Code value={targetBranch} /> at <Code value={health.commit} />,{' '}
+            </>
+          )}
+          {health.lastRead}
+        </dd>
       </dl>
       <div>
         <h3>Deploy paths</h3>
@@ -214,9 +245,10 @@ interface AddRepositoryProps {
   onForm: (form: RepositoryForm) => void;
   onClose: () => void;
   registered: readonly Repository[];
+  health: RepositoriesHealth | undefined;
 }
 
-function AddRepository({ form, onForm, onClose, registered }: AddRepositoryProps) {
+function AddRepository({ form, onForm, onClose, registered, health }: AddRepositoryProps) {
   const errors = repositoryProblems(form, registered);
   const field = (key: keyof RepositoryForm) => ({ id: `repo-${key}`, value: form[key], error: errors[key], onChange: (value: string) => onForm({ ...form, [key]: value.trim() }) });
   return (
@@ -241,15 +273,17 @@ function AddRepository({ form, onForm, onClose, registered }: AddRepositoryProps
         <Field {...field('branch')} label="Target branch" placeholder="main" hint="Pull requests merge into this branch." />
       </div>
       <div className="out" aria-live="polite">
-        {isComplete(form, registered) ? <Steps form={form} /> : <p className="soft">Fill in the address, the name and the target branch to get next steps.</p>}
+        {isComplete(form, registered) ? <Steps form={form} registered={registered} health={health} /> : <p className="soft">Fill in the address, the name and the target branch to get next steps.</p>}
       </div>
     </section>
   );
 }
 
-function Steps({ form }: { form: RepositoryForm }) {
+function Steps({ form, registered, health }: Pick<AddRepositoryProps, 'form' | 'registered' | 'health'>) {
   const { ui } = useServices();
   const host = hostOf(form.url);
+  const secret = health?.credentialsSecret;
+  const keys = hostsWithKey(registered, health);
   return (
     <ol className="todo">
       <li>
@@ -261,11 +295,16 @@ function Steps({ form }: { form: RepositoryForm }) {
       </li>
       <li>
         <b>Add the token to the Secret</b>
-        <CopyBlock name="repo.create" text={createSecret(host)} />
-        <p className="soft">
-          If the Secret already exists, add a key to it instead. Skip this step if it already has a key for {host} and that token can reach this repository too.
-        </p>
-        <CopyBlock name="repo.patch" text={patchSecret(host)} />
+        {!keys.length && (
+          <>
+            <CopyBlock name="repo.create" text={createSecret(host, secret)} />
+            <p className="soft">
+              If the Secret already exists, add a key to it instead. Skip this step if it already has a key for {host} and that token can reach this repository too.
+            </p>
+          </>
+        )}
+        {keys.includes(host) && <p className="soft">The Secret already has a key for {host}. Skip this step if that token can reach this repository too.</p>}
+        <CopyBlock name="repo.patch" text={patchSecret(host, secret)} />
       </li>
       <li>
         <b>Kaddie takes care of the rest</b>
@@ -273,7 +312,7 @@ function Steps({ form }: { form: RepositoryForm }) {
           Kaddie will use your reconciler settings to try and figure out what objects deploy to this cluster from this repository, and draft the necessary change. If it can’t
           work this out, it will ask you for help in the chat session.
         </p>
-        <AskKaddie act="repoask" message={registerAsk(form)} />
+        <AskKaddie act="repoask" message={registerAsk(form, secret)} />
       </li>
     </ol>
   );

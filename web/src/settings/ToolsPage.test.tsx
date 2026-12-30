@@ -7,7 +7,10 @@ const CATALOG = {
   tools: [],
   deferred: [{ wireName: 'grafana__query', displayName: 'grafana.query', source: 'grafana', kind: 'external', description: 'Query a dashboard.' }],
   sources: [{ name: 'grafana', summary: 'Dashboards' }],
-  unavailable: [{ source: 'runbooks', reason: 'SecretNotMounted', type: 'http' }],
+  unavailable: [
+    { source: 'runbooks', reason: 'SecretNotMounted', type: 'http' },
+    { source: 'metrics', reason: 'Unreachable', type: 'mcp' },
+  ],
 };
 const MARK = { 'argocd.argoproj.io/tracking-id': 'kaddie:kaddie.org/SREConfig:kaddie-system/default' };
 const marked = { ...sreConfig('Enabled'), metadata: { name: 'default', annotations: MARK } };
@@ -82,6 +85,14 @@ describe('adding a source', () => {
 });
 
 describe('a source that is there', () => {
+  it.each([
+    ['runbooks', 'runbooks HTTP APIIts Secret is missing. '],
+    ['metrics', 'metrics MCP serverThe server isn’t answering. '],
+  ])('that is down says its kind and why: %s', async (name, words) => {
+    await open();
+    expect(row(name).textContent).toContain(words);
+  });
+
   it.each([
     ['grafana', 'Edit source', 'Change the tool source grafana: '],
     ['runbooks', 'Fix source', 'Change the tool source runbooks: '],

@@ -1,7 +1,7 @@
 import { fireEvent, waitFor } from '@testing-library/react';
 import { expect, it } from 'vitest';
 
-import { defaultBackend, renderApp, sreConfig, SRECONFIG_PATH } from '../test/harness';
+import { apiError, defaultBackend, renderApp, sreConfig, SRECONFIG_PATH } from '../test/harness';
 
 const SHOP = {
   name: 'shop',
@@ -23,9 +23,17 @@ const button = (act: string) => document.querySelector<HTMLButtonElement>(`[data
 const text = (selector: string) => document.querySelector(selector)?.textContent ?? '';
 const type = (id: string, value: string) => fireEvent.change(document.getElementById(id)!, { target: { value } });
 
-async function open(answer: object) {
-  const app = renderApp({ path: '/settings/repos', backend: defaultBackend().on('GET', '/api/proposals', { items: [] }).on('GET', SRECONFIG_PATH, answer) });
+const health = (...repositories: object[]) => ({ credentialsSecret: 'acme-git', readAt: new Date().toISOString(), repositories });
+const READ = { name: 'shop', url: SHOP.url, targetBranch: 'main', credential: true, tipReadable: true, tipSHA: '4be19d7c2a9f0e3b5d8c1a6f4e2b9d07c5a3f1e8' };
+const UNREAD = { ...READ, tipReadable: false, tipSHA: undefined };
+const NO_KEY = { ...UNREAD, credential: false, reason: 'NoGitCredential', message: 'repository shop: no git credential for the host' };
+const unavailable = () => apiError(503, 'Unavailable', 'kaddie-tools can’t be reached');
+
+async function open(answer: object, checked: object = health()) {
+  const backend = defaultBackend().on('GET', '/api/proposals', { items: [] }).on('GET', SRECONFIG_PATH, answer).on('GET', '/api/repositories', checked);
+  const app = renderApp({ path: '/settings/repos', backend });
   await waitFor(() => expect(document.querySelector('.repos, .pane .none')).toBeTruthy());
+  await waitFor(() => expect(text('.pane')).not.toContain('Checking whether'));
   return app;
 }
 const fill = () => {
@@ -34,12 +42,79 @@ const fill = () => {
   type('repo-name', ADDED.name);
 };
 
-it('says that a repository could not be checked, and shows its deploy paths as commands', async () => {
+it.each([
+  ['can be read', READ, '.ok', '', 'found', 'main at 4be19d7, just now'],
+  [
+    'has no credential',
+    NO_KEY,
+    '.bad',
+    'No credential for git.example.com. Add a key named git.example.com to the Secret acme-git in kaddie-system. Kaddie picks it up without a restart.',
+    'missing',
+    'Not read. Last tried just now',
+  ],
+  [
+    'has no such branch',
+    { ...UNREAD, reason: 'NotFound', message: 'repository shop: branch not found in the repository' },
+    '.bad',
+    'The branch main can’t be read. Repository shop: branch not found in the repository.',
+    'found',
+    'Not read. Last tried just now',
+  ],
+  [
+    'took too long',
+    { ...UNREAD, reason: 'Timeout', message: "the git host didn't answer in time. Call again." },
+    '.bad',
+    'The branch main can’t be read. The read ran out of time.',
+    'found',
+    'Not read. Last tried just now',
+  ],
+  [
+    'is not read while Kaddie is halted',
+    { ...UNREAD, reason: 'Halted', message: 'kaddie was halted while it read from the git host: the request was cancelled' },
+    '.bad',
+    'The branch main can’t be read. Kaddie is halted, so it reads no repository.',
+    'found',
+    'Not read. Last tried just now',
+  ],
+])('says when a repository %s', async (_, entry, look, words, credential, lastRead) => {
+  await open(config([SHOP]), health(entry));
+  expect(document.querySelector(`.repos .st${look}`)).toBeTruthy();
+  expect(text('.repos .goal')).toBe(words);
+  fireEvent.click(button('repoopen:shop'));
+  expect(text('.repos .kv')).toContain(`Key git.example.com in the Secret acme-git, ${credential}`);
+  expect(text('.repos .kv dd:last-child')).toBe(lastRead);
+});
+
+it.each([
+  ['403', () => apiError(403, 'Forbidden', 'you may not read Kaddie’s settings'), 'you may not read Kaddie’s settings'],
+  ['503', unavailable, 'kaddie-tools can’t be reached'],
+])('still lists the repositories when their health answers %s, and says why it is missing', async (_, answer, why) => {
+  await open(config([SHOP]), answer);
+  expect(text('.pane [role=alert]')).toBe(`Couldn’t read the health of the repositories. ${why}Retry`);
+  expect(text('.repos .goal')).toBe('Whether Kaddie can read this repository couldn’t be checked.');
+  fireEvent.click(button('repoopen:shop'));
+  expect(text('.repos .kv')).toContain('Key git.example.com in the git credentials Secret, not checked');
+});
+
+it.each([
+  ['a credential', health(READ), ['patch secret acme-git'], true],
+  ['no credential', health(NO_KEY), ['create secret generic acme-git', 'patch secret acme-git'], false],
+  ['no answer', unavailable, ['create secret generic kaddie-git-credentials', 'patch secret kaddie-git-credentials'], false],
+])('gives the commands for the Secret that fit %s', async (_, checked, commands, hasKey) => {
+  await open(config([SHOP]), checked);
+  fill();
+  const shown = [...document.querySelectorAll('.todo pre')].map((pre) => pre.textContent!);
+  expect(shown).toHaveLength(commands.length);
+  commands.forEach((command, i) => expect(shown[i]).toContain(command));
+  expect(text('.todo').includes('The Secret already has a key for git.example.com.')).toBe(hasKey);
+});
+
+it('says that a repository missing from the answer could not be checked, and shows its deploy paths as commands', async () => {
   await open(config([SHOP]));
   expect(text('.repos .goal')).toBe('Whether Kaddie can read this repository couldn’t be checked.');
   expect(document.querySelector('.repos .st.ok, .repos .st.bad')).toBeNull();
   fireEvent.click(button('repoopen:shop'));
-  expect(text('.repos .kv')).toContain('Key git.example.com in the Secret kaddie-git-credentials, not checked');
+  expect(text('.repos .kv')).toContain('Key git.example.com in the Secret acme-git, not checked');
   expect([...document.querySelectorAll('.dpaths li')].map((li) => li.textContent)).toEqual([
     "webFolder charts/web, namespace shophelm template . --namespace shop --set 'motd=hello world'",
     'issuersFolder cluster/issuersPlain YAML files, read as they are',

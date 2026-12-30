@@ -5,6 +5,7 @@ import { clusterApi } from './api/cluster';
 import { eventsApi } from './api/events';
 import { execApi, type ExecApi } from './api/exec';
 import { k8sApi, type K8sApi } from './api/k8s';
+import { repositoriesApi } from './api/repositories';
 import { resourcesApi, type ResourcesApi } from './api/resources';
 import { sessionsApi, type SessionsApi } from './api/sessions';
 import { toolsApi } from './api/tools';
@@ -78,7 +79,7 @@ export function createServices(opts: ServiceOptions = {}): Services {
     k8s,
     exec,
     resources,
-    data: createData({ auth, k8s, exec, sessions, resources, events: eventsApi(api), cluster: clusterApi(api), tools: toolsApi(api) }),
+    data: createData({ auth, k8s, exec, sessions, resources, events: eventsApi(api), cluster: clusterApi(api), tools: toolsApi(api), repositories: repositoriesApi(api) }),
     ui,
     feed,
     clusterPage,

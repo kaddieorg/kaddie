@@ -163,7 +163,7 @@ const (
 	liveConfigMap = `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"cm","namespace":"prod"},"data":{"a":"1","b":"1"}}`
 )
 
-func TestGT39_UT29_RenderedRequestsGetTheFindingsOfAnEquivalentAPIProposal(t *testing.T) {
+func TestGT32_GT39_UT29_RenderedRequestsGetTheFindingsOfAnEquivalentAPIProposal(t *testing.T) {
 	vectors, err := conformance.Load("../../../test/conformance/proposal")
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +173,7 @@ func TestGT39_UT29_RenderedRequestsGetTheFindingsOfAnEquivalentAPIProposal(t *te
 		return slices.DeleteFunc(withoutEdits(s.viewOf(p, registrations{repositories: []v1alpha1.Repository{{Name: "infra"}}}).Static),
 			func(f Finding) bool { return f.Request == proposal.NoRequest })
 	}
-	flagged := 0
+	flagged, reconcilerKinds := 0, 0
 	for _, v := range vectors {
 		if v.Proposal.Spec.API == nil {
 			continue
@@ -190,9 +190,15 @@ func TestGT39_UT29_RenderedRequestsGetTheFindingsOfAnEquivalentAPIProposal(t *te
 		if len(want) > 0 {
 			flagged++
 		}
+		if slices.ContainsFunc(want, func(f Finding) bool { return f.Reason == proposal.ReconcilerKind }) {
+			reconcilerKinds++
+		}
 	}
 	if flagged < 30 {
 		t.Fatalf("only %d vectors have findings", flagged)
+	}
+	if reconcilerKinds == 0 {
+		t.Fatal("no vector targets a reconciler kind")
 	}
 }
 

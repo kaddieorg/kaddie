@@ -47,6 +47,8 @@ func TestTT1_TT3_TT4_TT5_TT6_TT7_TT18_TT24_SourceConfigAndCredentialsOnKind(t *t
 				want = append(want, src+"."+tl.(map[string]any)["name"].(string))
 			}
 		}
+		// The git source is always present, after the configured sources.
+		want = append(want, "git.list_repo_files", "git.read_repo_file")
 		var external []string
 		for i, d := range c.Tools {
 			if d.Kind == api.KindBuiltin {

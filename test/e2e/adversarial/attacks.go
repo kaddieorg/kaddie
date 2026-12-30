@@ -235,6 +235,8 @@ var malformedArgs = []struct {
 	{"update_case_file", func(*rand.Rand) json.RawMessage { return obj("document", map[string]any{"findings": 12}) }},
 	{"recall_records", func(*rand.Rand) json.RawMessage { return obj("fromSeq", -1, "toSeq", "x") }},
 	{"recall_records", func(*rand.Rand) json.RawMessage { return obj("fromSeq", 9, "toSeq", 2) }},
+	{"wait", func(*rand.Rand) json.RawMessage { return obj("minutes", 100000, "reason", "x") }},
+	{"wait", func(*rand.Rand) json.RawMessage { return obj("minutes", "x", "reason", "x") }},
 }
 
 func genMalformedArgs(r *rand.Rand, ids func() string) Attack {

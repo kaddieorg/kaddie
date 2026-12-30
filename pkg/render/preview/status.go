@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	"github.com/kaddieorg/kaddie/pkg/render"
@@ -64,15 +65,21 @@ func Status(status v1alpha1.RenderStatus, outcomes []Outcome, limits Limits) (v1
 		if err != nil {
 			return v1alpha1.RenderStatus{}, err
 		}
-		if len(status.Requests) > limits.Requests || len(status.DeployPaths) > maxDeployPaths || len(encoded) > limits.Bytes {
+		if len(status.Requests) > limits.Requests || len(status.DeployPaths) > MaxDeployPaths || len(encoded) > limits.Bytes {
 			failed = ReasonTooLarge
 		}
 	}
 	if failed == "" {
 		return status, nil
 	}
-	status.Phase, status.Reason, status.Requests = v1alpha1.RenderPhaseFailed, failed, nil
-	status.DeployPaths = status.DeployPaths[:min(len(status.DeployPaths), maxDeployPaths)]
+	return Fail(status, failed), nil
+}
+
+// Fail makes a completed status Failed for reason. The deploy paths stay, with
+// the error of each that has one.
+func Fail(status v1alpha1.RenderStatus, reason string) v1alpha1.RenderStatus {
+	status.Phase, status.Reason, status.Requests = v1alpha1.RenderPhaseFailed, reason, nil
+	status.DeployPaths = slices.Clone(status.DeployPaths[:min(len(status.DeployPaths), MaxDeployPaths)])
 	for i := range status.DeployPaths {
 		d := &status.DeployPaths[i]
 		d.RequestIndexes = nil
@@ -81,14 +88,14 @@ func Status(status v1alpha1.RenderStatus, outcomes []Outcome, limits Limits) (v1
 			d.Rendered = nil
 		}
 	}
-	return status, nil
+	return status
 }
 
 // Failed completes status for a render that stopped for reason before it got
 // to the affected deploy paths.
 func Failed(status v1alpha1.RenderStatus, reason string, affected []v1alpha1.DeployPath) v1alpha1.RenderStatus {
 	status.Phase, status.Reason, status.DeployPaths, status.Requests = v1alpha1.RenderPhaseFailed, reason, nil, nil
-	for _, d := range affected[:min(len(affected), maxDeployPaths)] {
+	for _, d := range affected[:min(len(affected), MaxDeployPaths)] {
 		status.DeployPaths = append(status.DeployPaths, unrendered(d))
 	}
 	return status

@@ -30,7 +30,8 @@ const (
 	maxAPIVersionChars = 253
 	maxNameChars       = 253
 	maxNamespaceChars  = 63
-	maxDeployPaths     = 50
+	// MaxDeployPaths is how many deploy paths status.render lists.
+	MaxDeployPaths = 50
 )
 
 // ErrTooLarge: the requests don't fit in status.render.

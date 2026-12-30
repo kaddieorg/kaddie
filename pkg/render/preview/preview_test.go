@@ -297,6 +297,21 @@ func TestStatus(t *testing.T) {
 	}
 }
 
+func TestFailKeepsTheErrorsOfTheDeployPaths(t *testing.T) {
+	status, err := preview.Status(v1alpha1.RenderStatus{HeadTreeSHA: "e2f0"},
+		[]preview.Outcome{outcome("a", &render.UnrenderableError{Message: "no such file"}), outcome("b", nil, "x")}, caps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := v1alpha1.RenderStatus{HeadTreeSHA: "e2f0", Phase: v1alpha1.RenderPhaseFailed, Reason: "UnconsumedPath", DeployPaths: []v1alpha1.RenderedDeployPath{
+		{Name: "a", Tool: "Helm", Namespace: "shop", Rendered: new(false), Reason: "no such file"},
+		{Name: "b", Tool: "Helm", Namespace: "shop"},
+	}}
+	if got := preview.Fail(status, "UnconsumedPath"); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
 func TestCapabilitiesAreWhatTheClusterServes(t *testing.T) {
 	got := cluster.Capabilities()
 	want := []string{"apps/v1/Deployment", "apps/v1/Scale", "batch/v1/Job", "metrics.k8s.io/v1beta1", "v1/ConfigMap", "v1/Namespace"}

@@ -11,8 +11,6 @@ import (
 	"runtime/debug"
 	"strings"
 
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-
 	"github.com/kaddieorg/kaddie/pkg/render"
 )
 
@@ -64,16 +62,16 @@ func renderOnce(req Request) result {
 	if err != nil {
 		return failure(err)
 	}
-	var objects []unstructured.Unstructured
+	var rendered render.Result
 	if exists {
-		objects, err = render.Render(filepath.Join(req.Tree, dir), req.DeployPath, req.Capabilities,
+		rendered, err = render.Render(filepath.Join(req.Tree, dir), req.DeployPath, req.Capabilities,
 			render.Limits{OutputBytes: req.Limits.OutputBytes, Objects: req.Limits.Objects})
 		if err != nil {
 			return failure(err)
 		}
 	}
-	out := make([]map[string]any, 0, len(objects))
-	for _, o := range objects {
+	out := make([]map[string]any, 0, len(rendered.Objects))
+	for _, o := range rendered.Objects {
 		out = append(out, o.Object)
 	}
 	return result{Objects: out}

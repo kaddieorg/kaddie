@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"unicode"
@@ -68,10 +69,48 @@ func Unrenderable(err error) error {
 // process is held during a render, which uses the state of the process.
 var process sync.Mutex
 
-// Render returns the objects that the deploy path d declares, in the order the
-// tool prints them and with the items of lists as objects of their own. dir is
-// the directory of d.Path in a checkout. An object without a namespace is
-// returned without one.
+// Result is what came of a render that succeeded.
+type Result struct {
+	// Objects are in the order the tool prints them, with the items of lists as
+	// objects of their own. An object without a namespace has none here either.
+	Objects []unstructured.Unstructured
+	// Files are the files the tool was seen to read: absolute, with symlinks
+	// resolved. They can be incomplete, and are never one it didn't read. A
+	// Helm render lists only the files that its flags name, not its chart.
+	Files []string
+}
+
+// ReadsOutside reports whether the tool of d may read files outside its path.
+func ReadsOutside(d v1alpha1.DeployPath) bool {
+	return d.Tool == "Kustomize" || d.Tool == "Helm" && len(d.ExtraArgs) > 0
+}
+
+// readFiles are the entries of Result.Files.
+type readFiles map[string]struct{}
+
+// note adds the file that a tool opened as name, from the working directory it
+// has now. A name that leads to no file is left out.
+func (f readFiles) note(name string) {
+	// Resolved before it is made absolute, which would drop "link/..".
+	file, err := filepath.EvalSymlinks(name)
+	if err != nil {
+		return
+	}
+	if !filepath.IsAbs(file) {
+		dir, err := os.Getwd()
+		if err != nil {
+			return
+		}
+		if dir, err = filepath.EvalSymlinks(dir); err != nil {
+			return
+		}
+		file = filepath.Join(dir, file)
+	}
+	f[file] = struct{}{}
+}
+
+// Render returns the objects that the deploy path d declares. dir is the
+// directory of d.Path in a checkout.
 //
 // The error is an *UnrenderableError when the tool fails, a *LimitError when
 // the result is over one of limits, and wraps fs.ErrNotExist when dir doesn't
@@ -82,25 +121,26 @@ var process sync.Mutex
 // while it runs, and calls take turns. Helm also keeps the values of its
 // global flags for the next render, holds on to SIGTERM, and can exit the
 // process. Only killing the process stops a render early.
-func Render(dir string, d v1alpha1.DeployPath, caps Capabilities, limits Limits) ([]unstructured.Unstructured, error) {
+func Render(dir string, d v1alpha1.DeployPath, caps Capabilities, limits Limits) (Result, error) {
 	process.Lock()
 	defer process.Unlock()
 	info, err := os.Stat(dir)
 	if err != nil {
-		return nil, err
+		return Result{}, err
 	}
 	if !info.IsDir() {
-		return nil, Unrenderable(errors.New("the deploy path is a file, not a directory"))
+		return Result{}, Unrenderable(errors.New("the deploy path is a file, not a directory"))
 	}
 	switch d.Tool {
 	case "Plain":
-		return plain(dir, d.ExtraArgs, limits)
+		objects, err := plain(dir, d.ExtraArgs, limits)
+		return Result{Objects: objects}, err
 	case "Helm":
 		return helm(dir, d, caps, limits)
 	case "Kustomize":
 		return kustomize(dir, d.ExtraArgs, limits)
 	}
-	return nil, Unrenderable(fmt.Errorf("unknown tool %q", d.Tool))
+	return Result{}, Unrenderable(fmt.Errorf("unknown tool %q", d.Tool))
 }
 
 // inDir runs f with dir as the working directory.

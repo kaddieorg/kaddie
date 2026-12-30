@@ -52,8 +52,9 @@ func asTheAdapter(t *testing.T, dir, entries string) ([]unstructured.Unstructure
 	if err := os.WriteFile(filepath.Join(dir, "install.yaml"), []byte(values), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return gitrender.Render(dir, readRolePath, gitrender.Capabilities{KubeVersion: "v" + minKube, APIVersions: []string{certManagerAPI}},
+	rendered, err := gitrender.Render(dir, readRolePath, gitrender.Capabilities{KubeVersion: "v" + minKube, APIVersions: []string{certManagerAPI}},
 		gitrender.Limits{OutputBytes: 16 << 20, Objects: 1000})
+	return rendered.Objects, err
 }
 
 // readRolePatch is the one request that a commit leads to, which must be a

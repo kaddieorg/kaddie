@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -50,7 +51,7 @@ func mustRender(t *testing.T, dir string, d v1alpha1.DeployPath) []unstructured.
 	if err != nil {
 		t.Fatal(err)
 	}
-	return got
+	return got.Objects
 }
 
 // ids returns "kind namespace/name" for each object.
@@ -104,7 +105,7 @@ func expectUnrenderable(t *testing.T, dir string, d v1alpha1.DeployPath, message
 	got, err := render.Render(dir, d, cluster, unlimited)
 	var unrenderable *render.UnrenderableError
 	if !errors.As(err, &unrenderable) {
-		t.Fatalf("got %q and error %v, want an UnrenderableError", ids(got), err)
+		t.Fatalf("got %q and error %v, want an UnrenderableError", ids(got.Objects), err)
 	}
 	if !strings.Contains(unrenderable.Message, message) {
 		t.Errorf("message %q doesn't contain %q", unrenderable.Message, message)
@@ -258,6 +259,116 @@ func TestPlainDoesNotFollowASymlinkOutOfThePath(t *testing.T) {
 		t.Skip("symlinks need a privilege here:", err)
 	}
 	expectUnrenderable(t, dir, deployPath("Plain"), "a.yaml")
+}
+
+// expectFiles checks which files below root the render of dir reports.
+func expectFiles(t *testing.T, root, dir string, d v1alpha1.DeployPath, want ...string) {
+	t.Helper()
+	got, err := render.Render(filepath.Join(root, dir), d, cluster, unlimited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, file := range got.Files {
+		name, err := filepath.Rel(root, file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, filepath.ToSlash(name))
+	}
+	slices.Sort(names)
+	slices.Sort(want)
+	if !slices.Equal(names, want) {
+		t.Errorf("files %q, want %q", names, want)
+	}
+}
+
+func TestGT11_KustomizeReportsTheFilesItReads(t *testing.T) {
+	const configMap = "{apiVersion: v1, kind: ConfigMap, metadata: {name: a}}"
+	for name, tc := range map[string]struct {
+		overlay   string
+		files     map[string]string
+		extraArgs []string
+	}{
+		"a base": {"resources: [../base]", map[string]string{"base/kustomization.yaml": "resources: [a.yaml]", "base/a.yaml": configMap}, nil},
+		"a component": {"components: [../part]", map[string]string{
+			"part/kustomization.yaml": "{apiVersion: kustomize.config.k8s.io/v1alpha1, kind: Component, resources: [a.yaml]}", "part/a.yaml": configMap,
+		}, nil},
+		"a patch of a base": {"resources: [../base]", map[string]string{
+			"base/kustomization.yaml": "{resources: [a.yaml], patches: [{path: patch.yaml}]}", "base/a.yaml": configMap,
+			"base/patch.yaml": "{apiVersion: v1, kind: ConfigMap, metadata: {name: a}, data: {a: b}}",
+		}, nil},
+		"a generator's files": {"resources: [../base]", map[string]string{
+			"base/kustomization.yaml": "configMapGenerator: [{name: a, files: [a.txt], envs: [a.env]}]", "base/a.txt": "a", "base/a.env": "A=b",
+		}, nil},
+		"a transformer configuration": {"resources: [../base]", map[string]string{
+			"base/kustomization.yaml": "{resources: [a.yaml], namePrefix: a-, configurations: [names.yaml]}", "base/a.yaml": configMap,
+			"base/names.yaml": "namePrefix: [{path: metadata/name}]",
+		}, nil},
+		"a replacement and a schema": {"resources: [../base]", map[string]string{
+			"base/kustomization.yaml": "{resources: [a.yaml], replacements: [{path: replacement.yaml}], openapi: {path: schema.json}}", "base/a.yaml": configMap,
+			"base/replacement.yaml": "{source: {kind: ConfigMap, fieldPath: metadata.name}, targets: [{select: {kind: ConfigMap}, fieldPaths: [data.a], options: {create: true}}]}",
+			"base/schema.json":      `{"definitions": {}}`,
+		}, nil},
+		"a file beside the path": {"resources: [../a.yaml]", map[string]string{"a.yaml": configMap}, []string{"--load-restrictor=LoadRestrictionsNone"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			want := append(slices.Collect(maps.Keys(tc.files)), "prod/kustomization.yaml")
+			tc.files["prod/kustomization.yaml"] = tc.overlay
+			tc.files["base/unread.yaml"], tc.files["prod/unread.yaml"], tc.files["unread.yaml"] = configMap, configMap, configMap
+			expectFiles(t, write(t, tc.files), "prod", deployPath("Kustomize", tc.extraArgs...), want...)
+		})
+	}
+}
+
+func TestGT11_HelmReportsTheFilesItsFlagsName(t *testing.T) {
+	root := write(t, map[string]string{
+		"chart/Chart.yaml": "apiVersion: v2\nname: web\nversion: 0.1.0\n", "chart/own.yaml": "a: 1",
+		"a.yaml": "a: 1", "b.yaml": "a: 2", "c,d.txt": "c", "e.txt": "e", "unread.yaml": "a: 3",
+	})
+	for name, tc := range map[string]struct{ extraArgs, want []string }{
+		"no flags":    {nil, nil},
+		"--values":    {[]string{"--values=../a.yaml,../b.yaml", "--values", "own.yaml"}, []string{"a.yaml", "b.yaml", "chart/own.yaml"}},
+		"-f":          {[]string{"-f", "../a.yaml", "-f../b.yaml"}, []string{"a.yaml", "b.yaml"}},
+		"--set-file":  {[]string{`--set-file=c=../c\,d.txt,e=../e.txt`}, []string{"c,d.txt", "e.txt"}},
+		"other flags": {[]string{"--set", "a=../unread.yaml", "--name-template=web"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) { expectFiles(t, root, "chart", deployPath("Helm", tc.extraArgs...), tc.want...) })
+	}
+}
+
+func TestGT11_AFileReadThroughASymlinkIsReportedAsItsTarget(t *testing.T) {
+	root := write(t, map[string]string{
+		"prod/kustomization.yaml": "configMapGenerator: [{name: a, files: [link.txt]}]", "prod/target.txt": "a",
+		"chart/Chart.yaml": "apiVersion: v2\nname: web\nversion: 0.1.0\n",
+		"values.yaml":      "a: decoy", "deep/values.yaml": "a: 1", "deep/dir/kept": "",
+	})
+	for link, target := range map[string]string{"prod/link.txt": "target.txt", "chart/dir": "../deep/dir"} {
+		if err := os.Symlink(filepath.FromSlash(target), filepath.Join(root, filepath.FromSlash(link))); err != nil {
+			t.Skip("symlinks need a privilege here:", err)
+		}
+	}
+	expectFiles(t, root, "prod", deployPath("Kustomize"), "prod/kustomization.yaml", "prod/target.txt")
+	if runtime.GOOS != "windows" { // Windows drops "dir/.." before it opens a file.
+		expectFiles(t, root, "chart", deployPath("Helm", "--values=dir/../values.yaml"), "deep/values.yaml")
+	}
+}
+
+func TestReadsOutside(t *testing.T) {
+	for want, paths := range map[bool][]v1alpha1.DeployPath{
+		true:  {deployPath("Kustomize"), deployPath("Helm", "--values=../a.yaml")},
+		false: {deployPath("Plain"), deployPath("Helm")},
+	} {
+		for _, d := range paths {
+			if got := render.ReadsOutside(d); got != want {
+				t.Errorf("%s with %q: %t", d.Tool, d.ExtraArgs, got)
+			}
+		}
+	}
 }
 
 // server counts the requests it gets, and answers each with a manifest.

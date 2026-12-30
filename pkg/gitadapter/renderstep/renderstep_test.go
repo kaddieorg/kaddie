@@ -62,11 +62,11 @@ func (s *inProcess) Render(_ context.Context, req sandbox.Request) ([]unstructur
 			return nil, err
 		}
 	}
-	objects, err := render.Render(filepath.Join(req.Tree, req.DeployPath.Path), req.DeployPath, req.Capabilities, render.Limits{OutputBytes: req.Limits.OutputBytes, Objects: req.Limits.Objects})
+	rendered, err := render.Render(filepath.Join(req.Tree, req.DeployPath.Path), req.DeployPath, req.Capabilities, render.Limits{OutputBytes: req.Limits.OutputBytes, Objects: req.Limits.Objects})
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
-	return objects, err
+	return rendered.Objects, err
 }
 
 type rig struct {

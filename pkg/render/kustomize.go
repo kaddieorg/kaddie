@@ -2,6 +2,7 @@ package render
 
 import (
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -9,30 +10,49 @@ import (
 	"slices"
 	"strings"
 
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/kustomize/kustomize/v5/commands/build"
 	"sigs.k8s.io/kustomize/kyaml/filesys"
 
 	"github.com/kaddieorg/kaddie/pkg/render/internal/capped"
 )
 
-func kustomize(dir string, extraArgs []string, limits Limits) ([]unstructured.Unstructured, error) {
+// tracingFS notes the files that are read through it. A build reads every
+// local file with ReadFile.
+type tracingFS struct {
+	filesys.FileSystem
+	files readFiles
+}
+
+func (f tracingFS) ReadFile(name string) ([]byte, error) {
+	content, err := f.FileSystem.ReadFile(name)
+	if err == nil {
+		f.files.note(name)
+	}
+	return content, err
+}
+
+func kustomize(dir string, extraArgs []string, limits Limits) (Result, error) {
 	restore, err := refuseRemoteSources()
 	if err != nil {
-		return nil, err
+		return Result{}, err
 	}
 	defer restore()
 
+	files := readFiles{}
 	out := capped.Buffer{Max: limits.OutputBytes}
 	err = inDir(dir, func() error {
 		// kubectl kustomize is this command with other help text.
-		cmd := build.NewCmdBuild(filesys.MakeFsOnDisk(), build.MakeHelp("kubectl", "kustomize"), &out)
+		cmd := build.NewCmdBuild(tracingFS{filesys.MakeFsOnDisk(), files}, build.MakeHelp("kubectl", "kustomize"), &out)
 		return execute(cmd, cmd, append([]string{"."}, extraArgs...), "output")
 	})
 	if err != nil {
-		return nil, Unrenderable(err)
+		return Result{}, Unrenderable(err)
 	}
-	return outputObjects(&out, limits)
+	objects, err := outputObjects(&out, limits)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Objects: objects, Files: slices.Sorted(maps.Keys(files))}, nil
 }
 
 type refuseRequests struct{}

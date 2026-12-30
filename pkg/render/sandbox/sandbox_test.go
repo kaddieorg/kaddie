@@ -195,11 +195,11 @@ func TestGT35_RendersOfEveryToolBecomeRequests(t *testing.T) {
 	for _, d := range paths {
 		var renders [2][]unstructured.Unstructured
 		for i, tree := range []string{before, after} {
-			objects, err := client.Render(t.Context(), request(tree, d))
+			rendered, err := client.Render(t.Context(), request(tree, d))
 			if err != nil {
 				t.Fatalf("%s: %v", d.Name, err)
 			}
-			renders[i] = objects
+			renders[i] = rendered.Objects
 		}
 		requests, err := preview.Diff(d, renders[0], renders[1], cluster, caps)
 		outcomes = append(outcomes, preview.Outcome{DeployPath: d, Requests: requests, Err: err})
@@ -229,9 +229,49 @@ func TestGT35_RendersOfEveryToolBecomeRequests(t *testing.T) {
 	}
 }
 
+func TestGT11_ARenderNamesTheFilesItRead(t *testing.T) {
+	client := start(t)
+	const configMap = "{apiVersion: v1, kind: ConfigMap, metadata: {name: %s}}"
+	files := map[string]string{
+		"base/kustomization.yaml": "resources: [a.yaml]", "base/a.yaml": fmt.Sprintf(configMap, "a"), "base/unread.yaml": fmt.Sprintf(configMap, "a"),
+		"prod/kustomization.yaml":   "resources: [../base]",
+		"leaves/kustomization.yaml": "resources: [../../other/base/a.yaml]",
+		"chart/Chart.yaml":          chartYAML, "values/prod.yaml": "a: 1", "values/unread.yaml": "a: 1",
+	}
+	trees := t.TempDir()
+	tree := write(t, filepath.Join(trees, "head"), files)
+	write(t, filepath.Join(trees, "other"), files)
+	asked := []string{"base/unread.yaml", "base/a.yaml", "values/unread.yaml", "values/prod.yaml", "base/gone.yaml"}
+	for name, tc := range map[string]struct {
+		d    v1alpha1.DeployPath
+		want []string
+	}{
+		"a base":                     {v1alpha1.DeployPath{Path: "prod", Tool: "Kustomize"}, []string{"base/a.yaml"}},
+		"a values file":              {v1alpha1.DeployPath{Path: "chart", Tool: "Helm", ExtraArgs: []string{"--values=../values/prod.yaml"}}, []string{"values/prod.yaml"}},
+		"a deploy path that is gone": {v1alpha1.DeployPath{Path: "gone", Tool: "Kustomize"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := request(tree, tc.d)
+			req.Files = asked
+			got, err := client.Render(t.Context(), req)
+			if err != nil || !slices.Equal(got.Read, tc.want) {
+				t.Errorf("read %q, %v, want %q", got.Read, err, tc.want)
+			}
+		})
+	}
+	t.Run("a file of the tree beside it", func(t *testing.T) {
+		req := request(tree, v1alpha1.DeployPath{Path: "leaves", Tool: "Kustomize", ExtraArgs: []string{"--load-restrictor=LoadRestrictionsNone"}})
+		req.Files = []string{"base/a.yaml"}
+		got, err := client.Render(t.Context(), req)
+		if err != nil || len(got.Objects) != 1 || len(got.Read) != 0 {
+			t.Errorf("got %+v, %v, want the object and no file of this tree", got, err)
+		}
+	})
+}
+
 func TestAMissingDeployPathDeclaresNothing(t *testing.T) {
 	got, err := start(t).Render(t.Context(), request(t.TempDir(), v1alpha1.DeployPath{Path: "apps/gone", Tool: "Helm"}))
-	if err != nil || len(got) != 0 {
+	if err != nil || len(got.Objects) != 0 {
 		t.Errorf("got %v, %v", got, err)
 	}
 }
@@ -252,7 +292,7 @@ func TestADeployPathCannotLeaveTheTree(t *testing.T) {
 	})
 	tree := filepath.Join(outside, "tree")
 	got, err := client.Render(t.Context(), request(tree, v1alpha1.DeployPath{Path: "..", Tool: "Plain"}))
-	if err != nil || len(got) != 1 || got[0].GetName() != "inside" {
+	if err != nil || len(got.Objects) != 1 || got.Objects[0].GetName() != "inside" {
 		t.Errorf("got %v, %v", got, err)
 	}
 	if err := os.Symlink(outside, filepath.Join(tree, "link")); err != nil {
@@ -381,7 +421,7 @@ func answering(t *testing.T, answer func(http.ResponseWriter)) *sandbox.Client {
 
 func TestTheClientDoesNotTrustTheAnswer(t *testing.T) {
 	req := request("/tree", v1alpha1.DeployPath{Path: ".", Tool: "Plain"})
-	req.Limits.OutputBytes, req.Limits.Objects = 10000, 2
+	req.Limits.OutputBytes, req.Limits.Objects, req.Files = 10000, 2, []string{"a.yaml"}
 	ask := func(t *testing.T, answer string) error {
 		_, err := answering(t, func(w http.ResponseWriter) { _, _ = io.WriteString(w, answer) }).Render(t.Context(), req)
 		return err
@@ -398,7 +438,7 @@ func TestTheClientDoesNotTrustTheAnswer(t *testing.T) {
 	if err := ask(t, `{"unrenderable":"a\n`+strings.Repeat("x", 9000)+`"}`); !errors.As(err, &unrenderable) || len(unrenderable.Message) > 1024 || strings.Contains(unrenderable.Message, "\n") {
 		t.Errorf("a long message: %v", err)
 	}
-	for _, answer := range []string{"", "{}", "null", `{"objects":[{}]}`, `{"objects":[null]}`, `{"objects":["a"]}`, `{"limit":"none"}`, `{"error":"no"}`, `[`} {
+	for _, answer := range []string{"", "{}", "null", `{"objects":[{}]}`, `{"objects":[null]}`, `{"objects":[],"read":[1]}`, `{"objects":[],"read":[-1]}`, `{"objects":["a"]}`, `{"limit":"none"}`, `{"error":"no"}`, `[`} {
 		err := ask(t, answer)
 		var limit *render.LimitError
 		if err == nil || errors.As(err, &unrenderable) || errors.As(err, &limit) {

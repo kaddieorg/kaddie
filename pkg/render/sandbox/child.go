@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	"github.com/kaddieorg/kaddie/pkg/render"
@@ -74,7 +75,31 @@ func renderOnce(req Request) result {
 	for _, o := range rendered.Objects {
 		out = append(out, o.Object)
 	}
-	return result{Objects: out}
+	read, err := readOf(req, rendered.Files)
+	if err != nil {
+		return failure(err)
+	}
+	return result{Objects: out, Read: read}
+}
+
+// readOf returns the indexes of the req.Files that are among read, which holds
+// absolute paths with symlinks resolved. It compares names and opens no file,
+// so a symlink among req.Files is never read, only its target.
+func readOf(req Request, read []string) ([]int, error) {
+	if len(req.Files) == 0 || len(read) == 0 {
+		return nil, nil
+	}
+	tree, err := filepath.EvalSymlinks(req.Tree)
+	if err != nil {
+		return nil, err
+	}
+	var out []int
+	for i, file := range req.Files {
+		if slices.Contains(read, filepath.Join(tree, filepath.FromSlash(file))) {
+			out = append(out, i)
+		}
+	}
+	return out, nil
 }
 
 // dirIn reports whether dir exists in tree. A symlink that leads out of the

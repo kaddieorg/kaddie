@@ -18,7 +18,6 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -56,17 +55,17 @@ func (d fakeDiscovery) ServerGroupsAndResourcesWithContext(context.Context) ([]*
 // set, can fail a render.
 type inProcess struct{ before func() error }
 
-func (s *inProcess) Render(_ context.Context, req sandbox.Request) ([]unstructured.Unstructured, error) {
+func (s *inProcess) Render(_ context.Context, req sandbox.Request) (sandbox.Rendered, error) {
 	if s.before != nil {
 		if err := s.before(); err != nil {
-			return nil, err
+			return sandbox.Rendered{}, err
 		}
 	}
 	rendered, err := render.Render(filepath.Join(req.Tree, req.DeployPath.Path), req.DeployPath, req.Capabilities, render.Limits{OutputBytes: req.Limits.OutputBytes, Objects: req.Limits.Objects})
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return sandbox.Rendered{}, nil
 	}
-	return rendered.Objects, err
+	return sandbox.Rendered{Objects: rendered.Objects}, err
 }
 
 type rig struct {

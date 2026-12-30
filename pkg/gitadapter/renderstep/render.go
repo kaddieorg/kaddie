@@ -291,11 +291,11 @@ func (s *Step) renderDeployPath(ctx context.Context, d v1alpha1.DeployPath, clus
 
 func (s *Step) renderTree(ctx context.Context, tree string, d v1alpha1.DeployPath, cluster clusterReading, known *progress) ([]unstructured.Unstructured, error) {
 	started := time.Now()
-	objects, err := s.Sandbox.Render(ctx, sandbox.Request{Tree: s.path(tree), DeployPath: d, Capabilities: cluster.Capabilities(), Limits: s.Limits})
+	rendered, err := s.Sandbox.Render(ctx, sandbox.Request{Tree: s.path(tree), DeployPath: d, Capabilities: cluster.Capabilities(), Limits: s.Limits})
 	switch {
 	case err == nil, errors.As(err, new(*render.UnrenderableError)), errors.As(err, new(*render.LimitError)):
 		s.Metrics.duration.WithLabelValues(string(d.Tool)).Observe(time.Since(started).Seconds())
-		return objects, err
+		return rendered.Objects, err
 	case !errors.Is(err, sandbox.ErrInterrupted):
 		return nil, &source.Retry{Reason: reasonSandbox, Detail: source.Cause(err)}
 	}

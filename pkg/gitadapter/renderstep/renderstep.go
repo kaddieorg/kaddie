@@ -15,7 +15,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/version"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -60,7 +59,7 @@ type Config struct {
 		ServerGroupsAndResourcesWithContext(context.Context) ([]*metav1.APIGroup, []*metav1.APIResourceList, error)
 	}
 	Sandbox interface {
-		Render(context.Context, sandbox.Request) ([]unstructured.Unstructured, error)
+		Render(context.Context, sandbox.Request) (sandbox.Rendered, error)
 	}
 	Hosts *source.Hosts
 	// WorkDir is a directory of the step's own, at the same absolute path in the

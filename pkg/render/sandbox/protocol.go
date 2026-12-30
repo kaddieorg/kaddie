@@ -22,6 +22,8 @@ type Request struct {
 	DeployPath   v1alpha1.DeployPath `json:"deployPath"`
 	Capabilities render.Capabilities `json:"capabilities"`
 	Limits       Limits              `json:"limits"`
+	// Files are paths in the repository. The answer says which were read.
+	Files []string `json:"files,omitempty"`
 }
 
 // Limits bound one render (GitOps §8.3).
@@ -52,11 +54,13 @@ func (l Limits) Validate() error {
 // maxResultBytes leaves room for a message and the JSON around the objects.
 func (l Limits) maxResultBytes() int64 { return l.OutputBytes + 8<<10 }
 
-// result is what came of a render. One field is set.
+// result is what came of a render. One field is set, or Objects with Read.
 type result struct {
-	Objects      []map[string]any `json:"objects,omitzero"`
-	Unrenderable string           `json:"unrenderable,omitempty"`
-	Limit        render.Limit     `json:"limit,omitempty"`
+	Objects []map[string]any `json:"objects,omitzero"`
+	// Read are the indexes in Request.Files of those the render read.
+	Read         []int        `json:"read,omitempty"`
+	Unrenderable string       `json:"unrenderable,omitempty"`
+	Limit        render.Limit `json:"limit,omitempty"`
 	// Error is why the render couldn't be tried.
 	Error string `json:"error,omitempty"`
 }

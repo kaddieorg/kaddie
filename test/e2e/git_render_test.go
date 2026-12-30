@@ -231,6 +231,14 @@ func TestGT11_GT12_GT13_GT23_GT35_GT37_GitProposalsRenderFromARealGitHost(t *tes
 		}
 	})
 
+	t.Run("an edit to a base that only an overlay deploys", func(t *testing.T) {
+		got := waitRender(t, proposeEdits(t, "kustomize", bases["kustomize"], fileEdit("base/web.yaml", "{name: web}", "{name: web, labels: {tier: front}}")))
+		expectRender(t, got, v1.RenderPhaseRendered, "")
+		if want := []string{`0 prod patch apps/v1 deployments shop/prod-web {"metadata":{"labels":{"tier":"front"}}}`}; !slices.Equal(renderedRequests(got), want) {
+			t.Errorf("requests %q, want %q", renderedRequests(got), want)
+		}
+	})
+
 	t.Run("an edit no deploy path consumes", func(t *testing.T) {
 		got := waitRender(t, proposeEdits(t, "helm", bases["helm"], fileCreate("docs/notes.md", "notes\n"), fileEdit("chart/values-prod.yaml", "replicas: 3", "replicas: 7")))
 		expectRender(t, got, v1.RenderPhaseFailed, "UnconsumedPath")

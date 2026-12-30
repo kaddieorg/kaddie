@@ -39,7 +39,7 @@ type Settings struct {
 	RepoFiles int
 	Status    preview.Limits
 	// RerenderOnConfigChange renders a proposal again when its repository entry
-	// or an affected deploy path changes.
+	// or a deploy path that was rendered for it changes.
 	RerenderOnConfigChange bool
 	// Expiry is proposals.expirySeconds; zero never expires.
 	Expiry time.Duration
@@ -191,7 +191,8 @@ func (s *Step) repository(ctx context.Context, g *v1alpha1.GitProposal) (*v1alph
 // inputsOf identifies what a render depends on besides the proposal's spec,
 // which can't change.
 func inputsOf(repo *v1alpha1.Repository, g *v1alpha1.GitProposal) [sha256.Size]byte {
-	used := v1alpha1.Repository{URL: repo.URL, TargetBranch: repo.TargetBranch, DeployPaths: gitproposal.AffectedDeployPaths(repo.DeployPaths, g.Edits)}
+	paths, _ := toRender(repo.DeployPaths, g.Edits)
+	used := v1alpha1.Repository{URL: repo.URL, TargetBranch: repo.TargetBranch, DeployPaths: paths}
 	encoded, _ := json.Marshal(used) // Strings only, so it can't fail.
 	return sha256.Sum256(encoded)
 }

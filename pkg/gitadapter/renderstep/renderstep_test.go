@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -53,9 +55,25 @@ func (d fakeDiscovery) ServerGroupsAndResourcesWithContext(context.Context) ([]*
 
 // inProcess renders without a sandbox, which is enough for Plain. before, if
 // set, can fail a render.
-type inProcess struct{ before func() error }
+type inProcess struct {
+	before func() error
+	// scripted are answers by tree and deploy path, such as "head prod".
+	scripted map[string]answer
+	// calls are the renders asked for, named the same way.
+	calls []string
+}
+
+type answer struct {
+	sandbox.Rendered
+	err error
+}
 
 func (s *inProcess) Render(_ context.Context, req sandbox.Request) (sandbox.Rendered, error) {
+	call := filepath.Base(req.Tree) + " " + req.DeployPath.Name
+	s.calls = append(s.calls, call)
+	if a, ok := s.scripted[call]; ok {
+		return a.Rendered, a.err
+	}
 	if s.before != nil {
 		if err := s.before(); err != nil {
 			return sandbox.Rendered{}, err
@@ -299,6 +317,199 @@ func TestAnUnreadAPIGroupIsNotAnUnservedKind(t *testing.T) {
 	r.retries(reasonDiscovery)
 	r.Discovery = fakeDiscovery{&discovery.ErrGroupDiscoveryFailed{Groups: map[schema.GroupVersion]error{{Group: "metrics.k8s.io", Version: "v1"}: errors.New("down")}}}
 	expect(t, r.rendered(), v1alpha1.RenderPhaseUnrenderable, "")
+}
+
+// registerPaths replaces the deploy paths of infra.
+func (r *rig) registerPaths(paths ...v1alpha1.DeployPath) {
+	r.t.Helper()
+	var cfg v1alpha1.SREConfig
+	if err := r.Live.Get(r.t.Context(), client.ObjectKey{Name: v1alpha1.SREConfigName}, &cfg); err != nil {
+		r.t.Fatal(err)
+	}
+	cfg.Spec.Repositories[0].DeployPaths = paths
+	if err := r.Live.Update(r.t.Context(), &cfg); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+var app = v1alpha1.DeployPath{Name: "app", Path: "app", Tool: "Plain", Namespace: "shop"}
+
+// overlay is a deploy path whose tool can read files outside it.
+func overlay(name string) v1alpha1.DeployPath {
+	return v1alpha1.DeployPath{Name: name, Path: "overlays/" + name, Tool: "Kustomize", Namespace: "shop"}
+}
+
+// answered is a render of one ConfigMap that holds data and read files.
+func answered(data string, files ...string) answer {
+	return answer{Rendered: sandbox.Rendered{Read: files, Objects: []unstructured.Unstructured{{Object: map[string]any{
+		"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]any{"name": "a"}, "data": map[string]any{"a": data},
+	}}}}}
+}
+
+func pathNames(s *v1alpha1.RenderStatus) []string {
+	var out []string
+	for _, d := range s.DeployPaths {
+		out = append(out, d.Name)
+	}
+	return out
+}
+
+func TestGT11_AnOutsideEditCountsInTheTreeWhereItMatters(t *testing.T) {
+	for name, tc := range map[string]struct {
+		edit       v1alpha1.GitEdit
+		base, head bool // whether the render of each tree reads the file
+		want       bool
+	}{
+		"a created file read in head": {create("base/new.yaml", "a: 1\n"), false, true, true},
+		"a created file read nowhere": {create("base/new.yaml", "a: 1\n"), false, false, false},
+		"an edited file read in both": {change("base/a.yaml", "one", "two"), true, true, true},
+		"an edited file read in head": {change("base/a.yaml", "one", "two"), false, true, true},
+		"an edited file read in base": {change("base/a.yaml", "one", "two"), true, false, false},
+		"an edited file read nowhere": {change("base/a.yaml", "one", "two"), false, false, false},
+		"a deleted file read in base": {deleted("base/a.yaml"), true, false, true},
+		"a deleted file read nowhere": {deleted("base/a.yaml"), false, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.registerPaths(overlay("prod"))
+			answers := map[string]answer{"base prod": answered("one"), "head prod": answered("two")}
+			if tc.base {
+				answers["base prod"] = answered("one", tc.edit.Path)
+			}
+			if tc.head {
+				answers["head prod"] = answered("two", tc.edit.Path)
+			}
+			r.sandbox.scripted = answers
+			r.propose(r.repo.Commit("base/a.yaml", configMap), tc.edit)
+			got := r.rendered()
+			if !tc.want {
+				expect(t, got, v1alpha1.RenderPhaseFailed, string(gitproposal.UnconsumedPath))
+				if len(got.Requests) != 0 {
+					t.Errorf("requests %+v", got.Requests)
+				}
+				return
+			}
+			expect(t, got, v1alpha1.RenderPhaseRendered, "")
+			if len(got.Requests) != 1 || !slices.Equal(pathNames(got), []string{"prod"}) {
+				t.Errorf("recorded %+v, want the change of prod", got)
+			}
+		})
+	}
+}
+
+func TestGT11_EveryOutsideEditMustBeRead(t *testing.T) {
+	r := newRig(t)
+	r.registerPaths(overlay("prod"), overlay("dev"))
+	r.sandbox.scripted = map[string]answer{
+		"base prod": answered("one", "base/a.yaml"), "head prod": answered("two", "base/a.yaml"),
+		"base dev": answered("one"), "head dev": answered("one"),
+	}
+	r.propose(r.repo.Commit("base/a.yaml", configMap, "README.md", "one\n"), change("base/a.yaml", "one", "two"), change("README.md", "one", "two"))
+	expect(t, r.rendered(), v1alpha1.RenderPhaseFailed, string(gitproposal.UnconsumedPath))
+}
+
+func TestEditsUnderDeployPathsRenderOnlyThose(t *testing.T) {
+	r := newRig(t)
+	r.registerPaths(overlay("prod"), app)
+	r.propose(r.repo.Commit("app/a.yaml", configMap), toTwo)
+	expect(t, r.rendered(), v1alpha1.RenderPhaseRendered, "")
+	if want := []string{"base app", "head app"}; !slices.Equal(r.sandbox.calls, want) {
+		t.Errorf("rendered %q, want %q", r.sandbox.calls, want)
+	}
+}
+
+func TestADeployPathThatReadsNoEditedFileIsNotShown(t *testing.T) {
+	r := newRig(t)
+	r.registerPaths(overlay("random"), overlay("prod"), app)
+	r.sandbox.scripted = map[string]answer{
+		"base random": answered("x7"), "head random": answered("k2"),
+		"base prod": answered("one", "base/a.yaml"), "head prod": answered("two", "base/a.yaml"),
+	}
+	r.propose(r.repo.Commit("base/a.yaml", configMap), change("base/a.yaml", "one", "two"))
+	got := r.rendered()
+	expect(t, got, v1alpha1.RenderPhaseRendered, "")
+	if !slices.Equal(pathNames(got), []string{"prod"}) || len(got.Requests) != 1 {
+		t.Errorf("recorded %+v, want prod alone", got)
+	}
+	if slices.Contains(r.sandbox.calls, "base app") {
+		t.Errorf("rendered %q, though a Plain path reads nothing outside it", r.sandbox.calls)
+	}
+}
+
+func TestADeployPathThatCannotRenderMayReadTheEditedFile(t *testing.T) {
+	broken := answer{err: &render.UnrenderableError{Message: "no such file"}}
+	for name, tc := range map[string]struct {
+		paths  []v1alpha1.DeployPath
+		phase  v1alpha1.RenderPhase
+		reason string
+	}{
+		"beside one that read it": {[]v1alpha1.DeployPath{overlay("broken"), overlay("prod")}, v1alpha1.RenderPhaseUnrenderable, ""},
+		"alone":                   {[]v1alpha1.DeployPath{overlay("broken")}, v1alpha1.RenderPhaseFailed, string(gitproposal.UnconsumedPath)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.registerPaths(tc.paths...)
+			r.sandbox.scripted = map[string]answer{
+				"base broken": answered("one", "base/a.yaml"), "head broken": broken,
+				"base prod": answered("one", "base/a.yaml"), "head prod": answered("two", "base/a.yaml"),
+			}
+			r.propose(r.repo.Commit("base/a.yaml", configMap), change("base/a.yaml", "one", "two"))
+			got := r.rendered()
+			expect(t, got, tc.phase, tc.reason)
+			if d := got.DeployPaths; len(d) != len(tc.paths) || d[0].Rendered == nil || *d[0].Rendered || d[0].Reason != "no such file" {
+				t.Errorf("deploy paths %+v, want the error of broken", d)
+			}
+		})
+	}
+}
+
+func TestALimitStopsTheSearchForReaders(t *testing.T) {
+	r := newRig(t)
+	r.registerPaths(overlay("slow"), overlay("prod"), app)
+	r.sandbox.scripted = map[string]answer{"base slow": {err: &render.LimitError{Limit: render.LimitTimeout}}}
+	r.propose(r.repo.Commit("base/a.yaml", configMap, "app/a.yaml", configMap), change("base/a.yaml", "one", "two"), toTwo)
+	got := r.rendered()
+	expect(t, got, v1alpha1.RenderPhaseFailed, "SandboxLimit")
+	if !slices.Equal(pathNames(got), []string{"slow", "app"}) || !slices.Equal(r.sandbox.calls, []string{"base slow"}) {
+		t.Errorf("deploy paths %q after the renders %q", pathNames(got), r.sandbox.calls)
+	}
+}
+
+func TestMoreDeployPathsThanAStatusHoldsAreNotRendered(t *testing.T) {
+	r := newRig(t)
+	var paths []v1alpha1.DeployPath
+	for i := range preview.MaxDeployPaths + 1 {
+		paths = append(paths, overlay(fmt.Sprint(i)))
+	}
+	r.registerPaths(paths...)
+	r.propose(r.repo.Commit("base/a.yaml", configMap), change("base/a.yaml", "one", "two"))
+	expect(t, r.rendered(), v1alpha1.RenderPhaseFailed, preview.ReasonTooLarge)
+	if len(r.sandbox.calls) != 0 {
+		t.Errorf("rendered %q", r.sandbox.calls)
+	}
+}
+
+func TestAChangedReaderRendersTheProposalAgain(t *testing.T) {
+	r := newRig(t)
+	prod := overlay("prod")
+	r.registerPaths(prod, app)
+	r.sandbox.scripted = map[string]answer{"base prod": answered("one"), "head prod": answered("one")}
+	r.propose(r.repo.Commit("base/a.yaml", configMap), change("base/a.yaml", "one", "two"))
+	expect(t, r.rendered(), v1alpha1.RenderPhaseFailed, string(gitproposal.UnconsumedPath))
+
+	// A path that can't read the file changes nothing.
+	other := app
+	other.Namespace = "other"
+	r.registerPaths(prod, other)
+	r.rendered()
+	if len(r.sandbox.calls) != 2 {
+		t.Fatalf("rendered %q", r.sandbox.calls)
+	}
+
+	prod.ExtraArgs = []string{"--load-restrictor=LoadRestrictionsNone"}
+	r.registerPaths(prod, other)
+	r.sandbox.scripted = map[string]answer{"base prod": answered("one", "base/a.yaml"), "head prod": answered("two", "base/a.yaml")}
+	expect(t, r.rendered(), v1alpha1.RenderPhaseRendered, "")
 }
 
 func TestWhatHappensDuringARender(t *testing.T) {

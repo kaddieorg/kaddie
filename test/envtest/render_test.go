@@ -358,6 +358,50 @@ func TestGT11_AnEditNoDeployPathConsumesFails(t *testing.T) {
 	}
 }
 
+func TestGT11_GT35_AFileThatARenderReadsIsConsumed(t *testing.T) {
+	r := newAdapterRig(t)
+	r.setDeployPaths(t, []v1.DeployPath{
+		{Name: "prod", Path: "overlays/prod", Tool: "Kustomize", Namespace: "shop"},
+		{Name: "chart", Path: "chart", Tool: "Helm", Namespace: "shop", ExtraArgs: []string{"--name-template=api", "--values=../values/prod.yaml"}},
+	})
+	base := r.repo.Commit(
+		"base/kustomization.yaml", "resources: [web.yaml, old.yaml]\n",
+		"base/web.yaml", "{apiVersion: apps/v1, kind: Deployment, metadata: {name: web}, spec: {replicas: 1}}\n",
+		"base/old.yaml", "{apiVersion: v1, kind: ConfigMap, metadata: {name: old}}\n",
+		"overlays/prod/kustomization.yaml", "resources: [../../base]\nnamePrefix: prod-\n",
+		"chart/Chart.yaml", "apiVersion: v2\nname: api\nversion: 0.1.0\n",
+		"chart/templates/api.yaml", "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: {{ .Release.Name }}}\nspec: {replicas: {{ .Values.replicas }}}\n",
+		"values/prod.yaml", "replicas: 3\n",
+	).String()
+	cases := map[string]struct {
+		p    *v1.SREProposal
+		path string
+		want string
+	}{
+		"an edited file of the base": {r.propose(t, base, fileEdit("base/web.yaml", "replicas: 1", "replicas: 2")),
+			"prod", `0 prod patch apps/v1 deployments shop/prod-web {"spec":{"replicas":2}}`},
+		"a file created in the base": {r.propose(t, base,
+			fileCreate("base/new.yaml", "{apiVersion: v1, kind: ConfigMap, metadata: {name: new}}\n"),
+			fileEdit("base/kustomization.yaml", "old.yaml]", "old.yaml, new.yaml]")),
+			"prod", `0 prod create v1 configmaps shop/prod-new {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"prod-new"}}`},
+		"a file deleted from the base": {r.propose(t, base, fileDelete("base/old.yaml"), fileEdit("base/kustomization.yaml", ", old.yaml]", "]")),
+			"prod", `0 prod delete v1 configmaps shop/prod-old`},
+		"a values file beside the chart": {r.propose(t, base, fileEdit("values/prod.yaml", "3", "7")),
+			"chart", `0 chart patch apps/v1 deployments shop/api {"spec":{"replicas":7}}`},
+	}
+	r.start(t)
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := r.waitRender(t, tc.p, anyRender)
+			expectRender(t, got, v1.RenderPhaseRendered, "")
+			s := got.Status.Render
+			if !slices.Equal(describe(s), []string{tc.want}) || len(s.DeployPaths) != 1 || s.DeployPaths[0].Name != tc.path {
+				t.Errorf("requests %q of deploy paths %+v, want %q of %s alone", describe(s), s.DeployPaths, tc.want, tc.path)
+			}
+		})
+	}
+}
+
 func TestGT37_ADeployPathThatFailsLeavesTheOthersTheirRequests(t *testing.T) {
 	r := newAdapterRig(t)
 	paths := slices.Clone(infraDeployPaths)

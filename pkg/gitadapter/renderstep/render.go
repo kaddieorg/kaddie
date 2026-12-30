@@ -11,7 +11,6 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/discovery"
 
@@ -57,26 +56,79 @@ func (s *Step) render(ctx context.Context, p *v1alpha1.SREProposal, repo v1alpha
 
 	now := metav1.Now().Rfc3339Copy()
 	status := v1alpha1.RenderStatus{RendererVersion: rendererVersion(version.Version, render.ToolVersions()), RenderedAt: &now}
-	affected := gitproposal.AffectedDeployPaths(repo.DeployPaths, p.Spec.Git.Edits)
+	edits := p.Spec.Git.Edits
+	paths, outside := toRender(repo.DeployPaths, edits)
 	finding, err := s.prepare(ctx, p.Spec.Git, repo, &status)
-	var outcomes []preview.Outcome
+	if err == nil && len(paths) > preview.MaxDeployPaths {
+		err = &failedError{preview.ReasonTooLarge}
+	}
+	var results []rendered
 	if err == nil {
-		outcomes, err = s.renderDeployPaths(ctx, affected, known)
+		results, err = s.renderDeployPaths(ctx, paths, edits, outside, known)
 	}
 	var failed *failedError
 	if errors.As(err, &failed) {
-		return preview.Failed(status, failed.reason, affected), nil
+		return preview.Failed(status, failed.reason, gitproposal.AffectedDeployPaths(repo.DeployPaths, edits)), nil
 	}
 	if err != nil {
 		return v1alpha1.RenderStatus{}, err
 	}
+	outcomes := make([]preview.Outcome, len(results))
+	for i, r := range results {
+		outcomes[i] = r.Outcome
+	}
 	if status, err = preview.Status(status, outcomes, s.Status); err != nil {
 		return v1alpha1.RenderStatus{}, &source.Retry{Reason: source.Internal}
+	}
+	if status.Phase != v1alpha1.RenderPhaseFailed && slices.ContainsFunc(outside, func(e v1alpha1.GitEdit) bool { return !consumed(e, results) }) {
+		status = preview.Fail(status, string(gitproposal.UnconsumedPath))
 	}
 	if status.Reason == "" {
 		status.Reason = finding
 	}
 	return status, nil
+}
+
+// toRender returns the deploy paths to render for edits, in the order they are
+// registered, and the edits whose file lies outside all of them. Any path whose
+// tool can read such a file is rendered to find out whether it does.
+func toRender(registered []v1alpha1.DeployPath, edits []v1alpha1.GitEdit) (paths []v1alpha1.DeployPath, outside []v1alpha1.GitEdit) {
+	for _, f := range gitproposal.EvaluateDeployPaths(registered, edits) {
+		outside = append(outside, edits[f.Edit])
+	}
+	if len(outside) == 0 {
+		return gitproposal.AffectedDeployPaths(registered, edits), nil
+	}
+	for _, d := range registered {
+		if consumesAny(d, edits) || render.ReadsOutside(d) {
+			paths = append(paths, d)
+		}
+	}
+	return paths, outside
+}
+
+// consumesAny reports whether a file that edits touch lies under the path of d.
+func consumesAny(d v1alpha1.DeployPath, edits []v1alpha1.GitEdit) bool {
+	return len(gitproposal.AffectedDeployPaths([]v1alpha1.DeployPath{d}, edits)) > 0
+}
+
+// rendered is the outcome of one deploy path, with the outside files that its
+// render read in each tree.
+type rendered struct {
+	preview.Outcome
+	readBase, readHead []string
+}
+
+// consumed reports whether a deploy path that rendered read the file of e in
+// the tree where e counts: a deleted file in base, any other in head.
+func consumed(e v1alpha1.GitEdit, results []rendered) bool {
+	return slices.ContainsFunc(results, func(r rendered) bool {
+		read := r.readHead
+		if e.Operation == v1alpha1.EditOperationDelete {
+			read = r.readBase
+		}
+		return r.Err == nil && slices.Contains(read, e.Path)
+	})
 }
 
 // rendererVersion cuts the component's version, not the tools', to the length
@@ -111,9 +163,6 @@ func (s *Step) prepare(ctx context.Context, g *v1alpha1.GitProposal, repo v1alph
 		return "", treeError(err)
 	}
 	status.HeadTreeSHA = head.String()
-	if unconsumed := gitproposal.EvaluateDeployPaths(repo.DeployPaths, g.Edits); len(unconsumed) > 0 {
-		return "", &failedError{string(unconsumed[0].Reason)}
-	}
 	for _, name := range []string{baseDir, headDir} {
 		if err := tree.Checkout(s.path(name), s.RepoBytes, s.RepoFiles); err != nil {
 			return "", treeError(err)
@@ -238,69 +287,91 @@ func (s *Step) readCluster(ctx context.Context) (clusterReading, error) {
 	return reading, nil
 }
 
-// renderDeployPaths renders each deploy path in both trees. It stops at the
-// first that goes over a limit, which fails the whole render.
-func (s *Step) renderDeployPaths(ctx context.Context, affected []v1alpha1.DeployPath, known *progress) ([]preview.Outcome, error) {
+// renderDeployPaths renders each of paths in both trees, and returns those that
+// edits affect: a path with an edited file under it, one whose render read a
+// file of outside, and one that could not be rendered, since what it reads is
+// then unknown. It stops at the first that goes over a limit, which fails the
+// whole render.
+func (s *Step) renderDeployPaths(ctx context.Context, paths []v1alpha1.DeployPath, edits, outside []v1alpha1.GitEdit, known *progress) ([]rendered, error) {
 	cluster, err := s.readCluster(ctx)
 	if err != nil {
 		return nil, err
 	}
-	outcomes := make([]preview.Outcome, len(affected))
-	for i, d := range affected {
-		outcomes[i].DeployPath = d
+	var files []string
+	for _, e := range outside {
+		files = append(files, e.Path)
 	}
-	for i := range outcomes {
+	var results []rendered
+	for i, d := range paths {
 		if err := s.checkMode(ctx); err != nil {
 			return nil, err
 		}
-		o := &outcomes[i]
-		o.Requests, o.Err = s.renderDeployPath(ctx, o.DeployPath, cluster, known)
+		r, affected := s.renderDeployPath(ctx, d, consumesAny(d, edits), files, cluster, known)
+		if !affected {
+			continue
+		}
 		var retry *source.Retry
-		if errors.As(o.Err, &retry) {
+		if errors.As(r.Err, &retry) {
 			return nil, retry
 		}
+		results = append(results, r)
 		var limit *render.LimitError
-		if errors.As(o.Err, &limit) {
+		if errors.As(r.Err, &limit) {
 			s.Metrics.limits.WithLabelValues(string(limit.Limit)).Inc()
+			for _, rest := range gitproposal.AffectedDeployPaths(paths[i+1:], edits) {
+				results = append(results, rendered{Outcome: preview.Outcome{DeployPath: rest}})
+			}
 			break
 		}
 	}
-	return outcomes, nil
+	return results, nil
 }
 
-func (s *Step) renderDeployPath(ctx context.Context, d v1alpha1.DeployPath, cluster clusterReading, known *progress) ([]v1alpha1.RenderedRequest, error) {
-	var renders [2][]unstructured.Unstructured
-	for i, tree := range []string{baseDir, headDir} {
-		objects, err := s.renderTree(ctx, tree, d, cluster, known)
-		if err != nil {
-			return nil, err
-		}
-		renders[i] = objects
+// renderDeployPath renders d in both trees. holdsEdit says that an edited file
+// lies under its path. Without one, d is affected only if it read one of files
+// or failed. Otherwise it is left out before the diff, in which a chart with
+// random values would show changes of its own.
+func (s *Step) renderDeployPath(ctx context.Context, d v1alpha1.DeployPath, holdsEdit bool, files []string, cluster clusterReading, known *progress) (r rendered, affected bool) {
+	r.DeployPath = d
+	base, err := s.renderTree(ctx, baseDir, d, files, cluster, known)
+	if err != nil {
+		r.Err = err
+		return r, true
 	}
-	requests, err := preview.Diff(d, renders[0], renders[1], cluster.Cluster, s.Status)
-	if errors.As(err, new(*render.UnrenderableError)) {
+	head, err := s.renderTree(ctx, headDir, d, files, cluster, known)
+	if err != nil {
+		r.Err = err
+		return r, true
+	}
+	r.readBase, r.readHead = base.Read, head.Read
+	if !holdsEdit && len(r.readBase) == 0 && len(r.readHead) == 0 {
+		return r, false
+	}
+	r.Requests, r.Err = preview.Diff(d, base.Objects, head.Objects, cluster.Cluster, s.Status)
+	if errors.As(r.Err, new(*render.UnrenderableError)) {
 		// The error may only mean that the kind's group couldn't be read.
-		for _, o := range slices.Concat(renders[0], renders[1]) {
+		for _, o := range slices.Concat(base.Objects, head.Objects) {
 			if gv := o.GroupVersionKind().GroupVersion(); cluster.unread[gv] != nil {
-				return nil, &source.Retry{Reason: reasonDiscovery, Detail: gv.String()}
+				r.Err = &source.Retry{Reason: reasonDiscovery, Detail: gv.String()}
+				break
 			}
 		}
 	}
-	return requests, err
+	return r, true
 }
 
-func (s *Step) renderTree(ctx context.Context, tree string, d v1alpha1.DeployPath, cluster clusterReading, known *progress) ([]unstructured.Unstructured, error) {
+func (s *Step) renderTree(ctx context.Context, tree string, d v1alpha1.DeployPath, files []string, cluster clusterReading, known *progress) (sandbox.Rendered, error) {
 	started := time.Now()
-	rendered, err := s.Sandbox.Render(ctx, sandbox.Request{Tree: s.path(tree), DeployPath: d, Capabilities: cluster.Capabilities(), Limits: s.Limits})
+	got, err := s.Sandbox.Render(ctx, sandbox.Request{Tree: s.path(tree), DeployPath: d, Capabilities: cluster.Capabilities(), Limits: s.Limits, Files: files})
 	switch {
 	case err == nil, errors.As(err, new(*render.UnrenderableError)), errors.As(err, new(*render.LimitError)):
 		s.Metrics.duration.WithLabelValues(string(d.Tool)).Observe(time.Since(started).Seconds())
-		return rendered.Objects, err
+		return got, err
 	case !errors.Is(err, sandbox.ErrInterrupted):
-		return nil, &source.Retry{Reason: reasonSandbox, Detail: source.Cause(err)}
+		return sandbox.Rendered{}, &source.Retry{Reason: reasonSandbox, Detail: source.Cause(err)}
 	}
 	if known.interruptions++; known.interruptions < maxInterruptions {
-		return nil, &source.Retry{Reason: reasonInterrupted, Detail: fmt.Sprintf("%d of %d", known.interruptions, maxInterruptions)}
+		return sandbox.Rendered{}, &source.Retry{Reason: reasonInterrupted, Detail: fmt.Sprintf("%d of %d", known.interruptions, maxInterruptions)}
 	}
-	return nil, &render.LimitError{Limit: render.LimitMemory}
+	return sandbox.Rendered{}, &render.LimitError{Limit: render.LimitMemory}
 }

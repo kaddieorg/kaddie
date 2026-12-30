@@ -159,7 +159,7 @@ func (s *Server) endRun(w http.ResponseWriter, r *http.Request, _ authn.Principa
 		return err
 	}
 	sid, _ := s.Sched.Held(runID, token)
-	if err := s.Sched.EndRun(r.Context(), runID, token, queue.End{Outcome: req.Outcome, Reason: req.Reason, Summary: req.Summary}); err != nil {
+	if err := s.Sched.EndRun(r.Context(), runID, token, queue.End{Outcome: req.Outcome, Reason: req.Reason, Summary: req.Summary, WaitSeconds: req.WaitSeconds}); err != nil {
 		return err
 	}
 	s.audit("run.ended", "runId", runID, "sessionId", sid, "outcome", string(req.Outcome), "reason", req.Reason, "actor", authn.AgentUsername)

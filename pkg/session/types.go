@@ -84,7 +84,14 @@ const (
 	ReasonResumeLimit = "ResumeLimit"
 	ReasonHalted      = "Halted"
 	ReasonImported    = "Imported"
+	// ReasonWaiting ends a run that asked to be woken later; ReasonWake queues
+	// the run that follows.
+	ReasonWaiting = "Waiting"
+	ReasonWake    = "Wake"
 )
+
+// MaxWaitSeconds is the longest wait a run_ended record may carry.
+const MaxWaitSeconds = 24 * 60 * 60
 
 const maxRunSummaryRunes = 2000
 
@@ -143,6 +150,9 @@ type RunEnded struct {
 	Reason  string  `json:"reason"`
 	Attempt int     `json:"attempt"`
 	Summary string  `json:"summary"`
+	// WaitSeconds is how long after this record the session runs again when
+	// nothing else starts a run first. 0 means it does not wait.
+	WaitSeconds int `json:"waitSeconds,omitempty"`
 }
 
 // MessageTitle is the first 120 runes of the first message.
@@ -214,6 +224,10 @@ func (e RunEnded) validate() error {
 		return fmt.Errorf("%w: run_ended attempt %d", ErrInvalidRecord, e.Attempt)
 	case len([]rune(e.Summary)) > maxRunSummaryRunes:
 		return fmt.Errorf("%w: run_ended summary over %d characters", ErrInvalidRecord, maxRunSummaryRunes)
+	case e.WaitSeconds < 0 || e.WaitSeconds > MaxWaitSeconds:
+		return fmt.Errorf("%w: run_ended waitSeconds %d is not from 0 to %d", ErrInvalidRecord, e.WaitSeconds, MaxWaitSeconds)
+	case e.WaitSeconds > 0 && e.Outcome != OutcomeCompleted:
+		return fmt.Errorf("%w: run_ended waits with outcome %s", ErrInvalidRecord, e.Outcome)
 	}
 	return nil
 }

@@ -20,7 +20,7 @@ func (s *Scheduler) Restore(ctx context.Context) error {
 	var ids []string
 	trig := 0
 	for _, sum := range s.j.Snapshot() {
-		if sum.CurrentRun != nil || sum.FollowUpPending {
+		if sum.Unfinished() {
 			ids = append(ids, sum.ID)
 			continue
 		}
@@ -88,6 +88,9 @@ func (s *Scheduler) restoreSession(ctx context.Context, tx *journal.Tx, halted b
 
 	switch {
 	case cur == nil:
+		s.mu.Lock()
+		s.reconcileLocked(tx)
+		s.mu.Unlock()
 		if !sum.FollowUpPending || halted {
 			return nil
 		}

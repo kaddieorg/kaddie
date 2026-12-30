@@ -181,6 +181,8 @@ type End struct {
 	Outcome session.Outcome
 	Reason  string
 	Summary string
+	// WaitSeconds asks for a new run that long after this one ended.
+	WaitSeconds int
 }
 
 type run struct {
@@ -251,6 +253,7 @@ type Scheduler struct {
 	runs      map[string]*run
 	bySession map[string]*run
 	queue     []*run
+	wakes     map[string]time.Time // when each waiting session is due
 	active    int
 	waiters   map[chan struct{}]struct{}
 	claims    map[string]claimMemo
@@ -270,6 +273,7 @@ func New(cfg Config, j *journal.Journal) *Scheduler {
 		j:         j,
 		runs:      map[string]*run{},
 		bySession: map[string]*run{},
+		wakes:     map[string]time.Time{},
 		waiters:   map[chan struct{}]struct{}{},
 		claims:    map[string]claimMemo{},
 		flights:   map[string]*flight{},
@@ -329,6 +333,11 @@ func parseTime(text string) time.Time {
 
 func (s *Scheduler) reconcileLocked(tx *journal.Tx) {
 	sum := tx.Summary()
+	if at, ok := sum.PendingWake(); ok && tx.Broken() == nil {
+		s.wakes[sum.ID] = at
+	} else {
+		delete(s.wakes, sum.ID)
+	}
 	r := s.bySession[sum.ID]
 	if r != nil && r.reserved {
 		return
@@ -758,6 +767,7 @@ func (s *Scheduler) DeleteSessionIf(ctx context.Context, sid string, cond func(s
 		if r := s.bySession[sid]; r != nil {
 			s.dropLocked(r)
 		}
+		delete(s.wakes, sid)
 		s.wakeLocked()
 		s.mu.Unlock()
 		return nil

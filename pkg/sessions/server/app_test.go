@@ -217,6 +217,33 @@ func TestHS4_KillingTheLeaderAfterAMidRunMessageQueuesExactlyOneFollowUp(t *test
 	}
 }
 
+func TestHT39_ANewLeaderWakesTheSessionOnce(t *testing.T) {
+	e := newEnv(t)
+	a := e.startApp()
+	a.waitReady()
+	c := a.startAndClaim("is the rollout done?")
+	r := a.do(req{method: "POST", path: "/v1/agent/runs/" + c.RunID + "/end", token: agentToken, lease: c.LeaseToken,
+		body: map[string]any{"outcome": "Completed", "reason": "Waiting", "summary": "rolling out", "waitSeconds": 60}})
+	if r.Status != http.StatusOK {
+		t.Fatalf("end with a wait: %d %s", r.Status, r.Body)
+	}
+	_ = a.kill()
+
+	e.clock.Advance(time.Minute)
+	b := e.startApp()
+	b.waitReady()
+	_, woken := b.claim("t-woken", 5)
+	if woken == nil || woken.SessionID != c.SessionID || woken.RunID == c.RunID {
+		t.Fatalf("claimed %+v, want a new run of %s", woken, c.SessionID)
+	}
+	if r := b.end(woken, "Completed"); r.Status != http.StatusOK {
+		t.Fatalf("end: %d %s", r.Status, r.Body)
+	}
+	if _, again := b.claim("t-again", 2); again != nil {
+		t.Fatalf("woken twice: %+v", again)
+	}
+}
+
 type gate struct {
 	sessionstore.Store
 	release chan struct{}

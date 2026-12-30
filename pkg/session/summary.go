@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 const (
@@ -74,6 +75,25 @@ type LastRun struct {
 	Reason  string  `json:"reason"`
 	EndedAt string  `json:"endedAt"`
 	Summary string  `json:"summary"`
+	// WakeAt is when a run that ended with a wait asked to be woken.
+	WakeAt string `json:"wakeAt,omitempty"`
+}
+
+// PendingWake is when a waiting session is due to run again. Any new run
+// replaces the wake.
+func (s Summary) PendingWake() (at time.Time, ok bool) {
+	if s.CurrentRun != nil || s.LastRun == nil || s.LastRun.WakeAt == "" {
+		return time.Time{}, false
+	}
+	at, err := time.Parse(tsLayout, s.LastRun.WakeAt)
+	return at, err == nil
+}
+
+// Unfinished reports whether the scheduler still owes the session work, so
+// that a restart must look at it again.
+func (s Summary) Unfinished() bool {
+	_, waiting := s.PendingWake()
+	return s.CurrentRun != nil || s.FollowUpPending || waiting
 }
 
 // NewSummary returns the summary of an empty session.
@@ -224,6 +244,13 @@ func (s *Summary) fold(r Record) error {
 			return err
 		}
 		s.LastRun = &LastRun{ID: r.Run, Outcome: d.Outcome, Reason: d.Reason, EndedAt: r.TS, Summary: d.Summary}
+		if d.WaitSeconds > 0 {
+			ended, err := time.Parse(tsLayout, r.TS)
+			if err != nil {
+				return fmt.Errorf("%w: seq %d ts %q: %w", ErrInvalidRecord, r.Seq, r.TS, err)
+			}
+			s.LastRun.WakeAt = ended.Add(time.Duration(d.WaitSeconds) * time.Second).Format(tsLayout)
+		}
 		s.CurrentRun = nil
 		if d.Outcome == OutcomeAborted {
 			s.FollowUpPending = false

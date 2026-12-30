@@ -67,10 +67,13 @@ type AppendResponse struct {
 	LastSeq  uint64 `json:"lastSeq"`
 }
 
+// EndRequest ends a run. WaitSeconds asks for a new run of the session that
+// long after this one ended.
 type EndRequest struct {
-	Outcome session.Outcome `json:"outcome"`
-	Reason  string          `json:"reason"`
-	Summary string          `json:"summary"`
+	Outcome     session.Outcome `json:"outcome"`
+	Reason      string          `json:"reason"`
+	Summary     string          `json:"summary"`
+	WaitSeconds int             `json:"waitSeconds,omitempty"`
 }
 
 // ErrorBody is the Session Store §7.2 error envelope. A retryable error may

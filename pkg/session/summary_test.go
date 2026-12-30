@@ -444,6 +444,9 @@ func TestSummaryApplyRefusesBadRecords(t *testing.T) {
 		"requeue of unknown run":      next("run_9", "kaddie-sessions", "run_queued", session.RunQueued{Attempt: 2, QueuedBy: session.QueuedByHuman, Reason: "LeaseLost"}),
 		"bad reason":                  next("run_1", "kaddie-agent", "run_ended", session.RunEnded{Outcome: session.OutcomeFailed, Reason: "bad reason!", Attempt: 1}),
 		"bad outcome":                 next("run_1", "kaddie-agent", "run_ended", session.RunEnded{Outcome: "Expired", Reason: "X", Attempt: 1}),
+		"negative wait":               next("run_1", "kaddie-agent", "run_ended", session.RunEnded{Outcome: session.OutcomeCompleted, Reason: session.ReasonWaiting, Attempt: 1, WaitSeconds: -1}),
+		"wait over the limit":         next("run_1", "kaddie-agent", "run_ended", session.RunEnded{Outcome: session.OutcomeCompleted, Reason: session.ReasonWaiting, Attempt: 1, WaitSeconds: session.MaxWaitSeconds + 1}),
+		"wait after a failure":        next("run_1", "kaddie-agent", "run_ended", session.RunEnded{Outcome: session.OutcomeFailed, Reason: session.ReasonWaiting, Attempt: 1, WaitSeconds: 60}),
 		"run_ended without run":       next("", "kaddie-agent", "run_ended", session.RunEnded{Outcome: session.OutcomeFailed, Reason: "X", Attempt: 1}),
 		"second session_started":      next("", "human:ann", "session_started", session.SessionStarted{Source: session.SourceHuman, RequestedBy: "ann"}),
 		"malformed tool_call":         next("run_1", "kaddie-agent", "tool_call", map[string]any{"namespaces": "a"}),
@@ -509,5 +512,40 @@ func TestSummaryZeroValueStartsFromSessionStarted(t *testing.T) {
 	}
 	if diff := cmp.Diff(b.rebuilt(), s); diff != "" {
 		t.Fatalf("zero-value fold differs:\n%s", diff)
+	}
+}
+
+func TestHT39_AWaitIsPendingUntilTheNextRunIsQueued(t *testing.T) {
+	b := newBuilder(t, "ses_1")
+	b.humanStart("ann", "is the rollout done?")
+	b.queue("run_1", 1, session.QueuedByHuman, session.ReasonStart)
+	b.claim("run_1", 1)
+	ended := b.add("run_1", "kaddie-agent", "run_ended", session.RunEnded{
+		Outcome: session.OutcomeCompleted, Reason: session.ReasonWaiting, Attempt: 1, Summary: "rolling out", WaitSeconds: 300,
+	})
+
+	endedAt, err := time.Parse(time.RFC3339Nano, ended.TS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, ok := b.live.PendingWake()
+	if !ok || !at.Equal(endedAt.Add(5*time.Minute)) || !b.live.Unfinished() {
+		t.Fatalf("pending wake = %v %v unfinished = %v, want five minutes after %s", at, ok, b.live.Unfinished(), ended.TS)
+	}
+	if diff := cmp.Diff(b.live, b.rebuilt()); diff != "" {
+		t.Fatalf("rebuild differs from the live fold:\n%s", diff)
+	}
+	if at2, ok := roundTrip(t, b.live).PendingWake(); !ok || !at2.Equal(at) {
+		t.Fatalf("the stored summary's wake = %v %v", at2, ok)
+	}
+
+	b.queue("run_2", 1, session.QueuedByTrigger, session.ReasonWake)
+	if _, ok := b.live.PendingWake(); ok {
+		t.Fatal("the wake is still pending with a run queued")
+	}
+	b.claim("run_2", 1)
+	b.end("run_2", session.OutcomeCompleted, "Done", 1)
+	if _, ok := b.live.PendingWake(); ok || b.live.Unfinished() {
+		t.Fatal("a run that ended without a wait left one pending")
 	}
 }

@@ -8,6 +8,9 @@ import (
 )
 
 func RunSource(st State, claim session.Source) string {
+	if st.Woken {
+		return prompts.SourceWake
+	}
 	if n := len(st.Inputs); n > 0 {
 		in := st.Inputs[n-1]
 		if in.Type == session.TypeMessage {

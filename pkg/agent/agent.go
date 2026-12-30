@@ -50,8 +50,9 @@ type Claimer interface {
 	ClaimRun(ctx context.Context, threadID string, wait time.Duration) (*Claimed, error)
 }
 
-// Budgets are the per-run limits of base §10.1 (harness §4.3). They bound
-// cost and noise; they are not security controls.
+// Budgets are the per-run limits of base §10.1 (harness §4.3), and the limits
+// of the wait tool, which hold across the runs of a session. They bound cost
+// and noise; they are not security controls.
 type Budgets struct {
 	MaxTurns             int
 	MaxToolCalls         int
@@ -60,6 +61,11 @@ type Budgets struct {
 	WallClock        time.Duration
 	MaxProposals     int
 	MaxReadProposals int
+	// MaxWaits is how many runs in a row may end with a wait before a new
+	// message or signal. 0 leaves the wait tool out.
+	MaxWaits int
+	// MaxWait is the longest single wait, in whole minutes.
+	MaxWait time.Duration
 }
 
 // DefaultBudgets are the defaults of base §10.1.
@@ -67,6 +73,7 @@ func DefaultBudgets() Budgets {
 	return Budgets{
 		MaxTurns: 20, MaxToolCalls: 50, MaxInputTokensPerRun: 3_500_000,
 		WallClock: 20 * time.Minute, MaxProposals: 3, MaxReadProposals: 10,
+		MaxWaits: 12, MaxWait: 30 * time.Minute,
 	}
 }
 

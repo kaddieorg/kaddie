@@ -239,6 +239,14 @@ agent:
     wallClock: 20m
     maxProposals: 3
     maxReadProposals: 10
+    # To follow something slow, such as a rollout, the agent can end its run
+    # and be woken in the same session later. maxWaits is how often it may do
+    # that in a row before a new message or signal. 0 turns waiting off; it
+    # does not mean unlimited. Each wake counts toward
+    # sessions.budgets.global.triggered.maxRunsPerDay.
+    maxWaits: 12
+    # The longest single wait, in whole minutes, from 1m to 24h.
+    maxWait: 30m
 
 tools:
   # Renders the kaddie-tools Deployment and its Service, ConfigMap and

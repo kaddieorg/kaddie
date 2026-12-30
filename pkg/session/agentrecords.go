@@ -61,7 +61,9 @@ const (
 // ToolResultData is a tool_result record: Content as kaddie-tools returned it
 // (at most maxResultBytes, already redacted for cluster reads), or Error.
 // Loaded is the wire names of the deferred tools a search_tools call added to
-// the run's active set (kaddie-tools tab §9.5).
+// the run's active set (kaddie-tools tab §9.5). WaitSeconds is set by an
+// accepted wait call: the run ends after its turn and the session is woken
+// that much later.
 type ToolResultData struct {
 	CallID       string   `json:"callId"`
 	Tool         string   `json:"tool"`
@@ -72,6 +74,7 @@ type ToolResultData struct {
 	Truncated    bool     `json:"truncated,omitempty"`
 	OmittedBytes int      `json:"omittedBytes,omitempty"`
 	Loaded       []string `json:"loaded,omitempty"`
+	WaitSeconds  int      `json:"waitSeconds,omitempty"`
 }
 
 // ProposalCreatedData is the session's lasting copy of a proposal it drafted

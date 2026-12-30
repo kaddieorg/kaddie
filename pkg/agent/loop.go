@@ -76,7 +76,7 @@ func New(cfg Config, d Deps) (*Agent, error) {
 		return nil, err
 	}
 	if d.Memory == nil {
-		if d.Memory, err = SessionMemory(cfg.Context); err != nil {
+		if d.Memory, err = SessionMemory(cfg); err != nil {
 			return nil, err
 		}
 	}
@@ -428,13 +428,16 @@ func (r *Run) endHalted(ctx context.Context) error {
 }
 
 func (r *Run) end(ctx context.Context, outcome session.Outcome, reason, summary string) error {
-	summary = truncateRunes(strings.TrimSpace(summary), MaxSummaryRunes)
-	err := r.claim.Conn.EndRun(ctx, agentwire.EndRequest{Outcome: outcome, Reason: reason, Summary: summary})
-	if err != nil {
+	return r.finish(ctx, agentwire.EndRequest{Outcome: outcome, Reason: reason, Summary: summary})
+}
+
+func (r *Run) finish(ctx context.Context, req agentwire.EndRequest) error {
+	req.Summary = truncateRunes(strings.TrimSpace(req.Summary), MaxSummaryRunes)
+	if err := r.claim.Conn.EndRun(ctx, req); err != nil {
 		return r.abandon(ctx, err)
 	}
-	r.a.Metrics.session(string(outcome))
-	r.log.Info("run ended", "outcome", outcome, "reason", reason, "turns", r.st.Counters.Turns, "toolCalls", r.st.Counters.ToolCalls, "inputTokens", r.st.Counters.InputTokens)
+	r.a.Metrics.session(string(req.Outcome))
+	r.log.Info("run ended", "outcome", req.Outcome, "reason", req.Reason, "waitSeconds", req.WaitSeconds, "turns", r.st.Counters.Turns, "toolCalls", r.st.Counters.ToolCalls, "inputTokens", r.st.Counters.InputTokens)
 	return nil
 }
 
@@ -515,6 +518,12 @@ func (r *Run) endAfter(ctx context.Context, t Turn) (done bool, err error) {
 		return true, r.end(ctx, session.OutcomeCompleted, wrapReason(r.st.BudgetHit.Budget), orDefault(t.Text, "The run ended because its "+r.st.BudgetHit.Budget+" budget was spent."))
 	case len(t.Calls) == 0:
 		return true, r.end(ctx, session.OutcomeCompleted, ReasonDone, orDefault(t.Text, "The run ended without a summary."))
+	}
+	if w := t.wait(); w != nil {
+		return true, r.finish(ctx, agentwire.EndRequest{
+			Outcome: session.OutcomeCompleted, Reason: session.ReasonWaiting,
+			Summary: orDefault(t.Text, w.waitReason()), WaitSeconds: w.Result.WaitSeconds,
+		})
 	}
 	return false, nil
 }
@@ -705,7 +714,7 @@ func (r *Run) execute(ctx context.Context, e *toolEntry, call *session.ToolCallD
 		if err != nil {
 			return session.ToolResultData{Outcome: session.ToolOutcomeError, Error: cutUTF8(err.Error(), maxToolErrorMessage)}, nil, true, nil
 		}
-		return session.ToolResultData{Outcome: session.ToolOutcomeOk, Content: out.Content, Loaded: out.Loaded}, out.Records, true, nil
+		return session.ToolResultData{Outcome: session.ToolOutcomeOk, Content: out.Content, Loaded: out.Loaded, WaitSeconds: out.WaitSeconds}, out.Records, true, nil
 	}
 
 	args := c.Arguments

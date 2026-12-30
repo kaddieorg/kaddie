@@ -30,6 +30,8 @@ budgets:
   wallClock: 20m
   maxProposals: 3
   maxReadProposals: 10
+  maxWaits: 12
+  maxWait: 30m
 context:
   clearAt: 0.60
   summarizeAt: 0.85
@@ -91,6 +93,10 @@ func TestConfigRefusals(t *testing.T) {
 		{"unknown key", "maxTurns: 20", "maxTurnz: 20", "maxTurnz"},
 		{"bad duration", "wallClock: 20m", "wallClock: soon", "budgets.wallClock"},
 		{"zero turns", "maxTurns: 20", "maxTurns: 0", "budgets.maxTurns"},
+		{"negative waits", "maxWaits: 12", "maxWaits: -1", "budgets.maxWaits"},
+		{"bad wait", "maxWait: 30m", "maxWait: soon", "budgets.maxWait"},
+		{"wait of part of a minute", "maxWait: 30m", "maxWait: 90s", "budgets.maxWait"},
+		{"wait over a day", "maxWait: 30m", "maxWait: 25h", "budgets.maxWait"},
 		{"output over window", "maxOutputTokens: 32768", "maxOutputTokens: 300000", "llm.maxOutputTokens"},
 		{"plain http", "tools: https://kaddie-tools.kaddie-system.svc:8443", "tools: http://kaddie-tools:8080", "endpoints.tools"},
 		{"thresholds", "clearAt: 0.60", "clearAt: 0.9", "context.clearAt"},

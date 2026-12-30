@@ -32,10 +32,12 @@ const (
 	SourceSchedule        = "schedule"
 	SourceWebhook         = "webhook"
 	SourceProposalOutcome = "proposal-outcome"
+	// SourceWake is a run that a wait of the session's last run started.
+	SourceWake = "wake"
 )
 
 // Sources lists every source a set must carry run instructions for.
-var Sources = []string{SourceHuman, SourceWatch, SourceSchedule, SourceWebhook, SourceProposalOutcome}
+var Sources = []string{SourceHuman, SourceWatch, SourceSchedule, SourceWebhook, SourceProposalOutcome, SourceWake}
 
 // BudgetPlaceholder is the one token wrapup.txt asks code to replace.
 const BudgetPlaceholder = "<budget>"

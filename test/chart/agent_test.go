@@ -162,6 +162,8 @@ budgets:
   wallClock: 20m
   maxProposals: 3
   maxReadProposals: 10
+  maxWaits: 12
+  maxWait: 30m
 context:
   clearAt: 0.60
   summarizeAt: 0.85
@@ -210,6 +212,8 @@ func TestAgentChartRefusals(t *testing.T) {
 		{"tag instead of digest", []string{"--set", "agent.image.digest=latest"}, "sha256 digest"},
 		{"empty secret name", []string{"--set", "agent.llmSecretName="}, "/agent/llmSecretName"},
 		{"unknown value", []string{"--set", "agent.nope=1"}, "nope"},
+		{"negative waits", []string{"--set", "agent.budgets.maxWaits=-1"}, "/agent/budgets/maxWaits"},
+		{"wait without a unit", []string{"--set-string", "agent.budgets.maxWait=30"}, "/agent/budgets/maxWait"},
 		{"fractional replicas", []string{"--set", "agent.replicas=1.5"}, "replicas"},
 		{"cleartext LLM endpoint", []string{"--set", "agent.llm.endpoint=http://llm.example.com"}, "endpoint"},
 	} {

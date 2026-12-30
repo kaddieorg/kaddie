@@ -73,6 +73,12 @@ type Counters struct {
 	Compactions   int
 }
 
+// Waited is a run that ended with a wait.
+type Waited struct {
+	From    time.Time // when the run ended
+	Seconds int
+}
+
 // State is a run's state: a fold of the session's records by Apply. Slices are
 // shared by value copies, so a caller passes a State to Apply and uses only the
 // result.
@@ -88,6 +94,15 @@ type State struct {
 	Created     []Created
 	CaseFile    *CaseFile
 	Earlier     []session.Record
+
+	// LastWait is set while the session's last ended run is one that waited.
+	LastWait *Waited
+	// WaitsInARow counts the runs that waited since the newest message or
+	// signal.
+	WaitsInARow int
+	// Woken says a wait of the session queued this run, at QueuedAt.
+	Woken    bool
+	QueuedAt time.Time
 
 	Turns     []Turn
 	Summary   *Summary
@@ -157,6 +172,7 @@ func Apply(st State, rec session.Record) State {
 		if len(st.Inputs) > maxInputsKept {
 			st.Inputs = slices.Clone(st.Inputs[len(st.Inputs)-maxInputsKept:])
 		}
+		st.WaitsInARow = 0
 		return st
 	case session.TypeCaseFile:
 		if d, ok := decode[session.CaseFileData](rec); ok {
@@ -186,6 +202,12 @@ func Apply(st State, rec session.Record) State {
 				}
 			}
 		}
+	case session.TypeRunEnded:
+		st.LastWait = nil
+		if d, ok := decode[session.RunEnded](rec); ok && d.WaitSeconds > 0 {
+			st.LastWait = &Waited{From: ts, Seconds: d.WaitSeconds}
+			st.WaitsInARow++
+		}
 	}
 
 	if !mine {
@@ -202,6 +224,10 @@ func Apply(st State, rec session.Record) State {
 		st.attemptLast = ts
 	}
 	switch rec.Type {
+	case session.TypeRunQueued:
+		if d, ok := decode[session.RunQueued](rec); ok && d.Attempt == 1 {
+			st.Woken, st.QueuedAt = d.Reason == session.ReasonWake, ts
+		}
 	case session.TypeRunClaimed:
 		if d, ok := decode[session.RunClaimed](rec); ok && !ts.IsZero() {
 			if !st.attemptStart.IsZero() {

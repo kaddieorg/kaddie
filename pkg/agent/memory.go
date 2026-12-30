@@ -11,6 +11,7 @@ import (
 const (
 	ToolUpdateCaseFile = "update_case_file"
 	ToolRecallRecords  = "recall_records"
+	ToolWait           = "wait"
 )
 
 type Rec struct {
@@ -19,11 +20,13 @@ type Rec struct {
 }
 
 // MemoryResult is a served tool's answer. Loaded is the deferred tools a
-// search_tools call adds to the run's active set.
+// search_tools call adds to the run's active set. WaitSeconds, when set, ends
+// the run after this turn and wakes the session that much later.
 type MemoryResult struct {
-	Content string
-	Records []Rec
-	Loaded  []string
+	Content     string
+	Records     []Rec
+	Loaded      []string
+	WaitSeconds int
 }
 
 type MemoryEnv struct {
@@ -38,10 +41,14 @@ type MemoryTool struct {
 	Run func(ctx context.Context, env MemoryEnv, args json.RawMessage) (MemoryResult, error)
 }
 
-func SessionMemory(cfg ContextConfig) ([]MemoryTool, error) {
-	v, err := NewCaseFileValidator(cfg.CaseFileBytes)
+func SessionMemory(cfg Config) ([]MemoryTool, error) {
+	v, err := NewCaseFileValidator(cfg.Context.CaseFileBytes)
 	if err != nil {
 		return nil, err
 	}
-	return []MemoryTool{updateCaseFile(v), recallRecords()}, nil
+	tools := []MemoryTool{updateCaseFile(v), recallRecords()}
+	if cfg.Budgets.MaxWaits > 0 {
+		tools = append(tools, waitTool(cfg.Budgets))
+	}
+	return tools, nil
 }

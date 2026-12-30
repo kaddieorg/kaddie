@@ -21,6 +21,8 @@ data:
       wallClock: 20m                                    # Time a run may spend running.
       maxProposals: 3                                   # Remediation proposals per run.
       maxReadProposals: 10                              # Read proposals per run, counted separately.
+      maxWaits: 12                                      # Runs in a row that may end with a wait before a new message or signal. 0 turns the wait tool off.
+      maxWait: 30m                                      # The longest single wait, in whole minutes.
     context:                                            # Context handling, from the Helm value sessions.context.
       clearAt: 0.60                                     # Fraction of the usable window at which old tool results are cleared (about 100K tokens at the defaults).
       summarizeAt: 0.85                                 # Fraction of the usable window at which older turns are summarized (about 142K tokens).

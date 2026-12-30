@@ -700,11 +700,13 @@ We observed this on Kubernetes 1.28.15 with Argo CD 3.6.7 and Flux 2.10.2
 a Flux Kustomization, which kustomize-controller applies.
 
 When you review a Git proposal, kaddie-ui can note that the cluster has an entry
-and git doesn't. Don't expect the sync to remove an env var or a volume named
-there, or Argo CD or Flux to report it as drift. If the entry shouldn't be
-there, remove it from the live object yourself. If the workload needs it, add it
-to git. The note covers entries of lists that the change sets. It doesn't name
-an annotation, and no note means only that kaddie-ui found no such entry.
+and git doesn't, and that the sync may remove it. The note covers lists that the
+change sets and that Kubernetes doesn't merge by key, such as `args` and the
+lists of a custom resource. It leaves out lists merged by key, such as
+containers, env vars, volumes and ports, where a sync keeps an entry added by
+hand. If an entry shouldn't be there, remove it from the live object yourself. If
+the workload needs it, add it to git. No note doesn't mean that the live object
+matches git.
 
 ## Network policies
 

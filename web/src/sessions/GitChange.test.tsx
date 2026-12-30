@@ -151,7 +151,7 @@ it.each<[string, Status['render'], string]>([
   expect(card.querySelector('.kube')?.textContent).toBe(line);
 });
 
-const env = (name: string) => ({ list: 'env', name, path: `spec.template.spec.containers[0].env[${name}]`, in: [{ list: 'containers', name: 'api' }] });
+const arg = (name: string) => ({ list: 'args', name, path: 'spec.template.spec.containers[0].args[0]', in: [{ list: 'containers', name: 'api' }] });
 
 it.each<[string, Partial<LiveComparison>, string | undefined]>([
   ['as expected', {}, undefined],
@@ -159,11 +159,11 @@ it.each<[string, Partial<LiveComparison>, string | undefined]>([
   ['missing', { state: 'Missing' }, 'This object isn’t in the cluster, though git expects it to be.'],
   ['no effect', { noEffect: true }, 'This change has no effect: the cluster already holds every value.'],
   ['not readable', { state: 'NotCompared', reason: 'Forbidden' }, 'Not compared: you can’t read this object.'],
-  ['one entry only the cluster has', { liveOnly: [env('A')] }, 'The cluster has env A on container api, and git doesn’t. Syncing this change may remove it.'],
+  ['one entry only the cluster has', { liveOnly: [arg('--a')] }, 'The cluster has args --a on container api, and git doesn’t. Syncing this change may remove it.'],
   [
     'several entries only the cluster has',
-    { liveOnly: [env('A'), env('B'), { list: 'volumes', name: 'tmp', path: 'spec.template.spec.volumes[0]', in: [] }] },
-    'The cluster has env A on container api, env B on container api and volumes tmp, and git doesn’t. Syncing this change may remove them.',
+    { liveOnly: [arg('--a'), arg('--b'), { list: 'rules', name: 'tmp', path: 'spec.rules[0]', in: [] }] },
+    'The cluster has args --a on container api, args --b on container api and rules tmp, and git doesn’t. Syncing this change may remove them.',
   ],
 ])('compares a request with the live object: %s', async (_, live, line) => {
   const { card } = await review({ status: rendered(request()), requests: [compared(live)] });

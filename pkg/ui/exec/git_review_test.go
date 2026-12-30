@@ -76,6 +76,8 @@ func (f *reviewKube) RoundTrip(req *http.Request) (*http.Response, error) {
 			`{"name":"secrets","kind":"Secret","namespaced":true},{"name":"pods","kind":"Pod","namespaced":true}]}`
 	case path == "/apis/apps/v1":
 		status, body = http.StatusOK, `{"kind":"APIResourceList","groupVersion":"apps/v1","resources":[{"name":"deployments","kind":"Deployment","namespaced":true}]}`
+	case path == "/apis/stable.example.com/v1":
+		status, body = http.StatusOK, `{"kind":"APIResourceList","groupVersion":"stable.example.com/v1","resources":[{"name":"crontabs","kind":"CronTab","namespaced":true}]}`
 	case exists:
 		status, body = http.StatusOK, object
 	}
@@ -282,7 +284,6 @@ func TestUT29_LiveComparison(t *testing.T) {
 	}
 	in := func(entries ...ListEntry) []ListEntry { return append([]ListEntry{}, entries...) }
 	const containers = "spec.template.spec.containers"
-	ports := `[{"name":"api","image":"api:1","ports":[{"containerPort":53,"protocol":"TCP"},{"containerPort":53,"protocol":"UDP"}]}]`
 
 	for name, tc := range map[string]struct {
 		request v1alpha1.RequestFields
@@ -302,20 +303,16 @@ func TestUT29_LiveComparison(t *testing.T) {
 			LiveComparison{State: LiveAsExpected, NoEffect: true}},
 		"an object the viewer can't read": {configMapPatch, map[string]string{configMapPath: liveConfigMap}, configMapPath,
 			LiveComparison{State: LiveNotCompared, Reason: NotComparedForbidden}},
-		"list entries only the cluster has": {
+		"entries only the cluster has in lists merged by key": {
 			pod(`{"containers":[{"name":"api","image":"api:2","env":[{"name":"A","value":"2"}]}],"volumes":[{"name":"data"}]}`),
-			map[string]string{deployment: deploymentWith(`[{"name":"mesh","image":"mesh:1"},{"name":"api","image":"api:1","imagePullPolicy":"IfNotPresent","env":[{"name":"A","value":"1"},{"name":"B","value":"1"}]}]`,
+			map[string]string{deployment: deploymentWith(`[{"name":"mesh","image":"mesh:1"},{"name":"api","image":"api:1","imagePullPolicy":"IfNotPresent","env":[{"name":"A","value":"1"},{"name":"B","value":"1"}],"ports":[{"containerPort":53,"protocol":"UDP"}]}]`,
 				`[{"name":"data","emptyDir":{}},{"name":"certs","emptyDir":{}}]`)}, "",
-			only(
-				LiveOnlyEntry{ListEntry{"containers", "mesh"}, containers + "[0]", in()},
-				LiveOnlyEntry{ListEntry{"env", "B"}, containers + "[1].env[1]", in(ListEntry{"containers", "api"})},
-				LiveOnlyEntry{ListEntry{"volumes", "certs"}, "spec.template.spec.volumes[1]", in()})},
-		"a nested list git doesn't have at all": {pod(`{"containers":[{"name":"api","image":"api:2"}]}`),
-			map[string]string{deployment: deploymentWith(`[{"name":"api","image":"api:1","env":[{"name":"B","value":"1"}]}]`, `[]`)}, "",
-			only(LiveOnlyEntry{ListEntry{"env", "B"}, containers + "[0].env[0]", in(ListEntry{"containers", "api"})})},
-		"two entries with one merge key": {pod(`{"containers":[{"name":"api","image":"api:2","ports":[{"containerPort":53,"protocol":"UDP"}]}]}`),
-			map[string]string{deployment: deploymentWith(ports, `[]`)}, "",
-			only(LiveOnlyEntry{ListEntry{"ports", "53"}, containers + "[0].ports[0]", in(ListEntry{"containers", "api"})})},
+			LiveComparison{State: LiveAsExpected}},
+		"a list of a custom resource": {
+			v1alpha1.RequestFields{Verb: v1alpha1.RequestVerbPatch, APIVersion: "stable.example.com/v1", Resource: "crontabs", Namespace: "prod", Name: "job",
+				PatchType: v1alpha1.PatchTypeMergePatch, Body: `{"spec":{"containers":[{"name":"a"}]}}`},
+			map[string]string{"/apis/stable.example.com/v1/namespaces/prod/crontabs/job": `{"apiVersion":"stable.example.com/v1","kind":"CronTab","metadata":{"name":"job","namespace":"prod"},"spec":{"containers":[{"name":"a"},{"name":"b"}]}}`}, "",
+			only(LiveOnlyEntry{ListEntry{"containers", "b"}, "spec.containers[1]", in()})},
 		"plain values": {pod(`{"containers":[{"name":"api","args":["--b"]}]}`),
 			map[string]string{deployment: deploymentWith(`[{"name":"api","args":["--a","--b"]}]`, `[]`)}, "",
 			only(LiveOnlyEntry{ListEntry{"args", "--a"}, containers + "[0].args[0]", in(ListEntry{"containers", "api"})})},
@@ -404,10 +401,9 @@ func TestUT29_DiffNamesWhatChangesInsideAList(t *testing.T) {
 			want:  []FieldChange{field(at+"[api].env[B].value", "", `"2"`)},
 		},
 		"a first entry only the cluster has": {
-			live:     `[` + mesh + `,{"name":"api","image":"api:1"}]`,
-			patch:    `[{"name":"api","image":"api:2"}]`,
-			want:     []FieldChange{field(at+"[mesh].image", `"mesh:1"`, ""), field(at+"[api].image", `"api:1"`, `"api:2"`)},
-			liveOnly: []string{"mesh"},
+			live:  `[` + mesh + `,{"name":"api","image":"api:1"}]`,
+			patch: `[{"name":"api","image":"api:2"}]`,
+			want:  []FieldChange{field(at+"[mesh].image", `"mesh:1"`, ""), field(at+"[api].image", `"api:1"`, `"api:2"`)},
 		},
 		"a value only the cluster has": {
 			live:  `[{"name":"api","image":"api:1","imagePullPolicy":"Always","resources":{"limits":{"memory":"64Mi"}}}]`,

@@ -55,7 +55,7 @@ func TestGT9_GT39_GT41_UT29_UT30_ReviewOfARenderedGitProposal(t *testing.T) {
 		newFile("chart/Chart.yaml", "apiVersion: v2\nname: shop\nversion: 0.1.0\n"),
 		newFile("chart/values.yaml", "tag: \"1.36\"\nextra: false\n"),
 		newFile("chart/templates/web.yaml", "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web}\nspec:\n  replicas: 0\n  selector: {matchLabels: {app: web}}\n"+
-			"  template:\n    metadata: {labels: {app: web}}\n    spec:\n      containers:\n        - {name: web, image: \"busybox:{{ .Values.tag }}\"}\n"),
+			"  template:\n    metadata: {labels: {app: web}}\n    spec:\n      containers:\n        - {name: web, image: \"busybox:{{ .Values.tag }}\", args: [sleep, \"3600\"]}\n"),
 		newFile("chart/templates/extra.yaml", "{{ if .Values.extra }}\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: extra}\ndata: {k: git}\n{{ end }}\n"),
 		newFile("plain/api.yaml", "{apiVersion: apps/v1, kind: Deployment, metadata: {name: api}, spec: {template: {spec: {serviceAccountName: api}}}}\n"))
 	g.giveCredentials(t)
@@ -71,7 +71,7 @@ func TestGT9_GT39_GT41_UT29_UT30_ReviewOfARenderedGitProposal(t *testing.T) {
 			return admin.Create(ctx, &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: ns}, Spec: appsv1.DeploymentSpec{
 				Replicas: ptrOf(int32(0)), Selector: &metav1.LabelSelector{MatchLabels: labels},
 				Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}, Spec: corev1.PodSpec{Containers: []corev1.Container{
-					{Name: "web", Image: "busybox:1.36", Env: []corev1.EnvVar{{Name: "HOTFIX", Value: "on"}}}}}}}})
+					{Name: "web", Image: "busybox:1.36", Args: []string{"sleep", "3600", "--hotfix"}}}}}}})
 		},
 		func() error {
 			return admin.Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "extra", Namespace: ns}, Data: map[string]string{"k": "live"}})
@@ -120,13 +120,13 @@ func TestGT9_GT39_GT41_UT29_UT30_ReviewOfARenderedGitProposal(t *testing.T) {
 		for i, r := range pv.Git.Requests {
 			switch pv.Git.Render.Requests[i].Name {
 			case "web":
-				if len(r.Live.LiveOnly) != 1 || r.Live.LiveOnly[0].List != "env" || r.Live.LiveOnly[0].Name != "HOTFIX" {
-					t.Errorf("web: %+v, want the env entry HOTFIX", r.Live)
+				if len(r.Live.LiveOnly) != 1 || r.Live.LiveOnly[0].List != "args" || r.Live.LiveOnly[0].Name != "--hotfix" {
+					t.Errorf("web: %+v, want the argument --hotfix", r.Live)
 				}
 				const container = "spec.template.spec.containers[web]"
-				if len(r.Diff) != 2 || r.Diff[0].Path != container+".env[HOTFIX].value" || r.Diff[0].After != nil ||
+				if len(r.Diff) != 2 || r.Diff[0].Path != container+".args" || string(r.Diff[0].After) != `["sleep","3600"]` ||
 					r.Diff[1].Path != container+".image" || string(r.Diff[1].Before) != `"busybox:1.36"` || string(r.Diff[1].After) != `"busybox:1.37"` {
-					t.Errorf("web: diff %+v, want HOTFIX removed and the new image", r.Diff)
+					t.Errorf("web: diff %+v, want --hotfix removed and the new image", r.Diff)
 				}
 			case "extra":
 				if r.Live.State != uiexec.LiveAlreadyExists {

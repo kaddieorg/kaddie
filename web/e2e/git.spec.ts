@@ -39,14 +39,14 @@ test('G1 UT29 UT30 a rendered change is reviewed, confirmed with its reasons and
   const cluster = part('In the cluster');
   await expect(cluster.locator('.reqhead')).toHaveText(`Change Deployment ${c.object}`);
   await expect(cluster.locator('tr', { hasText: 'busybox' }).locator('td')).toHaveText(['busybox:1.36', 'busybox:1.37']);
-  await expect(cluster.locator('tr', { hasText: 'HOTFIX' }).locator('td')).toHaveText(['on', 'Removed']);
+  await expect(cluster.locator('tr', { hasText: '--hotfix' }).locator('td')).toHaveText(['["sleep","3600","--hotfix"]', '["sleep","3600"]']);
   await expect(card.locator('p.risk')).toHaveText(/^High risk\. \S/);
 
   const approvals = () => watch.requests().filter((r) => r.method === 'POST' && r.url.endsWith('/approve'));
   await card.getByRole('button', { name: 'Open a pull request' }).click();
   const sure = card.locator('.sure');
   await expect(sure.getByText('Open a pull request anyway?')).toBeVisible();
-  for (const reason of ['The request changes what code a workload runs', 'The cluster has env HOTFIX on container web, and git doesn’t.']) {
+  for (const reason of ['The request changes what code a workload runs', 'The cluster has args --hotfix on container web, and git doesn’t.']) {
     await expect(sure.getByRole('listitem').filter({ hasText: reason }).locator('code')).toHaveText(`Deployment ${c.object}`);
   }
   await expectAccessible(page, 'the confirmation of a pull request');

@@ -183,8 +183,8 @@ type LiveComparison struct {
 	Reason string    `json:"reason,omitempty"`
 	// NoEffect: the live object already is what the patch would make it.
 	NoEffect bool `json:"noEffect"`
-	// LiveOnly are the entries that a list the patch sets lacks and the live
-	// list has.
+	// LiveOnly are the entries that a list the patch sets lacks, the live list
+	// has and a sync is expected to remove.
 	LiveOnly []LiveOnlyEntry `json:"liveOnly"`
 }
 

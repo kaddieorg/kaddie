@@ -176,7 +176,8 @@ func compareLive(req v1alpha1.RequestFields, live liveRead, root schema.Node) (L
 	return out, diff.changes
 }
 
-// liveOnlyWalk finds the entries of live lists that a merge patch would drop.
+// liveOnlyWalk finds the entries of live lists that a merge patch lacks and a
+// sync is expected to remove.
 type liveOnlyWalk struct {
 	found []LiveOnlyEntry
 	in    []ListEntry
@@ -217,13 +218,18 @@ func (w *liveOnlyWalk) replaced(path []fieldpath.Segment, patch, live any, node 
 }
 
 func (w *liveOnlyWalk) replacedList(path []fieldpath.Segment, patch, live []any, node schema.Node) {
+	// A sync keeps an entry added by hand to a list that is merged by key.
+	merge, mergeKey := node.ListMerge()
+	keyed := merge && mergeKey != ""
 	key := entryKeyField(node)
 	same := matchEntries(patch, live, key)
 	for i, l := range live {
 		at := append(slices.Clip(path), fieldpath.Segment{Key: strconv.Itoa(i), Elem: true})
 		entry := ListEntry{List: path[len(path)-1].Key, Name: entryName(l, key)}
 		if same[i] == noEntry {
-			w.found = append(w.found, LiveOnlyEntry{ListEntry: entry, Path: fieldpath.Format(at), In: append([]ListEntry{}, w.in...)})
+			if !keyed {
+				w.found = append(w.found, LiveOnlyEntry{ListEntry: entry, Path: fieldpath.Format(at), In: append([]ListEntry{}, w.in...)})
+			}
 			continue
 		}
 		w.in = append(w.in, entry)

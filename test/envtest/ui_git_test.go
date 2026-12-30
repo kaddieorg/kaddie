@@ -76,11 +76,13 @@ func TestGT39_GT41_UT29_UT30_AViewerWithoutWriteAccessReviewsAndApproves(t *test
 	rig := newUIRig(t, "git-review", nil)
 	token, user := uiOperator(t, "git-review", reviewerRules()...)
 	mustCreateCM(t, rig.ns, "live", "1")
-	if err := k8s.Create(ctx, labelledDeployment("api", rig.ns, "git-review", "example.com/api:1", 1)); err != nil {
+	deployment := labelledDeployment("api", rig.ns, "git-review", "example.com/api:1", 1)
+	deployment.Spec.Template.Spec.Containers[0].Args = []string{"--hotfix"}
+	if err := k8s.Create(ctx, deployment); err != nil {
 		t.Fatal(err)
 	}
 	image := v1.APIRequest{RequestFields: v1.RequestFields{Verb: "patch", APIVersion: "apps/v1", Resource: "deployments", Namespace: rig.ns, Name: "api",
-		PatchType: v1.PatchTypeMergePatch, Body: `{"spec":{"template":{"spec":{"containers":[{"name":"sidecar","image":"example.com/sidecar:1"}]}}}}`}}
+		PatchType: v1.PatchTypeMergePatch, Body: `{"spec":{"template":{"spec":{"containers":[{"name":"c","image":"example.com/api:2","args":["--verbose"]}]}}}}`}}
 	named := cmCreate(rig.ns, "live", "2")
 	named.Name = "live"
 	requests := []v1.APIRequest{image, named, cmPatch(rig.ns, "gone", "2"), cmPatch(rig.ns, "live", "2")}
@@ -111,9 +113,8 @@ func TestGT39_GT41_UT29_UT30_AViewerWithoutWriteAccessReviewsAndApproves(t *test
 	}
 
 	live := func(i int) uiexec.LiveComparison { return pv.Git.Requests[i].Live }
-	container := labelledDeployment("api", rig.ns, "", "", 1).Spec.Template.Spec.Containers[0].Name
-	if got := live(0).LiveOnly; len(got) != 1 || got[0].List != "containers" || got[0].Name != container {
-		t.Errorf("entries only the cluster has: %+v, want the container %s", got, container)
+	if got := live(0).LiveOnly; len(got) != 1 || got[0].List != "args" || got[0].Name != "--hotfix" {
+		t.Errorf("entries only the cluster has: %+v, want the argument --hotfix", got)
 	}
 	if live(1).State != uiexec.LiveAlreadyExists || live(2).State != uiexec.LiveMissing || live(3).Differs() || pv.Git.LiveDiffers != 3 {
 		t.Errorf("live comparisons %+v, %+v, %+v, %d differ", live(1), live(2), live(3), pv.Git.LiveDiffers)

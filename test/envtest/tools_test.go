@@ -617,8 +617,8 @@ func isReason(err error, reason string) bool {
 func TestTools_TT10_OnlyTheAgentWithTheToolsAudience(t *testing.T) {
 	r := newToolsRig(t)
 	cs := authnClientset(t)
-	get := func(token string, headers bool) (int, api.ErrorBody) {
-		req, _ := http.NewRequest(http.MethodGet, r.srv.URL+api.PathMode, nil)
+	getPath := func(path, token string, headers bool) (int, api.ErrorBody) {
+		req, _ := http.NewRequest(http.MethodGet, r.srv.URL+path, nil)
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -635,6 +635,12 @@ func TestTools_TT10_OnlyTheAgentWithTheToolsAudience(t *testing.T) {
 		var body api.ErrorBody
 		_ = json.Unmarshal(b, &body)
 		return resp.StatusCode, body
+	}
+	get := func(token string, headers bool) (int, api.ErrorBody) { return getPath(api.PathMode, token, headers) }
+	for sa, want := range map[string]int{"kaddie-ui": http.StatusOK, "kaddie-agent": http.StatusUnauthorized} {
+		if code, _ := getPath(api.PathUICatalog, saToken(t, cs, systemNamespace, sa, authn.ToolsAudience), true); code != want {
+			t.Errorf("%s token on kaddie-ui's catalog route: %d, want %d", sa, code, want)
+		}
 	}
 	if code, _ := get(saToken(t, cs, systemNamespace, "kaddie-agent", authn.ToolsAudience), true); code != http.StatusOK {
 		t.Errorf("agent token for kaddie-tools: %d", code)

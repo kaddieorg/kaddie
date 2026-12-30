@@ -306,7 +306,7 @@ func TestService_ACacheThatCantBeUsedTakesOnlyTheSourceOffline(t *testing.T) {
 	r := newRig(t, options{})
 	r.cache = filepath.Join(r.creds, "127.0.0.1")
 	r.start(options{})
-	if got := fmt.Sprint(r.reg.Store().Current().API().Unavailable); got != "[{git  ConfigInvalid}]" {
+	if got := fmt.Sprint(r.reg.Store().Current().API().Unavailable); got != "[{git  ConfigInvalid }]" {
 		t.Errorf("unavailable = %s", got)
 	}
 }

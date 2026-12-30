@@ -72,7 +72,7 @@ func TestTT1_CatalogOrderAndUnavailable(t *testing.T) {
 	if len(c.Sources) != 1 || c.Sources[0] != (api.SourceSummary{Name: "graf", Summary: "Grafana dashboards and Loki logs"}) {
 		t.Errorf("sources = %+v: only available mcp sources", c.Sources)
 	}
-	want := []api.Unavailable{{Source: "paused", Reason: api.AvailDisabled}, {Source: "late", Reason: api.AvailUnreachable}}
+	want := []api.Unavailable{{Source: "paused", Type: "http", Reason: api.AvailDisabled}, {Source: "late", Type: "mcp", Reason: api.AvailUnreachable}}
 	if fmt.Sprint(c.Unavailable) != fmt.Sprint(want) {
 		t.Errorf("unavailable = %+v, want %+v", c.Unavailable, want)
 	}
@@ -450,7 +450,7 @@ sources:
 	if got := wires(c.Deferred); got != "graf__q" {
 		t.Errorf("deferred = %s", got)
 	}
-	want := "[{badtool  ConfigInvalid} {badurl  ConfigInvalid} {ftp  ConfigInvalid} {sources[3]  ConfigInvalid} {twin  ConfigInvalid} {twin  ConfigInvalid} {foo  ConfigInvalid} {foo-ca  ConfigInvalid} {refused  ConfigInvalid}]"
+	want := "[{badtool  ConfigInvalid http} {badurl  ConfigInvalid mcp} {ftp  ConfigInvalid } {sources[3]  ConfigInvalid mcp} {twin  ConfigInvalid mcp} {twin  ConfigInvalid mcp} {foo  ConfigInvalid mcp} {foo-ca  ConfigInvalid mcp} {refused  ConfigInvalid mcp}]"
 	if got := fmt.Sprint(c.Unavailable); got != want {
 		t.Errorf("unavailable = %s, want %s", got, want)
 	}
@@ -476,7 +476,7 @@ func TestConfigInvalid_ASourceTypeThisBuildLacks(t *testing.T) {
 	r := newRig(t, `sources: [ { name: a, type: http, url: "https://a.example" }, { name: b, type: mcp, url: "https://b.example" } ]`, func(r *rig) {
 		r.types = registry.Factories{config.TypeHTTP: r.factory, config.TypeGit: r.factory}
 	})
-	if got := fmt.Sprint(r.catalog().Unavailable); got != "[{b  ConfigInvalid}]" {
+	if got := fmt.Sprint(r.catalog().Unavailable); got != "[{b  ConfigInvalid mcp}]" {
 		t.Errorf("unavailable = %s", got)
 	}
 	if l := r.sourceLine("b"); l == nil || !strings.Contains(fmt.Sprint(l["error"]), "sources[1].type") || !strings.Contains(fmt.Sprint(l["error"]), "not built into") {

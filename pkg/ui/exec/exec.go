@@ -195,8 +195,6 @@ func (e *Engine) viewerSession(w http.ResponseWriter, r *http.Request) (*session
 	return s, true
 }
 
-const codeForbidden = "Forbidden"
-
 func (e *Engine) fail(w http.ResponseWriter, r *http.Request, err error, code string) {
 	switch {
 	case errors.Is(err, errUnauthenticated):
@@ -206,7 +204,7 @@ func (e *Engine) fail(w http.ResponseWriter, r *http.Request, err error, code st
 	case errors.Is(err, errBadPage):
 		server.WriteError(w, r, http.StatusBadRequest, server.CodeBadRequest, "the continue token is not valid any more; list again from the start")
 	case errors.Is(err, errForbidden):
-		server.WriteError(w, r, http.StatusForbidden, codeForbidden, "you are not allowed to read this proposal")
+		server.WriteError(w, r, http.StatusForbidden, server.CodeForbidden, "you are not allowed to read this proposal")
 	case errors.Is(err, context.Canceled):
 		server.WriteError(w, r, http.StatusServiceUnavailable, code, "the request was cancelled")
 	default:

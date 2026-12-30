@@ -72,6 +72,7 @@ spec:
             - { name: oidc-ca, mountPath: {{ index $paths "oidc-ca" }}, readOnly: true }
             {{- end }}
             - { name: sessions-token, mountPath: {{ index $paths "sessions-token" }}, readOnly: true }
+            - { name: tools-token, mountPath: {{ index $paths "tools-token" }}, readOnly: true }
             - { name: kaddie-ca, mountPath: {{ index $paths "kaddie-ca" }}, readOnly: true }
             - { name: kube-ca, mountPath: {{ index $paths "kube-ca" }}, readOnly: true }
             {{- if $podTLS }}
@@ -100,6 +101,10 @@ spec:
           projected:
             sources:
               - serviceAccountToken: { path: kaddie-sessions, audience: kaddie-sessions, expirationSeconds: 3600 }
+        - name: tools-token
+          projected:
+            sources:
+              - serviceAccountToken: { path: kaddie-tools, audience: kaddie-tools, expirationSeconds: 3600 }
         - name: kaddie-ca
           secret: { secretName: kaddie-ca, items: [{ key: ca.crt, path: ca.crt }] }
         # Automount is off, so the in-cluster CA file doesn't exist.

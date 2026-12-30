@@ -11,6 +11,7 @@ data:
       scopes: [openid, email, groups]                   # Scopes requested at sign-in.
       clientSecretRef: { name: kaddie-ui-oidc, key: clientSecret } # Only for providers that require a confidential client.
     sessionsURL: https://kaddie-sessions.kaddie-system.svc:8443 # Where sessions requests go, with kaddie-ui's own token and an assertion.
+    toolsURL: https://kaddie-tools.kaddie-system.svc:8443 # Where the tool and repository health is read, with kaddie-ui's own token for kaddie-tools.
     inboxRefreshSeconds: 30                             # How often the inbox re-reads its sources.
     recurrenceThreshold: 2                              # Sessions in the window before the recurrence view flags a pattern.
     maxConcurrentPreviews: 8                            # Proposal previews run in parallel per replica.

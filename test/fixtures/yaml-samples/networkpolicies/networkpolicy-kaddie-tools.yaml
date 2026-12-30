@@ -11,8 +11,8 @@ spec:
   ingress:
     - from:
         - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: kaddie-agent
+            matchExpressions:
+              - { key: app.kubernetes.io/name, operator: In, values: [kaddie-ui, kaddie-agent] }
       ports:
         - { protocol: TCP, port: 8443 }
     - from:

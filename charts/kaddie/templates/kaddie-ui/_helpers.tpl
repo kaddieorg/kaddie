@@ -40,6 +40,7 @@ app.kubernetes.io/name: kaddie-ui
   "oidc" "/var/run/secrets/kaddie/oidc"
   "oidc-ca" "/var/run/secrets/kaddie/oidc-ca"
   "sessions-token" "/var/run/secrets/kaddie/tokens"
+  "tools-token" "/var/run/secrets/kaddie/tools-token"
   "kaddie-ca" "/var/run/secrets/kaddie/ca"
   "kube-ca" "/var/run/secrets/kaddie/kube-ca"
   "tls" "/var/run/secrets/kaddie/tls") -}}
@@ -59,6 +60,7 @@ app.kubernetes.io/name: kaddie-ui
 {{- $cfg := dict
   "oidc" $oidc
   "sessionsURL" (printf "https://kaddie-sessions.%s.svc:%d" (include "kaddie.namespace" .) (int .Values.sessions.api.port))
+  "toolsURL" (printf "https://kaddie-tools.%s.svc:%d" (include "kaddie.namespace" .) (int (include "kaddie.tools.apiPort" .)))
   "inboxRefreshSeconds" $u.inboxRefreshSeconds
   "recurrenceThreshold" $u.recurrenceThreshold
   "maxConcurrentPreviews" $u.maxConcurrentPreviews

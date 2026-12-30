@@ -33,7 +33,7 @@ func TestRun_ExitCodes(t *testing.T) {
 	})
 	t.Run("missing client ID names the key", func(t *testing.T) {
 		p := filepath.Join(t.TempDir(), "config.yaml")
-		if err := os.WriteFile(p, []byte("oidc:\n  issuer: https://i\nsessionsURL: https://s\n"), 0o600); err != nil {
+		if err := os.WriteFile(p, []byte("oidc:\n  issuer: https://i\nsessionsURL: https://s\ntoolsURL: https://t\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		code, msg := startup(t, "--config", p, "--kube-apiserver", "https://k")
@@ -44,7 +44,7 @@ func TestRun_ExitCodes(t *testing.T) {
 	t.Run("no kube-apiserver address", func(t *testing.T) {
 		t.Setenv("KUBERNETES_SERVICE_HOST", "")
 		p := filepath.Join(t.TempDir(), "config.yaml")
-		if err := os.WriteFile(p, []byte("oidc:\n  issuer: https://i\n  clientID: x\nsessionsURL: https://s\n"), 0o600); err != nil {
+		if err := os.WriteFile(p, []byte("oidc:\n  issuer: https://i\n  clientID: x\nsessionsURL: https://s\ntoolsURL: https://t\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		code, msg := startup(t, "--config", p)

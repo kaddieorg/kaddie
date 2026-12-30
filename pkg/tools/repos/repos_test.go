@@ -33,9 +33,9 @@ func (noCRDs) CRD(context.Context, schema.GroupKind) (*apiextensionsv1.CustomRes
 	return nil, nil
 }
 
-// tools builds the tools on a git source that reads from host, whose
-// credential is in place, with registered in the SREConfig.
-func tools(t *testing.T, host *githost.Host, registered ...v1alpha1.Repository) map[string]catalog.Builtin {
+// deps reads from host, whose credential is in place, with registered in the
+// SREConfig.
+func deps(t *testing.T, host *githost.Host, registered ...v1alpha1.Repository) repos.Deps {
 	t.Helper()
 	creds := t.TempDir()
 	if err := os.WriteFile(filepath.Join(creds, "127.0.0.1"), []byte(githost.Token), 0o600); err != nil {
@@ -61,8 +61,13 @@ func tools(t *testing.T, host *githost.Host, registered ...v1alpha1.Repository) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	return repos.Deps{Repositories: read, Git: service, GitCredentialsSecret: "kaddie-git-credentials", Redactor: red, Log: log}
+}
+
+func tools(t *testing.T, host *githost.Host, registered ...v1alpha1.Repository) map[string]catalog.Builtin {
+	t.Helper()
 	out := map[string]catalog.Builtin{}
-	for _, b := range repos.Tools(repos.Deps{Repositories: read, Git: service, GitCredentialsSecret: "kaddie-git-credentials", Redactor: red, Log: log}) {
+	for _, b := range repos.Tools(deps(t, host, registered...)) {
 		out[b.Def.WireName] = b
 	}
 	if _, err := catalog.New([]catalog.Builtin{out["list_repositories"]}, nil, nil); err != nil {
@@ -184,5 +189,28 @@ func TestListRepositories_NothingRegistered(t *testing.T) {
 	res, err := tools(t, githost.New(t))["list_repositories"].Handle(context.Background(), catalog.Call{Args: json.RawMessage(`{}`)})
 	if err != nil || res.Content != `{"repositories":[]}` {
 		t.Errorf("%q, %v", res.Content, err)
+	}
+}
+
+func TestHealth_RowsAreRedacted(t *testing.T) {
+	host := githost.New(t)
+	host.Repo(t, "ok.git").Commit("a.yaml", "a: 1\n")
+	planted := "ghp_" + strings.Repeat("a1B2", 9)
+	inURL := registration("in-url", host.URL+"/"+planted+".git")
+	inBranch := registration("in-branch", host.URL+"/ok.git")
+	inBranch.TargetBranch = planted
+	inArgs := registration("in-args", host.URL+"/ok.git")
+	inArgs.DeployPaths = []v1alpha1.DeployPath{{Name: "app", Path: "app", Tool: "helm", ExtraArgs: []string{"--set", "token=" + planted}}}
+
+	rows, err := deps(t, host, inURL, inBranch, inArgs).Health(context.Background())
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("%d rows, %v", len(rows), err)
+	}
+	b, err := json.Marshal(rows)
+	if err != nil || strings.Contains(string(b), planted) {
+		t.Errorf("the planted credential is in the rows (%v):\n%s", err, b)
+	}
+	if rows[0].Reason == "" || rows[1].Reason == "" || !rows[2].TipReadable {
+		t.Errorf("rows = %+v", rows)
 	}
 }

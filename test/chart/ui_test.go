@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -65,17 +66,16 @@ func TestUI_ReadinessProbeOutlastsAStartupCheck(t *testing.T) {
 	}
 }
 
-func TestUT1_UIMountsOnlyItsSessionsTokenAndCAs(t *testing.T) {
+func TestUT1_UIMountsOnlyItsTwoTokensAndCAs(t *testing.T) {
 	spec := podSpec(t, uiDeployment(t, uiArgs...))
 
-	var projected int
+	var audiences []string
 	for _, v := range spec["volumes"].([]any) {
 		m := v.(map[string]any)
 		p, ok := m["projected"].(map[string]any)
 		if !ok {
 			continue
 		}
-		projected++
 		sources := p["sources"].([]any)
 		if len(sources) != 1 {
 			t.Fatalf("projected volume %v has %d sources, want 1", m["name"], len(sources))
@@ -84,12 +84,13 @@ func TestUT1_UIMountsOnlyItsSessionsTokenAndCAs(t *testing.T) {
 		if !ok {
 			t.Fatalf("projected volume %v isn't a service account token", m["name"])
 		}
-		if tok["audience"] != "kaddie-sessions" || tok["path"] != "kaddie-sessions" || toInt64(tok["expirationSeconds"]) != 3600 {
-			t.Errorf("projected token = %v, want audience and path kaddie-sessions for 3600s", tok)
+		if tok["path"] != tok["audience"] || toInt64(tok["expirationSeconds"]) != 3600 {
+			t.Errorf("projected token = %v, want its audience as path, for 3600s", tok)
 		}
+		audiences = append(audiences, tok["audience"].(string))
 	}
-	if projected != 1 {
-		t.Errorf("%d projected volumes, want exactly the sessions token", projected)
+	if slices.Sort(audiences); !slices.Equal(audiences, []string{"kaddie-sessions", "kaddie-tools"}) {
+		t.Errorf("projected tokens for %v, want kaddie-sessions and kaddie-tools", audiences)
 	}
 
 	ca := volumeNamed(spec, "kaddie-ca")["secret"].(map[string]any)
@@ -193,6 +194,7 @@ func TestUI_ConfigPathsAreTheMountedOnes(t *testing.T) {
 			files := map[string]string{
 				cfg.CAFile:                "kaddie-ca",
 				cfg.SessionsTokenFile:     "sessions-token",
+				cfg.ToolsTokenFile:        "tools-token",
 				cfg.OIDC.ClientSecretFile: "oidc",
 			}
 			if tc.name != "ingress" {

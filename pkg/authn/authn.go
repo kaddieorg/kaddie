@@ -1,9 +1,10 @@
-// Package authn decides who is calling kaddie-sessions and what they may do.
+// Package authn decides who is calling kaddie-sessions or kaddie-tools and what
+// they may do.
 //
 // Two callers are trusted, kaddie-agent and kaddie-ui, each by a
-// ServiceAccount token bound to the audience kaddie-sessions. A human reaches
-// the API only through kaddie-ui, which states the human's identity in the
-// Kaddie-Assertion header; authorization and transcript visibility are asked
+// ServiceAccount token bound to the called component's audience. A human reaches
+// kaddie-sessions only through kaddie-ui, which states the human's identity in
+// the Kaddie-Assertion header; authorization and transcript visibility are asked
 // of the kube-apiserver with SubjectAccessReview. Nothing here keeps a list of
 // users or groups.
 package authn
@@ -83,6 +84,9 @@ const (
 	RouteAgent RouteClass = iota + 1
 	// RouteHuman is every other /v1 route: kaddie-ui with an assertion.
 	RouteHuman
+	// RouteUI is /v1/ui/* of kaddie-tools: kaddie-ui for itself. It checks the
+	// viewer before it calls.
+	RouteUI
 )
 
 // Identity is a human as the kube-apiserver's SelfSubjectReview reports them.

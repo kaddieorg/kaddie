@@ -16,6 +16,9 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "kaddie.agent.selectorLabels" . | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "kaddie.ui.selectorLabels" . | nindent 14 }}
       ports:
         - { protocol: TCP, port: {{ include "kaddie.tools.apiPort" . }} }
     {{- include "kaddie.networkPolicy.metricsIngress" . | nindent 4 }}

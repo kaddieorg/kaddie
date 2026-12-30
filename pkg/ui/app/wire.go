@@ -14,7 +14,7 @@ import (
 
 func wireAuthAndProxy(cfg *Config, f Flags, srv *server.Server, log *slog.Logger, gate *startup.Gate) error {
 	kubeRT := upstream.NewTransport(f.KubeCAFile, upstream.Options{})
-	sessionsRT := upstream.NewTransport(cfg.CAFile, upstream.Options{})
+	componentRT := upstream.NewTransport(cfg.CAFile, upstream.Options{})
 	token := upstream.NewTokenFile(cfg.SessionsTokenFile)
 
 	issuer := authn.NewIssuer(authn.IssuerConfig{
@@ -40,7 +40,8 @@ func wireAuthAndProxy(cfg *Config, f Flags, srv *server.Server, log *slog.Logger
 	px, err := proxy.New(proxy.Deps{
 		Log: log, Metrics: srv.Metrics, Version: version.Version, Reviewer: reviewer,
 		KubeAPIServer: f.KubeAPIServer, KubeTransport: kubeRT,
-		SessionsURL: cfg.SessionsURL, SessionsTransport: sessionsRT, Token: token,
+		SessionsURL: cfg.SessionsURL, SessionsTransport: componentRT, Token: token,
+		ToolsURL: cfg.ToolsURL, ToolsTransport: componentRT, ToolsToken: upstream.NewTokenFile(cfg.ToolsTokenFile),
 	})
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBadConfig, err)
@@ -51,7 +52,7 @@ func wireAuthAndProxy(cfg *Config, f Flags, srv *server.Server, log *slog.Logger
 		Issuer: issuer.Load, IssuerURL: cfg.OIDC.Issuer, ClientID: cfg.OIDC.ClientID,
 		SecretFile: cfg.OIDC.ClientSecretFile, SecretName: cfg.OIDC.ClientSecretName,
 		KubeAPIServer: f.KubeAPIServer, KubeTransport: kubeRT,
-		SessionsURL: cfg.SessionsURL, SessionsTransport: sessionsRT, Token: token,
+		SessionsURL: cfg.SessionsURL, SessionsTransport: componentRT, Token: token,
 	})...)
 	return nil
 }

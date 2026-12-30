@@ -1,6 +1,6 @@
-// Package api is the wire contract between kaddie-agent and kaddie-tools:
-// HTTP+JSON over TLS on port 8443 (kaddie-tools tab §9.1, §13). The server in
-// pkg/tools/server and the client in pkg/agent/tools both use these types.
+// Package api is the wire contract of kaddie-tools: HTTP+JSON over TLS on port
+// 8443 (kaddie-tools tab §9.1, §13). The server in pkg/tools/server, the
+// client in pkg/agent/tools and kaddie-ui's proxy use it.
 package api
 
 import (
@@ -30,6 +30,10 @@ const (
 	// PathCallPrefix + wireName + PathCallSuffix calls a tool.
 	PathCallPrefix = "/v1/tools/"
 	PathCallSuffix = ":call"
+
+	// kaddie-ui's routes, which take no session or run.
+	PathUICatalog      = "/v1/ui/catalog"
+	PathUIRepositories = "/v1/ui/repositories"
 )
 
 // MaxRequestBytes caps a request body (§13.1): it fits the largest proposal.
@@ -55,6 +59,8 @@ type Unavailable struct {
 	Source string `json:"source"`
 	Tool   string `json:"tool,omitempty"`
 	Reason string `json:"reason"`
+	// Type is mcp or http, for a whole external source.
+	Type string `json:"type,omitempty"`
 }
 
 // SourceSummary describes one available deferred source for search_tools: the
@@ -87,6 +93,27 @@ type Catalog struct {
 	Unavailable []Unavailable   `json:"unavailable"`
 	// Repositories are those registered when the catalog was served.
 	Repositories []Repository `json:"repositories"`
+}
+
+// RepositoryHealth is whether a registered repository can be read now. Its
+// strings are redacted like any read.
+type RepositoryHealth struct {
+	Name         string `json:"name"`
+	URL          string `json:"url"`
+	TargetBranch string `json:"targetBranch"`
+	Credential   bool   `json:"credential"`
+	TipReadable  bool   `json:"tipReadable"`
+	TipSHA       string `json:"tipSHA,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+	Message      string `json:"message,omitempty"`
+}
+
+// Repositories is GET /v1/ui/repositories.
+type Repositories struct {
+	// CredentialsSecret is the name of the Secret with the git hosts' credentials.
+	CredentialsSecret string             `json:"credentialsSecret"`
+	ReadAt            time.Time          `json:"readAt"`
+	Repositories      []RepositoryHealth `json:"repositories"`
 }
 
 type CallRequest struct {

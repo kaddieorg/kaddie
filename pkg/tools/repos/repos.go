@@ -1,6 +1,6 @@
-// Package repos serves list_repositories (GitOps §13.1):
-// what SREConfig/default registers, as it is at each call, redacted like any
-// cluster read (base §10.3).
+// Package repos serves list_repositories (GitOps §13.1) and kaddie-ui's
+// repository health: what SREConfig/default registers, as it is at each call,
+// redacted like any cluster read (base §10.3).
 package repos
 
 import (
@@ -89,21 +89,25 @@ func (d Deps) Registered(ctx context.Context) ([]api.Repository, error) {
 	return out, nil
 }
 
-type row struct {
-	Name         string `json:"name"`
-	URL          string `json:"url"`
-	TargetBranch string `json:"targetBranch"`
-	Credential   bool   `json:"credential"`
-	TipReadable  bool   `json:"tipReadable"`
-	TipSHA       string `json:"tipSHA,omitempty"`
-	Reason       string `json:"reason,omitempty"`
-	Message      string `json:"message,omitempty"`
-}
-
 func (d Deps) listRepositories(ctx context.Context, _ catalog.Call) (catalog.Result, error) {
-	live, shown, err := d.read(ctx)
+	rows, err := d.Health(ctx)
 	if err != nil {
 		return catalog.Result{}, err
+	}
+	content, err := catalog.JSON(struct {
+		Repositories []api.RepositoryHealth `json:"repositories"`
+	}{rows})
+	if err != nil {
+		return catalog.Result{}, err
+	}
+	return catalog.Result{ContentType: "application/json", Content: content, Attribution: attribution.None()}, nil
+}
+
+// Health reads the tip of each registered repository, in the order of SREConfig.
+func (d Deps) Health(ctx context.Context) ([]api.RepositoryHealth, error) {
+	live, shown, err := d.read(ctx)
+	if err != nil {
+		return nil, err
 	}
 	tips := ctx
 	if deadline, ok := ctx.Deadline(); ok {
@@ -111,11 +115,11 @@ func (d Deps) listRepositories(ctx context.Context, _ catalog.Call) (catalog.Res
 		tips, cancel = context.WithDeadline(ctx, deadline.Add(-answerTime))
 		defer cancel()
 	}
-	rows := make([]row, len(live))
+	rows := make([]api.RepositoryHealth, len(live))
 	free := make(chan struct{}, tipsAtOnce)
 	var wg sync.WaitGroup
 	for i, r := range live {
-		rows[i] = row{Name: shown[i].Name, URL: shown[i].URL, TargetBranch: shown[i].TargetBranch, Credential: d.Git.HasCredential(r.URL)}
+		rows[i] = api.RepositoryHealth{Name: shown[i].Name, URL: shown[i].URL, TargetBranch: shown[i].TargetBranch, Credential: d.Git.HasCredential(r.URL)}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -129,23 +133,17 @@ func (d Deps) listRepositories(ctx context.Context, _ catalog.Call) (catalog.Res
 	}
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
-		return catalog.Result{}, err
+		return nil, err
 	}
 	for i := range rows {
 		if rows[i].Message, err = d.Redactor.RedactText(ctx, rows[i].Message); err != nil {
-			return catalog.Result{}, err
+			return nil, err
 		}
 	}
-	content, err := catalog.JSON(struct {
-		Repositories []row `json:"repositories"`
-	}{rows})
-	if err != nil {
-		return catalog.Result{}, err
-	}
-	return catalog.Result{ContentType: "application/json", Content: content, Attribution: attribution.None()}, nil
+	return rows, nil
 }
 
-func (d Deps) readTip(ctx context.Context, repository string, into *row) {
+func (d Deps) readTip(ctx context.Context, repository string, into *api.RepositoryHealth) {
 	if ctx.Err() != nil {
 		into.Reason, into.Message = api.ReasonTimeout, "the tip wasn't read: the call ran out of time before this repository's turn. Call again."
 		return

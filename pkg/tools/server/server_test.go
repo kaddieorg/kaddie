@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -82,6 +83,7 @@ type rig struct {
 	store   *catalog.Store
 	metrics *server.Metrics
 	repos   func(context.Context) ([]api.Repository, error)
+	health  func(context.Context) ([]api.RepositoryHealth, error)
 	logs    *bytes.Buffer
 }
 
@@ -189,7 +191,8 @@ func newRig(t *testing.T, limits server.Limits) *rig {
 				return nil, nil
 			}
 			return r.repos(ctx)
-		}, Metrics: r.metrics, Log: log,
+		}, RepositoryHealth: func(ctx context.Context) ([]api.RepositoryHealth, error) { return r.health(ctx) },
+		GitCredentialsSecret: "kaddie-git-credentials", Metrics: r.metrics, Log: log,
 	})
 	r.ts = httptest.NewServer(r.srv.Handler())
 	t.Cleanup(r.ts.Close)
@@ -301,6 +304,42 @@ func TestTT10_TokensAndIDs(t *testing.T) {
 	}
 	if p := r.call("echo", `{"text":"x"}`, opts{token: "agent-both"}); p.status != http.StatusOK {
 		t.Errorf("a token for both audiences: %d %s", p.status, p.body)
+	}
+}
+
+func TestUIRoutes_AnswerOnlyKaddieUIAndAlsoWhileHalted(t *testing.T) {
+	r := newRig(t, server.Limits{})
+	row := api.RepositoryHealth{Name: "infra", URL: "https://git.example.com/infra.git", TargetBranch: "main", Credential: true, TipReadable: true, TipSHA: "abc"}
+	r.health = func(context.Context) ([]api.RepositoryHealth, error) { return []api.RepositoryHealth{row}, nil }
+	asUI := opts{token: "ui-tools", session: "-", run: "-"}
+	for _, mode := range []v1alpha1.Mode{v1alpha1.ModeEnabled, v1alpha1.ModeHalted} {
+		r.mode.set(mode)
+		for _, path := range []string{api.PathUICatalog, api.PathUIRepositories} {
+			for _, tok := range []string{agentTok, "sessions", "default", "other-sa", "garbage"} {
+				if p := r.do("GET", path, opts{token: tok}); p.status != http.StatusUnauthorized || p.err(t).Reason != api.ReasonUnauthenticated {
+					t.Errorf("%s: %s with token %s: %d %s", mode, path, tok, p.status, p.body)
+				}
+			}
+		}
+		var cat api.Catalog
+		if p := r.do("GET", api.PathUICatalog, asUI); p.status != http.StatusOK || json.Unmarshal(p.body, &cat) != nil || len(cat.Tools) == 0 {
+			t.Errorf("%s: catalog: %d %s", mode, p.status, p.body)
+		}
+		var got api.Repositories
+		p := r.do("GET", api.PathUIRepositories, asUI)
+		if p.status != http.StatusOK || json.Unmarshal(p.body, &got) != nil {
+			t.Fatalf("%s: repositories: %d %s", mode, p.status, p.body)
+		}
+		if got.CredentialsSecret != "kaddie-git-credentials" || time.Since(got.ReadAt).Abs() > time.Minute || !slices.Equal(got.Repositories, []api.RepositoryHealth{row}) {
+			t.Errorf("%s: repositories = %+v", mode, got)
+		}
+	}
+
+	r.health = func(context.Context) ([]api.RepositoryHealth, error) {
+		return nil, errors.New("connection to etcd refused")
+	}
+	if p := r.do("GET", api.PathUIRepositories, asUI); p.status/100 != 5 || strings.Contains(string(p.body), "etcd") {
+		t.Errorf("SREConfig can't be read: %d %s", p.status, p.body)
 	}
 }
 

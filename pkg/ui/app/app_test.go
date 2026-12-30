@@ -21,6 +21,7 @@ oidc:
   issuer: https://issuer.example.com
   clientID: kaddie-ui
 sessionsURL: https://kaddie-sessions.kaddie-system.svc:8443
+toolsURL: https://kaddie-tools.kaddie-system.svc:8443
 `
 
 func writeConfig(t *testing.T, body string) string {
@@ -46,6 +47,7 @@ func TestConfigDefaultsAndRefusals(t *testing.T) {
 		{"issuer not a URL", "oidc:\n  issuer: issuer.example.com\n  clientID: x\nsessionsURL: https://s\n", "oidc.issuer"},
 		{"missing client ID", "oidc:\n  issuer: https://i\nsessionsURL: https://s\n", "oidc.clientID"},
 		{"missing sessions URL", "oidc:\n  issuer: https://i\n  clientID: x\n", "sessionsURL"},
+		{"missing tools URL", "oidc:\n  issuer: https://i\n  clientID: x\nsessionsURL: https://s\n", "toolsURL"},
 		{"half a TLS pair", validConfig + "tls:\n  keyFile: \"\"\n", "tls"},
 		{"no previews", validConfig + "maxConcurrentPreviews: 0\n", "maxConcurrentPreviews"},
 		{"same listeners", validConfig + "listen: :9090\n", "metricsListen"},

@@ -94,6 +94,8 @@ type InvalidSource struct {
 	// Name is the source's name, cut to catalog.MaxNameBytes, or sources[i]
 	// when it has none.
 	Name string
+	// Type is http or mcp, or empty when the entry doesn't say one of them.
+	Type SourceType
 	Err  *Error
 }
 

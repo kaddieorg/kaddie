@@ -244,6 +244,7 @@ func New(cfg Config) (*App, error) {
 			Reviewer: authn.NewKubeTokenReviewer(kube), Audience: authn.ToolsAudience, TTL: tokenReviewTTL, Log: log,
 		}),
 		Catalog: a.Sources.Store(), Mode: a.sw, Redactor: red, Proposals: a.pstore, Repositories: repoDeps.Registered,
+		RepositoryHealth: repoDeps.Health, GitCredentialsSecret: cfg.GitCredentialsSecret,
 		Limits: limits, Metrics: metrics.Server, Log: log,
 		Ready: func() error { return a.ready(cfg.ExtraReady) },
 	})

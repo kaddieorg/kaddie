@@ -121,7 +121,7 @@ func TestReload_ASourceThatBreaksStopsServingAndTheOthersStay(t *testing.T) {
 	cat, graf := r.fake("cat"), r.fake("graf")
 	r.write(fmt.Sprintf(reloadDoc, "\n      - { name: t1, description: short, request: { path: /t1 } }"))
 	r.waitFor("cat goes offline", func() bool { return !strings.Contains(wires(r.catalog().Tools), "cat__t1") })
-	if got := fmt.Sprint(r.catalog().Unavailable); got != "[{cat  ConfigInvalid}]" {
+	if got := fmt.Sprint(r.catalog().Unavailable); got != "[{cat  ConfigInvalid http}]" {
 		t.Errorf("unavailable = %s", got)
 	}
 	if got := wires(r.catalog().Deferred); got != "graf__q" {

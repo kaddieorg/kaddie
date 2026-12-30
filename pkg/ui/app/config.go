@@ -33,6 +33,10 @@ type Config struct {
 	SessionsURL       string `json:"sessionsURL"`
 	CAFile            string `json:"caFile"`
 	SessionsTokenFile string `json:"sessionsTokenFile"`
+	// ToolsURL is the kaddie-tools API, reached the same way with the
+	// projected token in ToolsTokenFile.
+	ToolsURL       string `json:"toolsURL"`
+	ToolsTokenFile string `json:"toolsTokenFile"`
 	// TLS is the serving key pair, kaddie-ui-tls. Both empty serves plain
 	// HTTP, for an ingress that terminates TLS (ui.tls.terminateAt ingress).
 	TLS struct {
@@ -54,6 +58,7 @@ func defaultConfig() *Config {
 	c := &Config{ //nolint:gosec // G101: the *File fields are paths of mounted secrets, not credentials.
 		CAFile:                "/var/run/secrets/kaddie/ca/ca.crt",
 		SessionsTokenFile:     "/var/run/secrets/kaddie/tokens/kaddie-sessions",
+		ToolsTokenFile:        "/var/run/secrets/kaddie/tools-token/kaddie-tools",
 		InboxRefreshSeconds:   30,
 		RecurrenceThreshold:   2,
 		MaxConcurrentPreviews: 8,
@@ -108,6 +113,12 @@ func (c *Config) validate() error {
 		return bad("caFile", "must not be empty")
 	case c.SessionsTokenFile == "":
 		return bad("sessionsTokenFile", "must not be empty")
+	case c.ToolsURL == "":
+		return bad("toolsURL", "is required")
+	case absoluteURL(c.ToolsURL) != nil:
+		return bad("toolsURL", "%v", absoluteURL(c.ToolsURL))
+	case c.ToolsTokenFile == "":
+		return bad("toolsTokenFile", "must not be empty")
 	case (c.TLS.CertFile == "") != (c.TLS.KeyFile == ""):
 		return bad("tls", "certFile and keyFile must be set together, or both empty for plain HTTP")
 	case c.InboxRefreshSeconds < 1:

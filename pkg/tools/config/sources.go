@@ -73,7 +73,7 @@ func (c *Config) addSources(entries []sourceEntry) {
 			if e.err != nil && e.name != "" {
 				name = result.Cut(e.name, catalog.MaxNameBytes)
 			}
-			c.Invalid = append(c.Invalid, InvalidSource{Index: i, Name: name, Err: errs[i]})
+			c.Invalid = append(c.Invalid, InvalidSource{Index: i, Name: name, Type: entryType(e.generic), Err: errs[i]})
 			continue
 		}
 		sources[i].Index = i
@@ -123,6 +123,14 @@ func entryName(entry any, i int) string {
 		}
 	}
 	return fmt.Sprintf("sources[%d]", i)
+}
+
+func entryType(entry any) SourceType {
+	m, _ := entry.(map[string]any)
+	if t := m["type"]; t == string(TypeHTTP) || t == string(TypeMCP) {
+		return SourceType(t.(string))
+	}
+	return ""
 }
 
 // conflicts sets the error of every entry that shares its name with another,

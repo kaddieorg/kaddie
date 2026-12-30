@@ -40,10 +40,10 @@ func TestT50_HT2_TT3_IngressOnlyPolicies(t *testing.T) {
 	want := map[string]map[string]any{
 		// Nothing reaches the agent but the scrape (T50, HT2).
 		"kaddie-agent": ingressOnlySpec("kaddie-agent", scrapeRule("monitoring")),
-		// The agent's pods on the API port and the scrape (TT3).
+		// The agent's and kaddie-ui's pods on the API port and the scrape (TT3).
 		"kaddie-tools": ingressOnlySpec("kaddie-tools",
 			map[string]any{
-				"from":  []any{map[string]any{"podSelector": nameSelector("kaddie-agent")}},
+				"from":  []any{map[string]any{"podSelector": nameSelector("kaddie-agent")}, map[string]any{"podSelector": nameSelector("kaddie-ui")}},
 				"ports": []any{tcp(8443)},
 			},
 			scrapeRule("monitoring")),

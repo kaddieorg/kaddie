@@ -95,6 +95,11 @@ func (a *Authenticator) Authenticate(ctx context.Context, r *http.Request, route
 		if v.caller != CallerUI {
 			return Principal{}, a.fail(MethodToken, "human_route_called_by_"+v.caller.String(), ErrForbidden)
 		}
+	case RouteUI:
+		if v.caller != CallerUI {
+			return Principal{}, a.fail(MethodToken, "ui_route_called_by_"+v.caller.String(), ErrForbidden)
+		}
+		return Principal{Caller: CallerUI}, nil
 	default:
 		return Principal{}, a.fail(MethodToken, "unknown_route_class", ErrForbidden)
 	}

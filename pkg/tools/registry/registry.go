@@ -257,7 +257,7 @@ func (r *Registry) build(cfg *config.Config, prev []*runtime) (rts, created, dro
 		created = append(created, rt)
 	}
 	for _, inv := range cfg.Invalid {
-		rts = append(rts, invalid(inv.Index, inv.Name, inv.Err))
+		rts = append(rts, invalid(inv.Index, inv.Name, inv.Type, inv.Err))
 	}
 	slices.SortFunc(rts, func(a, b *runtime) int { return a.index - b.index })
 	for _, rt := range prev {
@@ -269,8 +269,8 @@ func (r *Registry) build(cfg *config.Config, prev []*runtime) (rts, created, dro
 }
 
 // invalid is the runtime of a source that serves nothing because of err.
-func invalid(index int, name string, err error) *runtime {
-	return &runtime{index: index, cfg: config.Source{Index: index, Name: name}, reason: api.AvailConfigInvalid, err: err.Error()}
+func invalid(index int, name string, sourceType config.SourceType, err error) *runtime {
+	return &runtime{index: index, cfg: config.Source{Index: index, Name: name, Type: sourceType}, reason: api.AvailConfigInvalid, err: err.Error()}
 }
 
 // runtimeKey is equal for two sources exactly when their runtimes would be.
@@ -364,7 +364,7 @@ func (r *Registry) connect(rt *runtime, clusterDomain string) (*Sender, *config.
 // misconfigured makes rt serve nothing because of err, keeping its key so an
 // unchanged config doesn't rebuild it.
 func misconfigured(rt *runtime, err error) *runtime {
-	bad := invalid(rt.index, rt.cfg.Name, err)
+	bad := invalid(rt.index, rt.cfg.Name, rt.cfg.Type, err)
 	bad.cfg, bad.key = rt.cfg, rt.key
 	bad.cfg.Enabled = false
 	return bad
@@ -591,7 +591,11 @@ func (r *Registry) rebuild(logged func(*runtime) bool) error {
 		v, tools := r.view(rt, taken)
 		entries = append(entries, tools...)
 		if v.reason != "" {
-			unavailable = append(unavailable, api.Unavailable{Source: rt.cfg.Name, Reason: v.reason})
+			down := api.Unavailable{Source: rt.cfg.Name, Reason: v.reason}
+			if rt.cfg.Type != config.TypeGit {
+				down.Type = string(rt.cfg.Type)
+			}
+			unavailable = append(unavailable, down)
 		} else if rt.cfg.Type == config.TypeMCP {
 			summaries = append(summaries, api.SourceSummary{Name: rt.cfg.Name, Summary: v.listing.Summary})
 		}

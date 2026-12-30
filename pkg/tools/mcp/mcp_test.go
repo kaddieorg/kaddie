@@ -95,7 +95,7 @@ func TestMCP_ProtocolNegotiation(t *testing.T) {
 				return
 			}
 			r.await("ProtocolUnsupported", func(c api.Catalog) error {
-				if unavailable(c) != fmt.Sprint([]api.Unavailable{{Source: "grafana", Reason: api.AvailProtocolUnsupported}}) {
+				if unavailable(c) != fmt.Sprint([]api.Unavailable{{Source: "grafana", Type: "mcp", Reason: api.AvailProtocolUnsupported}}) {
 					return fmt.Errorf("unavailable %s", unavailable(c))
 				}
 				return nil
@@ -115,7 +115,7 @@ func TestMCP_OldTransportIsProtocolUnsupported(t *testing.T) {
 	cfg.Routes = []mock.Route{{Path: "/mcp", Status: 405}}
 	r := newRig(t, cfg)
 	r.await("ProtocolUnsupported", func(c api.Catalog) error {
-		if unavailable(c) != fmt.Sprint([]api.Unavailable{{Source: "grafana", Reason: api.AvailProtocolUnsupported}}) {
+		if unavailable(c) != fmt.Sprint([]api.Unavailable{{Source: "grafana", Type: "mcp", Reason: api.AvailProtocolUnsupported}}) {
 			return fmt.Errorf("unavailable %s", unavailable(c))
 		}
 		return nil
@@ -500,7 +500,7 @@ func TestMCP_UnreachableIsRetriedWithBackoff(t *testing.T) {
 		o.backoffMin, o.backoffMax = 50*time.Millisecond, 200*time.Millisecond
 	})
 	r.await("Unreachable", func(c api.Catalog) error {
-		if unavailable(c) != fmt.Sprint([]api.Unavailable{{Source: "grafana", Reason: api.AvailUnreachable}}) {
+		if unavailable(c) != fmt.Sprint([]api.Unavailable{{Source: "grafana", Type: "mcp", Reason: api.AvailUnreachable}}) {
 			return fmt.Errorf("unavailable %s", unavailable(c))
 		}
 		return nil
@@ -754,7 +754,7 @@ func TestMCP_ACredentialThatArrivesWakesTheSource(t *testing.T) {
 		o.source = "    secret: grafana-token\n    auth: { type: bearer, keys: { token: token } }"
 	})
 	r.await("SecretNotMounted", func(c api.Catalog) error {
-		if unavailable(c) != fmt.Sprint([]api.Unavailable{{Source: "grafana", Reason: api.AvailSecretNotMounted}}) {
+		if unavailable(c) != fmt.Sprint([]api.Unavailable{{Source: "grafana", Type: "mcp", Reason: api.AvailSecretNotMounted}}) {
 			return fmt.Errorf("unavailable %s", unavailable(c))
 		}
 		return nil
@@ -802,7 +802,7 @@ func TestMCP_EndlessPagingFailsTheList(t *testing.T) {
 			if d := time.Since(start); d > 4*time.Second {
 				t.Errorf("the list took %v", d)
 			}
-			if unavailable(r.catalog()) != fmt.Sprint([]api.Unavailable{{Source: "grafana", Reason: api.AvailUnreachable}}) {
+			if unavailable(r.catalog()) != fmt.Sprint([]api.Unavailable{{Source: "grafana", Type: "mcp", Reason: api.AvailUnreachable}}) {
 				t.Errorf("unavailable %s", unavailable(r.catalog()))
 			}
 		})

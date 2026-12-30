@@ -6,6 +6,8 @@ import (
 	"sort"
 	"time"
 
+	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
+	"github.com/kaddieorg/kaddie/pkg/proposal"
 	"github.com/kaddieorg/kaddie/pkg/session"
 )
 
@@ -108,7 +110,6 @@ type State struct {
 	bytesSince     int
 	// loadedCounted is how many of Loaded lastTurnTokens counts.
 	loadedCounted int
-	pending       string
 }
 
 func NewState(sessionID, runID string) State { return State{Session: sessionID, Run: runID} }
@@ -119,20 +120,22 @@ var tailTypes = []string{
 }
 
 const (
-	ToolPropose           = "propose"
-	ToolProposeRead       = "propose_read"
-	ToolProposeGit        = "propose_git"
-	ToolProposeRepository = "propose_repository"
+	ToolPropose    = "propose"
+	ToolProposeGit = "propose_git"
 )
 
-func proposalTool(name string) (is, read bool) {
-	switch name {
-	case ToolPropose, ToolProposeGit, ToolProposeRepository:
-		return true, false
-	case ToolProposeRead:
-		return true, true
-	}
-	return false, false
+func proposalTool(name string) bool { return name == ToolPropose || name == ToolProposeGit }
+
+// readProposalCall reports whether a call asks for a proposal that
+// isReadProposal counts as a read proposal.
+func readProposalCall(name string, args json.RawMessage) bool {
+	var asked v1alpha1.APIProposal
+	return name == ToolPropose && json.Unmarshal(args, &asked) == nil && len(proposal.ReadRequestTypes(asked.Requests)) > 0
+}
+
+func isReadProposal(spec json.RawMessage) bool {
+	var s v1alpha1.SREProposalSpec
+	return json.Unmarshal(spec, &s) == nil && s.Type == v1alpha1.ProposalTypeAPI && s.API != nil && len(proposal.ReadRequestTypes(s.API.Requests)) > 0
 }
 
 // Apply folds one record into the state. A record whose data doesn't parse is
@@ -167,7 +170,7 @@ func Apply(st State, rec session.Record) State {
 		}
 		st.Created = append(st.Created, Created{Seq: rec.Seq, TS: rec.TS, Run: rec.Run, ProposalCreatedData: d})
 		if mine {
-			if st.pending == ToolProposeRead || (st.pending == "" && isReadRoleProposal(d.Spec)) {
+			if isReadProposal(d.Spec) {
 				st.Counters.ReadProposals++
 			} else {
 				st.Counters.Proposals++
@@ -178,7 +181,6 @@ func Apply(st State, rec session.Record) State {
 			st = applyAttribution(st, d)
 			if mine {
 				st.Counters.ToolCalls++
-				st.pending = d.Tool
 				if ex := st.exchange(d.CallID); ex != nil {
 					ex.Call, ex.CallSeq = &d, rec.Seq
 				}
@@ -232,7 +234,6 @@ func Apply(st State, rec session.Record) State {
 					st.Loaded = append(slices.Clip(st.Loaded), name)
 				}
 			}
-			st.pending = ""
 			st.bytesSince += len(rec.Data)
 		}
 	case session.TypeBudgetHit:
@@ -320,21 +321,4 @@ func (s State) Elapsed(now time.Time) time.Duration {
 		d += max(0, now.Sub(s.attemptStart))
 	}
 	return d
-}
-
-func isReadRoleProposal(spec json.RawMessage) bool {
-	var p struct {
-		Type string `json:"type"`
-		API  struct {
-			Requests []struct {
-				Resource string `json:"resource"`
-				Name     string `json:"name"`
-			} `json:"requests"`
-		} `json:"api"`
-	}
-	if json.Unmarshal(spec, &p) != nil || p.Type != "Api" || len(p.API.Requests) != 1 {
-		return false
-	}
-	r := p.API.Requests[0]
-	return r.Resource == "clusterroles" && r.Name == "kaddie-agent-read"
 }

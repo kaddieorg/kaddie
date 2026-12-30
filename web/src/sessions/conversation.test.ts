@@ -219,6 +219,14 @@ describe('conversation', () => {
   });
 });
 
+const readPatch = (resource: string) => ({
+  verb: 'patch',
+  resource: 'clusterroles',
+  name: 'kaddie-agent-read',
+  body: JSON.stringify([{ op: 'add', path: '/rules/-', value: { apiGroups: ['policy'], resources: [resource], verbs: ['get', 'list', 'watch'] } }]),
+});
+const configPatch = (ops: unknown[]) => ({ verb: 'patch', resource: 'sreconfigs', name: 'default', body: JSON.stringify(ops) });
+
 describe('tool call lines', () => {
   it.each([
     ['list_resources', { kind: 'storageclasses' }, 'Listed storageclasses in every namespace'],
@@ -229,16 +237,23 @@ describe('tool call lines', () => {
     ['describe_type', { kind: 'Certificate' }, 'Read the schema of Certificate'],
     ['list_api_resources', {}, 'Listed the API types and which ones Kaddie can read'],
     ['propose', { requests: [{}, {}] }, 'Drafted a change with 2 requests'],
+    ['propose', { requests: [readPatch('poddisruptionbudgets'), readPatch('leases')] }, 'Asked to read poddisruptionbudgets, leases'],
+    ['propose', { requests: [readPatch('leases'), {}] }, 'Drafted a change with 2 requests'],
+    ['propose', { requests: [configPatch([{ op: 'add', path: '/spec/repositories/-', value: { name: 'config' } }])] }, 'Drafted the registration of config'],
+    [
+      'propose',
+      { requests: [configPatch([{ op: 'test', path: '/spec/repositories/0/name', value: 'config' }, { op: 'replace', path: '/spec/repositories/0/deployPaths', value: [] }])] },
+      'Drafted the deploy paths of config',
+    ],
+    ['propose', { requests: [configPatch([{ op: 'replace', path: '/spec/mode', value: 'Halted' }])] }, 'Drafted a change with 1 request'],
     ['propose_read', { resource: 'poddisruptionbudgets' }, 'Asked to read poddisruptionbudgets'],
     ['get_proposal', { name: 'p-1' }, 'Read the outcome of the change p-1'],
     ['recall_records', {}, 'Read back earlier records of this session'],
     ['list_repositories', {}, 'Listed the registered repositories'],
-    ['list_deploy_paths', { repository: 'config' }, 'Listed the deploy paths of config'],
     ['git__list_repo_files', { repository: 'config', path: 'apps/api' }, 'Listed the files under apps/api in config'],
     ['git__list_repo_files', { repository: 'config', path: '' }, 'Listed the files in config'],
     ['git__read_repo_file', { repository: 'config', path: 'apps/api/values.yaml' }, 'Read apps/api/values.yaml in config'],
     ['propose_git', { repository: 'config', edits: [{}, {}] }, 'Drafted edits to 2 files in config'],
-    ['propose_repository', { name: 'config', url: 'https://git.example.com/config' }, 'Drafted the registration of config'],
   ])('%s reads as %j', (name, args, label) => {
     expect(toolLabel(name, args)).toBe(label);
   });

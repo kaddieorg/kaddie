@@ -42,6 +42,7 @@ default	get networking.k8s.io/ingresses
 default	get networking.k8s.io/networkpolicies
 default	get node.k8s.io/runtimeclasses
 default	get policy/poddisruptionbudgets
+default	get rbac.authorization.k8s.io/clusterroles[kaddie-agent-read]
 default	get scheduling.k8s.io/priorityclasses
 default	get storage.k8s.io/csidrivers
 default	get storage.k8s.io/csinodes
@@ -189,6 +190,7 @@ kaddie-system	get networking.k8s.io/ingresses
 kaddie-system	get networking.k8s.io/networkpolicies
 kaddie-system	get node.k8s.io/runtimeclasses
 kaddie-system	get policy/poddisruptionbudgets
+kaddie-system	get rbac.authorization.k8s.io/clusterroles[kaddie-agent-read]
 kaddie-system	get scheduling.k8s.io/priorityclasses
 kaddie-system	get storage.k8s.io/csidrivers
 kaddie-system	get storage.k8s.io/csinodes

@@ -222,7 +222,7 @@ type ProposalView struct {
 	RenderFailed bool                  `json:"renderFailed"`
 	HighRisk     bool                  `json:"highRisk"`
 	// ReadType is the type a read proposal asks the agent to read (base
-	// §5.4.3), from proposal.ReadProposalType; absent for any other
+	// §5.4.3), from proposal.ReadProposalTypes; absent for any other
 	// proposal.
 	ReadType *proposal.ReadType `json:"readType,omitempty"`
 	// Repository is what a repository proposal asks for (GitOps §13.5), from

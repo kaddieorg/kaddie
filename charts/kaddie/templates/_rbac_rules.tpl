@@ -73,7 +73,7 @@ live role on upgrade to list new shipped entries. */}}
   resources: [customresourcedefinitions]
   verbs: [get, list, watch]
 - apiGroups: [kaddie.org]
-  resources: [sreproposals]
+  resources: [sreproposals, sreconfigs]
   verbs: [get, list, watch]
 {{- end -}}
 
@@ -87,7 +87,7 @@ rules. Anything the read-role rule (base §5.4.4) would flag is refused. */}}
 {{- define "kaddie.rules.agent-read-extra" -}}
 {{- range .Values.agentRead.extraResources }}
 {{- $parts := splitList "/" .resource }}
-{{- if or (has .group (list "rbac.authorization.k8s.io" "kaddie.org")) (has .resource (list "secrets" "serviceaccounts/token" "certificatesigningrequests/approval")) (and (gt (len $parts) 1) (has (last $parts) (list "exec" "attach" "portforward" "proxy"))) (contains "*" .group) (contains "*" .resource) }}
+{{- if or (eq .group "rbac.authorization.k8s.io") (and (eq .group "kaddie.org") (not (has .resource (list "sreproposals" "sreconfigs")))) (has .resource (list "secrets" "serviceaccounts/token" "certificatesigningrequests/approval")) (and (gt (len $parts) 1) (has (last $parts) (list "exec" "attach" "portforward" "proxy"))) (contains "*" .group) (contains "*" .resource) }}
 {{- fail (printf "agentRead.extraResources: %s/%s would break the read-role rule (base §5.4.4)" .group .resource) }}
 {{- end }}
 - apiGroups: [{{ .group | quote }}]
@@ -207,6 +207,13 @@ loses every setting (base §4.3). */}}
   resources: [clusterroles]
   resourceNames: [kaddie-agent-read]
   verbs: [get, update, patch]
+{{- end -}}
+
+{{- define "kaddie.rules.read-role-get" -}}
+- apiGroups: [rbac.authorization.k8s.io]
+  resources: [clusterroles]
+  resourceNames: [kaddie-agent-read]
+  verbs: [get]
 {{- end -}}
 
 {{/* sresessions is a virtual resource no CRD backs; kaddie-sessions checks

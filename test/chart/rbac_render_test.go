@@ -21,7 +21,7 @@ import (
 var ruleTemplates = []string{
 	"agent-read-allowlist", "agent-read-extra", "config-read", "proposal-read", "trigger-read",
 	"proposal-create", "proposal-prune", "proposal-status-write", "trigger-status-write",
-	"config-create", "config-update", "trigger-manage", "trigger-seed", "read-scope-edit", "session-use",
+	"config-create", "config-update", "trigger-manage", "trigger-seed", "read-scope-edit", "read-role-get", "session-use",
 	"session-delete", "token-review", "access-review",
 }
 
@@ -188,9 +188,14 @@ func TestT27_AgentReadKeptByHelm(t *testing.T) {
 		t.Error("agentRead.extraResources not rendered into kaddie-agent-read")
 	}
 
+	for _, resource := range []string{"sreproposals", "sreconfigs"} {
+		if _, err := helmTemplate(chartDir, "--set", "agentRead.extraResources[0].group=kaddie.org", "--set", "agentRead.extraResources[0].resource="+resource); err != nil {
+			t.Errorf("extraResources kaddie.org/%s: %v, want it accepted", resource, err)
+		}
+	}
 	for _, bad := range [][2]string{
 		{"", "secrets"}, {"", "pods/exec"}, {"", "pods/portforward"}, {"", "serviceaccounts/token"},
-		{"rbac.authorization.k8s.io", "roles"}, {"kaddie.org", "sreconfigs"},
+		{"rbac.authorization.k8s.io", "roles"}, {"kaddie.org", "sretriggers"}, {"kaddie.org", "sreproposals/status"},
 		{"certificates.k8s.io", "certificatesigningrequests/approval"},
 	} {
 		_, err := helmTemplate(chartDir, "--set-string", "agentRead.extraResources[0].group="+bad[0],

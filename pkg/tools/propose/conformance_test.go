@@ -19,6 +19,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/proposal/conformance"
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
+	"github.com/kaddieorg/kaddie/pkg/tools/kube/discovery"
 	"github.com/kaddieorg/kaddie/pkg/tools/propose"
 	"github.com/kaddieorg/kaddie/test/mocks/githost"
 )
@@ -30,7 +31,11 @@ import (
 func toolsEngine(t *testing.T) conformance.Engine {
 	return conformance.Engine{
 		Static: func(p *v1alpha1.SREProposal) []proposal.Finding {
-			r := newRig(t)
+			var types fakeTypes
+			for _, typ := range proposal.ReadRequestTypes(p.Spec.API.Requests) {
+				types = append(types, discovery.Type{Group: typ.Group, Resource: typ.Resource, Status: discovery.TypeOnly})
+			}
+			r := newRig(t, withTypes(types), withRepositories(conformance.Registered(p)...))
 			args, err := json.Marshal(map[string]any{
 				"requests":      p.Spec.API.Requests,
 				"justification": "a conformance vector",

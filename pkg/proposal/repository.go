@@ -179,6 +179,47 @@ func TargetsSREConfig(req v1alpha1.RequestFields) bool {
 	return err == nil && t.group == v1alpha1.Group && t.resource == "sreconfigs" && slices.Equal(t.names, []string{v1alpha1.SREConfigName})
 }
 
+var repositoriesField = []string{"spec", "repositories"}
+
+// TouchesRepositories reports whether req is a patch of SREConfig/default that
+// writes spec.repositories, or the whole spec with it.
+func TouchesRepositories(req v1alpha1.RequestFields) bool {
+	if req.Verb != v1alpha1.RequestVerbPatch || !TargetsSREConfig(req) {
+		return false
+	}
+	if req.PatchType != v1alpha1.PatchTypeJSONPatch {
+		var doc map[string]json.RawMessage
+		if json.Unmarshal([]byte(req.Body), &doc) != nil {
+			return false
+		}
+		raw, ok := doc["spec"]
+		var spec map[string]json.RawMessage
+		if json.Unmarshal(raw, &spec) != nil || spec == nil {
+			return ok
+		}
+		_, ok = spec["repositories"]
+		return ok
+	}
+	var ops []struct{ Op, Path, From string }
+	if json.Unmarshal([]byte(req.Body), &ops) != nil {
+		return false
+	}
+	for _, op := range ops {
+		if op.Op != "test" && overlapsRepositories(op.Path) || op.Op == "move" && overlapsRepositories(op.From) {
+			return true
+		}
+	}
+	return false
+}
+
+// overlapsRepositories reports whether a JSON Pointer names spec.repositories,
+// something in it, or an object that holds it.
+func overlapsRepositories(pointer string) bool {
+	path := strings.Split(pointer, "/")[1:]
+	n := min(len(path), len(repositoriesField))
+	return slices.Equal(path[:n], repositoriesField[:n])
+}
+
 // targetsConfig reports whether t is a patch of SREConfig/default.
 func targetsConfig(t target) bool {
 	return t.group == v1alpha1.Group && t.resource == "sreconfigs" && t.subresource == "" &&

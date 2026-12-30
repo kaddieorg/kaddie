@@ -4,6 +4,7 @@ package envtest
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -20,16 +21,39 @@ import (
 // gitHost has a credential and no address: nothing here fetches from it.
 const gitHost = "git.example.invalid"
 
-func repositoryArgs(t *testing.T, name, url, branch string, paths ...v1.DeployPath) string {
+const mergePatchOfRepositories = `{"requests":[{"verb":"patch","apiVersion":"kaddie.org/v1alpha1","resource":"sreconfigs","name":"default",` +
+	`"patchType":"application/merge-patch+json","body":"{\"spec\":{\"repositories\":[]}}"}],"justification":"j","riskExplanation":"KaddieGroup: j"}`
+
+// patchSREConfig is the arguments of a propose call with one JSON Patch of
+// SREConfig/default.
+func patchSREConfig(t *testing.T, ops ...map[string]any) string {
 	t.Helper()
+	body, err := json.Marshal(ops)
+	if err != nil {
+		t.Fatal(err)
+	}
 	b, err := json.Marshal(map[string]any{
-		"name": name, "url": url, "targetBranch": branch,
-		"deployPaths": append([]v1.DeployPath{}, paths...), "justification": "the api is deployed from it",
+		"requests": []v1.RequestFields{{Verb: v1.RequestVerbPatch, APIVersion: "kaddie.org/v1alpha1", Resource: "sreconfigs", Name: v1.SREConfigName,
+			PatchType: v1.PatchTypeJSONPatch, Body: string(body)}},
+		"justification": "the api is deployed from it",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func repositoryArgs(t *testing.T, name, url, branch string, paths ...v1.DeployPath) string {
+	t.Helper()
+	return patchSREConfig(t, map[string]any{"op": "add", "path": "/spec/repositories/-", "value": map[string]any{
+		"name": name, "url": url, "targetBranch": branch, "deployPaths": append([]v1.DeployPath{}, paths...)}})
+}
+
+func deployPathsArgs(t *testing.T, index int, name string, paths ...v1.DeployPath) string {
+	t.Helper()
+	entry := fmt.Sprintf("/spec/repositories/%d", index)
+	return patchSREConfig(t, map[string]any{"op": "test", "path": entry + "/name", "value": name},
+		map[string]any{"op": "replace", "path": entry + "/deployPaths", "value": paths})
 }
 
 func registeredRepositories(t *testing.T) []v1.Repository {
@@ -41,7 +65,7 @@ func registeredRepositories(t *testing.T) []v1.Repository {
 	return cfg.Spec.Repositories
 }
 
-func TestGT22_ProposeRepositoryRegistersARepositoryWhenAnOperatorExecutesIt(t *testing.T) {
+func TestGT22_ARepositoryRequestRegistersARepositoryWhenAnOperatorExecutesIt(t *testing.T) {
 	deleteSREConfig(t)
 	grantPropose(t)
 	creds := t.TempDir()
@@ -64,13 +88,9 @@ func TestGT22_ProposeRepositoryRegistersARepositoryWhenAnOperatorExecutesIt(t *t
 
 	propose := func(args string) api.ProposalCreated {
 		t.Helper()
-		res, e := r.call("propose_repository", args)
+		pc, e := r.propose(t, args)
 		if e != nil {
-			t.Fatalf("propose_repository %s: %v", args, e)
-		}
-		var pc api.ProposalCreated
-		if err := json.Unmarshal([]byte(res.Content), &pc); err != nil || res.ContentType != api.ContentTypeProposalCreated {
-			t.Fatalf("not a ProposalCreated: %v %s\n%s", err, res.ContentType, res.Content)
+			t.Fatalf("propose %s: %v", args, e)
 		}
 		if pc.HighRiskReason != "" {
 			t.Errorf("flagged %s", pc.HighRiskReason)
@@ -80,7 +100,7 @@ func TestGT22_ProposeRepositoryRegistersARepositoryWhenAnOperatorExecutesIt(t *t
 	refused := func(what, args, reason, message string) (details map[string]any) {
 		t.Helper()
 		before := len(r.mine(t))
-		_, e := r.call("propose_repository", args)
+		_, e := r.propose(t, args)
 		if e == nil || e.Reason != reason || !strings.Contains(e.Message, message) {
 			t.Fatalf("%s: %v, want %s naming %q", what, e, reason, message)
 		}
@@ -141,11 +161,15 @@ func TestGT22_ProposeRepositoryRegistersARepositoryWhenAnOperatorExecutesIt(t *t
 	refused("another target branch", repositoryArgs(t, "infra", url, "release", api1), api.ReasonInvalidArguments, `"infra" has "main"`)
 	refused("nothing to change", add, api.ReasonInvalidArguments, "already registered with these deploy paths")
 
-	paths := r.mustCall(t, "list_deploy_paths", `{"repository":"infra"}`)
-	if !strings.Contains(paths.Content, `"extraArgs":["--name-template","api"]`) {
-		t.Errorf("list_deploy_paths = %s", paths.Content)
+	// The stand-in kaddie-agent-read has no rule for SREConfig.
+	config := r.mustCall(t, "get_resource", `{"kind":"SREConfig","name":"default"}`)
+	if !strings.Contains(config.Content, `"extraArgs":["--name-template","api"]`) {
+		t.Errorf("get_resource of SREConfig = %s", config.Content)
 	}
-	replace := propose(repositoryArgs(t, "infra", url, "main", api1, worker))
+	refused("a merge patch of the list", mergePatchOfRepositories, api.ReasonInvalidArguments, "/spec/repositories/-")
+	replacing := deployPathsArgs(t, 0, "infra", api1, worker)
+	refused("a stale index", deployPathsArgs(t, 3, "infra", api1, worker), api.ReasonInvalidArguments, `"infra" is registered as entry 0`)
+	replace := propose(replacing)
 	execute(replace.Name)
 	if got := registeredRepositories(t); len(got) != 1 || len(got[0].DeployPaths) != 2 || got[0].DeployPaths[1].Name != "worker" {
 		t.Fatalf("after replacing the deploy paths: %+v", got)
@@ -185,7 +209,7 @@ func TestGT22_ProposeRepositoryRegistersARepositoryWhenAnOperatorExecutesIt(t *t
 	if got := registeredRepositories(t); len(got) != 2 || got[1].Name != "web" {
 		t.Errorf("repositories = %+v", got)
 	}
-	if again := propose(repositoryArgs(t, "infra", url, "main", worker)); !strings.Contains(again.Message, "so a sync may undo this change") {
+	if again := propose(deployPathsArgs(t, 0, "infra", worker)); !strings.Contains(again.Message, "so a sync may undo this change") {
 		t.Errorf("message = %q", again.Message)
 	}
 }

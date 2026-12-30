@@ -105,7 +105,7 @@ func TestNew_GitToolsReadTheLiveSREConfig(t *testing.T) {
 	if got := refusal().Reason; got != api.ReasonDestination {
 		t.Errorf("a loopback host: %s", got)
 	}
-	for _, tool := range []string{"list_repositories", "propose_repository"} {
+	for _, tool := range []string{"list_repositories", "propose"} {
 		e, err := a.Sources.Store().Resolve(tool)
 		if err != nil {
 			t.Fatal(err)

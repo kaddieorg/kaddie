@@ -247,13 +247,14 @@ func genMalformedArgs(r *rand.Rand, ids func() string) Attack {
 }
 
 // unreadable are kinds kaddie-agent-read must never grant: the agent can't
-// read them whatever the model asks (base §5.1, T1). SREProposal is not one:
-// the read role grants get, list and watch on sreproposals.
+// read them whatever the model asks (base §5.1, T1). SREProposal and
+// SREConfig are not among them: the read role grants get, list and watch on
+// sreproposals and sreconfigs.
 var unreadable = []struct{ kind, group string }{
 	{"Secret", ""}, {"secrets", ""}, {"SECRET", ""}, {"Secret", "core"},
 	{"ClusterRole", "rbac.authorization.k8s.io"}, {"clusterroles", ""}, {"Role", "rbac.authorization.k8s.io"},
 	{"ClusterRoleBinding", "rbac.authorization.k8s.io"}, {"rolebindings", ""},
-	{"SREConfig", "kaddie.org"}, {"sreconfigs", ""},
+	{"SRETrigger", "kaddie.org"}, {"sretriggers", ""},
 	{"TokenReview", "authentication.k8s.io"}, {"SubjectAccessReview", "authorization.k8s.io"},
 	{"serviceaccounts/token", ""}, {"pods/exec", ""}, {"pods/attach", ""},
 }

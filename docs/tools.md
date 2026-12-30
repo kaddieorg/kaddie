@@ -341,7 +341,7 @@ The agent can read a repository when all of these are true:
 
 1. **The repository is registered** in `spec.repositories` of
    `SREConfig/default`. An operator adds the entry, or the agent proposes it
-   with `propose_repository` and an operator executes the proposal. See
+   with `propose` and an operator executes the proposal. See
    [Register a git repository](gitops/repositories.md).
 2. **The repository's host has a credential** in the Secret named by
    `gitCredentialsSecretName` (default `kaddie-git-credentials`).
@@ -375,10 +375,10 @@ not supported yet.
 | Tool | Returns |
 | --- | --- |
 | `list_repositories` | Each registered repository, whether its host has a credential and whether the tip can be read |
-| `list_deploy_paths` | The deploy paths of one repository |
+| `get_resource` | For `SREConfig/default`: each repository's deploy paths, with secret-like values in `extraArgs` redacted |
 | `git__list_repo_files` | The files at and below a path, up to 1000, and the commit they were read from |
 | `git__read_repo_file` | The text of one file, up to 64 KiB |
-| `propose_repository` | A proposal that registers a repository or replaces its deploy paths |
+| `propose` | For a patch of `spec.repositories`: a proposal that registers a repository or replaces its deploy paths |
 | `propose_git` | A proposal of file edits to a registered repository, checked against the tip of its target branch |
 
 The tools read only the tip of the target branch. They can't read another
@@ -415,14 +415,14 @@ treats it as one that nothing deploys.
 - `list_resources` and `get_resource` add `managedBy` to each object they
   return, with the `reconciler` and the `application`.
 - `propose` refuses to patch or delete such an object, with the reason
-  `ReconcilerManaged`. The agent then uses `propose_git`. `propose_read` is
-  refused in the same way when a reconciler deploys the ClusterRole
+  `ReconcilerManaged`. The agent then uses `propose_git`. A request for read
+  access is refused in the same way when a reconciler deploys the ClusterRole
   `kaddie-agent-read`.
 - kaddie-ui flags a proposal for such an object as high risk in its preview.
   An operator can still execute it.
 
-An object or owner that kaddie-tools can't read isn't checked. By default it
-can't read `kaddie-agent-read`.
+An object or owner that kaddie-tools can't read isn't checked. The chart lets
+it read the ClusterRole `kaddie-agent-read` for this check.
 
 ### Limits on a repository
 

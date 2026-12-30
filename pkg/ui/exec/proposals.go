@@ -88,8 +88,8 @@ func (s *session) viewOf(p *v1alpha1.SREProposal, reg registrations) ProposalVie
 		RenderFailed: hasRenderFailed(p),
 		HighRisk:     len(static) > 0 || hasRenderFailed(p),
 	}
-	if t, ok := proposal.ReadProposalType(p); ok {
-		v.ReadType = &t
+	if types := proposal.ReadProposalTypes(p); len(types) == 1 {
+		v.ReadType = &types[0]
 	}
 	if c, ok := proposal.RepositoryOf(p); ok {
 		v.Repository = repositoryRequest(c)

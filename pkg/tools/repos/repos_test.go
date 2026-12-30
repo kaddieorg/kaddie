@@ -3,7 +3,6 @@ package repos_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -34,7 +33,7 @@ func (noCRDs) CRD(context.Context, schema.GroupKind) (*apiextensionsv1.CustomRes
 	return nil, nil
 }
 
-// tools builds the two tools on a git source that reads from host, whose
+// tools builds the tools on a git source that reads from host, whose
 // credential is in place, with registered in the SREConfig.
 func tools(t *testing.T, host *githost.Host, registered ...v1alpha1.Repository) map[string]catalog.Builtin {
 	t.Helper()
@@ -66,7 +65,7 @@ func tools(t *testing.T, host *githost.Host, registered ...v1alpha1.Repository) 
 	for _, b := range repos.Tools(repos.Deps{Repositories: read, Git: service, GitCredentialsSecret: "kaddie-git-credentials", Redactor: red, Log: log}) {
 		out[b.Def.WireName] = b
 	}
-	if _, err := catalog.New([]catalog.Builtin{out["list_repositories"], out["list_deploy_paths"]}, nil, nil); err != nil {
+	if _, err := catalog.New([]catalog.Builtin{out["list_repositories"]}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	return out
@@ -185,49 +184,5 @@ func TestListRepositories_NothingRegistered(t *testing.T) {
 	res, err := tools(t, githost.New(t))["list_repositories"].Handle(context.Background(), catalog.Call{Args: json.RawMessage(`{}`)})
 	if err != nil || res.Content != `{"repositories":[]}` {
 		t.Errorf("%q, %v", res.Content, err)
-	}
-}
-
-func TestListDeployPaths(t *testing.T) {
-	const password = "s3cr3tP4ssw0rdValue" // a planted test secret
-	withPaths := registration("apps", "https://git.example.com/org/apps.git")
-	withPaths.DeployPaths = []v1alpha1.DeployPath{
-		{Name: "api", Path: "charts/api", Tool: "Helm", Namespace: "payments", ExtraArgs: []string{"--name-template", "api", "--values", "values-prod.yaml"}},
-		{Name: "raw", Path: ".", Tool: "Plain", ExtraArgs: []string{"--set=dsn=postgres://app:" + password + "@db:5432/orders", "--set", "auth.password=" + password + "2"}},
-	}
-	all := tools(t, githost.New(t), withPaths, registration("empty", "https://git.example.com/org/empty.git"))
-	call := func(repository string) (string, error) {
-		res, err := all["list_deploy_paths"].Handle(context.Background(), catalog.Call{Args: json.RawMessage(`{"repository":"` + repository + `"}`)})
-		return res.Content, err
-	}
-
-	content, err := call("apps")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out struct {
-		Repository  string
-		DeployPaths []v1alpha1.DeployPath
-	}
-	if err := json.Unmarshal([]byte(content), &out); err != nil {
-		t.Fatalf("%v\n%s", err, content)
-	}
-	if out.Repository != "apps" || len(out.DeployPaths) != 2 {
-		t.Fatalf("%s", content)
-	}
-	got, want := out.DeployPaths[0], withPaths.DeployPaths[0]
-	if got.Name != want.Name || got.Path != want.Path || got.Tool != want.Tool || got.Namespace != want.Namespace || strings.Join(got.ExtraArgs, " ") != strings.Join(want.ExtraArgs, " ") {
-		t.Errorf("first path = %+v, want %+v", got, want)
-	}
-	if strings.Contains(content, password) || !strings.Contains(content, "<redacted:") {
-		t.Errorf("a password in extraArgs left unredacted:\n%s", content)
-	}
-
-	if content, err := call("empty"); err != nil || content != `{"repository":"empty","deployPaths":[]}` {
-		t.Errorf("no deploy paths: %q, %v", content, err)
-	}
-	var refused *api.Error
-	if _, err := call("nope"); !errors.As(err, &refused) || refused.Reason != api.ReasonRepositoryNotRegistered {
-		t.Errorf("unregistered: %v", err)
 	}
 }

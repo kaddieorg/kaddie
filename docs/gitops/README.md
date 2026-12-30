@@ -101,11 +101,9 @@ install.
   `tools.sources` is one of them.
 - **Edits in the cluster.** With drift correction on, the reconciler reverts a
   change to `kaddie-agent-read` made in the cluster. While the role has a reconciler's
-  mark, kaddie-tools therefore refuses `propose_read` and tells the agent to
-  add the entry in git. For this check, kaddie-tools must be able to read the
-  role, which the chart doesn't grant by default. Without that access, the
-  agent can still create a read proposal, and kaddie-ui flags it as high risk
-  because the reconciler will undo it.
+  mark, kaddie-tools therefore refuses a proposal that patches the role and
+  tells the agent to add the entry in git. For this check, the chart lets
+  kaddie-tools `get` this one ClusterRole.
 - **Certificates.** With `tls.mode: certManager`, the chart's certificates are
   cert-manager objects that render the same on every sync, so a sync never
   rotates a key. Install cert-manager before the first sync. The reconciler

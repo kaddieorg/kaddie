@@ -25,11 +25,11 @@ export type ScopeTab = 'all' | 'yes' | 'no';
 export const kindKey = (group: string, resource: string): string => `${group}/${resource}`;
 
 /**
- * The read-role rule (pkg/proposal/readrole.go), which propose_read checks before it drafts anything: Secrets,
- * every subresource, every RBAC type, and kaddie.org types other than sreproposals are never asked for.
+ * The read-role rule (pkg/proposal/readrole.go): Secrets, every subresource, every RBAC type, and kaddie.org types
+ * other than sreproposals and sreconfigs are never asked for.
  */
 export const isByHand = (group: string, resource: string): boolean =>
-  resource === 'secrets' || resource.includes('/') || group === 'rbac.authorization.k8s.io' || (group === 'kaddie.org' && resource !== 'sreproposals');
+  resource === 'secrets' || resource.includes('/') || group === 'rbac.authorization.k8s.io' || (group === 'kaddie.org' && resource !== 'sreproposals' && resource !== 'sreconfigs');
 
 const names = (list: readonly string[] | undefined, value: string): boolean => !!list && (list.includes(value) || list.includes('*'));
 

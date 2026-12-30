@@ -21,7 +21,7 @@ const IN_CLUSTER = /\.svc(\.cluster\.local)?$/i;
 /** The key of an address in the credentials Secret: its host in lower case, without a port. */
 export const hostOf = (url: string): string => /^[a-z]+:\/\/(?:[^/@]*@)?([^/:?#]+)/i.exec(url)?.[1]?.toLowerCase() ?? '';
 
-/** The CRD also takes ssh, and http for any host. Kaddie reads neither, and its propose_repository tool refuses them. */
+/** The CRD also takes ssh, and http for any host. Kaddie reads neither, and kaddie-tools refuses a request to register one. */
 function urlProblem(url: string): string {
   if (/[@?#]/.test(url)) return 'No user name, query or fragment in the address.';
   const [, scheme, host = ''] = ADDRESS.exec(url) ?? [];

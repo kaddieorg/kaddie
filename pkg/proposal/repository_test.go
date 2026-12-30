@@ -182,3 +182,36 @@ func TestRepositoryOf_OtherProposals(t *testing.T) {
 		t.Error("the built patch is not a repository proposal")
 	}
 }
+
+func TestTouchesRepositories(t *testing.T) {
+	patch := func(pt v1alpha1.PatchType, body string) v1alpha1.RequestFields {
+		return req("patch", "kaddie.org/v1alpha1", "sreconfigs", "", "default", pt, body).RequestFields
+	}
+	for _, tt := range []struct {
+		name string
+		req  v1alpha1.RequestFields
+		want bool
+	}{
+		{"an entry appended", patch(jsonPatch, `[{"op":"add","path":"/spec/repositories/-","value":{}}]`), true},
+		{"an entry removed", patch(jsonPatch, `[{"op":"remove","path":"/spec/repositories/0"}]`), true},
+		{"the list replaced", patch(jsonPatch, `[{"op":"replace","path":"/spec/repositories","value":[]}]`), true},
+		{"the spec replaced", patch(jsonPatch, `[{"op":"replace","path":"/spec","value":{"mode":"Enabled"}}]`), true},
+		{"the object replaced", patch(jsonPatch, `[{"op":"replace","path":"","value":{}}]`), true},
+		{"an entry moved away", patch(jsonPatch, `[{"op":"move","from":"/spec/repositories/0","path":"/metadata/x"}]`), true},
+		{"after another operation", patch(jsonPatch, `[{"op":"replace","path":"/spec/mode","value":"Enabled"},{"op":"remove","path":"/spec/repositories/0"}]`), true},
+		{"a merge patch of the list", patch(mergePatch, `{"spec":{"repositories":null}}`), true},
+		{"a merge patch that removes the spec", patch(mergePatch, `{"spec":null}`), true},
+		{"a JSON Patch of the mode", patch(jsonPatch, `[{"op":"replace","path":"/spec/mode","value":"Enabled"}]`), false},
+		{"only a test of an entry", patch(jsonPatch, `[{"op":"test","path":"/spec/repositories/0/name","value":"x"}]`), false},
+		{"a field with a longer name", patch(jsonPatch, `[{"op":"add","path":"/spec/repositoriesX","value":1}]`), false},
+		{"a merge patch of the mode", patch(mergePatch, `{"spec":{"mode":"Enabled"}}`), false},
+		{"a merge patch of the labels", patch(mergePatch, `{"metadata":{"labels":{"a":"b"}}}`), false},
+		{"another SREConfig", req("patch", "kaddie.org/v1alpha1", "sreconfigs", "", "other", mergePatch, `{"spec":{"repositories":[]}}`).RequestFields, false},
+		{"another kind", req("patch", "example.org/v1", "sreconfigs", "", "default", mergePatch, `{"spec":{"repositories":[]}}`).RequestFields, false},
+		{"a delete", req("delete", "kaddie.org/v1alpha1", "sreconfigs", "", "default", "", "").RequestFields, false},
+	} {
+		if got := proposal.TouchesRepositories(tt.req); got != tt.want {
+			t.Errorf("%s: %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}

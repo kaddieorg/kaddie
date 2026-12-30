@@ -32,6 +32,7 @@ import (
 	agenttools "github.com/kaddieorg/kaddie/pkg/agent/tools"
 	v1 "github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	"github.com/kaddieorg/kaddie/pkg/authn"
+	"github.com/kaddieorg/kaddie/pkg/proposal"
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/pkg/tools/app"
 )
@@ -165,6 +166,7 @@ func buildTools(t *testing.T, tweaks ...func(*app.Config)) (*app.App, *syncBuffe
 		{APIGroups: []string{"kaddie.org"}, Resources: []string{"sreconfigs", "sreproposals"}, Verbs: []string{"get", "list", "watch"}},
 		{APIGroups: []string{"apiextensions.k8s.io"}, Resources: []string{"customresourcedefinitions"}, Verbs: []string{"get", "list", "watch"}},
 		{APIGroups: []string{"authentication.k8s.io"}, Resources: []string{"tokenreviews"}, Verbs: []string{"create"}},
+		{APIGroups: []string{rbacv1.GroupName}, Resources: []string{"clusterroles"}, ResourceNames: []string{proposal.AgentReadRole}, Verbs: []string{"get"}},
 	})
 	clusterRole(t, agentReadRole, readRules())
 	setMode(t, v1.ModeEnabled)

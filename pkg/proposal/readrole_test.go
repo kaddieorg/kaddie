@@ -75,8 +75,10 @@ func TestT25_ReadRoleRuleViolations(t *testing.T) {
 		{"portforward", rule([]string{""}, []string{"pods/portforward"}, reads), "exec, attach, portforward or proxy subresource"},
 		{"proxy", rule([]string{""}, []string{"nodes/proxy"}, reads), "exec, attach, portforward or proxy subresource"},
 		{"RBAC group", rule([]string{"rbac.authorization.k8s.io"}, []string{"roles"}, reads), "RBAC API group"},
-		{"kaddie.org sreconfigs", rule([]string{"kaddie.org"}, []string{"sreconfigs"}, reads), "kaddie.org resource other than sreproposals"},
-		{"kaddie.org sreproposals/status", rule([]string{"kaddie.org"}, []string{"sreproposals/status"}, reads), "kaddie.org resource other than sreproposals"},
+		{"kaddie.org sreconfigs", rule([]string{"kaddie.org"}, []string{"sreconfigs"}, reads), ""},
+		{"kaddie.org sretriggers", rule([]string{"kaddie.org"}, []string{"sretriggers"}, reads), "kaddie.org resource other than sreproposals and sreconfigs"},
+		{"kaddie.org sreproposals/status", rule([]string{"kaddie.org"}, []string{"sreproposals/status"}, reads), "kaddie.org resource other than sreproposals and sreconfigs"},
+		{"kaddie.org sreconfigs/status", rule([]string{"kaddie.org"}, []string{"sreconfigs/status"}, reads), "kaddie.org resource other than sreproposals and sreconfigs"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -189,7 +191,7 @@ func TestReadableResource(t *testing.T) {
 		want            bool
 	}{
 		{"kaddie.org", "sreproposals", true},
-		{"kaddie.org", "sreconfigs", false},
+		{"kaddie.org", "sreconfigs", true},
 		{"kaddie.org", "sretriggers", false},
 		{"kaddie.org", "sresessions", false},
 		{"", "pods", true},

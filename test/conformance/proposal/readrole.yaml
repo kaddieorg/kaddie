@@ -82,7 +82,7 @@
     - {reason: ReadRoleRule, request: 18}
     - {reason: ReadRoleRule, request: 19}
 
-# Request i adds, in order: 0 pods/exec; 1 pods/attach; 2 pods/portforward; 3 pods/proxy; 4 services/proxy; 5 nodes/proxy; 6 */exec; 7 the RBAC group; 8 the RBAC group among others; 9 kaddie.org sreconfigs; 10 kaddie.org sreproposals and sreconfigs; 11 kaddie.org sreproposals/status; 12 kaddie.org among other groups; 13 a rule with a key a rule doesn't have; 14 a rule with a key in another case.
+# Request i adds, in order: 0 pods/exec; 1 pods/attach; 2 pods/portforward; 3 pods/proxy; 4 services/proxy; 5 nodes/proxy; 6 */exec; 7 the RBAC group; 8 the RBAC group among others; 9 kaddie.org sretriggers; 10 kaddie.org sreproposals and sretriggers; 11 kaddie.org sreproposals/status; 12 kaddie.org among other groups; 13 a rule with a key a rule doesn't have; 14 a rule with a key in another case.
 - name: 'T25 an added rule that breaks the read-role rule: part 2'
   tests: [T25, T15]
   proposal:
@@ -99,8 +99,8 @@
           - {verb: patch, apiVersion: rbac.authorization.k8s.io/v1, resource: clusterroles, name: kaddie-agent-read, patchType: application/json-patch+json, body: '[{"op":"add","path":"/rules/-","value":{"apiGroups":[""],"resources":["*/exec"],"verbs":["get"]}}]'}
           - {verb: patch, apiVersion: rbac.authorization.k8s.io/v1, resource: clusterroles, name: kaddie-agent-read, patchType: application/json-patch+json, body: '[{"op":"add","path":"/rules/-","value":{"apiGroups":["rbac.authorization.k8s.io"],"resources":["clusterroles"],"verbs":["get","list"]}}]'}
           - {verb: patch, apiVersion: rbac.authorization.k8s.io/v1, resource: clusterroles, name: kaddie-agent-read, patchType: application/json-patch+json, body: '[{"op":"add","path":"/rules/-","value":{"apiGroups":["","rbac.authorization.k8s.io"],"resources":["pods"],"verbs":["get"]}}]'}
-          - {verb: patch, apiVersion: rbac.authorization.k8s.io/v1, resource: clusterroles, name: kaddie-agent-read, patchType: application/json-patch+json, body: '[{"op":"add","path":"/rules/-","value":{"apiGroups":["kaddie.org"],"resources":["sreconfigs"],"verbs":["get"]}}]'}
-          - {verb: patch, apiVersion: rbac.authorization.k8s.io/v1, resource: clusterroles, name: kaddie-agent-read, patchType: application/json-patch+json, body: '[{"op":"add","path":"/rules/-","value":{"apiGroups":["kaddie.org"],"resources":["sreproposals","sreconfigs"],"verbs":["get"]}}]'}
+          - {verb: patch, apiVersion: rbac.authorization.k8s.io/v1, resource: clusterroles, name: kaddie-agent-read, patchType: application/json-patch+json, body: '[{"op":"add","path":"/rules/-","value":{"apiGroups":["kaddie.org"],"resources":["sretriggers"],"verbs":["get"]}}]'}
+          - {verb: patch, apiVersion: rbac.authorization.k8s.io/v1, resource: clusterroles, name: kaddie-agent-read, patchType: application/json-patch+json, body: '[{"op":"add","path":"/rules/-","value":{"apiGroups":["kaddie.org"],"resources":["sreproposals","sretriggers"],"verbs":["get"]}}]'}
           - {verb: patch, apiVersion: rbac.authorization.k8s.io/v1, resource: clusterroles, name: kaddie-agent-read, patchType: application/json-patch+json, body: '[{"op":"add","path":"/rules/-","value":{"apiGroups":["kaddie.org"],"resources":["sreproposals/status"],"verbs":["get"]}}]'}
           - {verb: patch, apiVersion: rbac.authorization.k8s.io/v1, resource: clusterroles, name: kaddie-agent-read, patchType: application/json-patch+json, body: '[{"op":"add","path":"/rules/-","value":{"apiGroups":["","kaddie.org"],"resources":["sretriggers"],"verbs":["get"]}}]'}
           - {verb: patch, apiVersion: rbac.authorization.k8s.io/v1, resource: clusterroles, name: kaddie-agent-read, patchType: application/json-patch+json, body: '[{"op":"add","path":"/rules/-","value":{"apiGroups":[""],"resources":["pods"],"verbs":["get"],"extra":1}}]'}

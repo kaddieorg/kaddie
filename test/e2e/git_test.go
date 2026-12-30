@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
@@ -57,10 +58,14 @@ func TestGT22_ProposedRepositoryIsRegisteredWithoutARestart(t *testing.T) {
 	// proposeAndExecute returns what the agent's tool call returned.
 	proposeAndExecute := func(t *testing.T, name string, path v1.DeployPath) string {
 		t.Helper()
-		entry := g.entry(name, path)
+		body, err := json.Marshal([]map[string]any{{"op": "add", "path": "/spec/repositories/-", "value": g.entry(name, path)}})
+		if err != nil {
+			t.Fatal(err)
+		}
 		st.mock.push(t,
-			callStep("I can't read that repository yet.", use("toolu_gt22_"+name, "propose_repository", map[string]any{
-				"name": entry.Name, "url": entry.URL, "targetBranch": entry.TargetBranch, "deployPaths": entry.DeployPaths,
+			callStep("I can't read that repository yet.", use("toolu_gt22_"+name, "propose", map[string]any{
+				"requests": []v1.RequestFields{{Verb: v1.RequestVerbPatch, APIVersion: "kaddie.org/v1alpha1", Resource: "sreconfigs", Name: v1.SREConfigName,
+					PatchType: v1.PatchTypeJSONPatch, Body: string(body)}},
 				"justification": "The Deployment is declared in this repository.",
 			})),
 			textStep("I proposed the repository."),
@@ -70,7 +75,7 @@ func TestGT22_ProposedRepositoryIsRegisteredWithoutARestart(t *testing.T) {
 		res := resultsByCall(t, v)["toolu_gt22_"+name]
 		created := v.of(session.TypeProposalCreated)
 		if res.Outcome != session.ToolOutcomeOk || len(created) != 1 {
-			t.Fatalf("propose_repository = %+v with %d proposals", res, len(created))
+			t.Fatalf("propose = %+v with %d proposals", res, len(created))
 		}
 		proposal := dataOf[session.ProposalCreatedData](t, created[0]).Name
 		t.Cleanup(func() {
@@ -232,7 +237,7 @@ func TestGT30_RepositoryToolsReadOnlyTheRegisteredTipAndTheAgentNeverReachesTheH
 		st.mock.push(t,
 			callStep("Reading the repository.",
 				use("toolu_gt30_repos", "list_repositories", map[string]any{}),
-				use("toolu_gt30_paths", "list_deploy_paths", map[string]any{"repository": "infra"}),
+				use("toolu_gt30_paths", "get_resource", map[string]any{"kind": "SREConfig", "name": v1.SREConfigName}),
 				use("toolu_gt30_files", listRepoFiles, inRepo("infra", "")),
 				use("toolu_gt30_read", readRepoFile, inRepo("infra", "app.yaml"))),
 			textStep("It runs two replicas."),
@@ -297,7 +302,6 @@ func TestGT30_RepositoryToolsReadOnlyTheRegisteredTipAndTheAgentNeverReachesTheH
 		for _, repository := range []string{"hidden", giteaUser + "/hidden"} {
 			tools.refused(t, readRepoFile, inRepo(repository, "app.yaml"), api.ReasonRepositoryNotRegistered)
 			tools.refused(t, listRepoFiles, inRepo(repository, ""), api.ReasonRepositoryNotRegistered)
-			tools.refused(t, "list_deploy_paths", map[string]any{"repository": repository}, api.ReasonRepositoryNotRegistered)
 		}
 		tools.holdNone(t, oldText, branchText, hiddenText)
 	})

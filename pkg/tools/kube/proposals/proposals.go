@@ -108,9 +108,11 @@ func (s *Store) OpenReadProposals() []proposal.ReadType {
 		if !open(p) {
 			continue
 		}
-		if ref, ok := proposal.ReadProposalType(p); ok && !seen[ref] {
-			seen[ref] = true
-			out = append(out, ref)
+		for _, ref := range proposal.ReadProposalTypes(p) {
+			if !seen[ref] {
+				seen[ref] = true
+				out = append(out, ref)
+			}
 		}
 	}
 	return out
@@ -172,8 +174,7 @@ func OnReadProposalChange(ctx context.Context, c cache.Cache, fn func()) error {
 		if !ok {
 			return false
 		}
-		_, ok = proposal.ReadProposalType(p)
-		return ok
+		return len(proposal.ReadProposalTypes(p)) > 0
 	}
 	_, err = inf.AddEventHandler(toolscache.ResourceEventHandlerFuncs{
 		AddFunc: func(o any) {

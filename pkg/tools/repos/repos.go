@@ -1,4 +1,4 @@
-// Package repos serves list_repositories and list_deploy_paths (GitOps §13.1):
+// Package repos serves list_repositories (GitOps §13.1):
 // what SREConfig/default registers, as it is at each call, redacted like any
 // cluster read (base §10.3).
 package repos
@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"sync"
 	"time"
 
@@ -56,11 +55,8 @@ const (
 		"credential (whether the Secret %s has a key for its host), tipReadable (whether the tip of the target branch " +
 		"can be read now) and tipSHA, or the reason and message why not. The git tools take the name. " +
 		"Call it to see which repositories you can read, to find the one a reconciler's object is deployed from, " +
-		"and to check a repository after it was registered. It says nothing about the git host's settings, such as branch protection."
-
-	listDeployPathsDescription = "List the deploy paths of one registered git repository: for each the name, path, tool (Plain, Helm or Kustomize), " +
-		"namespace and extraArgs, that is which directories are deployed to this cluster and how each is rendered. " +
-		"Call it to find the files behind a deployed object, and before propose_repository changes the deploy paths, which replaces them all."
+		"and to check a repository after it was registered. It says nothing about the git host's settings, such as branch protection. " +
+		"The deploy paths, which directories are deployed to this cluster and how each is rendered, are in spec.repositories[].deployPaths of SREConfig/default: read it with get_resource."
 )
 
 func Tools(d Deps) []catalog.Builtin {
@@ -72,16 +68,6 @@ func Tools(d Deps) []catalog.Builtin {
 				InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 			},
 			Handle: d.listRepositories,
-		},
-		{
-			Def: api.ToolDef{
-				WireName:    "list_deploy_paths",
-				Description: listDeployPathsDescription,
-				InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` +
-					`"repository":{"type":"string","minLength":1,"maxLength":63,"description":"The name the repository is registered under."}},` +
-					`"required":["repository"]}`),
-			},
-			Handle: d.listDeployPaths,
 		},
 	}
 }
@@ -150,9 +136,13 @@ func (d Deps) listRepositories(ctx context.Context, _ catalog.Call) (catalog.Res
 			return catalog.Result{}, err
 		}
 	}
-	return result(struct {
+	content, err := catalog.JSON(struct {
 		Repositories []row `json:"repositories"`
 	}{rows})
+	if err != nil {
+		return catalog.Result{}, err
+	}
+	return catalog.Result{ContentType: "application/json", Content: content, Attribution: attribution.None()}, nil
 }
 
 func (d Deps) readTip(ctx context.Context, repository string, into *row) {
@@ -181,27 +171,6 @@ func (d Deps) readTip(ctx context.Context, repository string, into *row) {
 	}
 }
 
-func (d Deps) listDeployPaths(ctx context.Context, c catalog.Call) (catalog.Result, error) {
-	var a struct {
-		Repository string `json:"repository"`
-	}
-	if err := json.Unmarshal(c.Args, &a); err != nil {
-		return catalog.Result{}, api.NewError(api.ReasonInvalidArguments, "arguments are not the described object")
-	}
-	live, shown, err := d.read(ctx)
-	if err != nil {
-		return catalog.Result{}, err
-	}
-	i := slices.IndexFunc(live, func(r v1alpha1.Repository) bool { return r.Name == a.Repository })
-	if i < 0 {
-		return catalog.Result{}, api.NewError(api.ReasonRepositoryNotRegistered, fmt.Sprintf("no repository named %q is registered", a.Repository))
-	}
-	return result(struct {
-		Repository  string                `json:"repository"`
-		DeployPaths []v1alpha1.DeployPath `json:"deployPaths"`
-	}{shown[i].Name, append([]v1alpha1.DeployPath{}, shown[i].DeployPaths...)})
-}
-
 // read returns the registered repositories twice, entry for entry: as they
 // are, for the git source, and as the model may see them.
 func (d Deps) read(ctx context.Context) (live, shown []v1alpha1.Repository, err error) {
@@ -226,13 +195,4 @@ func (d Deps) read(ctx context.Context) (live, shown []v1alpha1.Repository, err 
 		return nil, nil, errors.New("redaction changed the number of repositories")
 	}
 	return live, out.Spec.Repositories, nil
-}
-
-// result attributes to no namespace: both tools read the SREConfig only.
-func result(v any) (catalog.Result, error) {
-	content, err := catalog.JSON(v)
-	if err != nil {
-		return catalog.Result{}, err
-	}
-	return catalog.Result{ContentType: "application/json", Content: content, Attribution: attribution.None()}, nil
 }

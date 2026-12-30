@@ -4,13 +4,11 @@ package envtest
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
-	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -78,44 +76,38 @@ func TestGT14_TheOwnerWalkReadsWithTheAgentsRole(t *testing.T) {
 	}
 }
 
-// kaddie-tools sees the mark only where it may get the ClusterRole
-// kaddie-agent-read. The shipped roles don't allow that, so this test adds
-// the rule to the stand-in role.
-func TestT48_GT33_ProposeReadNeedsAReadOfTheRoleToSeeItsReconciler(t *testing.T) {
-	role := &rbacv1.ClusterRole{
-		ObjectMeta: metav1.ObjectMeta{Name: proposal.AgentReadRole, Labels: map[string]string{
-			"helm.toolkit.fluxcd.io/name": "kaddie", "helm.toolkit.fluxcd.io/namespace": "flux-system"}},
-		Rules: readRules(),
-	}
+// kaddie-tools reads the mark with its own right to get kaddie-agent-read.
+func TestT48_GT33_AReadRequestIsRefusedWhileFluxDeploysTheReadRole(t *testing.T) {
+	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: proposal.AgentReadRole}, Rules: readRules()}
 	upsert(t, role, nil)
 	t.Cleanup(func() { _ = k8s.Delete(ctx, role) })
 	r := newProposeRig(t, "gt33")
-
-	if _, e := r.call("propose_read", `{"group":"batch","resource":"cronjobs","justification":"j"}`); e != nil {
-		t.Fatalf("a role that kaddie-tools may not read: %v, want the proposal", e)
+	read := func(resource string) string {
+		t.Helper()
+		req, err := proposal.BuildReadProposal("batch", resource)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(map[string]any{"requests": []any{req}, "justification": "j"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
 	}
 
-	mayGet := rule(rbacv1.GroupName, []string{"get"}, "clusterroles")
-	mayGet.ResourceNames = []string{proposal.AgentReadRole}
-	grantReads(t, mayGet)
-	eventually(t, "the grant", func() error {
-		review := &authorizationv1.SubjectAccessReview{Spec: authorizationv1.SubjectAccessReviewSpec{
-			User:               "system:serviceaccount:" + systemNamespace + ":kaddie-tools",
-			ResourceAttributes: &authorizationv1.ResourceAttributes{Verb: "get", Group: rbacv1.GroupName, Resource: "clusterroles", Name: proposal.AgentReadRole},
-		}}
-		if err := k8s.Create(ctx, review); err != nil {
-			return err
-		}
-		if !review.Status.Allowed {
-			return errors.New(review.Status.Reason)
-		}
-		return nil
-	})
-	_, e := r.call("propose_read", `{"group":"batch","resource":"jobs","justification":"j"}`)
+	if _, e := r.propose(t, read("cronjobs")); e != nil {
+		t.Fatalf("a role with no mark: %v, want the proposal", e)
+	}
+
+	role.Labels = map[string]string{"helm.toolkit.fluxcd.io/name": "kaddie", "helm.toolkit.fluxcd.io/namespace": "flux-system"}
+	if err := k8s.Update(ctx, role); err != nil {
+		t.Fatal(err)
+	}
+	_, e := r.propose(t, read("jobs"))
 	if e == nil || e.Reason != api.ReasonReconcilerManaged || !strings.Contains(e.Message, "Flux HelmRelease `flux-system/kaddie`") || !strings.Contains(e.Message, "agentRead.extraResources") {
-		t.Errorf("propose_read = %v, want the reconciler and the chart's value", e)
+		t.Errorf("propose = %v, want the reconciler and the chart's value", e)
 	}
 	if n := len(r.mine(t)); n != 1 {
-		t.Errorf("%d proposals, want only the one from before the grant", n)
+		t.Errorf("%d proposals, want only the one from before the mark", n)
 	}
 }

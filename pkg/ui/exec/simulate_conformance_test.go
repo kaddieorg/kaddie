@@ -100,9 +100,9 @@ func toolsPreCheck(t *testing.T, p *v1alpha1.SREProposal) []proposal.Finding {
 	if err := v1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &v1alpha1.SREConfig{ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.SREConfigName}, Spec: v1alpha1.SREConfigSpec{Mode: v1alpha1.ModeEnabled}}
+	cfg := &v1alpha1.SREConfig{ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.SREConfigName}, Spec: v1alpha1.SREConfigSpec{Mode: v1alpha1.ModeEnabled, Repositories: conformance.Registered(p)}}
 	d := propose.Deps{Cluster: fake.NewClientBuilder().WithScheme(scheme).WithObjects(cfg).Build(), Namespace: "kaddie-system",
-		Redactor: noRedactor{}, Schemas: proposalschema.Vendored(), Types: nothingReadable{}, Dynamic: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())}
+		Redactor: noRedactor{}, Schemas: proposalschema.Vendored(), Types: nothingReadable{asked: proposal.ReadRequestTypes(p.Spec.API.Requests)}, Dynamic: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), Git: anyGit{}}
 	args, err := json.Marshal(map[string]any{"requests": p.Spec.API.Requests, "justification": "a conformance vector"})
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +124,24 @@ func toolsPreCheck(t *testing.T, p *v1alpha1.SREProposal) []proposal.Finding {
 	return nil
 }
 
-type nothingReadable struct{ propose.Types }
+// nothingReadable reports the types asked for as type-only.
+type nothingReadable struct {
+	propose.Types
+	asked []proposal.ReadType
+}
+
+func (n nothingReadable) Snapshot() *kubediscovery.Snapshot {
+	snap := &kubediscovery.Snapshot{}
+	for _, t := range n.asked {
+		snap.Types = append(snap.Types, kubediscovery.Type{Group: t.Group, Resource: t.Resource, Status: kubediscovery.TypeOnly})
+	}
+	return snap
+}
+
+type anyGit struct{ propose.Git }
+
+func (anyGit) CheckURL(string) error     { return nil }
+func (anyGit) HasCredential(string) bool { return true }
 
 func (nothingReadable) ResolveReadable(context.Context, string, *string) (kubediscovery.Type, error) {
 	return kubediscovery.Type{}, errors.New("not readable")

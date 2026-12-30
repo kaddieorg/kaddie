@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -133,9 +134,11 @@ func TestOpenReadProposalsSkipsActedOnOnes(t *testing.T) {
 	dismissed.Status.Execution = &v1alpha1.ExecutionStatus{Phase: v1alpha1.ExecutionPhase("Dismissed")}
 	dup := readProposal("dup", "g1", "r1")
 	other := apiProposal("other", "s", "r", "j", time.Unix(0, 0))
-	s := store(t, tagger{}, open, executed, dismissed, dup, other)
+	two := readProposal("two", "g1", "r1")
+	two.Spec.API.Requests = append(two.Spec.API.Requests, readProposal("", "g4", "r4").Spec.API.Requests...)
+	s := store(t, tagger{}, open, executed, dismissed, dup, other, two)
 	got := s.OpenReadProposals()
-	if len(got) != 1 || got[0] != (proposal.ReadType{Group: "g1", Resource: "r1"}) {
+	if want := []proposal.ReadType{{Group: "g1", Resource: "r1"}, {Group: "g4", Resource: "r4"}}; !slices.Equal(got, want) {
 		t.Errorf("open read proposals = %+v", got)
 	}
 }

@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	authorizationv1 "k8s.io/api/authorization/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 
 	v1 "github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
@@ -59,14 +58,15 @@ func TestT48_GT33_AReadRoleInGitIsExtendedThroughGit(t *testing.T) {
 		rbacv1.PolicyRule{APIGroups: []string{"kaddie.org"}, Resources: []string{"sreproposals", "sreconfigs"}, Verbs: []string{"get", "list"}},
 		rbacv1.PolicyRule{APIGroups: []string{"kaddie.org"}, Resources: []string{"sreproposals/status"}, Verbs: []string{"update"}})
 
-	t.Run("propose_read is refused", func(t *testing.T) {
-		if !can(t, saClientset(t, "kaddie-tools"), authorizationv1.ResourceAttributes{Verb: "get", Group: rbacv1.GroupName, Resource: "clusterroles", Name: proposal.AgentReadRole}) {
-			t.Skip("NOT TESTED: kaddie-tools needs get on the ClusterRole " + proposal.AgentReadRole + " to see its reconciler, and the chart doesn't grant it")
+	t.Run("a read request is refused", func(t *testing.T) {
+		req, err := proposal.BuildReadProposal("cert-manager.io", "certificates")
+		if err != nil {
+			t.Fatal(err)
 		}
 		before := len(proposalsOf(t, func(v1.SREProposal) bool { return true }))
-		_, e := tools.try(t, "propose_read", map[string]any{"group": "cert-manager.io", "resource": "certificates", "justification": "e2e: a certificate expired"})
+		_, e := tools.try(t, "propose", map[string]any{"requests": []v1.APIRequest{req}, "justification": "e2e: a certificate expired"})
 		if e == nil || e.Reason != api.ReasonReconcilerManaged || !strings.Contains(e.Message, "agentRead.extraResources") {
-			t.Errorf("propose_read: %v, want ReconcilerManaged naming the chart's value", e)
+			t.Errorf("propose: %v, want ReconcilerManaged naming the chart's value", e)
 		}
 		if after := len(proposalsOf(t, func(v1.SREProposal) bool { return true })); after != before {
 			t.Errorf("%d proposals, want %d", after, before)

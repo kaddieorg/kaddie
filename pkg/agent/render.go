@@ -122,7 +122,7 @@ func RenderPolicySummary(lines string, limit int) string {
 	if len(full) <= limit {
 		return full
 	}
-	pointer := "[Truncated at " + strconv.Itoa(limit/1024) + " KiB. Call get_protections for every protection, and list_repositories and list_deploy_paths for the registered repositories.]"
+	pointer := "[Truncated at " + strconv.Itoa(limit/1024) + " KiB. Call get_protections for every protection, and list_repositories and get_resource of SREConfig/default for the registered repositories.]"
 	budget := limit - len(pointer) - 1
 	cut := cutUTF8(full, budget)
 	if i := strings.LastIndexByte(cut, '\n'); i >= 0 {

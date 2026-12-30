@@ -16,7 +16,8 @@ func grants(rs []rbacv1.PolicyRule, group, resource, verb string) bool {
 
 // TestToolsRBACIsExactlyWhatProposeNeeds: propose and get_proposal need
 // get on sreconfigs (the live mode read), list and get on sreproposals (the
-// duplicate check, get_proposal), and create on sreproposals in kaddie-system.
+// duplicate check, get_proposal), get on the one ClusterRole kaddie-agent-read
+// (its reconciler's mark), and create on sreproposals in kaddie-system.
 // Create comes only through the Role kaddie-agent-propose, so deleting its
 // RoleBinding stops proposing alone (break-glass L2); kaddie-tools holds
 // nothing else on either kind.
@@ -39,6 +40,14 @@ func TestToolsRBACIsExactlyWhatProposeNeeds(t *testing.T) {
 		if !grants(clusterRules, "kaddie.org", "sreproposals", v) {
 			t.Errorf("kaddie-tools can't %s sreproposals", v)
 		}
+	}
+	for _, p := range expand(clusterRules) {
+		if want := (perm{"rbac.authorization.k8s.io", "clusterroles", "kaddie-agent-read", "get"}); p.Group == want.Group && p != want {
+			t.Errorf("the kaddie-tools ClusterRole grants %s", p)
+		}
+	}
+	if !grants(clusterRules, "rbac.authorization.k8s.io", "clusterroles", "get") {
+		t.Error("kaddie-tools can't get the ClusterRole kaddie-agent-read, so it can't see who deploys it")
 	}
 	if !grants(proposeRules, "kaddie.org", "sreproposals", "create") {
 		t.Error("kaddie-agent-propose doesn't grant create on sreproposals")

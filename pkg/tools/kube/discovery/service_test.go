@@ -318,10 +318,9 @@ func TestLookupBeforeTheFirstSnapshotIsInternal(t *testing.T) {
 	}
 }
 
-// kaddie-tools' own role may list sreconfigs, but base §5.4 lets
-// kaddie-agent-read alone decide, and its rule forbids every kaddie.org
-// resource except sreproposals. The reviewer says nothing about that.
-func TestKaddieOrgIsReadableOnlyForSREProposals(t *testing.T) {
+// The read-role rule forbids every kaddie.org resource except sreproposals and
+// sreconfigs (base §5.4), whatever the reviewer answers.
+func TestKaddieOrgIsReadableOnlyForSREProposalsAndSREConfigs(t *testing.T) {
 	disc := &fakeDiscovery{
 		groups: []*metav1.APIGroup{group("kaddie.org", "v1alpha1", "v1alpha1")},
 		lists: []*metav1.APIResourceList{{GroupVersion: "kaddie.org/v1alpha1", APIResources: []metav1.APIResource{
@@ -337,19 +336,18 @@ func TestKaddieOrgIsReadableOnlyForSREProposals(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := byRef(s)
-	if got["sreproposals.kaddie.org"].Status != kd.Readable {
-		t.Errorf("sreproposals = %q, want readable", got["sreproposals.kaddie.org"].Status)
-	}
-	for _, ref := range []string{"sreconfigs.kaddie.org", "sretriggers.kaddie.org"} {
-		if got[ref].Status != kd.TypeOnly {
-			t.Errorf("%s = %q, want type-only", ref, got[ref].Status)
+	for ref, want := range map[string]kd.Status{
+		"sreproposals.kaddie.org": kd.Readable, "sreconfigs.kaddie.org": kd.Readable, "sretriggers.kaddie.org": kd.TypeOnly,
+	} {
+		if got[ref].Status != want {
+			t.Errorf("%s = %q, want %q", ref, got[ref].Status, want)
 		}
 	}
 	// The live re-check for a type that isn't readable must not flip it either.
-	_, err := s.ResolveReadable(context.Background(), "sreconfigs", str("kaddie.org"))
+	_, err := s.ResolveReadable(context.Background(), "sretriggers", str("kaddie.org"))
 	var ae *api.Error
 	if !errors.As(err, &ae) || ae.Reason != api.ReasonForbidden {
-		t.Errorf("ResolveReadable(sreconfigs) = %v, want Forbidden", err)
+		t.Errorf("ResolveReadable(sretriggers) = %v, want Forbidden", err)
 	}
 	if _, err := s.ResolveReadable(context.Background(), "sreproposals", str("kaddie.org")); err != nil {
 		t.Errorf("ResolveReadable(sreproposals) = %v", err)

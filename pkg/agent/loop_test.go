@@ -340,7 +340,7 @@ func TestHT35_ManyRepositoriesKeepTheCapAndThePointerLine(t *testing.T) {
 	}
 	lines := strings.Split(got, "\n")
 	last, before := lines[len(lines)-1], lines[len(lines)-2]
-	if !strings.HasPrefix(last, "[Truncated at 8 KiB") || !strings.Contains(last, "get_protections") || !strings.Contains(last, "list_repositories") {
+	if !strings.HasPrefix(last, "[Truncated at 8 KiB") || !strings.Contains(last, "get_protections") || !strings.Contains(last, "list_repositories") || !strings.Contains(last, "get_resource of SREConfig/default") {
 		t.Errorf("last line = %q", last)
 	}
 	if !strings.HasPrefix(before, `Registered repository "repository-`) || !strings.HasSuffix(before, `/app"`) {

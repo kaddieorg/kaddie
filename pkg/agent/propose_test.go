@@ -143,26 +143,67 @@ func TestHT10_AgentPart_AFourthProposeInARunIsRefusedAndTheNextRunProposesAgain(
 
 func TestProposeCapIsPerKindAndAppliesToProposeGitToo(t *testing.T) {
 	b := DefaultBudgets()
+	mixed := strings.Replace(readProposeArgs, `"requests":[`, `"requests":[{"verb":"delete","apiVersion":"v1","resource":"pods","namespace":"a","name":"x"},`, 1)
+	secrets := strings.NewReplacer("batch", "", "jobs", "secrets").Replace(readProposeArgs)
 	for _, tc := range []struct {
-		tool string
-		c    Counters
-		want bool
+		tool, args string
+		c          Counters
+		want       bool
 	}{
-		{ToolPropose, Counters{Proposals: 3}, false},
-		{ToolProposeGit, Counters{Proposals: 3}, false},
-		{ToolProposeGit, Counters{Proposals: 2}, true},
-		{ToolProposeRead, Counters{Proposals: 3}, true},
-		{ToolProposeRead, Counters{ReadProposals: 10}, false},
-		{ToolProposeRepository, Counters{Proposals: 3}, false},
-		{ToolProposeRepository, Counters{Proposals: 2, ReadProposals: 10}, true},
+		{ToolPropose, proposeArgs, Counters{Proposals: 3}, false},
+		{ToolProposeGit, proposeArgs, Counters{Proposals: 3}, false},
+		{ToolProposeGit, proposeArgs, Counters{Proposals: 2}, true},
+		{ToolPropose, readProposeArgs, Counters{Proposals: 3}, true},
+		{ToolPropose, readProposeArgs, Counters{ReadProposals: 10}, false},
+		{ToolPropose, mixed, Counters{Proposals: 3}, false},
+		{ToolPropose, mixed, Counters{Proposals: 2, ReadProposals: 10}, true},
+		{ToolPropose, secrets, Counters{Proposals: 3}, false},
 	} {
-		is, read := proposalTool(tc.tool)
-		if !is || b.ProposalAllowed(tc.c, read) != tc.want {
-			t.Errorf("%s with %+v: allowed = %v, want %v", tc.tool, tc.c, b.ProposalAllowed(tc.c, read), tc.want)
+		read := readProposalCall(tc.tool, json.RawMessage(tc.args))
+		if !proposalTool(tc.tool) || b.ProposalAllowed(tc.c, read) != tc.want {
+			t.Errorf("%s %s with %+v: allowed = %v, want %v", tc.tool, tc.args, tc.c, !tc.want, tc.want)
+		}
+		if tc.tool == ToolPropose && isReadProposal(json.RawMessage(`{"type":"Api","api":`+tc.args+`}`)) != read {
+			t.Errorf("%s: the call and the proposal it creates count against different budgets", tc.args)
 		}
 	}
-	if is, _ := proposalTool("get_proposal"); is {
+	if proposalTool("get_proposal") {
 		t.Error("get_proposal creates nothing")
+	}
+}
+
+func TestReadRequestsThroughProposeHaveTheirOwnBudget(t *testing.T) {
+	calls := proposeCalls(4)
+	for i := range 11 {
+		calls = append(calls, call(fmt.Sprintf("r%d", i+1), ToolPropose, readProposeArgs))
+	}
+	h := newMockHarness(t, nil, mcalls("", 100, 10, calls...), msay("done", 100, 10))
+	h.proposing()
+	h.tools.catalog.Tools[len(h.tools.catalog.Tools)-1].InputSchema = json.RawMessage(`{"type":"object","properties":{"requests":{"type":"array"},"justification":{"type":"string"}},"required":["justification"]}`)
+	inner := h.tools.handler
+	h.tools.handler = func(name string, args json.RawMessage) (api.CallResult, error) {
+		res, err := inner(name, args)
+		if !readProposalCall(name, args) || err != nil {
+			return res, err
+		}
+		var pc api.ProposalCreated
+		if err := json.Unmarshal([]byte(res.Content), &pc); err != nil {
+			return res, err
+		}
+		pc.Spec = json.RawMessage(readSpec)
+		b, err := json.Marshal(pc)
+		res.Content = string(b)
+		return res, err
+	}
+	h.mustRun()
+
+	if c := foldAll(t, h.conn.all(), "run_1").Counters; c.Proposals != 3 || c.ReadProposals != 10 {
+		t.Errorf("counters = %+v, want 3 proposals and 10 read proposals", c)
+	}
+	for id, limit := range map[string]string{"p4": "limit of 3 proposals", "r11": "limit of 10 read proposals"} {
+		if res := toolResultByCall(t, h, id); res.Outcome != session.ToolOutcomeRefused || !strings.Contains(res.Error, limit) {
+			t.Errorf("%s = %+v, want %q", id, res, limit)
+		}
 	}
 }
 
@@ -268,7 +309,7 @@ func TestHT10_AProposeWhoseAnswerIsLostIsRecordedFromTheRunsProposalsAndCounts(t
 		"the retry answering Duplicate":         func() error { return api.NewError(api.ReasonDuplicate, "an open proposal already does this") },
 		"a response that is not the usual JSON": func() error { return errors.New("tools client: the response is not the expected JSON") },
 	} {
-		for _, tool := range []string{ToolPropose, ToolProposeRepository, ToolProposeGit} {
+		for _, tool := range []string{ToolPropose, ToolProposeGit} {
 			t.Run(tool+", "+name, func(t *testing.T) {
 				var calls []llm.ToolUse
 				for i := 1; i <= 4; i++ {

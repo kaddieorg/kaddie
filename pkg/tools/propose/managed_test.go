@@ -181,12 +181,13 @@ func TestGT14_AMarkedSREConfigTakesOnlyARepositoryProposal(t *testing.T) {
 	wantManaged(t, e, []int{0}, "Argo CD application `platform`")
 	r.wantNothingCreated()
 
-	register := config(`[{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/shop.git","targetBranch":"main"}}]`)
-	register.PatchType = v1alpha1.PatchTypeJSONPatch
-	r.mustPropose(proposeArgs("KaddieObject: register the shop", register))
+	pc := r.mustPropose(proposeArgs("", addRepository("shop", "https://git.example.com/shop.git", "main", "")))
+	if want := "Argo CD application `platform` deploys SREConfig/default from git, so a sync may remove this entry."; !strings.HasSuffix(pc.Message, want) {
+		t.Errorf("message = %q, want it to end with %q", pc.Message, want)
+	}
 }
 
-func TestT48_GT33_ProposeReadIsRefusedWhileAReconcilerDeploysTheReadRole(t *testing.T) {
+func TestT48_GT33_AReadRequestIsRefusedWhileAReconcilerDeploysTheReadRole(t *testing.T) {
 	r := newRig(t, withLive(readRole(fluxHelm)))
 	_, e := r.proposeRead("cert-manager.io", "certificates")
 	wantManaged(t, e, nil, "Flux HelmRelease `payments/shop`", "agentRead.extraResources", `group: "cert-manager.io", resource: "certificates"`)
@@ -194,21 +195,19 @@ func TestT48_GT33_ProposeReadIsRefusedWhileAReconcilerDeploysTheReadRole(t *test
 		t.Errorf("a readable type: %v, want ReadAlreadyGranted", e)
 	}
 
-	req, err := proposal.BuildReadProposal("cert-manager.io", "certificates")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, e = r.propose(proposeArgs("", req.RequestFields))
+	narrower := readRequest("cert-manager.io", "certificates")
+	narrower.Body = strings.Replace(narrower.Body, `"get","list","watch"`, `"get"`, 1)
+	_, e = r.propose(proposeArgs("", narrower))
 	wantManaged(t, e, []int{0}, "Flux HelmRelease `payments/shop`")
 	r.wantNothingCreated()
 }
 
-func TestProposeReadIsAcceptedOnAReadRoleItCannotCheck(t *testing.T) {
+func TestAReadRequestIsAcceptedOnAReadRoleItCannotCheck(t *testing.T) {
 	r := newRig(t, withLive(readRole(fluxHelm)))
 	r.dyn.PrependReactor("get", "clusterroles", func(clienttesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "clusterroles"}, proposal.AgentReadRole, fmt.Errorf("no"))
 	})
 	if _, e := r.proposeRead("cert-manager.io", "certificates"); e != nil {
-		t.Errorf("propose_read: %v", e)
+		t.Errorf("propose: %v", e)
 	}
 }

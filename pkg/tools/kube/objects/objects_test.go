@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -15,6 +16,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	clienttesting "k8s.io/client-go/testing"
 
+	"github.com/kaddieorg/kaddie/pkg/redact"
 	"github.com/kaddieorg/kaddie/pkg/session"
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/pkg/tools/catalog"
@@ -25,6 +27,8 @@ import (
 var (
 	podType  = discovery.Type{Version: "v1", Resource: "pods", Kind: "Pod", Namespaced: true, Status: discovery.Readable}
 	nodeType = discovery.Type{Version: "v1", Resource: "nodes", Kind: "Node", Status: discovery.Readable}
+
+	sreConfigType = discovery.Type{Group: "kaddie.org", Version: "v1alpha1", Resource: "sreconfigs", Kind: "SREConfig", Status: discovery.Readable}
 )
 
 type fakeTypes struct {
@@ -37,6 +41,8 @@ func (f *fakeTypes) ResolveReadable(_ context.Context, kind string, _ *string) (
 		return podType, nil
 	case "node", "nodes":
 		return nodeType, nil
+	case "sreconfig":
+		return sreConfigType, nil
 	case "replicaset":
 		return replicaSetType, nil
 	case "secrets":
@@ -338,6 +344,40 @@ func TestKubeErrors(t *testing.T) {
 	react(apierrors.NewInternalError(errors.New("etcd gone")))
 	if _, err = r.call("list_resources", `{"kind":"pods"}`); errors.As(err, &ae) {
 		t.Errorf("an internal API error was turned into %v; it should reach the server as is", ae.Reason)
+	}
+}
+
+type noCRDs struct{}
+
+func (noCRDs) CRD(context.Context, schema.GroupKind) (*apiextensionsv1.CustomResourceDefinition, error) {
+	return nil, nil
+}
+
+func TestGet_SREConfigShowsItsDeployPathsWithoutTheSecretsInTheirArguments(t *testing.T) {
+	const password = "s3cr3tP4ssw0rdValue" // a planted test secret
+	cfg := &unstructured.Unstructured{}
+	if err := json.Unmarshal([]byte(`{"apiVersion":"kaddie.org/v1alpha1","kind":"SREConfig","metadata":{"name":"default"},"spec":{"mode":"Enabled","repositories":[
+		{"name":"apps","url":"https://git.example.com/org/apps.git","targetBranch":"main","deployPaths":[
+			{"name":"api","path":"charts/api","tool":"Helm","namespace":"payments","extraArgs":["--name-template","api","--values","values-prod.yaml"]},
+			{"name":"raw","path":".","tool":"Plain","extraArgs":["--set=dsn=postgres://app:`+password+`@db:5432/orders","--set","auth.password=`+password+`2"]}]}]}}`), cfg); err != nil {
+		t.Fatal(err)
+	}
+	red, err := redact.New(redact.Config{Key: []byte(strings.Repeat("k", 40)), CRDs: noCRDs{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := objects.Tools(objects.Deps{Dynamic: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), cfg), Types: &fakeTypes{}, Redactor: red})[1]
+	res, err := get.Handle(context.Background(), catalog.Call{Args: json.RawMessage(`{"kind":"SREConfig","name":"default"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"path":"charts/api"`, `"namespace":"payments"`, `"extraArgs":["--name-template","api","--values","values-prod.yaml"]`, "<redacted:"} {
+		if !strings.Contains(res.Content, want) {
+			t.Errorf("the object lacks %s:\n%s", want, res.Content)
+		}
+	}
+	if strings.Contains(res.Content, password) {
+		t.Errorf("a password in extraArgs left unredacted:\n%s", res.Content)
 	}
 }
 

@@ -55,10 +55,11 @@ var readVerbs = []string{"get", "list", "watch"}
 
 // ReadableResource reports whether the read-role rule lets kaddie-agent-read
 // hold a read rule for a group's resource as far as the kaddie.org group is
-// concerned: of that group only sreproposals is readable (base §5.4.4). Every
-// other group passes here; its other limits are readRoleViolations' business.
+// concerned: of that group only sreproposals and sreconfigs are readable (base
+// §5.4.4). Every other group passes here; its other limits are
+// readRoleViolations' business.
 func ReadableResource(group, resource string) bool {
-	return group != v1alpha1.Group || resource == "sreproposals"
+	return group != v1alpha1.Group || resource == "sreproposals" || resource == "sreconfigs"
 }
 
 // readRoleViolations returns what is wrong with one rule of kaddie-agent-read
@@ -94,7 +95,7 @@ func readRoleViolations(r rbacv1.PolicyRule) []string {
 		out = append(out, "RBAC API group")
 	}
 	if slices.Contains(r.APIGroups, v1alpha1.Group) && slices.ContainsFunc(r.Resources, func(res string) bool { return !ReadableResource(v1alpha1.Group, res) }) {
-		out = append(out, "kaddie.org resource other than sreproposals")
+		out = append(out, "kaddie.org resource other than sreproposals and sreconfigs")
 	}
 	return slices.Compact(out)
 }

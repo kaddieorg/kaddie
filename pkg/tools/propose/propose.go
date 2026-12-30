@@ -1,11 +1,8 @@
 // Package propose serves the proposal tools of kaddie-tools (base §6.1, §6.2,
 // §10.1, §10.2; kaddie-tools tab §12.4): propose, which checks a drafted Api
-// proposal and creates the SREProposal; propose_read, which builds a read
-// proposal for one type and creates it the same way (read.go);
-// propose_repository, which does so for a repository registration
-// (repository.go); propose_git, which checks file edits to a registered
-// repository (git.go); and get_proposal, which reads one back with its
-// outcome. kaddie-tools is the only identity that can create a proposal (base
+// proposal and creates the SREProposal; propose_git, which checks file edits to
+// a registered repository (git.go); and get_proposal, which reads one back with
+// its outcome. kaddie-tools is the only identity that can create a proposal (base
 // §5.1), so the checks here can't be skipped by the agent.
 //
 // propose runs, in this order:
@@ -13,8 +10,11 @@
 //     or Halted config refuses.
 //  2. pkg/proposal.EvaluateStatic. A draft that can't be carried out is refused:
 //     one with a connect subresource, or one that breaks a format rule.
-//  3. The ownership marks on the live objects it patches or deletes: one that a
-//     reconciler deploys from git refuses (managed.go).
+//  3. The checks of what it asks for, which its requests alone say: a type to
+//     read (read.go) or a change of the registered repositories
+//     (repository.go). For anything else, the ownership marks on the live
+//     objects it patches or deletes: one that a reconciler deploys from git
+//     refuses (managed.go).
 //  4. The riskExplanation. Any other finding of step 2 is never a refusal by
 //     itself: the call must carry a riskExplanation that names every finding's
 //     reason (see unaddressed).
@@ -65,8 +65,8 @@ type Deps struct {
 	// Dynamic reads the live objects a proposal changes, for their ownership
 	// marks.
 	Dynamic dynamic.Interface
-	// Git reads the registered repositories, for propose_git, and says which
-	// ones it could read, for propose_repository.
+	// Git reads the registered repositories, and says which others it could
+	// read.
 	Git Git
 	// GitCredentialsSecret is the name of the Secret with the git hosts'
 	// credentials, for messages.
@@ -91,6 +91,7 @@ const (
 	// generateName is base §4.1's.
 	generateName = "proposal-"
 
+	// proposeDescription takes the name of the git credentials Secret.
 	proposeDescription = "Draft a change for a person to review. `requests` is 1 to 20 Kubernetes API requests " +
 		"(create, patch or delete; never update) that a person executes, in order, only after reviewing them in kaddie-ui. " +
 		"`body` is the exact JSON of the object (create) or the patch document (patch), as a string. " +
@@ -101,6 +102,20 @@ const (
 		"A request on an exec, attach, portforward or proxy subresource is always refused: a proposal can't carry one out. " +
 		"A patch or delete of an object that a reconciler deploys from git, which reads show with `managedBy`, or of an object such a one owns, " +
 		"is refused with ReconcilerManaged: make that change with propose_git. " +
+		"To ask to read an API type that list_api_resources reports as type-only, patch the ClusterRole kaddie-agent-read " +
+		"(apiVersion rbac.authorization.k8s.io/v1, resource clusterroles, patchType application/json-patch+json) with exactly this body, " +
+		"for the core group with the group \"\": " + readBody + " " +
+		"The type becomes readable, without a restart, once a person executes it. Read requests have a budget of their own while every request of the call is one. " +
+		"Refused for a type that is already readable or that a read proposal which is open or was declined names. " +
+		"Never ask for Secrets, RBAC, service account tokens, exec, attach, portforward or proxy subresources, or kaddie.org types. " +
+		"To register a git repository or set the deploy paths of a registered one, send as the only request a patch of SREConfig/default " +
+		"(apiVersion kaddie.org/v1alpha1, resource sreconfigs, name default, patchType application/json-patch+json) with one of these bodies. " + repositoryBodies + " " +
+		"Read SREConfig/default with get_resource first: N is the entry's index in spec.repositories, from 0. " +
+		"deployPaths replaces the whole list, so send every path to keep, its extraArgs included. Its items hold name, path (relative to the repository's root, \".\" for the root), " +
+		"tool (Plain, Helm or Kustomize) and optionally namespace and extraArgs (flags for helm template or kubectl kustomize, one argument each); leave the list empty when you don't know the paths. " +
+		"The url is https, or http for a host in the cluster, without credentials. " +
+		"Refused, whatever the riskExplanation, for any other change of spec.repositories, when the Secret %s has no key for the url's host (a person adds it), " +
+		"when the name or url is registered differently, and for a redacted value. " +
 		"A proposal identical to one that is open, or that a person dismissed, is refused as a duplicate: don't resubmit it. " +
 		"Session and run are recorded by kaddie-tools."
 
@@ -142,7 +157,7 @@ func Tools(d Deps) []catalog.Builtin {
 		{
 			Def: api.ToolDef{
 				WireName:    "propose",
-				Description: proposeDescription,
+				Description: fmt.Sprintf(proposeDescription, d.GitCredentialsSecret),
 				InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 					`"requests":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","additionalProperties":false,` +
 					`"properties":{` +
@@ -174,8 +189,6 @@ func Tools(d Deps) []catalog.Builtin {
 			},
 			Handle: d.get,
 		},
-		proposeReadTool(d),
-		proposeRepositoryTool(d),
 		proposeGitTool(d),
 	}
 }
@@ -214,8 +227,22 @@ func (d Deps) propose(ctx context.Context, c catalog.Call) (catalog.Result, erro
 	if e := malformed(findings); e != nil {
 		return catalog.Result{}, e
 	}
-	if e := d.reconcilerManaged(ctx, live, draft); e != nil {
-		return catalog.Result{}, e
+	var notes []string
+	types := proposal.ReadRequestTypes(a.Requests)
+	change, isRepository := proposal.RepositoryOf(draft)
+	switch {
+	case len(types) > 0:
+		err = d.checkRead(ctx, types)
+	case isRepository:
+		spec.API, err = d.checkRepository(ctx, live, draft, change, findings)
+		notes = markNote(live, change.Name)
+	case slices.ContainsFunc(a.Requests, func(r v1alpha1.APIRequest) bool { return proposal.TouchesRepositories(r.RequestFields) }):
+		err = otherRepositoryPatch(findings)
+	default:
+		err = d.reconcilerManaged(ctx, live, draft)
+	}
+	if err != nil {
+		return catalog.Result{}, err
 	}
 	risks := make([]risk, len(findings))
 	for i, f := range findings {
@@ -225,7 +252,7 @@ func (d Deps) propose(ctx context.Context, c catalog.Call) (catalog.Result, erro
 		e.Details["findings"] = findings
 		return catalog.Result{}, e
 	}
-	return d.dedupeAndCreate(ctx, spec, risks)
+	return d.dedupeAndCreate(ctx, spec, risks, notes...)
 }
 
 // dedupeAndCreate appends the notes to the message of a created proposal.

@@ -106,6 +106,26 @@ describe('the message box', () => {
   });
 });
 
+describe('a session that waits', () => {
+  const at = (day: number, hour: number, minute: number) => new Date(2026, 11, day, hour, minute);
+
+  it.each([
+    ['the time today', at(2, 9, 5), 'Waiting. The next check is due at 09:05.'],
+    ['the day as well when it is not today', at(3, 0, 10), 'Waiting. The next check is due at Thu 3 Dec, 00:10.'],
+  ])('says when the next check is due: %s', async (_, wake, text) => {
+    vi.spyOn(Date, 'now').mockReturnValue(at(2, 9, 0).getTime());
+    const b = withSession(basicRecords(), {
+      currentRun: undefined,
+      lastRun: { id: 'run_1', outcome: 'Completed', reason: 'Waiting', endedAt: at(2, 9, 0).toISOString(), summary: '', wakeAt: wake.toISOString() },
+    });
+    renderApp({ path: `/sessions/${SESSION_ID}`, backend: b });
+    await within(document.body).findByText('Looking at the pod.');
+    const line = within(talk()).getByText(/^Waiting\./);
+    expect(line.textContent).toBe(text);
+    expect(line.closest('li')?.querySelector('.spin')).toBeNull();
+  });
+});
+
 describe('deleting a session', () => {
   it('asks first, then leaves the list without it and puts the focus on New session', async () => {
     let gone = false;

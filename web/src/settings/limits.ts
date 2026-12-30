@@ -36,6 +36,8 @@ export const LIMIT_GROUPS: readonly LimitGroup[] = [
       { key: 'starts', source: 'kaddie-sessions', path: 'quotas.human.startsPerHour', label: 'Sessions one person can start in an hour', sub: 'Past this, a new session is refused until the hour is over.' },
       { key: 'triggered', source: 'kaddie-sessions', path: 'budgets.global.triggered.maxRunsPerDay', label: 'Runs started by triggers in a day', sub: 'Past this, triggers are held back until the next day (UTC).' },
       { key: 'retention', source: 'kaddie-sessions', path: 'retentionDays', label: 'Days a session is kept after its last activity', sub: 'Unset keeps every session.', unit: 'days', unset: 'Forever' },
+      { key: 'waits', source: 'kaddie-agent', path: 'budgets.maxWaits', label: 'Waits in a row', sub: 'Kaddie can end a run and look again later. Past this, it reports and stops until a new message or trigger.', zero: 'Off' },
+      { key: 'wait', source: 'kaddie-agent', path: 'budgets.maxWait', label: 'Longest wait', sub: '' },
     ],
   },
   {

@@ -181,6 +181,17 @@ describe('conversation', () => {
     expect(only(fold([ended(1, outcome, reason)]), 'ended')[0]?.text).toBe(text);
   });
 
+  it('ends with the time of the next check while the session waits, and says nothing else of the wait', () => {
+    const records = [turn(1, 'Rolling out.', [call('w', 'wait', { minutes: 5, reason: 'the rollout' })]), result(2, 'w'), ended(3, 'Completed', 'Waiting')];
+    const lastRun = { id: 'run_1', outcome: 'Completed' as const, reason: 'Waiting', endedAt: '2026-12-01T10:00:00.000Z', summary: '', wakeAt: '2026-12-01T10:05:00.000Z' };
+    const entries = conversation({ records, summary: { followUpPending: false, lastRun }, me: 'alex' });
+    expect(kinds(entries)).toEqual(['kaddie', 'work', 'waiting']);
+    expect(entries.at(-1)).toMatchObject({ until: lastRun.wakeAt });
+
+    const currentRun: CurrentRun = { id: 'run_2', state: 'Queued', attempt: 1, queuedBy: 'Trigger', queuedAt: '', firstClaimSeq: 0 };
+    expect(kinds(conversation({ records, summary: { followUpPending: false, lastRun, currentRun }, me: 'alex' }))).toEqual(['kaddie', 'work', 'live']);
+  });
+
   it('writes the wall clock limit, which the record gives in seconds, and does without a limit outside the window', () => {
     expect([duration(1200), duration(5400), duration(90)]).toEqual(['20m', '1h30m', '1m30s']);
     const entries = fold([agent(1, 'budget_hit', { budget: 'wallClock', limit: 1200 }), ended(2, 'Completed', 'WallClock'), ended(3, 'Completed', 'MaxTurns', 'run_2')]);
@@ -254,6 +265,8 @@ describe('tool call lines', () => {
     ['git__list_repo_files', { repository: 'config', path: '' }, 'Listed the files in config'],
     ['git__read_repo_file', { repository: 'config', path: 'apps/api/values.yaml' }, 'Read apps/api/values.yaml in config'],
     ['propose_git', { repository: 'config', edits: [{}, {}] }, 'Drafted edits to 2 files in config'],
+    ['wait', { minutes: 5, reason: 'the rollout' }, 'Set a wait of 5 minutes'],
+    ['wait', { reason: 'the rollout' }, 'Set a wait'],
   ])('%s reads as %j', (name, args, label) => {
     expect(toolLabel(name, args)).toBe(label);
   });

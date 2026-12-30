@@ -12,7 +12,7 @@ import { outcomeLine, SUMMARIZED, type Entry } from './conversation';
 import { MarkdownText } from './MarkdownText';
 import { ObjectName, Spin, When } from './parts';
 import { PullRequest } from './PullRequest';
-import { momentOf, stamp } from './time';
+import { dueOf, momentOf, stamp } from './time';
 import { resultHead, toolBadge, type ToolCall } from './toolCalls';
 import { useReadType } from './useReadType';
 
@@ -210,5 +210,14 @@ export function EntryItem({ entry, sid, opened, actions, focus }: EntryContext &
           {entry.followUp && <p role="status">{entry.followUp}</p>}
         </li>
       );
+    case 'waiting': {
+      const at = dueOf(entry.until, Date.now());
+      return (
+        <li className="evt">
+          <Icon name="clock" />
+          <span role="status">Waiting.{at && <> The next check is due at <When at={at} />.</>}</span>
+        </li>
+      );
+    }
   }
 }

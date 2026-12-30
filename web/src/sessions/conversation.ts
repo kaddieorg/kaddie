@@ -55,7 +55,9 @@ export type Entry =
       text: 'Queued. Kaddie starts when a runner is free.' | 'Kaddie is working';
       /** The second line when a message is waiting, else null. */
       followUp: 'Kaddie will read your last message when this run ends.' | null;
-    });
+    })
+  /** Between two runs: the last one asked to look again at `until`. */
+  | (At & { kind: 'waiting'; until: string });
 
 export const SUMMARIZED = 'Kaddie summed up the conversation so far to make room. Everything above is still here for you to read.';
 
@@ -119,7 +121,7 @@ export interface Approved {
 
 export interface ConversationInput {
   records: readonly WireRecord[];
-  summary: Pick<SessionSummary, 'currentRun' | 'followUpPending'> | null;
+  summary: Pick<SessionSummary, 'currentRun' | 'followUpPending' | 'lastRun'> | null;
   me: string;
   /** By the name of the change. */
   approved?: ReadonlyMap<string, Approved>;
@@ -207,20 +209,23 @@ export function conversation({ records, summary, me, approved }: ConversationInp
         flush();
         const reason = str(d.reason);
         const outcome = asOutcome(d.outcome);
-        if (reason !== 'Done') out.push({ kind: 'ended', seq: r.seq, outcome, text: endText(outcome, reason, limits.get(r.run) ?? null) });
+        if (reason !== 'Done' && reason !== 'Waiting') out.push({ kind: 'ended', seq: r.seq, outcome, text: endText(outcome, reason, limits.get(r.run) ?? null) });
         break;
       }
     }
   }
   flush();
   for (const { seq, name } of due) out.push({ kind: 'pr', seq, name });
+  const next = (records[records.length - 1]?.seq ?? 0) + 1;
   if (current) {
     out.push({
       kind: 'live',
-      seq: (records[records.length - 1]?.seq ?? 0) + 1,
+      seq: next,
       text: current.state === 'Queued' ? 'Queued. Kaddie starts when a runner is free.' : 'Kaddie is working',
       followUp: summary?.followUpPending ? 'Kaddie will read your last message when this run ends.' : null,
     });
+  } else if (summary?.lastRun?.wakeAt) {
+    out.push({ kind: 'waiting', seq: next, until: summary.lastRun.wakeAt });
   }
   return out;
 }

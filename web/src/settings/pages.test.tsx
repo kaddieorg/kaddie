@@ -100,7 +100,7 @@ describe('Limits', () => {
         items: [{ metadata: { name: 'kaddie-proposals' }, status: { hard: { 'count/sreproposals.kaddie.org': '1000' }, used: { 'count/sreproposals.kaddie.org': '37' } } }],
       });
     renderApp({ path: '/settings/limits', backend });
-    await waitFor(() => expect(values()).toHaveLength(12));
+    await waitFor(() => expect(values()).toHaveLength(14));
     expect(values()).toContain('Runs at the same time: 4');
     expect(values()).toContain('Turns: 25');
     expect(values()).toContain('Open changes expire after: Never');

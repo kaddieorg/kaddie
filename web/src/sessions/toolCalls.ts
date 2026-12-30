@@ -87,6 +87,7 @@ const PHRASES: Record<string, Phrase> = {
   update_case_file: () => 'Updated the case file',
   recall_records: () => 'Read back earlier records of this session',
   search_tools: () => 'Searched for more tools',
+  wait: (a) => (typeof a.minutes === 'number' ? `Set a wait of ${plural(a.minutes, 'minute')}` : 'Set a wait'),
 };
 
 /** A tool that is not on the list, or arguments that do not fit it, shows the recorded name. */

@@ -18,6 +18,16 @@ to render or push, or has its pull request merged or closed, it resumes the
 session that made the proposal. The agent then checks whether the problem is
 gone, and learns when a person declined its proposal.
 
+A merged change can take minutes to roll out. The agent then ends its run with
+the `wait` tool, and kaddie-sessions wakes it in the same session when the time
+has passed. It repeats this until it knows whether the change worked, or until
+it reaches the limit. By default that is 12 waits in a row, of 5 minutes unless
+the agent picks another length, and never more than 30. The Helm values are
+`agent.budgets.maxWaits` and `agent.budgets.maxWait`. `maxWaits: 0` turns
+waiting off. A new message or signal in the session ends the wait. Each wake
+counts toward `sessions.budgets.global.triggered.maxRunsPerDay`. Once that is
+spent, the wake is held until the next day (UTC).
+
 kaddie-sessions creates it, not the chart. Each time a kaddie-sessions pod
 becomes leader, it creates the `SRETrigger` if it doesn't exist, labelled
 `app.kubernetes.io/managed-by: kaddie-sessions`. It never updates one that

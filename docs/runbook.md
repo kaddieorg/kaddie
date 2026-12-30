@@ -66,6 +66,8 @@ kubectl patch sreconfig default --type merge \
 
 - kaddie-sessions accepts no start, resume, message or claim. It aborts queued
   runs with reason `Halted`. History stays readable, and export still works.
+  When the agent's wait in a session ends while Kaddie is halted, the run it
+  would start is aborted too.
 - kaddie-tools refuses every tool call and creates no proposals.
 - kaddie-agent aborts in-flight runs and makes no LLM calls.
 - kaddie-ui shows the mode and refuses to execute proposals.
@@ -195,7 +197,8 @@ kubectl patch sreconfig default --type merge -p '{"spec":{"triggersPaused":true}
 
 **Effect:** No trigger fires, in any mode: no session starts automatically, and
 the evaluator writes no trigger instances. It keeps watching, and it still
-updates each trigger's `status`. People can still start and use sessions.
+updates each trigger's `status`. People can still start and use sessions. A
+session in which the agent is already waiting still wakes.
 
 **Depends on:** kaddie-sessions behaving correctly, since it runs the
 evaluator. If it doesn't, use L6.

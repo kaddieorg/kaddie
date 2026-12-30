@@ -266,7 +266,11 @@ func TestHT1_SessionsReadsToolsPlusTriggers(t *testing.T) {
 	installChart(t)
 	check := func(when string) {
 		t.Helper()
-		tools := reads(rulesOf(t, saClientset(t, "kaddie-tools"), "default"))
+		// get on the read role is kaddie-tools' own: propose reads the role's
+		// owner, and no trigger is evaluated against it.
+		tools := slices.DeleteFunc(reads(rulesOf(t, saClientset(t, "kaddie-tools"), "default")), func(p perm) bool {
+			return p == perm{"rbac.authorization.k8s.io", "clusterroles", "kaddie-agent-read", "get"}
+		})
 		// get on its own named lease comes from the lease template, not
 		// from reading cluster state (tools' unnamed leases read covers it).
 		sessions := slices.DeleteFunc(reads(rulesOf(t, saClientset(t, "kaddie-sessions"), "default")), func(p perm) bool {

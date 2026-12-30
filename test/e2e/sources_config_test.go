@@ -73,7 +73,7 @@ func TestTT1_TT3_TT4_TT5_TT6_TT7_TT18_TT24_SourceConfigAndCredentialsOnKind(t *t
 		wantUnavailable := []api.Unavailable{
 			{Source: "mock", Tool: "loose_tool", Reason: api.AvailOverlayLoosens},
 			{Source: "mock", Tool: "retired_tool", Reason: api.AvailToolNotOffered},
-			{Source: "late", Type: "mcp", Reason: api.AvailSecretNotMounted},
+			{Source: "late", Type: "http", Reason: api.AvailSecretNotMounted},
 		}
 		for _, u := range wantUnavailable {
 			if !slices.Contains(c.Unavailable, u) {

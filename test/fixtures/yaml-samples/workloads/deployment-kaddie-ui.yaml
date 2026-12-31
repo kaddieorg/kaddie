@@ -37,6 +37,7 @@ spec:
             - { name: sessions-token, mountPath: /var/run/secrets/kaddie/tokens, readOnly: true }
             - { name: tools-token, mountPath: /var/run/secrets/kaddie/tools-token, readOnly: true }
             - { name: kaddie-ca, mountPath: /var/run/secrets/kaddie/ca, readOnly: true }
+            - { name: kube-ca, mountPath: /var/run/secrets/kaddie/kube-ca, readOnly: true }
             - { name: tls, mountPath: /var/run/secrets/kaddie/tls, readOnly: true }
       volumes:
         - name: config
@@ -47,6 +48,8 @@ spec:
           secret: { secretName: kaddie-ui-tls }
         - name: kaddie-ca
           secret: { secretName: kaddie-ca, items: [ { key: ca.crt, path: ca.crt } ] }
+        - name: kube-ca
+          configMap: { name: kube-root-ca.crt, items: [ { key: ca.crt, path: ca.crt } ] }
         - name: sessions-token
           projected:
             sources:

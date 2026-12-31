@@ -44,15 +44,6 @@ var sampleExtras = map[string]map[string]string{
 	"configmap-kaddie-tools.yaml": {
 		"data.clusterDomain": "decides which http:// source URLs are in-cluster (kaddie-tools tab §10.1)",
 	},
-	"configmap-kaddie-ui.yaml": {
-		"data.oidc.clientSecretRef":  "kaddie-ui can't read a Secret by reference: the chart mounts it and names the file",
-		"data.oidc.clientSecretFile": "the mounted file of clientSecretRef",
-		"data.oidc.clientSecretName": "the Secret of clientSecretRef, for the message when it is missing",
-	},
-	"networkpolicy-kaddie-agent.yaml": {
-		`spec.ingress.{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}},"podSelector":{"matchLabels":{"app.kubernetes.io/name":"prometheus"}}} TCP/9090`: "narrows the scrape to one monitoring stack's pods; the chart has one scrape selector for every component",
-		`spec.ingress.{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}} TCP/9090`:                                                                       "the chart's scrape selector, as in the other components' samples",
-	},
 	"deployment-kaddie-agent.yaml": podExtras("kaddie-agent", map[string]string{
 		"terminationGracePeriodSeconds":                                             extraSetting,
 		"containers.kaddie-agent.resources":                                         extraSetting,
@@ -82,7 +73,6 @@ var sampleExtras = map[string]map[string]string{
 		"terminationGracePeriodSeconds":                                                   extraSetting,
 		"containers.kaddie-tools.securityContext.runAsNonRoot":                            extraNonRoot,
 		"containers.kaddie-tools.volumeMounts." + secretDir + "redaction.secret.optional": extraOptional,
-		"containers.kaddie-tools.volumeMounts./var/cache/kaddie-tools/git":                "the sample leaves out the git-cache volume (kaddie-tools tab §4.2)",
 	}),
 	"deployment-kaddie-ui.yaml": podExtras("kaddie-ui", map[string]string{
 		"terminationGracePeriodSeconds":                                           extraSetting,
@@ -93,7 +83,6 @@ var sampleExtras = map[string]map[string]string{
 		"containers.kaddie-ui.readinessProbe.timeoutSeconds":                      "the first check waits for the issuer longer than the default 1 s",
 		"containers.kaddie-ui.volumeMounts." + secretDir + "oidc.secret.optional": extraOptional,
 		"containers.kaddie-ui.volumeMounts." + secretDir + "oidc.secret.items":    extraItems,
-		"containers.kaddie-ui.volumeMounts." + secretDir + "kube-ca":              "with automount off, kaddie-ui has no other copy of the kube-apiserver's CA",
 	}),
 }
 
@@ -121,11 +110,7 @@ func podExtras(container string, extra map[string]string) map[string]string {
 // PodDisruptionBudget with its sample. A difference that isn't in
 // sampleExtras fails, and so does an entry there that no longer differs.
 func TestRenderMatchesSamples(t *testing.T) {
-	install := []string{"-f", filepath.Join("testdata", "sample-install.yaml")}
-	objs := render(t, chartDir, install...)
-	// The kaddie-sessions samples disagree: the ConfigMap has webhooks off,
-	// and the Deployment, NetworkPolicy and Services have them on.
-	webhooksOff := render(t, chartDir, append(install, "--set", "sessions.webhooks.enabled=false")...)
+	objs := render(t, chartDir, "-f", filepath.Join("testdata", "sample-install.yaml"))
 
 	for _, dir := range []string{"configmaps", "networkpolicies", "workloads"} {
 		files, err := filepath.Glob(filepath.Join(sampleDir(), dir, "*.yaml"))
@@ -136,11 +121,7 @@ func TestRenderMatchesSamples(t *testing.T) {
 			file := filepath.Base(f)
 			t.Run(file, func(t *testing.T) {
 				want := sample(t, dir, file)
-				from := objs
-				if file == "configmap-kaddie-sessions.yaml" {
-					from = webhooksOff
-				}
-				got := find(from, want.GetKind(), want.GetName())
+				got := find(objs, want.GetKind(), want.GetName())
 				if why, ok := samplesNotRendered[file]; ok {
 					if got != nil {
 						t.Errorf("rendered, but samplesNotRendered says %q", why)

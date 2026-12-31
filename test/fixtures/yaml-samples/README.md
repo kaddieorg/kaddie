@@ -14,6 +14,7 @@ Tests use them as follows:
 | `namespace/`, `serviceaccounts/` | `test/chart`: rendered objects must match |
 | `certificates/` | `test/chart`: in the default `tls.mode`, rendered objects must match apart from labels |
 | `configmaps/`, `networkpolicies/`, `workloads/` | `test/chart`: objects rendered with `test/chart/testdata/sample-install.yaml` must match, apart from the differences listed in `test/chart/samples_test.go` |
+| `leases/` | No test: kaddie-git-adapter creates the Lease at runtime, not the chart |
 
 The binding samples other than `clusterrolebinding-kaddie-agent-read.yaml` and
 `clusterrolebinding-kaddie-operator.yaml` follow Architecture section 6.2's

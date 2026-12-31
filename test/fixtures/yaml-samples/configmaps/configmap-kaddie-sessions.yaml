@@ -29,11 +29,11 @@ data:
       global:                                           # Across the installation.
         maxConcurrentRuns: 10                           # Runs in progress at once.
         triggered:                                      # Limits on automatic sessions.
-          maxRunsPerDay: 200                            # Trigger-started runs per day across all triggers.
+          maxRunsPerDay: 200                            # Runs per day that a trigger or a due wait starts, across the installation.
     quotas:                                             # Per-human limits.
       human: { startsPerHour: 20 }                      # Session starts per hour for each human.
     webhooks:                                           # Webhook trigger listener.
-      enabled: false                                    # No listener and no webhook port exist unless this is true.
+      enabled: true                                     # No listener and no webhook port exist unless this is true.
       port: 9443                                        # Dedicated webhook port, never shared with the session API.
       rateLimitPerMinute: 60                            # Requests per minute per webhook path.
       secrets: [kaddie-webhook-alertmanager]            # Secrets the chart mounts for webhook auth; a trigger naming any other is invalid.

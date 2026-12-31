@@ -1,0 +1,11 @@
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: kaddie-git-adapter-leader
+  namespace: kaddie-system
+spec:
+  holderIdentity: kaddie-git-adapter-9d8e7f6a5-k5wqs_x7k2m9qp
+  leaseDurationSeconds: 15
+  acquireTime: "2026-11-11T06:00:02.000000Z"
+  renewTime: "2026-11-11T09:30:14.000000Z"
+  leaseTransitions: 3

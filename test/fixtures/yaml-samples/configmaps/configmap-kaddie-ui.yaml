@@ -9,7 +9,8 @@ data:
       issuer: https://idp.example.com/realms/platform   # OIDC issuer; its discovery document and JWKS are checked at startup.
       clientID: kaddie-ui                               # Client whose ID token the kube-apiserver accepts.
       scopes: [openid, email, groups]                   # Scopes requested at sign-in.
-      clientSecretRef: { name: kaddie-ui-oidc, key: clientSecret } # Only for providers that require a confidential client.
+      clientSecretFile: /var/run/secrets/kaddie/oidc/clientSecret # The mounted client secret, only for providers that require a confidential client.
+      clientSecretName: kaddie-ui-oidc                  # The Secret that holds it, named in the error when the file is missing.
     sessionsURL: https://kaddie-sessions.kaddie-system.svc:8443 # Where sessions requests go, with kaddie-ui's own token and an assertion.
     toolsURL: https://kaddie-tools.kaddie-system.svc:8443 # Where the tool and repository health is read, with kaddie-ui's own token for kaddie-tools.
     inboxRefreshSeconds: 30                             # How often the inbox re-reads its sources.

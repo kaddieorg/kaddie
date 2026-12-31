@@ -49,6 +49,7 @@ spec:
             - { name: redaction-key, mountPath: /var/run/secrets/kaddie/redaction, readOnly: true }
             - { name: tools-grafana, mountPath: /var/run/secrets/kaddie/sources/grafana, readOnly: true }
             - { name: git-credentials, mountPath: /var/run/secrets/kaddie/git, readOnly: true }
+            - { name: git-cache, mountPath: /var/cache/kaddie-tools/git }
             - { name: tls, mountPath: /var/run/secrets/kaddie/tls, readOnly: true }
             - { name: tmp, mountPath: /tmp }
       volumes:
@@ -60,6 +61,8 @@ spec:
           secret: { secretName: tools-grafana, optional: true }
         - name: git-credentials
           secret: { secretName: kaddie-git-credentials, optional: true }
+        - name: git-cache
+          emptyDir: { sizeLimit: 1Gi }
         - name: tls
           secret: { secretName: kaddie-tools-tls }
         - name: tmp

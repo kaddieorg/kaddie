@@ -10,6 +10,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/kaddieorg/kaddie/pkg/gitadapter/renderstep"
+	"github.com/kaddieorg/kaddie/pkg/githost"
 	"github.com/kaddieorg/kaddie/pkg/render/preview"
 	"github.com/kaddieorg/kaddie/pkg/render/sandbox"
 )
@@ -38,6 +39,7 @@ type config struct {
 	Proposals              struct {
 		ExpirySeconds int `json:"expirySeconds"`
 	} `json:"proposals"`
+	HostKinds map[string]string `json:"hostKinds"`
 }
 
 func defaultConfig() *config {
@@ -60,6 +62,7 @@ type settings struct {
 	Render          renderstep.Settings
 	SandboxSocket   string
 	RecheckInterval time.Duration
+	HostKinds       githost.Kinds
 }
 
 func bad(key, format string, args ...any) error {
@@ -107,7 +110,12 @@ func (c *config) resolve() (*settings, error) {
 	case c.Proposals.ExpirySeconds < 0:
 		return nil, bad("proposals.expirySeconds", "must not be negative, got %d", c.Proposals.ExpirySeconds)
 	}
+	kinds, err := githost.NewKinds(c.HostKinds)
+	if err != nil {
+		return nil, bad("hostKinds", "%v", err)
+	}
 	return &settings{
+		HostKinds:       kinds,
 		SandboxSocket:   c.SandboxSocket,
 		RecheckInterval: time.Duration(c.RecheckIntervalMinutes) * time.Minute,
 		Render: renderstep.Settings{

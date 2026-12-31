@@ -892,6 +892,12 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 60
+        },
+        "hostKinds": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       }
     },

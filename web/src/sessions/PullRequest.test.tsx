@@ -128,7 +128,7 @@ it.each<[string, Status, string, string | null]>([
   ['too large', { pushFailure: { reason: 'TooLarge' } }, 'Pull request not opened', 'It is too large for one pull request.'],
   ['a refused push', { pushFailure: { reason: 'PushRejected' } }, 'Pull request not opened', 'The git host refused the push. Check its branch rules and hooks.'],
   ['a branch of someone else', { pushFailure: { reason: 'ForeignBranch' } }, 'Pull request not opened', 'Someone else pushed to the branch for this change.'],
-  ['another kind of host', { pushFailure: { reason: 'HostNotSupported' } }, 'Pull request not opened', 'Kaddie can’t open pull requests on this git host.'],
+  ['another kind of host', { pushFailure: { reason: 'HostNotSupported' } }, 'Pull request not opened', 'Kaddie can’t open pull requests on this git host. Check its kind in gitAdapter.hostKinds.'],
   ['an unknown failure', { pushFailure: { reason: 'constructor' } }, 'Pull request not opened', 'The pull request couldn’t be opened: constructor.'],
   ['a reviewer closed it', pr({ state: 'Closed', closedReason: 'ClosedByReviewer' }), 'Pull request closed', 'Closed on the git host without merging.'],
   ['it expired', pr({ state: 'Closed', closedReason: 'Expired' }), 'Pull request closed', 'Nobody merged it in time.'],

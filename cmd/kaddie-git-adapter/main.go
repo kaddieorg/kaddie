@@ -124,7 +124,7 @@ func runController(ctx context.Context, args []string, stderr io.Writer) int {
 	// Without one, the cache of controller-runtime logs a stack trace instead.
 	ctrllog.SetLogger(logr.FromSlogHandler(log.Handler()))
 	cfg := gitadapter.Config{
-		Render: st.Render, SandboxSocket: st.SandboxSocket, RecheckInterval: st.RecheckInterval,
+		Render: st.Render, SandboxSocket: st.SandboxSocket, RecheckInterval: st.RecheckInterval, HostKinds: st.HostKinds,
 		GitCredentialsDir: credentialsDir, GitCredentialsSecret: *gitSecret, RenderDir: renderDir, PushDir: pushDir, Log: log,
 	}
 	if *leaderElect {

@@ -69,7 +69,9 @@ func PullRequest(p *v1alpha1.SREProposal, findings []gitproposal.Finding) (strin
 		fmt.Fprintf(&b, "- %s %s\n", e.Operation, code(e.Path))
 	}
 	b.WriteString("\n## Model-generated justification (untrusted)\n\n" + block(p.Spec.Justification))
-	return title(p), b.String()
+	// GitLab drops the white space at the end, and the body is compared with
+	// what the host holds.
+	return title(p), strings.TrimRight(b.String(), "\n")
 }
 
 // writeRender writes what status.render says about each affected deploy path.

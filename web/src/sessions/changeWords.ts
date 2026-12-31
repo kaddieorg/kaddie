@@ -174,7 +174,7 @@ const RENDER_WAITS: ReadonlyMap<string, string> = new Map([
   ['RepositoryNotFound', 'Correct the address in SREConfig, or give the token’s user access to the repository.'],
   ['BranchNotFound', 'Create the branch, or correct the target branch in SREConfig.'],
   ['RepositoryURLNotSupported', 'Set an https address in SREConfig.'],
-  ['HostNotSupported', 'Kaddie works with Gitea and Forgejo. Move the repository to such a host.'],
+  ['HostNotSupported', 'Set the host’s kind in gitAdapter.hostKinds: gitea, github or gitlab.'],
   ['UnregisteredRepository', 'Register the repository again, or dismiss this change.'],
 ]);
 
@@ -206,7 +206,7 @@ const NOT_OPENED: Record<string, string> = {
   TooLarge: 'It is too large for one pull request.',
   PushRejected: 'The git host refused the push. Check its branch rules and hooks.',
   ForeignBranch: 'Someone else pushed to the branch for this change.',
-  HostNotSupported: 'Kaddie can’t open pull requests on this git host.',
+  HostNotSupported: 'Kaddie can’t open pull requests on this git host. Check its kind in gitAdapter.hostKinds.',
 };
 
 export const notOpenedLine = (reason: string | undefined): string => wordsFor(NOT_OPENED, reason, 'The pull request couldn’t be opened');

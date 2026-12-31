@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/kaddieorg/kaddie/pkg/gitadapter/renderstep"
+	"github.com/kaddieorg/kaddie/pkg/githost"
 	"github.com/kaddieorg/kaddie/pkg/render/preview"
 	"github.com/kaddieorg/kaddie/pkg/render/sandbox"
 )
@@ -36,7 +38,12 @@ func TestConfig_TheSampleIsTheDefault(t *testing.T) {
 	if err := yaml.UnmarshalStrict(raw, &sample); err != nil {
 		t.Fatal(err)
 	}
+	builtIn, err := githost.NewKinds(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := settings{
+		HostKinds:     builtIn,
 		SandboxSocket: "/run/render/sock", RecheckInterval: 15 * time.Minute,
 		Render: renderstep.Settings{
 			Limits:    sandbox.Limits{Timeout: time.Minute, MemoryBytes: 512 << 20, OutputBytes: 10 << 20, Objects: 5000},
@@ -46,12 +53,19 @@ func TestConfig_TheSampleIsTheDefault(t *testing.T) {
 		},
 	}
 	for name, content := range map[string]string{"the sample": sample.Data["config.yaml"], "an empty file": ""} {
-		if got, err := loadSettings(write(t, content)); err != nil || *got != want {
+		if got, err := loadSettings(write(t, content)); err != nil || !reflect.DeepEqual(*got, want) {
 			t.Errorf("%s: %+v, %v, want %+v", name, got, err, want)
 		}
 	}
 	if got, err := loadSettings(write(t, "proposals: {expirySeconds: 90}")); err != nil || got.Render.Expiry != 90*time.Second {
 		t.Errorf("expirySeconds: %+v, %v", got, err)
+	}
+	got, err := loadSettings(write(t, "hostKinds: {git.example.com: gitea}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kind, ok := got.HostKinds.Of("git.example.com"); !ok || kind != githost.Gitea {
+		t.Errorf("the declared host has the kind %q, %v", kind, ok)
 	}
 }
 
@@ -69,6 +83,8 @@ func TestConfig_RefusesWhatCannotWork(t *testing.T) {
 		{"recheckIntervalMinutes: 61", "recheckIntervalMinutes"},
 		{"proposals: {expirySeconds: -1}", "proposals.expirySeconds"},
 		{"redaction: true", "redaction"},
+		{"hostKinds: {git.example.com: bitbucket}", "hostKinds: the kind of git.example.com"},
+		{"hostKinds: {github.com: gitea}", "hostKinds: the kind of github.com"},
 	} {
 		if _, err := loadSettings(write(t, tc.content)); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want an error naming %s", tc.content, err, tc.want)

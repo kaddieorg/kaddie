@@ -77,7 +77,8 @@ type Service struct {
 	flights singleflight.Group
 	// fetching holds the one fetch the process runs at a time: indexing a
 	// pack can take hundreds of megabytes of memory.
-	fetching chan struct{}
+	fetching  chan struct{}
+	appTokens gitrepo.AppTokens
 
 	mu      sync.Mutex
 	clients map[string]*egress.Client
@@ -98,7 +99,7 @@ func NewService(d Deps) *Service {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	s := &Service{Deps: d, fetching: make(chan struct{}, 1), clients: map[string]*egress.Client{}, tips: map[string]tip{}}
+	s := &Service{Deps: d, appTokens: gitrepo.AppTokens{Now: d.Now}, fetching: make(chan struct{}, 1), clients: map[string]*egress.Client{}, tips: map[string]tip{}}
 	if s.cache, s.cacheErr = newCache(d.CacheDir, d.CacheBytes); s.cacheErr == nil {
 		s.packLimit = min(maxPackBytes, s.cache.budget/2)
 	}
@@ -219,10 +220,13 @@ type target struct {
 	name   string
 	branch string
 	client *egress.Client
+	// fingerprint is of what the Secret holds. Credential is the
+	// token to send, which for a GitHub App changes every hour.
+	fingerprint string
 }
 
 func (t target) tipKey() string {
-	return t.URL.String() + "\x00" + t.branch + "\x00" + t.Credential.Fingerprint()
+	return t.URL.String() + "\x00" + t.branch + "\x00" + t.fingerprint
 }
 
 // treeName is the name of a commit's tree in the cache.
@@ -253,7 +257,26 @@ func (s *Service) find(ctx context.Context, repository string) (target, error) {
 	if err != nil {
 		return target{}, unreadable
 	}
-	return target{Remote: gitrepo.Remote{URL: u, Credential: cred}, name: repository, branch: repos[i].TargetBranch, client: client}, nil
+	t := target{Remote: gitrepo.Remote{URL: u, Credential: cred}, name: repository, branch: repos[i].TargetBranch, client: client, fingerprint: cred.Fingerprint()}
+	if !cred.IsGitHubApp() {
+		return t, nil
+	}
+	api := gitrepo.GitHubAPI(u)
+	origin := &url.URL{Scheme: api.Scheme, Host: api.Host}
+	apiClient, err := s.client(origin)
+	if err != nil {
+		return target{}, unreadable
+	}
+	remote := t.Remote
+	remote.API = gitrepo.API{Origin: origin, HTTP: apiClient.HTTPClient(maxRefsBytes)}
+	err = s.ask(ctx, t, func(ctx context.Context) (err error) {
+		t.Credential, err = s.appTokens.For(ctx, remote)
+		return err
+	})
+	if err != nil {
+		return target{}, err
+	}
+	return t, nil
 }
 
 // client returns the one client of u's origin, so its connections are reused.

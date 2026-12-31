@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/pem"
 	"errors"
@@ -454,5 +455,53 @@ func TestDo_SendsTheCredentialToTheRepositorysHostOnly(t *testing.T) {
 	defer other.Close()
 	if err := do(other.URL); err == nil || hits.Load() != 0 {
 		t.Errorf("another host: err = %v, %d requests", err, hits.Load())
+	}
+}
+
+func TestDo_SendsTheCredentialToTheAPIsOriginAsAsked(t *testing.T) {
+	h := newHost(t)
+	var sent []string
+	api := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, q *http.Request) {
+		sent = append(sent, q.Header.Get("Authorization"))
+	}))
+	defer api.Close()
+	origin, err := url.Parse(api.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(remote gitrepo.Remote, url string) error {
+		req, err := http.NewRequest(http.MethodGet, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := remote.Do(req)
+		if err != nil {
+			return err
+		}
+		return resp.Body.Close()
+	}
+
+	remote := h.remote(t, "app.git", mib)
+	remote.API = gitrepo.API{Origin: origin, HTTP: api.Client()}
+	for _, auth := range []gitrepo.APIAuth{gitrepo.APIBasic, gitrepo.APIBearer} {
+		remote.API.Auth = auth
+		if err := do(remote, api.URL+"/user"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token))
+	if want := []string{basic, "Bearer " + token}; !slices.Equal(sent, want) {
+		t.Errorf("Authorization = %q, want %q", sent, want)
+	}
+
+	if err := do(remote, h.URL+"/api/v1/user"); err == nil {
+		t.Error("the repository's origin was asked while the API is elsewhere")
+	}
+	remote.API = gitrepo.API{}
+	if err := do(remote, api.URL+"/user"); err == nil {
+		t.Error("another origin than the repository's was asked")
+	}
+	if len(h.Requests()) != 0 || len(sent) != 2 {
+		t.Errorf("a refused request was sent: %d to the repository's host, %d to the API", len(h.Requests()), len(sent))
 	}
 }

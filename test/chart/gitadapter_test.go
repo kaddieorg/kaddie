@@ -1,6 +1,7 @@
 package chart
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -64,6 +65,26 @@ func TestGitAdapterSandboxMemoryFollowsTheLimit(t *testing.T) {
 	}
 	if cfg.Limits.Memory != "1Gi" || cfg.Limits.Timeout != "5s" || cfg.Proposals.ExpirySeconds != 60 {
 		t.Errorf("config.yaml = %s", raw)
+	}
+}
+
+func TestGitAdapterHostKinds(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want map[string]string
+	}{
+		{nil, map[string]string{}},
+		{[]string{"--set-json", `gitAdapter.hostKinds={"git.example.com":"gitea"}`}, map[string]string{"git.example.com": "gitea"}},
+	} {
+		cm := find(render(t, chartDir, tc.args...), "ConfigMap", "kaddie-git-adapter")
+		raw, _, _ := unstructured.NestedString(cm.Object, "data", "config.yaml")
+		var cfg struct{ HostKinds map[string]string }
+		if err := yaml.Unmarshal([]byte(raw), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if !maps.Equal(cfg.HostKinds, tc.want) || cfg.HostKinds == nil {
+			t.Errorf("%v: hostKinds = %v in:\n%s", tc.args, cfg.HostKinds, raw)
+		}
 	}
 }
 

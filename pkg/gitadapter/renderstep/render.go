@@ -185,12 +185,12 @@ func (s *Step) path(name string) string { return filepath.Join(s.WorkDir, name) 
 // fetch returns the tree of the base commit, after checking its age (GitOps
 // §7.1.2 item 5).
 func (s *Step) fetch(ctx context.Context, repo v1alpha1.Repository, baseSHA string) (*gitrepo.Tree, error) {
-	host, err := s.Hosts.Open(repo)
+	ctx, cancel := context.WithTimeout(ctx, hostTimeout)
+	defer cancel()
+	host, err := s.Hosts.Open(ctx, repo)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, hostTimeout)
-	defer cancel()
 	tip, err := host.Tip(ctx, repo.TargetBranch)
 	if err != nil {
 		return nil, treeError(source.HostError(err))
@@ -199,11 +199,11 @@ func (s *Step) fetch(ctx context.Context, repo v1alpha1.Repository, baseSHA stri
 	if err == nil {
 		return tree, nil
 	}
-	// A host without Gitea's API still serves git, and answers only the
+	// A host without the API of its kind still serves git, and answers only the
 	// question about the commit's age with an error.
 	var retry *source.Retry
 	if errors.As(err, &retry) && retry.Reason == source.GitHost && errors.Is(host.Recognize(ctx), githost.ErrOtherHost) {
-		return nil, &source.Retry{Reason: reasonHostNotSupported, Detail: githost.ErrOtherHost.Error()}
+		return nil, &source.Retry{Reason: source.HostNotSupported, Detail: githost.ErrOtherHost.Error()}
 	}
 	return nil, treeError(err)
 }

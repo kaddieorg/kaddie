@@ -25,6 +25,8 @@ const (
 	GitHost            = "GitHostUnavailable"
 	APIServer          = "APIServerError"
 	Internal           = "Internal"
+	// HostNotSupported: the git host has no kind, or lacks the API of its kind.
+	HostNotSupported = "HostNotSupported"
 )
 
 // Retry ends an attempt that is worth repeating. It says nothing about the
@@ -77,6 +79,7 @@ func KubeError(err error) error {
 func Cause(err error) string {
 	var refused *api.Error
 	var status githost.StatusError
+	var appStatus gitrepo.StatusError
 	var certificate *tls.CertificateVerificationError
 	var network *net.OpError
 	var system syscall.Errno
@@ -85,6 +88,8 @@ func Cause(err error) string {
 		return refused.Message
 	case errors.As(err, &status):
 		return status.Error()
+	case errors.As(err, &appStatus):
+		return appStatus.Error()
 	case errors.As(err, &certificate):
 		return certificate.Error()
 	case errors.As(err, &network):

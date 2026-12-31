@@ -21,6 +21,19 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/gitrepo"
 )
 
+// Refusal says whether a failed push was refused by a rule of the host, from
+// the status of the ref and what the host's hooks said.
+type Refusal func(status, said string) bool
+
+// HookDeclined is the Refusal of a host that enforces its rules in a hook: a
+// hook declined the branch and gave a reason. A branch rule of Gitea is a hook
+// too. A hook that was killed says nothing, and Gitea's says "Internal Server
+// ..." when Gitea couldn't check its rules.
+func HookDeclined(status, said string) bool {
+	return strings.TrimSpace(said) != "" && !strings.Contains(said, "Internal Server") &&
+		strings.HasSuffix(status, "hook declined")
+}
+
 // Push makes branch at commit, over git's smart HTTP protocol. The commit has
 // one parent, which the host has, and objects are the trees and blobs the
 // parent's tree lacks.
@@ -32,7 +45,7 @@ import (
 // Push returns the commit's hash with an error too, once it knows it. After an
 // error other than ErrPushRejected the host may have made the branch: when
 // its tip is that hash, an earlier Push did.
-func Push(ctx context.Context, remote gitrepo.Remote, branch string, commit *object.Commit, objects []plumbing.EncodedObject) (plumbing.Hash, error) {
+func Push(ctx context.Context, remote gitrepo.Remote, branch string, commit *object.Commit, objects []plumbing.EncodedObject, refused Refusal) (plumbing.Hash, error) {
 	ref := plumbing.NewBranchReferenceName(branch)
 	if err := ref.Validate(); err != nil {
 		return plumbing.ZeroHash, fmt.Errorf("branch %q: %w", branch, err)
@@ -97,20 +110,12 @@ func Push(ctx context.Context, remote gitrepo.Remote, branch string, commit *obj
 	if has(adv, ref) {
 		return head, ErrBranchExists
 	}
-	if refused(report, ref, said.text.String()) {
+	if slices.ContainsFunc(report.CommandStatuses, func(s *packp.CommandStatus) bool {
+		return s.ReferenceName == ref && refused(s.Status, said.text.String())
+	}) {
 		return head, fmt.Errorf("%w: %w", ErrPushRejected, err)
 	}
 	return head, fmt.Errorf("%w: %w", ErrBranchNotMade, err)
-}
-
-// refused reports whether a hook declined the branch and gave a reason. A
-// branch rule of Gitea is a hook too. A hook that was killed says nothing, and
-// Gitea's says "Internal Server ..." when Gitea couldn't check its rules.
-func refused(report *packp.ReportStatus, ref plumbing.ReferenceName, said string) bool {
-	return strings.TrimSpace(said) != "" && !strings.Contains(said, "Internal Server") &&
-		slices.ContainsFunc(report.CommandStatuses, func(s *packp.CommandStatus) bool {
-			return s.ReferenceName == ref && strings.HasSuffix(s.Status, "hook declined")
-		})
 }
 
 // hookOutput keeps the start of what the host's hooks say.

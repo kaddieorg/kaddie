@@ -134,7 +134,7 @@ func (r *Repository) countCommits(ctx context.Context, sha, not plumbing.Hash) (
 }
 
 func (r *Repository) Push(ctx context.Context, branch string, commit *object.Commit, objects []plumbing.EncodedObject) (plumbing.Hash, error) {
-	return githost.Push(ctx, r.Remote, branch, commit, objects)
+	return githost.Push(ctx, r.Remote, branch, commit, objects, githost.HookDeclined)
 }
 
 type user struct {

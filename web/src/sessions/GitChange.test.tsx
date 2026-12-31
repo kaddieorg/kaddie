@@ -126,7 +126,7 @@ it.each<[string, string | undefined, string]>([
   ['RepositoryNotFound', undefined, 'Correct the address in SREConfig, or give the token’s user access to the repository.'],
   ['BranchNotFound', undefined, 'Create the branch, or correct the target branch in SREConfig.'],
   ['RepositoryURLNotSupported', undefined, 'Set an https address in SREConfig.'],
-  ['HostNotSupported', undefined, 'Kaddie works with Gitea and Forgejo. Move the repository to such a host.'],
+  ['HostNotSupported', undefined, 'Set the host’s kind in gitAdapter.hostKinds: gitea, github or gitlab.'],
   ['UnregisteredRepository', undefined, 'Register the repository again, or dismiss this change.'],
   ['Later', 'Something is missing.', 'Something is missing.'],
 ])('says what a render waits for, with nothing to approve: %s', async (reason, message, line) => {

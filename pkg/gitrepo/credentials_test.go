@@ -73,19 +73,15 @@ func TestCredentials_ReadsTheKubeletsLayout(t *testing.T) {
 	}
 }
 
-func TestCredentials_RefusesOtherKeysAndAppDocuments(t *testing.T) {
+func TestCredentials_RefusesOtherKeys(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "sub", "host"), "x")
-	writeFile(t, filepath.Join(dir, "app.example.com"), `{"appId": 1}`)
 	writeFile(t, filepath.Join(filepath.Dir(dir), "outside"), "x")
 	c := gitrepo.NewCredentials(dir, "kaddie-git-credentials")
 	for _, host := range []string{"", ".", "..", "../outside", "sub/host", `sub\host`, "::1"} {
 		if _, err := c.For(host); !errors.Is(err, gitrepo.ErrNoCredential) {
 			t.Errorf("For(%q): err = %v, want ErrNoCredential", host, err)
 		}
-	}
-	if _, err := c.For("app.example.com"); !errors.Is(err, gitrepo.ErrAppCredential) {
-		t.Errorf("app document: err = %v, want ErrAppCredential", err)
 	}
 }
 

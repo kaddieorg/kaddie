@@ -143,7 +143,7 @@ func TestHeadTree_ReturnsEveryObjectAPushNeeds(t *testing.T) {
 			changes, tree, objects := headTree(t, dir, base, tc.edits)
 			branch := "kaddie/" + string(rune('a'+i))
 			commit := &object.Commit{Author: who, Committer: who, Message: tc.name, TreeHash: tree, ParentHashes: []plumbing.Hash{base}}
-			if _, err := githost.Push(context.Background(), remote, branch, commit, objects); err != nil {
+			if _, err := githost.Push(context.Background(), remote, branch, commit, objects, githost.HookDeclined); err != nil {
 				t.Fatal(err)
 			}
 			r.Git("rev-list", "--objects", branch)

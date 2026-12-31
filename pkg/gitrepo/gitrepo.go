@@ -17,8 +17,9 @@ import (
 var (
 	// ErrNoCredential: the host has no credential.
 	ErrNoCredential = errors.New("no git credential for the host")
-	// ErrAppCredential: the host's credential is a JSON app document.
-	ErrAppCredential = errors.New("app credentials are not supported yet")
+	// ErrAppCredential: the host's credential is a JSON document that isn't a
+	// usable GitHub App credential.
+	ErrAppCredential = errors.New("it is not a GitHub App's appID and PEM private key")
 	// ErrUnauthorized: the host answered 401 or 403.
 	ErrUnauthorized = errors.New("the git host refused the credential")
 	// ErrRepoNotFound: the host answered 404. Many hosts also say so for a

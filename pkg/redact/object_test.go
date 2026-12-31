@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/kaddieorg/kaddie/pkg/redact"
@@ -410,5 +412,35 @@ func TestT32_UnparsableEmbeddedYAMLIsTaggedWhole(t *testing.T) {
 				t.Errorf("%s = %v, want %v unchanged", tc.sibling, got, want)
 			}
 		})
+	}
+}
+
+func TestSREConfigExtraArgsAreRedactedByTheShapeOfTheValue(t *testing.T) {
+	const random = "Zx8qLw2Rt9Vb4Nc7Hy3Kd6Mf1Pg5Js0A"
+	r := newRedactor(t, noCRDs)
+	for _, tc := range []struct {
+		args []any
+		kept bool
+	}{
+		{[]any{"--set", "env=dev"}, true},
+		{[]any{"--set", "auth.existingSecret=db-credentials"}, true},
+		{[]any{"--set=tokenTTL=30m"}, true},
+		{[]any{"--values", "../values-prod.yaml"}, true},
+		{[]any{"--set", "note=" + random}, true},
+		{[]any{"--set", "auth.password=" + random}, false},
+		{[]any{"--set", "apiKey=" + random}, false},
+		{[]any{"--set", "note=ghp_abcdefghijklmnopqrstuvwxyz0123456789"}, false},
+	} {
+		obj := map[string]any{"apiVersion": "kaddie.org/v1alpha1", "kind": "SREConfig", "metadata": map[string]any{"name": "default"},
+			"spec": map[string]any{"repositories": []any{map[string]any{"name": "infra", "deployPaths": []any{map[string]any{"path": ".", "extraArgs": slices.Clone(tc.args)}}}}}}
+		out, err := r.RedactObject(context.Background(), schema.GroupVersionKind{Group: "kaddie.org", Version: "v1alpha1", Kind: "SREConfig"}, obj)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _, _ := unstructured.NestedSlice(out, "spec", "repositories")
+		args := got[0].(map[string]any)["deployPaths"].([]any)[0].(map[string]any)["extraArgs"].([]any)
+		if kept := slices.Equal(args, tc.args); kept != tc.kept {
+			t.Errorf("%v became %v, want kept = %v", tc.args, args, tc.kept)
+		}
 	}
 }

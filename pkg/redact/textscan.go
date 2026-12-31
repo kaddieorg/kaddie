@@ -26,13 +26,16 @@ func unquote(v string) string {
 	return v
 }
 
-// keyValues applies the key rule to the value of every key/value pair in
-// text, with the pair's key.
-func (s *run) keyValues(text string, class Class) string {
+// valueRule is the key rule or a variant of it.
+type valueRule func(key, value string, class Class) string
+
+// keyValues applies rule to the value of every key/value pair in text, with
+// the pair's key.
+func (s *run) keyValues(text string, class Class, rule valueRule) string {
 	text = lineKV.ReplaceAllStringFunc(text, func(whole string) string {
 		m := lineKV.FindStringSubmatch(whole)
 		value := unquote(strings.TrimSpace(m[4]))
-		out := s.keyRule(m[2], value, class)
+		out := rule(m[2], value, class)
 		if out == value {
 			return whole
 		}
@@ -40,7 +43,7 @@ func (s *run) keyValues(text string, class Class) string {
 	})
 	return jsonKV.ReplaceAllStringFunc(text, func(whole string) string {
 		m := jsonKV.FindStringSubmatch(whole)
-		out := s.keyRule(m[1], m[2], class)
+		out := rule(m[1], m[2], class)
 		if out == m[2] {
 			return whole
 		}
@@ -55,17 +58,17 @@ func (s *run) configValue(key, value string) string {
 	if tagPattern.MatchString(out) {
 		return out
 	}
-	return s.keyValues(out, ClassKey)
+	return s.keyValues(out, ClassKey, s.keyRule)
 }
 
-// flags applies the key rule to the value of every --name=value, -name=value
-// and --name value inside one string, with the flag name as the key.
+// flags applies rule to the value of every --name=value, -name=value and
+// --name value inside one string, with the flag name as the key.
 // Single-letter flags aren't matched.
-func (s *run) flags(text string) string {
+func (s *run) flags(text string, rule valueRule) string {
 	text = flagEq.ReplaceAllStringFunc(text, func(whole string) string {
 		m := flagEq.FindStringSubmatch(whole)
 		value := unquote(m[3])
-		out := s.keyRule(strings.TrimLeft(m[2], "-"), value, ClassFlag)
+		out := rule(strings.TrimLeft(m[2], "-"), value, ClassFlag)
 		if out == value {
 			return whole
 		}
@@ -74,7 +77,7 @@ func (s *run) flags(text string) string {
 	return flagSp.ReplaceAllStringFunc(text, func(whole string) string {
 		m := flagSp.FindStringSubmatch(whole)
 		value := unquote(m[4])
-		out := s.keyRule(strings.TrimLeft(m[2], "-"), value, ClassFlag)
+		out := rule(strings.TrimLeft(m[2], "-"), value, ClassFlag)
 		if out == value {
 			return whole
 		}
@@ -85,7 +88,7 @@ func (s *run) flags(text string) string {
 // argv is the flag rule for a command or args list: each string for flags
 // and key/value pairs inside it, and a bare --name followed by its value in
 // the next element.
-func (s *run) argv(v any) {
+func (s *run) argv(v any, rule valueRule) {
 	list, ok := v.([]any)
 	if !ok {
 		return
@@ -95,7 +98,7 @@ func (s *run) argv(v any) {
 		if !ok {
 			continue
 		}
-		text = s.keyValues(s.flags(text), ClassFlag)
+		text = s.keyValues(s.flags(text, rule), ClassFlag, rule)
 		list[i] = text
 		if !flagOnly.MatchString(text) || i+1 == len(list) {
 			continue
@@ -105,6 +108,6 @@ func (s *run) argv(v any) {
 		if !ok || strings.HasPrefix(next, "--") || strings.HasPrefix(next, "-") && classify(name) != strong {
 			continue
 		}
-		list[i+1] = s.keyRule(name, next, ClassFlag)
+		list[i+1] = rule(name, next, ClassFlag)
 	}
 }

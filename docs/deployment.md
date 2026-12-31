@@ -474,7 +474,8 @@ approves the proposal in kaddie-ui, it pushes the change as one commit to a new
 branch, `kaddie/<proposal UID>`, and opens a pull request. It never merges, and
 never pushes to a branch that exists. It does nothing until a repository is
 registered in `SREConfig/default` and the git credentials Secret has a key for
-its host.
+its host. A host other than `github.com` and `gitlab.com` also needs
+[a kind](#declare-the-kind-of-a-private-host).
 
 The pod has two containers. `controller` talks to the Kubernetes API and to
 your git hosts. `render-sandbox` runs Helm and Kustomize on what the repository
@@ -503,18 +504,87 @@ For `kubeAPIServer`, use the addresses and port of
 behind the Service, not the Service's own. The same holds for a git host that
 runs in the cluster: use the addresses and port of its pods.
 
+For `github.com`, admit the addresses of `api.github.com` too.
+kaddie-git-adapter calls GitHub's API there.
+
 ### Access to the git host
 
-Pull requests need Gitea, or a host with the same API such as Forgejo. For any
-other host, such as github.com, kaddie-git-adapter pushes nothing, and an
-approved proposal closes with the reason `HostNotSupported`.
+kaddie-git-adapter opens pull requests on GitHub, GitLab, Gitea and Forgejo.
+Each git host has a *kind*, which names the API that kaddie-git-adapter uses
+for it:
+
+| Kind | Hosts |
+|---|---|
+| `github` | github.com and GitHub Enterprise Server |
+| `gitlab` | gitlab.com and GitLab 16.7 or later on your own host |
+| `gitea` | Gitea and Forgejo |
+
+GitLab calls a pull request a merge request. These docs say pull request for
+every host.
+
+Two setups are not supported:
+
+- A GitLab that is served below a path of its host, such as
+  `https://example.com/gitlab`
+- GitHub Enterprise Cloud with data residency
+
+#### Declare the kind of a private host
+
+`github.com` and `gitlab.com` are built in. Declare every other host in
+`gitAdapter.hostKinds`:
+
+```yaml
+gitAdapter:
+  hostKinds:
+    git.example.com: gitea
+    github.example.com: github
+    gitlab.example.com: gitlab
+```
+
+The key is the host name in lower case, without a port, as in the git
+credentials Secret. `helm upgrade` rolls the kaddie-git-adapter pods, and the
+new kinds count when they are `Ready`.
+
+**A host with no kind gets no pull request.** kaddie-git-adapter sends it
+nothing, and a proposal for it shows `Waiting` with the reason
+`HostNotSupported`. This holds for a Gitea or Forgejo host too.
+
+kaddie-git-adapter doesn't start when a kind is unknown, or when `github.com`
+or `gitlab.com` has another kind than its own. Its log names the key.
+
+kaddie-tools needs no kind. It reads every host over git.
+
+#### Create the credential
 
 Give kaddie a user of its own on the git host, with write access to the
-registered repositories and no administrator rights. The key in the git
-credentials Secret is a token of that user with the scopes `write:repository`
-and `write:issue`. kaddie-tools reads with the same token.
+registered repositories and no administrator rights. Its credential goes into
+the git credentials Secret, under the host's key. kaddie-tools reads with the
+same credential.
 
-The token could also push to other branches, so protect them on the host:
+| Kind | Credential |
+|---|---|
+| `github` | A GitHub App, or a token of kaddie's user |
+| `gitlab` | A token with the scopes `api` and `write_repository`. Its user needs the Developer role. |
+| `gitea` | A token of kaddie's user with the scopes `write:repository` and `write:issue` |
+
+On GitHub, a GitHub App or a fine-grained token needs these repository
+permissions:
+
+- Contents: read and write
+- Pull requests: read and write
+- Commit statuses: read and write
+- Issues: read
+- Metadata: read
+
+A classic token needs the scope `repo`.
+
+With a GitHub App, the app is kaddie's user. Install it on the registered
+repositories only. See [Use a GitHub App](tools.md#use-a-github-app) for what
+goes into the Secret.
+
+#### Protect the other branches
+
+The credential could also push to other branches, so protect them on the host:
 
 - Allow no direct push to the target branch, and require an approval by
   someone other than kaddie's user to merge.
@@ -558,7 +628,7 @@ change too, and its description then gives the number of risk findings.
 | `TooLarge` | The repository is over `gitAdapter.limits.repoBytes` or `repoFiles`. |
 | `PushRejected` | A branch rule or a hook of the git host refuses the push. Check that the rules let kaddie's user push to `kaddie/**`. |
 | `ForeignBranch` | The proposal's branch holds a commit that kaddie-git-adapter didn't make. Find out who pushed it. |
-| `HostNotSupported` | The git host has no Gitea API. |
+| `HostNotSupported` | The git host has no kind in `gitAdapter.hostKinds`, or it doesn't answer the API of its kind. See [Declare the kind of a private host](#declare-the-kind-of-a-private-host). |
 
 Fix the cause, then ask for a new change. A closed proposal isn't tried again.
 
@@ -569,7 +639,7 @@ each time. The log line `no pull request yet, will try again` and the metric
 | Reason | What to do |
 |---|---|
 | `NoGitCredential` | Add a key for the host to the git credentials Secret. |
-| `GitCredentialRefused` | Check the token's scopes and its user's access. |
+| `GitCredentialRefused` | Check the token's scopes and its user's access. A GitHub App works only on a host of the kind `github`. |
 | `BranchNotMade` | The git host didn't make the branch and named no rule against it. Read the git host's log. A branch named `kaddie` also causes this. |
 | `PullRequestExists` | The branch has a pull request with another title than kaddie-git-adapter gives. Restore the title if kaddie-git-adapter opened it. |
 

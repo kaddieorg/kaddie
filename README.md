@@ -34,7 +34,10 @@ Kaddie 0.1.0 ships these components:
 - The `kaddie` Helm chart - the `SREProposal`, `SREConfig` and `SRETrigger`
   CRDs, RBAC, NetworkPolicies and TLS
 
-For teams using tools like Argo & Flux - a GitOps compatible release is coming soon which will enable Kaddie to integrate seamlessly and open pull requests against your source repo.
+For teams that deploy with Argo CD or Flux, Kaddie changes git instead of the
+cluster. `kaddie-git-adapter` turns an approved proposal into a pull request on
+GitHub, GitLab, Gitea or Forgejo. *It is on `main` and ships with the next
+release.* Read more about [changing git through Kaddie](docs/gitops/README.md).
 
 ## Install
 

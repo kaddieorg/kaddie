@@ -281,6 +281,10 @@ If a bad commit is already merged, start with GL5.
 Revoke the token of kaddie's user on the git host. Don't only delete it from the
 Secret: a copy of the token would still work.
 
+For a GitHub App, suspend or uninstall the app first, then delete its private
+key. A token that the app already got works for up to an hour after the key is
+gone.
+
 **Effect:** Nothing can push or open a pull request with the token. kaddie-tools
 uses the same token, so the agent can no longer read the repositories, and new
 Git proposals aren't rendered: they show `Waiting` with the reason

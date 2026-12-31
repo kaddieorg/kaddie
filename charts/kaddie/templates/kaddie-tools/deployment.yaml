@@ -27,7 +27,7 @@ spec:
         {{- include "kaddie.tools.labels" . | nindent 8 }}
     spec:
       serviceAccountName: kaddie-tools
-      automountServiceAccountToken: false
+      automountServiceAccountToken: true
       terminationGracePeriodSeconds: {{ $t.terminationGracePeriodSeconds }}
       securityContext:
         runAsNonRoot: true
@@ -48,9 +48,12 @@ spec:
           imagePullPolicy: {{ $t.imagePullPolicy }}
           args:
             - --config={{ $paths.config }}/config.yaml
-            - --redaction-key-file={{ index $paths "redaction-key" }}/hmacKey
-            - --tls-dir={{ $paths.tls }}
-            - --namespace={{ include "kaddie.namespace" . }}
+            {{- if ne $t.gitCache.sizeLimit "1Gi" }}
+            - --git-cache-size={{ $t.gitCache.sizeLimit }}
+            {{- end }}
+            {{- with include "kaddie.gitCredentialsSecretFlag" . }}
+            {{- . | nindent 12 }}
+            {{- end }}
           env:
             - name: GOMEMLIMIT
               value: {{ $t.goMemLimit | quote }}
@@ -68,7 +71,6 @@ spec:
           livenessProbe:
             httpGet: { path: /healthz, port: health }
             periodSeconds: 10
-            failureThreshold: 6
           resources:
             {{- toYaml $t.resources | nindent 12 }}
           securityContext:
@@ -77,8 +79,9 @@ spec:
             - { name: config, mountPath: {{ $paths.config }}, readOnly: true }
             - { name: redaction-key, mountPath: {{ index $paths "redaction-key" }}, readOnly: true }
             - { name: tls, mountPath: {{ $paths.tls }}, readOnly: true }
-            - { name: sa-token, mountPath: {{ index $paths "sa-token" }}, readOnly: true }
             - { name: tmp, mountPath: {{ $paths.tmp }} }
+            - { name: git-credentials, mountPath: {{ index $paths "git-credentials" }}, readOnly: true }
+            - { name: git-cache, mountPath: {{ index $paths "git-cache" }} }
             {{- range $sourceMounts }}
             - { name: source-{{ base .dir }}, mountPath: {{ .dir }}, readOnly: true }
             {{- end }}
@@ -93,18 +96,15 @@ spec:
             optional: true
         - name: tls
           secret: { secretName: kaddie-tools-tls }
-        - name: sa-token
-          projected:
-            sources:
-              - serviceAccountToken: { path: token, expirationSeconds: 3600 }
-              - configMap:
-                  name: kube-root-ca.crt
-                  items: [{ key: ca.crt, path: ca.crt }]
-              - downwardAPI:
-                  items:
-                    - { path: namespace, fieldRef: { fieldPath: metadata.namespace } }
         - name: tmp
           emptyDir: { sizeLimit: 64Mi }
+        # Optional: without it kaddie-tools runs and reads no repository.
+        - name: git-credentials
+          secret:
+            secretName: {{ .Values.gitCredentialsSecretName }}
+            optional: true
+        - name: git-cache
+          emptyDir: { sizeLimit: {{ $t.gitCache.sizeLimit }} }
         # One per source Secret, CA and client certificate, optional so a
         # missing one marks only that source unavailable (kaddie-tools tab D14).
         {{- range $sourceMounts }}

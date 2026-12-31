@@ -19,7 +19,7 @@ func newMockHarness(t *testing.T, mod func(*Config), steps ...mock.Step) *harnes
 	if mod != nil {
 		mod(&h.cfg)
 	}
-	mem, err := SessionMemory(h.cfg.Context)
+	mem, err := SessionMemory(h.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

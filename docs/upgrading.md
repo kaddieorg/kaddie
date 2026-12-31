@@ -8,9 +8,9 @@ with `helm rollback`.
 
 Each tag `vX.Y.Z` publishes:
 
-- `ghcr.io/kaddieorg/<component>:vX.Y.Z` for kaddie-agent, kaddie-sessions,
-  kaddie-store-fs, kaddie-tools and kaddie-ui, each for `linux/amd64` and
-  `linux/arm64`
+- `ghcr.io/kaddieorg/<component>:vX.Y.Z` for kaddie-agent,
+  kaddie-git-adapter, kaddie-sessions, kaddie-store-fs, kaddie-tools and
+  kaddie-ui, each for `linux/amd64` and `linux/arm64`
 - The chart `oci://ghcr.io/kaddieorg/charts/kaddie` at version `X.Y.Z`, with
   `appVersion` `X.Y.Z`
 

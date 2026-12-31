@@ -23,7 +23,7 @@ const sessions = [
 ];
 
 const list = (over: Partial<ListInput> = {}) =>
-  sessionList({ sessions, more: false, filter: 'all', namespaces: [], query: '', me: 'alex', openChanges: new Set(['checkout-memory']), now: NOW, ...over });
+  sessionList({ sessions, more: false, filter: 'all', namespaces: [], query: '', me: 'alex', openChanges: new Map([['checkout-memory', 'api']]), now: NOW, ...over });
 const ids = (l: ReturnType<typeof list>) => l.groups.flatMap((g) => g.rows.map((r) => r.id));
 const rowOf = (l: ReturnType<typeof list>, id: string) => l.groups.flatMap((g) => g.rows).find((r) => r.id === id);
 
@@ -161,8 +161,10 @@ describe('Details', () => {
   });
 
   it('holds a delete back while a change is open', () => {
-    expect(deletion(0)).toEqual({ allowed: true, why: null });
-    expect(deletion(1)).toEqual({ allowed: false, why: 'Apply or dismiss its open change first.' });
-    expect(deletion(2).why).toBe('Apply or dismiss its open changes first.');
+    expect(deletion([])).toEqual({ allowed: true, why: null });
+    expect(deletion(['api'])).toEqual({ allowed: false, why: 'Apply or dismiss its open change first.' });
+    expect(deletion(['api', 'review']).why).toBe('Apply or dismiss its open changes first.');
+    expect(deletion(['rendering', 'review']).why).toBe('Dismiss its open changes first.');
+    expect(deletion(['open', 'review']).why).toBe('Dismiss its open change first.');
   });
 });

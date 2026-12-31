@@ -1,26 +1,35 @@
 /* One Feed card: the colour strip, the headline, what it says on the left and the facts on the right, where it came
    from and what can be done. */
-import { useState, type MouseEvent, type ReactNode } from 'react';
+import { useId, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { arr } from '../api/decode';
 import type { Refusal } from '../api/exec';
+import type { LiveProposal, PRStatus } from '../api/k8s';
+import { HostLink } from '../components/AppLink';
 import { Text } from '../components/Text/Text';
 import { routes } from '../routes';
 import { useData, useExecApi, useServices } from '../services';
-import { changeBlock } from '../sessions/change';
-import { AccessTable, ChangeTable, type Folds } from '../sessions/ChangeTable';
+import { Asked } from '../sessions/Asked';
+import { changeBlock, failedChecks, gitEdits, type OpenBlock } from '../sessions/change';
+import { Warned, type Folds } from '../sessions/ChangeTable';
+import { notOpenedLine } from '../sessions/changeWords';
 import { dismissChange } from '../sessions/dismiss';
-import { changeRequest } from '../sessions/fields';
-import { Btn, ObjectName } from '../sessions/parts';
+import { changeRequest, type LiveRead } from '../sessions/fields';
+import { RenderProblem, Repository } from '../sessions/GitChange';
+import { GitEdits } from '../sessions/GitEdits';
+import { Btn, Code, ObjectName, Rows, type Row } from '../sessions/parts';
+import { pullRequestLink } from '../sessions/prLink';
+import { NotALink } from '../sessions/PullRequest';
 import { CannotAct, refusesDismiss } from '../sessions/serverStates';
 import { when } from '../sessions/time';
 import { useLiveObjects, useMe } from '../sessions/useChange';
+import { useResource } from '../state/resource';
 import { useStore } from '../state/store';
 import { isNarrow } from '../state/ui';
 import { Icon } from '../ui/Icon';
 import type { FeedActions } from './actions';
-import { faceOf, type ChangeItem, type FeedItem } from './feed';
+import { canDismiss, faceOf, type ChangeItem, type FeedItem, type Signal } from './feed';
 import type { Feed } from './useFeed';
 import { brokenLine, lookedLine, times } from './words';
 
@@ -45,7 +54,7 @@ export function Card(props: CardProps) {
   const { item } = props;
   if (item.kind === 'warning') return <WarningCard {...props} item={item} />;
   if (item.kind === 'broken') return <BrokenCard {...props} item={item} />;
-  return <ChangeCard {...props} item={item} />;
+  return item.stage === null ? <ChangeCard {...props} item={item} /> : <GitCard {...props} item={item} />;
 }
 
 /* ---------- The frame every card shares ---------- */
@@ -59,10 +68,14 @@ function Frame({ item, feed, actions, picked, lit, onCluster, left, right, origi
   const on = can && picked;
   const ago = when(item.at, feed.now);
 
-  // A click on the body of a card picks it, unless it was on a control or selected some text.
+  // A click on the body of a card picks it, unless it selected some text. One on a control has already done its own work by now.
   const click = (e: MouseEvent) => {
-    if (!can || (e.target as Element).closest('a,button,input,label') || window.getSelection()?.isCollapsed === false) return;
-    actions.pick(item.key);
+    const control = (e.target as Element).closest('a,button,input,label');
+    if (control) {
+      if (!control.matches(':disabled')) actions.movePick(item);
+      return;
+    }
+    if (can && window.getSelection()?.isCollapsed !== false) actions.pick(item.key);
   };
 
   const toCluster = () => {
@@ -142,110 +155,282 @@ function useCardFolds(): Folds {
   };
 }
 
-function ChangeCard(props: CardProps & { item: ChangeItem }) {
-  const { item, feed, actions } = props;
+interface Dismissing {
+  send: (label: OpenBlock['dismissLabel']) => Promise<void>;
+  writing: boolean;
+  refused: readonly Refusal[];
+  failure: string | null;
+}
+
+function useDismiss({ item, actions }: { item: ChangeItem; actions: FeedActions }): Dismissing {
   const data = useData();
   const exec = useExecApi();
   const { ui } = useServices();
-  const me = useMe();
-  const folds = useCardFolds();
   const [writing, setWriting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [refused, setRefused] = useState<readonly Refusal[]>([]);
 
+  const send = async (label: OpenBlock['dismissLabel']) => {
+    const uid = item.view.proposal.metadata.uid;
+    if (!uid) return;
+    setWriting(true);
+    setFailure(null);
+    setRefused([]);
+    const done = await dismissChange({ exec, ui, name: item.name, uid, headline: item.head, label });
+    if (done.kind === 'refused') setRefused(done.refusals);
+    if (done.kind === 'failed') setFailure(done.message);
+    if (done.kind === 'done' || (done.kind === 'failed' && done.gone)) actions.dropPick(item.key);
+    if (done.kind !== 'failed' || done.gone) await data.proposals.refresh();
+    setWriting(false);
+  };
+  return { send, writing, refused, failure };
+}
+
+function ChangeFoot({ item, actions, dismissing, first, children }: { item: ChangeItem; actions: FeedActions; dismissing: Dismissing; first?: ReactNode; children?: ReactNode }) {
+  const { refused, failure } = dismissing;
+  const redo = item.kind === 'failed';
+  const words = { review: 'Review change', access: 'Review request', repo: 'Review request', pr: 'Open change', failed: 'Open change' }[item.kind];
+  return (
+    <>
+      {refused.length > 0 && <CannotAct refusals={refused} />}
+      <div className="acts">
+        {redo && (
+          <Btn act={`redo:${item.name}`} pri onClick={() => actions.redo(item)}>
+            Ask Kaddie for a new change
+          </Btn>
+        )}
+        {first}
+        <Btn act={`prop:${item.name}`} pri={!redo && item.kind !== 'pr'} onClick={() => actions.review(item)}>
+          {words}
+        </Btn>
+        {children}
+      </div>
+      {failure && (
+        <p className="sendfail" role="alert">
+          <Text value={failure} />
+        </p>
+      )}
+    </>
+  );
+}
+
+function Justification({ text }: { text: string }) {
+  return text ? (
+    <p className="words">
+      <Text value={text} />
+    </p>
+  ) : null;
+}
+
+function Risk({ text }: { text: string | null }) {
+  return text ? (
+    <p className="risk">
+      <Icon name="bad" />
+      <span>
+        <b>High risk.</b>{' '}
+        <Text value={text} />
+      </span>
+    </p>
+  ) : null;
+}
+
+function Covered({ warned, now, actions }: { warned: Signal | null; now: number; actions: FeedActions }) {
+  if (!warned) return null;
+  return (
+    <Warned>
+      {warned.source === 'shadow' ? (
+        <>
+          The trigger <TriggerLink name={warned.trigger} actions={actions} /> matched
+        </>
+      ) : (
+        <>
+          Kubernetes reported{' '}
+          <b>
+            <Text value={warned.reason} />
+          </b>
+        </>
+      )}{' '}
+      {times(warned.count)}, last {when(warned.last, now).toLowerCase()}
+    </Warned>
+  );
+}
+
+function ChangeCard(props: CardProps & { item: ChangeItem }) {
+  const { item, feed, actions } = props;
+  const me = useMe();
+  const folds = useCardFolds();
+  const dismissing = useDismiss(props);
+
   const p = item.view.proposal;
-  const open = item.kind !== 'failed';
   const requests = arr(p.spec.api?.requests).map(changeRequest);
-  const { live } = useLiveObjects(item.name, p.metadata.resourceVersion ?? '', requests, open);
+  const { live } = useLiveObjects(item.name, p.metadata.resourceVersion ?? '', requests, item.kind !== 'failed');
   // The Feed asks for no dry run: the conversation that drafted the change does, when it is reviewed.
   const block = changeBlock({ name: item.name, view: item.view, preview: null, ran: null, live, kindOf: feed.kindOf, siblings: feed.siblings, me, expirySeconds: feed.expirySeconds, now: feed.now });
   if (block.state !== 'open' && block.state !== 'closed') return null;
 
-  const dismiss = async () => {
-    const uid = p.metadata.uid;
-    if (!uid || block.state !== 'open') return;
-    setWriting(true);
-    setFailure(null);
-    setRefused([]);
-    const done = await dismissChange({ exec, ui, name: item.name, uid, headline: item.head, label: block.dismissLabel });
-    if (done.kind === 'refused') setRefused(done.refusals);
-    if (done.kind === 'failed') setFailure(done.message);
-    if (done.kind !== 'failed' || done.gone) await data.proposals.refresh();
-    setWriting(false);
-  };
-
-  const warned = item.kind === 'failed' ? null : item.warned;
   return (
     <Frame
       {...props}
       left={
         <>
-          {block.state === 'closed' && <p className="by">{block.by}</p>}
-          {block.justification && (
-            <p className="words">
-              <Text value={block.justification} />
+          {block.state === 'closed' && (
+            <p className="by">
+              <Text value={block.by} />
             </p>
           )}
-          {warned && (
-            <p className="kube">
-              <Icon name="bad" />
-              <span>
-                {warned.source === 'shadow' ? (
-                  <>
-                    The trigger <TriggerLink name={warned.trigger} actions={actions} /> matched
-                  </>
-                ) : (
-                  <>
-                    Kubernetes reported{' '}
-                    <b>
-                      <Text value={warned.reason} />
-                    </b>
-                  </>
-                )}{' '}
-                {times(warned.count)}, last {when(warned.last, feed.now).toLowerCase()}
-              </span>
-            </p>
-          )}
-          {block.state === 'open' && block.risk && (
-            <p className="risk">
-              <Icon name="bad" />
-              <span>
-                <b>High risk.</b>{' '}
-                <Text value={block.risk} />
-              </span>
-            </p>
-          )}
+          <Justification text={block.justification} />
+          <Covered warned={item.warned} now={feed.now} actions={actions} />
+          {block.state === 'open' && <Risk text={block.risk} />}
         </>
       }
-      right={block.access ? <AccessTable access={block.access} /> : <ChangeTable block={block} folds={folds} cut />}
+      right={<Asked block={block} repository={item.view.repository} folds={folds} cut />}
       origin={<OriginLine item={item} actions={actions} />}
       foot={
-        <>
-          {refused.length > 0 && <CannotAct refusals={refused} />}
-          <div className="acts">
-            {!open && (
-              <Btn act={`redo:${item.name}`} pri onClick={() => actions.redo(item)}>
-                Ask Kaddie for a new change
-              </Btn>
-            )}
-            <Btn act={`prop:${item.name}`} pri={open} onClick={() => actions.review(item)}>
-              {item.kind === 'access' ? 'Review request' : open ? 'Review change' : 'Open change'}
+        <ChangeFoot item={item} actions={actions} dismissing={dismissing}>
+          {block.state === 'open' && (
+            <Btn
+              act={`dismiss:${item.name}`}
+              quiet
+              busy={dismissing.writing}
+              disabled={refusesDismiss(dismissing.refused) || props.cant !== null}
+              why={props.cant ?? undefined}
+              onClick={() => void dismissing.send(block.dismissLabel)}
+            >
+              {block.dismissLabel}
             </Btn>
-            {block.state === 'open' && (
-              <Btn act={`dismiss:${item.name}`} quiet busy={writing} disabled={refusesDismiss(refused) || props.cant !== null} why={props.cant ?? undefined} onClick={() => void dismiss()}>
-                {block.dismissLabel}
-              </Btn>
-            )}
-          </div>
-          {failure && (
-            <p className="sendfail" role="alert">
-              <Text value={failure} />
-            </p>
           )}
-        </>
+        </ChangeFoot>
       }
     />
   );
+}
+
+/* ---------- A change that goes through a pull request ---------- */
+
+const LOADING = (): LiveRead => ({ state: 'loading' });
+
+function GitCard(props: CardProps & { item: ChangeItem }) {
+  const { item, feed, actions } = props;
+  const me = useMe();
+  const folds = useCardFolds();
+  const dismissing = useDismiss(props);
+  const pausedId = useId();
+
+  const p = item.view.proposal;
+  const { repository: repositoryName = '', edits: rawEdits } = p.spec.git ?? {};
+  const run = useResource(useData().runState);
+  const repository = run.value?.repositories.find((r) => r.name === repositoryName);
+  const pr = p.status?.pr ?? {};
+  const link = pullRequestLink(pr.url, repository?.url);
+  const edits = useMemo(() => gitEdits(rawEdits), [rawEdits]);
+  const blockOf = (live: (index: number) => LiveRead) =>
+    changeBlock({ name: item.name, view: item.view, preview: null, ran: null, live, kindOf: feed.kindOf, siblings: feed.siblings, me, expirySeconds: feed.expirySeconds, now: feed.now });
+
+  // A render holds up to 200 requests, so only the objects of the open rows are read.
+  const rendered = arr(p.status?.render?.requests).map(changeRequest);
+  const closed = blockOf(LOADING);
+  const open = item.kind === 'review' && 'requests' in closed ? closed.requests.filter((r) => folds.get(`req:${item.name}:${r.index}`) ?? r.startsOpen).map((r) => r.index) : [];
+  const { live } = useLiveObjects(
+    item.name,
+    p.metadata.resourceVersion ?? '',
+    open.flatMap((i) => rendered[i] ?? []),
+    item.kind === 'review',
+  );
+  const block = blockOf((index) => (open.includes(index) ? live(open.indexOf(index)) : LOADING()));
+  if (block.state !== 'git') return null;
+
+  const paused = run.value?.mode === 'ExecutionPaused';
+  return (
+    <Frame
+      {...props}
+      left={
+        <>
+          {item.kind === 'failed' && <NotOpened proposal={p} />}
+          <Justification text={block.justification} />
+          <Covered warned={item.warned} now={feed.now} actions={actions} />
+          <Risk text={block.risk} />
+          {item.kind === 'pr' && paused && <Warned>Changes are paused. Kaddie marks this pull request as failing until someone resumes.</Warned>}
+        </>
+      }
+      right={
+        item.kind === 'pr' ? (
+          <>
+            <PullRequestTable pr={pr} link={link} repository={repositoryName} branch={repository?.targetBranch} />
+            {pr.url && link === null && (run.value || run.error) && <NotALink repository={repositoryName} />}
+          </>
+        ) : (
+          <>
+            <Repository name={repositoryName} />
+            <RenderProblem render={block.render} />
+            {block.requests.length > 0 ? <Asked block={block} folds={folds} cut /> : <GitEdits name={item.name} edits={edits} folds={folds} cut />}
+          </>
+        )
+      }
+      origin={<OriginLine item={item} actions={actions} />}
+      foot={
+        <ChangeFoot
+          item={item}
+          actions={actions}
+          dismissing={dismissing}
+          first={
+            item.kind === 'pr' &&
+            link && (
+              <HostLink href={link} className="btn pri">
+                View pull request
+              </HostLink>
+            )
+          }
+        >
+          {canDismiss(item) && run.value?.mode !== 'Halted' && (
+            <>
+              <Btn
+                act={`dismiss:${item.name}`}
+                quiet
+                busy={dismissing.writing}
+                disabled={refusesDismiss(dismissing.refused) || props.cant !== null || paused}
+                why={props.cant ?? (paused ? pausedId : undefined)}
+                onClick={() => void dismissing.send('Dismiss')}
+              >
+                Dismiss
+              </Btn>
+              {paused && (
+                <p className="soft" id={pausedId}>
+                  Changes are paused, so this can’t be dismissed.
+                </p>
+              )}
+            </>
+          )}
+        </ChangeFoot>
+      }
+    />
+  );
+}
+
+/** Why no pull request was opened, and which check each edit failed. */
+function NotOpened({ proposal }: { proposal: LiveProposal }) {
+  const checks = failedChecks(proposal);
+  return (
+    <>
+      <p className="by">
+        <Text value={notOpenedLine(proposal.status?.pushFailure?.reason)} />
+      </p>
+      {checks && (
+        <pre>
+          <Text value={checks} />
+        </pre>
+      )}
+    </>
+  );
+}
+
+function PullRequestTable({ pr, link, repository, branch }: { pr: PRStatus; link: string | null; repository: string; branch: string | undefined }) {
+  const rows: Row[] = [];
+  if (pr.number !== undefined) rows.push(['Pull request', `#${pr.number}`]);
+  if (pr.url) rows.push(['Address', <Code key="u" value={link ?? pr.url} />]);
+  rows.push(['Repository', <Code key="r" value={repository} />]);
+  if (branch) rows.push(['Target branch', <Code key="t" value={branch} />]);
+  if (pr.branch) rows.push(['Branch', <Code key="b" value={pr.branch} />]);
+  return <Rows rows={rows} />;
 }
 
 function OriginLine({ item, actions }: { item: ChangeItem; actions: FeedActions }) {
@@ -268,23 +453,6 @@ function OriginLine({ item, actions }: { item: ChangeItem; actions: FeedActions 
 
 /* ---------- A warning ---------- */
 
-function Rows({ rows }: { rows: [string, ReactNode][] }) {
-  return (
-    <div className="req">
-      <table>
-        <tbody>
-          {rows.map(([name, value]) => (
-            <tr key={name}>
-              <th scope="row">{name}</th>
-              <td>{value}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 function WarningCard(props: CardProps & { item: Extract<FeedItem, { kind: 'warning' }> }) {
   const { item, feed, actions } = props;
   const w = item.signal;
@@ -293,7 +461,7 @@ function WarningCard(props: CardProps & { item: Extract<FeedItem, { kind: 'warni
       <Text value={w.owner.kind} /> <ObjectName object={w.owner} />
     </>
   );
-  const rows: [string, ReactNode][] =
+  const rows: Row[] =
     w.source === 'shadow'
       ? [
           ['Object', named],
@@ -314,7 +482,7 @@ function WarningCard(props: CardProps & { item: Extract<FeedItem, { kind: 'warni
                     </code>
                   </>,
                 ],
-              ] as [string, ReactNode][])),
+              ] as Row[])),
           [
             'Reason',
             <code key="r">

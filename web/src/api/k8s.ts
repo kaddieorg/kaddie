@@ -7,6 +7,54 @@ const KADDIE_GROUP = 'kaddie.org';
 const KADDIE_VERSION = 'v1alpha1';
 const SYSTEM_NAMESPACE = 'kaddie-system';
 
+/** What kaddie-git-adapter rendered for a Git proposal (pkg/apis/v1alpha1 RenderStatus). */
+export interface RenderStatus {
+  phase?: string;
+  reason?: string;
+  /** What is missing while the phase is Waiting. */
+  message?: string;
+  headTreeSHA?: string;
+  renderedAt?: string;
+  deployPaths?: RenderedDeployPath[];
+  requests?: unknown[];
+}
+
+export interface RenderedDeployPath {
+  name?: string;
+  tool?: string;
+  /** The namespace for rendered objects that have none. */
+  namespace?: string;
+  /** False when the deploy path is Unrenderable. */
+  rendered?: boolean;
+  reason?: string;
+  /** Which of the render's requests came from this deploy path. */
+  requestIndexes?: number[];
+}
+
+/** An operator's decision on a Git proposal (pkg/apis/v1alpha1 ApprovalStatus). */
+export interface ApprovalStatus {
+  phase: string;
+  actedBy: string;
+  actedAt?: string;
+  headTreeSHA?: string;
+}
+
+/** The pull request kaddie-git-adapter opened (pkg/apis/v1alpha1 PRStatus). */
+export interface PRStatus {
+  state?: string;
+  url?: string;
+  number?: number;
+  branch?: string;
+  headSHA?: string;
+  closedReason?: string;
+  mergeCommitSHA?: string;
+  /** The git host's own time. */
+  mergedAt?: string;
+  mergedBy?: string;
+  approvedBy?: string[];
+  deployPaths?: { name?: string; namespace?: string }[];
+}
+
 export interface LiveProposal {
   metadata: { name: string; uid: string; resourceVersion?: string; creationTimestamp?: string };
   spec: {
@@ -21,10 +69,10 @@ export interface LiveProposal {
   };
   status?: {
     execution?: { phase?: string; actedBy?: string; actedAt?: string; results?: unknown[] };
-    render?: { phase?: string; reason?: string; headTreeSHA?: string; targets?: unknown[]; requests?: unknown[] };
-    approval?: { phase?: string; actedBy?: string; actedAt?: string };
-    pr?: { state?: string; url?: string; number?: number; mergedBy?: string; approvedBy?: string[] };
-    pushFailure?: { reason?: string; details?: unknown[] };
+    render?: RenderStatus;
+    approval?: ApprovalStatus;
+    pr?: PRStatus;
+    pushFailure?: { reason?: string; details?: { edit?: number; check?: string }[]; at?: string };
   };
 }
 
@@ -34,6 +82,8 @@ export interface DeployPath {
   path: string;
   tool?: string;
   namespace?: string;
+  /** Passed to the tool one by one, never through a shell. */
+  extraArgs?: string[];
 }
 
 /** One registered git repository (pkg/apis/v1alpha1 Repository), as far as the UI shows it. */
@@ -41,7 +91,6 @@ export interface Repository {
   name: string;
   url?: string;
   targetBranch: string;
-  protectedPaths?: string[];
   deployPaths?: DeployPath[];
 }
 
@@ -52,7 +101,6 @@ export interface SreConfig {
     reason?: string;
     changedBy?: string;
     triggersPaused?: boolean;
-    api?: { enabled?: boolean };
     repositories?: Repository[];
   };
 }
@@ -175,11 +223,6 @@ export const k8sApi = (api: ApiClient) => ({
     }),
 
   getTrigger: (name: string, signal?: AbortSignal) => api.get<TriggerItem>(`${TRIGGERS_PATH}/${seg(name)}`, signal ? { signal } : {}),
-
-  patchTriggerMode: (name: string, mode: 'Shadow' | 'Active') =>
-    api.patch<TriggerItem>(`${TRIGGERS_PATH}/${seg(name)}`, { spec: { mode } }, MERGE_PATCH),
-
-  deleteTrigger: (name: string) => api.request<unknown>('DELETE', `${TRIGGERS_PATH}/${seg(name)}`),
 
   getSystemConfigMap: (name: string, signal?: AbortSignal) =>
     api.get<ConfigMapItem>(`/api/k8s/api/v1/namespaces/${SYSTEM_NAMESPACE}/configmaps/${seg(name)}`, signal ? { signal } : {}),

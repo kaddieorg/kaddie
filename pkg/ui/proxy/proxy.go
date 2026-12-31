@@ -1,8 +1,10 @@
-// Package proxy is the allowlisted kube proxy and the kaddie-sessions proxy
-// (T6.2). The kube proxy forwards the viewer's own token to the kube-apiserver
-// and nothing it does not allow. The sessions proxy never forwards that
+// Package proxy is the allowlisted kube proxy, the kaddie-sessions proxy
+// (T6.2) and the two reads kaddie-ui passes on from kaddie-tools. The
+// kube proxy forwards the viewer's own token to the kube-apiserver and nothing
+// it does not allow. The sessions proxy never forwards that
 // token: it reviews it, then calls kaddie-sessions with kaddie-ui's own
-// projected token and the viewer's identity assertion.
+// projected token and the viewer's identity assertion. The kaddie-tools reads
+// go out with another projected token and nothing of the viewer's.
 package proxy
 
 import (
@@ -14,6 +16,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/pkg/ui/authn"
 	"github.com/kaddieorg/kaddie/pkg/ui/server"
 	"github.com/kaddieorg/kaddie/pkg/ui/upstream"
@@ -33,17 +36,24 @@ type Deps struct {
 	SessionsURL       string
 	SessionsTransport http.RoundTripper
 	Token             *upstream.TokenFile
+	// ToolsURL, ToolsTransport and ToolsToken are the same for kaddie-tools.
+	ToolsURL       string
+	ToolsTransport http.RoundTripper
+	ToolsToken     *upstream.TokenFile
 }
 
 type Proxy struct {
 	d        Deps
 	kube     *url.URL
 	sessions *url.URL
-	client   *http.Client
+	tools    *url.URL
+	// client calls kaddie-sessions, toolsClient kaddie-tools.
+	client      *http.Client
+	toolsClient *http.Client
 }
 
-// New builds the proxy. It fails when the kube-apiserver or sessions address is
-// not an absolute http(s) URL.
+// New builds the proxy. It fails when an upstream's address is not an absolute
+// http(s) URL.
 func New(d Deps) (*Proxy, error) {
 	kube, err := parseUpstream("kube-apiserver", d.KubeAPIServer)
 	if err != nil {
@@ -53,13 +63,22 @@ func New(d Deps) (*Proxy, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Proxy{d: d, kube: kube, sessions: sessions}
-	rt := d.SessionsTransport
-	if d.Metrics != nil {
-		rt = upstream.Timed(rt, d.Metrics.UpstreamLatency.WithLabelValues("sessions"))
+	tools, err := parseUpstream("kaddie-tools", d.ToolsURL)
+	if err != nil {
+		return nil, err
 	}
-	p.client = &http.Client{Transport: rt, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return p, nil
+	return &Proxy{
+		d: d, kube: kube, sessions: sessions, tools: tools,
+		client:      d.client(d.SessionsTransport, "sessions"),
+		toolsClient: d.client(d.ToolsTransport, "tools"),
+	}, nil
+}
+
+func (d Deps) client(rt http.RoundTripper, label string) *http.Client {
+	if d.Metrics != nil {
+		rt = upstream.Timed(rt, d.Metrics.UpstreamLatency.WithLabelValues(label))
+	}
+	return &http.Client{Transport: rt, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 func parseUpstream(name, raw string) (*url.URL, error) {
@@ -81,6 +100,8 @@ func (p *Proxy) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/sessions/{id}/messages", p.handleSessions)
 	mux.HandleFunc("GET /api/triggers/{name}/instances", p.handleTriggerInstances)
 	mux.HandleFunc("GET /api/trigger-instances/{id}", p.handleTriggerInstance)
+	mux.HandleFunc("GET /api/tools", p.handleTools(api.PathUICatalog))
+	mux.HandleFunc("GET /api/repositories", p.handleTools(api.PathUIRepositories))
 }
 
 // hopByHop are the headers a proxy must not forward (RFC 9110 §7.6.1).

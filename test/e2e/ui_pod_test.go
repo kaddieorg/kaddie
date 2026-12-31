@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -44,7 +45,7 @@ func podReady(p corev1.Pod) bool {
 func TestUT1_UT31_UIPodMountsAndStartupSelfCheck(t *testing.T) {
 	st := installUIStack(t)
 
-	t.Run("UT1 the pod mounts only the projected kaddie-sessions token", func(t *testing.T) {
+	t.Run("UT1 the pod mounts only the projected kaddie-sessions and kaddie-tools tokens", func(t *testing.T) {
 		pods := uiPods(t)
 		if len(pods) != 1 || !podReady(pods[0]) {
 			t.Fatalf("kaddie-ui pods = %d, want one Ready pod", len(pods))
@@ -53,15 +54,15 @@ func TestUT1_UT31_UIPodMountsAndStartupSelfCheck(t *testing.T) {
 		if spec.AutomountServiceAccountToken == nil || *spec.AutomountServiceAccountToken {
 			t.Error("the pod automounts its ServiceAccount token")
 		}
-		var tokens []string
+		var audiences []string
 		for _, v := range spec.Volumes {
 			if v.Projected != nil {
 				for _, src := range v.Projected.Sources {
 					if src.ServiceAccountToken != nil {
-						if src.ServiceAccountToken.Audience != "kaddie-sessions" || src.ServiceAccountToken.ExpirationSeconds == nil || *src.ServiceAccountToken.ExpirationSeconds > 3600 {
-							t.Errorf("projected token %+v: want audience kaddie-sessions and expiry of an hour at most", src.ServiceAccountToken)
+						if src.ServiceAccountToken.ExpirationSeconds == nil || *src.ServiceAccountToken.ExpirationSeconds > 3600 {
+							t.Errorf("projected token %+v: want an expiry of an hour at most", src.ServiceAccountToken)
 						}
-						tokens = append(tokens, v.Name)
+						audiences = append(audiences, src.ServiceAccountToken.Audience)
 					}
 				}
 			}
@@ -69,8 +70,8 @@ func TestUT1_UT31_UIPodMountsAndStartupSelfCheck(t *testing.T) {
 				t.Errorf("the pod has the automounted volume %s", v.Name)
 			}
 		}
-		if len(tokens) != 1 {
-			t.Errorf("the pod projects %d ServiceAccount tokens (%v), want 1", len(tokens), tokens)
+		if slices.Sort(audiences); !slices.Equal(audiences, []string{"kaddie-sessions", "kaddie-tools"}) {
+			t.Errorf("the pod projects ServiceAccount tokens for %v, want kaddie-sessions and kaddie-tools", audiences)
 		}
 		for _, c := range spec.Containers {
 			for _, m := range c.VolumeMounts {

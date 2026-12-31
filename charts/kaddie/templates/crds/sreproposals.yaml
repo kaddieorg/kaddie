@@ -287,7 +287,7 @@ spec:
                     type: string
                   headTreeSHA:
                     description: |-
-                      HeadTreeSHA is the render's tree the operator saw; kaddie-git-writer
+                      HeadTreeSHA is the render's tree the operator saw; kaddie-git-adapter
                       pushes only this tree.
                     maxLength: 64
                     type: string
@@ -352,7 +352,7 @@ spec:
                     type: array
                 type: object
               pr:
-                description: PR is the Git PR state, written by kaddie-git-writer.
+                description: PR is the Git PR state, written by kaddie-git-adapter.
                 properties:
                   approvedBy:
                     items:
@@ -366,6 +366,21 @@ spec:
                     type: string
                   closedReason:
                     type: string
+                  deployPaths:
+                    description: |-
+                      DeployPaths are the deploy paths the merge affects, copied from
+                      status.render at push time.
+                    items:
+                      description: PRDeployPath is a deploy path listed on a PR.
+                      properties:
+                        name:
+                          type: string
+                        namespace:
+                          description: Namespace is the namespace for rendered objects
+                            that have none.
+                          type: string
+                      type: object
+                    type: array
                   headSHA:
                     description: HeadSHA is the pushed commit.
                     type: string
@@ -375,6 +390,11 @@ spec:
                       status.approval.headTreeSHA.
                     type: string
                   mergeCommitSHA:
+                    type: string
+                  mergedAt:
+                    description: MergedAt is when the pull request was merged, by
+                      the git host's clock.
+                    format: date-time
                     type: string
                   mergedBy:
                     type: string
@@ -388,26 +408,11 @@ spec:
                     - Merged
                     - Closed
                     type: string
-                  targets:
-                    description: |-
-                      Targets are the deploy paths the merge affects, copied from
-                      status.render at push time.
-                    items:
-                      description: PRTarget is a deploy path listed on a PR.
-                      properties:
-                        name:
-                          type: string
-                        namespace:
-                          description: Namespace is the namespace for rendered objects
-                            that have none.
-                          type: string
-                      type: object
-                    type: array
                   url:
                     type: string
                 type: object
               pushFailure:
-                description: PushFailure says why kaddie-git-writer couldn't push
+                description: PushFailure says why kaddie-git-adapter couldn't push
                   an approved proposal.
                 properties:
                   at:
@@ -432,28 +437,71 @@ spec:
                   reason:
                     description: |-
                       Reason is a stable code: BaseTooOld, EditsDontApply, TreeMismatch,
-                      TooLarge or ProtectedPath.
+                      TooLarge, PushRejected, ForeignBranch or HostNotSupported.
                     type: string
                 type: object
               render:
-                description: Render is what kaddie-renderer rendered; advisory, never
-                  executed.
+                description: Render is what kaddie-git-adapter rendered; advisory,
+                  never executed.
                 properties:
+                  deployPaths:
+                    description: DeployPaths are the affected deploy paths.
+                    items:
+                      description: RenderedDeployPath is one affected deploy path.
+                      properties:
+                        name:
+                          type: string
+                        namespace:
+                          description: Namespace is the namespace for rendered objects
+                            that have none.
+                          type: string
+                        reason:
+                          description: Reason says why it couldn't be rendered.
+                          type: string
+                        rendered:
+                          description: Rendered is false when the deploy path is Unrenderable.
+                          type: boolean
+                        requestIndexes:
+                          description: RequestIndexes lists which requests came from
+                            this deploy path.
+                          items:
+                            format: int64
+                            minimum: 0
+                            type: integer
+                          type: array
+                        tool:
+                          description: RenderTool says how a deploy path is rendered.
+                          enum:
+                          - Plain
+                          - Helm
+                          - Kustomize
+                          type: string
+                      type: object
+                    maxItems: 50
+                    type: array
                   headTreeSHA:
                     description: HeadTreeSHA is the tree of baseSHA with the edits
                       applied.
                     maxLength: 64
                     type: string
+                  message:
+                    description: Message says what is missing while Waiting.
+                    maxLength: 2048
+                    type: string
                   phase:
-                    description: Phase is the outcome of the render.
+                    description: |-
+                      Phase is the outcome of the render. Waiting is no outcome: the render
+                      can't start until a person fixes what reason names.
                     enum:
+                    - Waiting
                     - Rendered
                     - Unrenderable
                     - Failed
                     type: string
                   reason:
-                    description: Reason is a stable code such as UnconsumedPath, TooLarge
-                      or SandboxLimit.
+                    description: |-
+                      Reason is a stable code such as UnconsumedPath, TooLarge or SandboxLimit,
+                      or NoGitCredential or BranchNotFound while Waiting.
                     maxLength: 63
                     type: string
                   renderedAt:
@@ -470,7 +518,7 @@ spec:
                       Failed (TooLarge).
                     items:
                       description: |-
-                        RenderedRequest is one request kaddie-renderer recorded: exactly the item
+                        RenderedRequest is one request kaddie-git-adapter recorded: exactly the item
                         shape of spec.api.requests. Advisory; nothing ever executes it.
                       properties:
                         apiVersion:
@@ -520,41 +568,6 @@ spec:
                       - verb
                       type: object
                     maxItems: 200
-                    type: array
-                  targets:
-                    description: Targets are the affected deploy paths.
-                    items:
-                      description: RenderTarget is one affected deploy path.
-                      properties:
-                        name:
-                          type: string
-                        namespace:
-                          description: Namespace is the namespace for rendered objects
-                            that have none.
-                          type: string
-                        reason:
-                          description: Reason says why it couldn't be rendered.
-                          type: string
-                        rendered:
-                          description: Rendered is false when the deploy path is Unrenderable.
-                          type: boolean
-                        requestIndexes:
-                          description: RequestIndexes lists which requests came from
-                            this deploy path.
-                          items:
-                            format: int64
-                            minimum: 0
-                            type: integer
-                          type: array
-                        tool:
-                          description: RenderTool says how a deploy path is rendered.
-                          enum:
-                          - Plain
-                          - Helm
-                          - Kustomize
-                          type: string
-                      type: object
-                    maxItems: 50
                     type: array
                 type: object
             type: object

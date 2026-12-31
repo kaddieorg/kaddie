@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	rbacv1 "k8s.io/api/rbac/v1"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
+	"github.com/kaddieorg/kaddie/pkg/canonicaljson"
 )
 
 // ReadType is the API type a read proposal asks the agent to read (base
@@ -46,7 +48,7 @@ func BuildReadProposal(group, resource string) (v1alpha1.APIRequest, error) {
 		Verb:       v1alpha1.RequestVerbPatch,
 		APIVersion: rbacv1.SchemeGroupVersion.String(),
 		Resource:   "clusterroles",
-		Name:       agentReadRole,
+		Name:       AgentReadRole,
 		PatchType:  v1alpha1.PatchTypeJSONPatch,
 		Body:       string(body),
 	}}, nil
@@ -58,25 +60,52 @@ type jsonPatchAdd struct {
 	Value rbacv1.PolicyRule `json:"value"`
 }
 
-// ReadProposalType says whether p asks for one type the way a read proposal
-// does: a single JSON Patch of kaddie-agent-read with one add operation whose
-// rule names one group and one resource. It returns that type. It doesn't
-// judge the rule; EvaluateStatic does.
-func ReadProposalType(p *v1alpha1.SREProposal) (ReadType, bool) {
-	if !IsReadRoleProposal(p) || len(p.Spec.API.Requests) != 1 {
-		return ReadType{}, false
+// ReadProposalTypes returns the types p asks for, one for each request, or nil
+// when it isn't a proposal whose every request asks for one type: a JSON Patch
+// of kaddie-agent-read with one add operation whose rule names one group and
+// one resource. It doesn't judge the rules; EvaluateStatic does.
+func ReadProposalTypes(p *v1alpha1.SREProposal) []ReadType {
+	if !IsReadRoleProposal(p) {
+		return nil
 	}
-	r := p.Spec.API.Requests[0]
-	if r.PatchType != v1alpha1.PatchTypeJSONPatch {
-		return ReadType{}, false
+	var types []ReadType
+	for _, r := range p.Spec.API.Requests {
+		var ops []jsonPatchAdd
+		if r.PatchType != v1alpha1.PatchTypeJSONPatch || json.Unmarshal([]byte(r.Body), &ops) != nil || len(ops) != 1 {
+			return nil
+		}
+		op := ops[0]
+		if op.Op != "add" || len(op.Value.APIGroups) != 1 || len(op.Value.Resources) != 1 {
+			return nil
+		}
+		types = append(types, ReadType{Group: op.Value.APIGroups[0], Resource: op.Value.Resources[0]})
 	}
-	var ops []jsonPatchAdd
-	if err := json.Unmarshal([]byte(r.Body), &ops); err != nil || len(ops) != 1 {
-		return ReadType{}, false
+	return types
+}
+
+// ReadRequestTypes returns the types that requests ask for when each of them
+// is a patch BuildReadProposal builds, give or take whitespace and the order of
+// keys, or nil.
+func ReadRequestTypes(requests []v1alpha1.APIRequest) []ReadType {
+	types := ReadProposalTypes(&v1alpha1.SREProposal{Spec: v1alpha1.SREProposalSpec{
+		Type: v1alpha1.ProposalTypeAPI, API: &v1alpha1.APIProposal{Requests: requests},
+	}})
+	for i, typ := range types {
+		want, err := BuildReadProposal(typ.Group, typ.Resource)
+		got := requests[i]
+		if err != nil || !sameBody(got.Body, want.Body) {
+			return nil
+		}
+		got.Body = want.Body
+		if got != want {
+			return nil
+		}
 	}
-	op := ops[0]
-	if op.Op != "add" || len(op.Value.APIGroups) != 1 || len(op.Value.Resources) != 1 {
-		return ReadType{}, false
-	}
-	return ReadType{Group: op.Value.APIGroups[0], Resource: op.Value.Resources[0]}, true
+	return types
+}
+
+func sameBody(a, b string) bool {
+	x, errX := canonicaljson.Transform([]byte(a))
+	y, errY := canonicaljson.Transform([]byte(b))
+	return errX == nil && errY == nil && slices.Equal(x, y)
 }

@@ -1,0 +1,12 @@
+{{- if .Values.gitAdapter.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kaddie-git-adapter
+  namespace: {{ include "kaddie.namespace" . }}
+  labels:
+    {{- include "kaddie.gitAdapter.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- include "kaddie.gitAdapter.config" . | nindent 4 }}
+{{- end }}

@@ -60,7 +60,7 @@ rules:
     resources: [customresourcedefinitions]
     verbs: [get, list, watch]
   - apiGroups: [kaddie.org]
-    resources: [sreproposals]
+    resources: [sreproposals, sreconfigs]
     verbs: [get, list, watch]
   # Illustrative extra: a rule added later by an executed read proposal.
   - apiGroups: [cert-manager.io]

@@ -479,3 +479,44 @@ func TestRestore_AThousandRunningSessionsKeepTheirLeasesAcrossARebuild(t *testin
 		}
 	}
 }
+
+func TestHT39_AWakeSurvivesARestart(t *testing.T) {
+	for name, tc := range map[string]struct {
+		staleSummary bool
+		down         time.Duration
+	}{
+		"due later": {down: time.Minute},
+		"overdue":   {down: time.Hour},
+		"with a summary that lags the transcript": {down: time.Minute, staleSummary: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			ctx := context.Background()
+			sid := e.start("is the rollout done?").SessionID
+			c := e.mustClaim()
+			var r *env
+			if tc.staleSummary {
+				if err := e.j.Flush(ctx); err != nil {
+					t.Fatal(err)
+				}
+				e.store.FailPutSummaries(100000)
+				e.endWaiting(c, fiveMinutes)
+				r = e.crash()
+			} else {
+				e.endWaiting(c, fiveMinutes)
+				r = e.restart()
+			}
+			r.clock.Advance(tc.down)
+			r.restore()
+
+			r.s.Sweep(ctx)
+			if tc.down < 5*time.Minute {
+				r.wantWakes(sid, 0, "before the time")
+				r.sweepAfter(5*time.Minute - tc.down)
+			}
+			r.wantWakes(sid, 1, "once due")
+			r.sweepAfter(time.Second)
+			r.wantWakes(sid, 1, "on the next sweep")
+		})
+	}
+}

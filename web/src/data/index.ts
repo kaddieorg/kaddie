@@ -3,8 +3,9 @@ import type { Obj } from '../api/decode';
 import { ApiError } from '../api/errors';
 import type { EventsApi, WarningEvent } from '../api/events';
 import type { ExecApi, Preview, ProposalView } from '../api/exec';
-import type { DeploymentItem, K8sApi, QuotaItem, RbacRule, SreConfig, TriggerItem } from '../api/k8s';
-import { objectApiPath, type KubeObject, type ResourceAddress, type ResourcesApi, type ResourceType } from '../api/resources';
+import type { DeploymentItem, K8sApi, LiveProposal, QuotaItem, RbacRule, Repository, SreConfig, TriggerItem } from '../api/k8s';
+import type { RepositoriesApi, RepositoriesHealth } from '../api/repositories';
+import type { KubeObject, ResourceAddress, ResourcesApi, ResourceType } from '../api/resources';
 import type { SessionsApi } from '../api/sessions';
 import type { ToolCatalog, ToolsApi } from '../api/tools';
 import type { PublicConfig, SessionSummary, TriggerInstance } from '../api/types';
@@ -14,8 +15,10 @@ import { createClusterStore, type ClusterStore } from '../cluster/store';
 import { kindLookup, type KindOf } from '../sessions/changeWords';
 import type { LiveRead } from '../sessions/fields';
 import type { ListFilter } from '../sessions/list';
+import { isFollowed, syncedOf, type Synced } from '../sessions/merged';
 import { Resource, resourceFamily } from '../state/resource';
 import type { LanguageModel } from './languageModel';
+import { markOf, type Mark } from './ownership';
 import { SessionList } from './sessionList';
 
 /* Everything the app reads from the server, each read once and shared by every page that shows it. A page never
@@ -27,9 +30,14 @@ export type RunMode = 'Enabled' | 'ExecutionPaused' | 'Halted';
 
 export interface RunState {
   mode: RunMode;
+  /** SREConfig/default does not exist, as in a new install. `mode` is then Halted. */
+  missing: boolean;
   reason: string;
   changedBy: string;
   triggersPaused: boolean;
+  repositories: Repository[];
+  /** Who deploys the SREConfig from git. Null when nothing does. */
+  mark: Mark | null;
   /** metadata.resourceVersion, to write back against. Empty when the object does not exist. */
   resourceVersion: string;
 }
@@ -38,9 +46,12 @@ export function runStateOf(cfg: SreConfig | null): RunState {
   const mode = cfg?.spec?.mode;
   return {
     mode: mode === 'Enabled' || mode === 'ExecutionPaused' ? mode : 'Halted',
+    missing: cfg === null,
     reason: cfg?.spec?.reason ?? '',
     changedBy: cfg?.spec?.changedBy ?? '',
     triggersPaused: cfg?.spec?.triggersPaused === true,
+    repositories: cfg?.spec?.repositories ?? [],
+    mark: cfg && markOf(cfg, { group: 'kaddie.org', kind: 'SREConfig' }),
     resourceVersion: cfg?.metadata?.resourceVersion ?? '',
   };
 }
@@ -55,14 +66,17 @@ export interface Data {
   proposals: Resource<ProposalView[]>;
   proposal: (name: string) => Resource<ProposalView | null>;
   preview: (name: string, resourceVersion: string) => Resource<Preview>;
+  /** What the cluster holds of a merged change. It is compared again until that settles or the change is too old to follow. */
+  merged: (proposal: LiveProposal) => Resource<Synced>;
   liveObject: (address: ResourceAddress, version: string) => Resource<LiveRead>;
   workload: (address: ResourceAddress) => Resource<KubeObject | null>;
   kinds: Resource<KindOf>;
   apiTypes: Resource<Discovery>;
-  readRole: Resource<RbacRule[] | null>;
-  systemConfig: (name: string) => Resource<Obj | null>;
+  readRole: Resource<ReadRole | null>;
+  systemConfig: (name: string) => Resource<SystemConfig | null>;
   proposalQuota: Resource<QuotaItem | null>;
-  toolCatalog: Resource<ToolCatalog | null>;
+  toolCatalog: Resource<ToolCatalog>;
+  repositoriesHealth: Resource<RepositoriesHealth>;
   events: Resource<Events>;
   triggers: Resource<TriggerItem[]>;
   shadowInstances: (trigger: string) => Resource<TriggerInstance[]>;
@@ -71,6 +85,21 @@ export interface Data {
   languageModel: Resource<LanguageModel | null>;
   sessionSummary: (id: string) => Resource<SessionSummary | null>;
   cluster: ClusterStore;
+}
+
+/** The ClusterRole kaddie-agent-read. */
+export interface ReadRole {
+  rules: RbacRule[];
+  /** Who deploys it from git. Null when nothing does. */
+  mark: Mark | null;
+}
+
+/** One of Kaddie's ConfigMaps. */
+export interface SystemConfig {
+  /** Its config.yaml. */
+  values: Obj;
+  /** Who deploys it from git. Null when nothing does. */
+  mark: Mark | null;
 }
 
 export type Events = { state: 'read'; warnings: WarningEvent[] } | { state: 'absent' };
@@ -130,19 +159,13 @@ export interface DataDeps {
   events: EventsApi;
   cluster: ClusterApi;
   tools: ToolsApi;
+  repositories: RepositoriesApi;
 }
 
 export function createData(deps: DataDeps): Data {
   const config = new Resource<PublicConfig>(() => deps.auth.loadConfig());
   const pollMs = () => Math.max(5, config.get().value?.inboxRefreshSeconds ?? 30) * 1000;
-  const runState = new Resource<RunState>(
-    (signal) =>
-      deps.k8s.getSreConfig(signal).then(runStateOf, (e: unknown) => {
-        if (e instanceof ApiError && e.status === 404) return runStateOf(null);
-        throw e;
-      }),
-    { pollMs },
-  );
+  const runState = new Resource<RunState>((signal) => deps.k8s.getSreConfig(signal).catch(orNull).then(runStateOf), { pollMs });
   const namespaces = new Resource<string[]>((signal) => deps.k8s.listNamespaces(signal), { pollMs });
 
   const lists = new Map<string, SessionList>();
@@ -172,6 +195,13 @@ export function createData(deps: DataDeps): Data {
     const name = key.slice(0, key.indexOf('\n'));
     return new Resource<Preview>((signal) => deps.exec.preview(name, signal), { keep: true });
   });
+  const merges = resourceFamily((key: string) => {
+    const [name = '', mergedAt] = key.split('\n');
+    const r: Resource<Synced> = new Resource<Synced>((signal) => deps.exec.preview(name, signal).then(syncedOf), {
+      pollMs: () => (r.get().value?.settled || !isFollowed(mergedAt, Date.now()) ? 0 : pollMs()),
+    });
+    return r;
+  });
 
   const addresses = new Map<string, ResourceAddress>();
   const objects = resourceFamily((key: string) => {
@@ -186,7 +216,7 @@ export function createData(deps: DataDeps): Data {
     );
   });
   const liveObject = (address: ResourceAddress, version: string) => {
-    const key = `${version}\n${objectApiPath(address)}`;
+    const key = `${version}\n${JSON.stringify(address)}`;
     addresses.set(key, address);
     return objects(key);
   };
@@ -200,7 +230,7 @@ export function createData(deps: DataDeps): Data {
     return r;
   });
   const workload = (address: ResourceAddress) => {
-    const key = objectApiPath(address);
+    const key = JSON.stringify(address);
     addresses.set(key, address);
     return workloads(key);
   };
@@ -219,11 +249,20 @@ export function createData(deps: DataDeps): Data {
     },
     { keep: true },
   );
-  const readRole = new Resource<RbacRule[] | null>((signal) => deps.k8s.getAgentReadRole(signal).then((role) => role.rules ?? [], orNull), { pollMs });
+  const readRole = new Resource<ReadRole | null>(
+    (signal) =>
+      deps.k8s
+        .getAgentReadRole(signal)
+        .then((role) => ({ rules: role.rules ?? [], mark: markOf(role, { group: 'rbac.authorization.k8s.io', kind: 'ClusterRole' }) }), orNull),
+    { pollMs },
+  );
   const systemConfig = resourceFamily(
     (name: string) =>
-      new Resource<Obj | null>(
-        (signal) => deps.k8s.getSystemConfigMap(name, signal).then(async (map) => (await import('./configYaml')).configOf(map, name), orNull),
+      new Resource<SystemConfig | null>(
+        (signal) =>
+          deps.k8s
+            .getSystemConfigMap(name, signal)
+            .then(async (map) => ({ values: (await import('./configYaml')).configOf(map, name), mark: markOf(map, { group: '', kind: 'ConfigMap' }) }), orNull),
         { pollMs },
       ),
   );
@@ -231,7 +270,8 @@ export function createData(deps: DataDeps): Data {
     (signal) => deps.k8s.listSystemQuotas(signal).then((l) => l.items?.find((q) => q.metadata.name === 'kaddie-proposals') ?? null),
     { pollMs },
   );
-  const toolCatalog = new Resource<ToolCatalog | null>((signal) => deps.tools.catalog(signal).catch(orNull), { pollMs });
+  const toolCatalog = new Resource<ToolCatalog>((signal) => deps.tools.catalog(signal), { pollMs });
+  const repositoriesHealth = new Resource<RepositoriesHealth>((signal) => deps.repositories.health(signal), { pollMs });
 
   const events = new Resource<Events>(
     (signal) =>
@@ -316,6 +356,7 @@ export function createData(deps: DataDeps): Data {
     proposals,
     proposal,
     preview: (name, resourceVersion) => previews(`${name}\n${resourceVersion}`),
+    merged: ({ metadata, status }) => merges(`${metadata.name}\n${status?.pr?.mergedAt ?? ''}`),
     liveObject,
     workload,
     kinds,
@@ -324,6 +365,7 @@ export function createData(deps: DataDeps): Data {
     systemConfig,
     proposalQuota,
     toolCatalog,
+    repositoriesHealth,
     events,
     triggers,
     shadowInstances,

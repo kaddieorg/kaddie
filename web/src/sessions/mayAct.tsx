@@ -6,7 +6,7 @@ import type { AccessCheck } from '../api/k8s';
 /* Apply and Dismiss both end in kaddie-ui recording the outcome with the person's own token, a PUT of
    sreproposals/{name}/status. Apply sends the change's requests first, so someone who may not record would
    change the cluster and leave the change looking open. */
-const CAN_ACT: AccessCheck = { verb: 'update', group: 'kaddie.org', resource: 'sreproposals', subresource: 'status', namespace: 'kaddie-system' };
+export const CAN_ACT: AccessCheck = { verb: 'update', group: 'kaddie.org', resource: 'sreproposals', subresource: 'status', namespace: 'kaddie-system' };
 
 /**
  * Apply and Dismiss are off for someone who may not record a change's outcome. `denied` is true only when the
@@ -18,10 +18,10 @@ export function useMayAct(): { denied: boolean; whyId: string } {
 }
 
 /** Why Apply and Dismiss are off, once for both buttons of a change and once for every card of the Feed. */
-export function NotAllowed({ id }: { id: string }) {
+export function NotAllowed({ id, to = 'apply or dismiss changes' }: { id: string; to?: string }) {
   return (
     <p className="soft" id={id}>
-      You aren’t allowed to apply or dismiss changes (update sreproposals/status).
+      You aren’t allowed to {to} (update sreproposals/status).
     </p>
   );
 }

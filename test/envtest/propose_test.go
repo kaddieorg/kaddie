@@ -228,7 +228,7 @@ func TestTools_DuplicatesOpenAndDeclinedAreRefusedOutcomesAreNot(t *testing.T) {
 	setOutcome(failed.Name, "Failed")
 	r.mustPropose(t, deployArgs("dup3-ns", "scale", ""))
 
-	// A Git proposal kaddie-git-writer couldn't push has an outcome of its own
+	// A Git proposal kaddie-git-adapter couldn't push has an outcome of its own
 	// that blocks nothing.
 	sha := strings.Repeat("a", 40)
 	git := &v1.SREProposal{
@@ -250,7 +250,7 @@ func TestTools_DuplicatesOpenAndDeclinedAreRefusedOutcomesAreNot(t *testing.T) {
 	}
 }
 
-// T29 and T30, kaddie-tools part, and T44.
+// T29 and T30, kaddie-tools part.
 func TestTools_T29_T30_HaltedOrMissingSREConfigCreatesNoProposal(t *testing.T) {
 	r := newProposeRig(t, "halt")
 	r.mustPropose(t, deployArgs("halt-ns", "scale", ""))
@@ -270,45 +270,6 @@ func TestTools_T29_T30_HaltedOrMissingSREConfigCreatesNoProposal(t *testing.T) {
 	setMode(t, v1.ModeExecutionPaused)
 	r.waitMode(t, "ExecutionPaused")
 	r.mustPropose(t, deployArgs("halt2-ns", "the agent may still propose while execution is paused", ""))
-}
-
-func TestTools_T44_APIDisabledCreatesNoApiProposalExceptTheReadRolePatch(t *testing.T) {
-	r := newProposeRig(t, "apioff")
-	setMode(t, v1.ModeEnabled)
-	var cfg v1.SREConfig
-	if err := k8s.Get(ctx, client.ObjectKey{Name: v1.SREConfigName}, &cfg); err != nil {
-		t.Fatal(err)
-	}
-	off := false
-	cfg.Spec.API.Enabled = &off
-	if err := k8s.Update(ctx, &cfg); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		var cur v1.SREConfig
-		if k8s.Get(ctx, client.ObjectKey{Name: v1.SREConfigName}, &cur) == nil {
-			on := true
-			cur.Spec.API.Enabled = &on
-			_ = k8s.Update(ctx, &cur)
-		}
-	})
-
-	if _, e := r.propose(t, deployArgs("apioff-ns", "scale", "")); e == nil || e.Reason != api.ReasonAPIProposalsDisabled {
-		t.Fatalf("an ordinary proposal: %v, want ApiProposalsDisabled", e)
-	}
-	if n := len(r.mine(t)); n != 0 {
-		t.Fatalf("%d proposals while api.enabled is false", n)
-	}
-	read := `{"requests":[{"verb":"patch","apiVersion":"rbac.authorization.k8s.io/v1","resource":"clusterroles","name":"kaddie-agent-read","patchType":"application/json-patch+json",` +
-		`"body":"[{\"op\":\"add\",\"path\":\"/rules/-\",\"value\":{\"apiGroups\":[\"cert-manager.io\"],\"resources\":[\"certificates\"],\"verbs\":[\"get\",\"list\",\"watch\"]}}]"}],"justification":"read certificates"}`
-	r.mustPropose(t, read)
-	if mine := r.mine(t); len(mine) != 1 || mine[0].Spec.API.Requests[0].Name != "kaddie-agent-read" {
-		t.Errorf("proposals = %+v, want the read-role patch only", mine)
-	}
-	twoRequests := strings.Replace(read, `}],"justification"`, `},{"verb":"delete","apiVersion":"v1","resource":"pods","namespace":"a","name":"x"}],"justification"`, 1)
-	if _, e := r.propose(t, twoRequests); e == nil || e.Reason != api.ReasonAPIProposalsDisabled {
-		t.Errorf("the read patch with another request: %v, want ApiProposalsDisabled", e)
-	}
 }
 
 func TestTools_APIServerRejectionAndTheProposeBindingAreReportedAtOnce(t *testing.T) {

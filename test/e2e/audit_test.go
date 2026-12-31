@@ -4,10 +4,16 @@ package e2e
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kaddieorg/kaddie/test/detections"
+	"github.com/kaddieorg/kaddie/test/internal/testutil"
 )
 
 // auditEvent holds the audit.k8s.io/v1 Event fields the tests read.
@@ -39,6 +45,36 @@ type auditEvent struct {
 	RequestObject json.RawMessage `json:"requestObject"`
 	UserAgent     string          `json:"userAgent"`
 	RequestURI    string          `json:"requestURI"`
+
+	// line is the event as the log has it.
+	line []byte
+}
+
+// detections returns the IDs of the audit rules in deploy/detections/sigma
+// that the event fires.
+func (e auditEvent) detections(t *testing.T) []string {
+	t.Helper()
+	files, err := filepath.Glob(testutil.Path("deploy", "detections", "sigma", "*.yml"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no Sigma rules: %v", err)
+	}
+	var event map[string]any
+	if err := json.Unmarshal(e.line, &event); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, file := range files {
+		rule, err := detections.Parse(mustReadFile(t, file))
+		if err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		id, _, _ := strings.Cut(rule.Title, " ")
+		if rule.LogSource.Product == "kubernetes" && rule.Match(event) && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // auditEvents returns the ResponseComplete events of the cluster's audit
@@ -62,6 +98,7 @@ func auditEvents(t *testing.T, match func(auditEvent) bool, want int) []auditEve
 				continue
 			}
 			if match(e) {
+				e.line = bytes.Clone(sc.Bytes())
 				found = append(found, e)
 			}
 		}

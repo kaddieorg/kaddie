@@ -120,12 +120,10 @@ func TestT43_SREConfigUntouchedByHelm(t *testing.T) {
 		t.Fatalf("after a fresh install, get SREConfig/default: err = %v, want NotFound", err)
 	}
 
-	enabled := false
 	cfg := &v1.SREConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: "default"},
 		Spec: v1.SREConfigSpec{
 			Mode: v1.ModeExecutionPaused, Reason: "INC-1", ChangedBy: "bob@example.com", TriggersPaused: true,
-			API: v1.APISettings{Enabled: &enabled},
 		},
 	}
 	if err := admin.Create(ctx, cfg); err != nil {
@@ -136,8 +134,7 @@ func TestT43_SREConfigUntouchedByHelm(t *testing.T) {
 	check := func(step string) {
 		t.Helper()
 		got := getSREConfig(t)
-		if got.Spec.Mode != want.Mode || got.Spec.Reason != want.Reason || got.Spec.TriggersPaused != want.TriggersPaused ||
-			got.Spec.API.Enabled == nil || *got.Spec.API.Enabled {
+		if got.Spec.Mode != want.Mode || got.Spec.Reason != want.Reason || got.Spec.TriggersPaused != want.TriggersPaused {
 			t.Fatalf("after %s, SREConfig spec = %+v, want %+v", step, got.Spec, want)
 		}
 		if _, owned := got.Annotations["meta.helm.sh/release-name"]; owned {
@@ -152,7 +149,7 @@ func TestT43_SREConfigUntouchedByHelm(t *testing.T) {
 	check("reinstall")
 }
 
-// TestT27_AgentReadSurvivesHelm is base T27's cluster-mode part: helm upgrade
+// TestT27_AgentReadSurvivesHelm is base T27 for a chart installed by hand: helm upgrade
 // leaves rules added to kaddie-agent-read after install in place and its
 // notes list new shipped allowlist entries; helm uninstall keeps the role.
 func TestT27_AgentReadSurvivesHelm(t *testing.T) {
@@ -252,7 +249,7 @@ func deleteSREConfig(t *testing.T) {
 }
 
 // resetAgentRead deletes kaddie-agent-read and reinstalls, so the chart
-// renders the shipped role again (cluster mode renders it only when absent).
+// renders the shipped role again (the chart renders it only when absent).
 func resetAgentRead(t *testing.T) {
 	t.Helper()
 	err := admin.Delete(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "kaddie-agent-read"}})

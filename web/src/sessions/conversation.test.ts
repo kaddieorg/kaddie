@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { CurrentRun, WireRecord } from '../api/types';
 import { rec } from '../test/harness';
-import { conversation, duration, outcomeLine, SUMMARIZED, type Entry } from './conversation';
+import { conversation, duration, outcomeLine, SUMMARIZED, type Approved, type Entry } from './conversation';
 import { resultHead, toolBadge, toolLabel } from './toolCalls';
 
 const agent = (seq: number, type: string, data: unknown, run = 'run_1') => rec(seq, type, data, { run });
@@ -44,6 +44,41 @@ function checkout(): WireRecord[] {
     ended(16, 'Completed', 'Done'),
   ];
 }
+
+describe('the pull request of an approved change', () => {
+  const at = (seconds: number) => new Date(Date.parse('2026-12-01T10:00:00Z') + seconds * 1000).toISOString();
+  const records = [
+    said(1, 'Raise the limit.'),
+    agent(2, 'proposal_created', { name: 'p', uid: 'u' }),
+    turn(3, '', [call('c1', 'get_resource')]),
+    turn(4, 'Done.'),
+    said(5, 'Thanks.'),
+  ].map((r) => ({ ...r, ts: at(r.seq * 10) }));
+  const drawn = (approved: Map<string, Approved>, currentRun?: CurrentRun) =>
+    kinds(
+      conversation({
+        records,
+        summary: { followUpPending: false, ...(currentRun ? { currentRun } : {}) },
+        me: 'alex',
+        approved,
+      }),
+    ).join(' ');
+
+  it.each<[string, Approved, string]>([
+    ['before the first record that is later', { uid: 'u', at: at(45) }, 'message change work kaddie pr message'],
+    ['after a record of the same time', { uid: 'u', at: at(40) }, 'message change work kaddie pr message'],
+    ['never above its change', { uid: 'u', at: at(0) }, 'message change pr work kaddie message'],
+    ['at the end when nothing is later', { uid: 'u', at: at(99) }, 'message change work kaddie message pr'],
+    ['at the end without a time', { uid: 'u', at: undefined }, 'message change work kaddie message pr'],
+    ['not for another change of that name', { uid: 'other', at: at(45) }, 'message change work kaddie message'],
+  ])('is drawn %s', (_, approval, order) => {
+    expect(drawn(new Map([['p', approval]]))).toBe(order);
+  });
+
+  it('is drawn above the line of a run that is working', () => {
+    expect(drawn(new Map([['p', { uid: 'u', at: at(99) }]]), { id: 'run_2', state: 'Running', attempt: 1, queuedBy: 'Human', queuedAt: '', firstClaimSeq: 6 })).toMatch(/pr live$/);
+  });
+});
 
 describe('conversation', () => {
   it('draws the trigger, folded work, text and the change, and nothing for a run that just finished', () => {
@@ -146,6 +181,17 @@ describe('conversation', () => {
     expect(only(fold([ended(1, outcome, reason)]), 'ended')[0]?.text).toBe(text);
   });
 
+  it('ends with the time of the next check while the session waits, and says nothing else of the wait', () => {
+    const records = [turn(1, 'Rolling out.', [call('w', 'wait', { minutes: 5, reason: 'the rollout' })]), result(2, 'w'), ended(3, 'Completed', 'Waiting')];
+    const lastRun = { id: 'run_1', outcome: 'Completed' as const, reason: 'Waiting', endedAt: '2026-12-01T10:00:00.000Z', summary: '', wakeAt: '2026-12-01T10:05:00.000Z' };
+    const entries = conversation({ records, summary: { followUpPending: false, lastRun }, me: 'alex' });
+    expect(kinds(entries)).toEqual(['kaddie', 'work', 'waiting']);
+    expect(entries.at(-1)).toMatchObject({ until: lastRun.wakeAt });
+
+    const currentRun: CurrentRun = { id: 'run_2', state: 'Queued', attempt: 1, queuedBy: 'Trigger', queuedAt: '', firstClaimSeq: 0 };
+    expect(kinds(conversation({ records, summary: { followUpPending: false, lastRun, currentRun }, me: 'alex' }))).toEqual(['kaddie', 'work', 'live']);
+  });
+
   it('writes the wall clock limit, which the record gives in seconds, and does without a limit outside the window', () => {
     expect([duration(1200), duration(5400), duration(90)]).toEqual(['20m', '1h30m', '1m30s']);
     const entries = fold([agent(1, 'budget_hit', { budget: 'wallClock', limit: 1200 }), ended(2, 'Completed', 'WallClock'), ended(3, 'Completed', 'MaxTurns', 'run_2')]);
@@ -163,11 +209,15 @@ describe('conversation', () => {
     const line = outcomeLine(applied, 'Change the memory limit of checkout');
     expect(`${line.lead}${line.change.text}${line.tail}`).toBe('Applied: “Change the memory limit of checkout”. Kaddie was told.');
     expect(outcomeLine(applied, null).change).toEqual({ code: true, text: 'checkout-memory' });
-    expect(['Failed', 'PartiallyExecuted', 'Dismissed', 'Merged'].map((o) => only(fold([signal(o)]), 'outcome')[0])).toMatchObject([
+    expect(['Failed', 'PartiallyExecuted', 'Dismissed', 'Merged', 'Closed', 'PushFailed', 'RenderFailed', 'Later'].map((o) => only(fold([signal(o)]), 'outcome')[0])).toMatchObject([
       { verb: 'Failed', icon: 'bad' },
       { verb: 'Partly applied', icon: 'bad' },
       { verb: 'Dismissed', icon: 'close' },
-      { verb: 'Merged', icon: 'bad' },
+      { verb: 'Merged', icon: 'check' },
+      { verb: 'Pull request closed', icon: 'close' },
+      { verb: 'Pull request not opened', icon: 'bad' },
+      { verb: 'Couldn’t be rendered', icon: 'bad' },
+      { verb: 'Later', icon: 'bad' },
     ]);
   });
 
@@ -180,6 +230,14 @@ describe('conversation', () => {
   });
 });
 
+const readPatch = (resource: string) => ({
+  verb: 'patch',
+  resource: 'clusterroles',
+  name: 'kaddie-agent-read',
+  body: JSON.stringify([{ op: 'add', path: '/rules/-', value: { apiGroups: ['policy'], resources: [resource], verbs: ['get', 'list', 'watch'] } }]),
+});
+const configPatch = (ops: unknown[]) => ({ verb: 'patch', resource: 'sreconfigs', name: 'default', body: JSON.stringify(ops) });
+
 describe('tool call lines', () => {
   it.each([
     ['list_resources', { kind: 'storageclasses' }, 'Listed storageclasses in every namespace'],
@@ -190,9 +248,25 @@ describe('tool call lines', () => {
     ['describe_type', { kind: 'Certificate' }, 'Read the schema of Certificate'],
     ['list_api_resources', {}, 'Listed the API types and which ones Kaddie can read'],
     ['propose', { requests: [{}, {}] }, 'Drafted a change with 2 requests'],
+    ['propose', { requests: [readPatch('poddisruptionbudgets'), readPatch('leases')] }, 'Asked to read poddisruptionbudgets, leases'],
+    ['propose', { requests: [readPatch('leases'), {}] }, 'Drafted a change with 2 requests'],
+    ['propose', { requests: [configPatch([{ op: 'add', path: '/spec/repositories/-', value: { name: 'config' } }])] }, 'Drafted the registration of config'],
+    [
+      'propose',
+      { requests: [configPatch([{ op: 'test', path: '/spec/repositories/0/name', value: 'config' }, { op: 'replace', path: '/spec/repositories/0/deployPaths', value: [] }])] },
+      'Drafted the deploy paths of config',
+    ],
+    ['propose', { requests: [configPatch([{ op: 'replace', path: '/spec/mode', value: 'Halted' }])] }, 'Drafted a change with 1 request'],
     ['propose_read', { resource: 'poddisruptionbudgets' }, 'Asked to read poddisruptionbudgets'],
     ['get_proposal', { name: 'p-1' }, 'Read the outcome of the change p-1'],
     ['recall_records', {}, 'Read back earlier records of this session'],
+    ['list_repositories', {}, 'Listed the registered repositories'],
+    ['git__list_repo_files', { repository: 'config', path: 'apps/api' }, 'Listed the files under apps/api in config'],
+    ['git__list_repo_files', { repository: 'config', path: '' }, 'Listed the files in config'],
+    ['git__read_repo_file', { repository: 'config', path: 'apps/api/values.yaml' }, 'Read apps/api/values.yaml in config'],
+    ['propose_git', { repository: 'config', edits: [{}, {}] }, 'Drafted edits to 2 files in config'],
+    ['wait', { minutes: 5, reason: 'the rollout' }, 'Set a wait of 5 minutes'],
+    ['wait', { reason: 'the rollout' }, 'Set a wait'],
   ])('%s reads as %j', (name, args, label) => {
     expect(toolLabel(name, args)).toBe(label);
   });

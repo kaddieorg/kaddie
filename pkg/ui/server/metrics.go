@@ -7,7 +7,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 )
 
-// Metrics declares every collector of ui §10.1, with exactly its labels. No
+// Metrics declares every collector of ui §10.1 and GitOps §12.4, with exactly its labels. No
 // label carries a username, token fragment, object name or session ID.
 type Metrics struct {
 	Registry *prometheus.Registry
@@ -22,6 +22,7 @@ type Metrics struct {
 	Executions            *prometheus.CounterVec // type, outcome
 	ExecutionRefused      *prometheus.CounterVec // reason
 	ExecutionHashMismatch prometheus.Counter
+	GitApprovals          *prometheus.CounterVec // decision, risk
 	Simulations           *prometheus.CounterVec // outcome
 	FollowStreamsActive   prometheus.Gauge
 	RBACDenied            *prometheus.CounterVec // resource
@@ -51,6 +52,7 @@ func NewMetrics(version string) *Metrics {
 		ExecutionHashMismatch: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "kaddie_ui_execution_hash_mismatch_total", Help: "Executions refused because the preview hash no longer matched.",
 		}),
+		GitApprovals:        counter("kaddie_ui_git_approvals_total", "Decisions recorded on Git proposals, by risk (normal, high or unrenderable).", "decision", "risk"),
 		Simulations:         counter("kaddie_ui_simulations_total", "Policy simulations by outcome.", "outcome"),
 		FollowStreamsActive: prometheus.NewGauge(prometheus.GaugeOpts{Name: "kaddie_ui_follow_streams_active", Help: "Open follow (SSE) streams."}),
 		RBACDenied:          counter("kaddie_ui_rbac_denied_total", "Kube reads the API server denied for the viewer, by resource.", "resource"),
@@ -64,7 +66,7 @@ func NewMetrics(version string) *Metrics {
 	m.Registry.MustRegister(
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 		m.Requests, m.UpstreamLatency, m.Auth, m.Assertions, m.HighRisk, m.HighRiskConfirmation,
-		m.Previews, m.Executions, m.ExecutionRefused, m.ExecutionHashMismatch, m.Simulations,
+		m.Previews, m.Executions, m.ExecutionRefused, m.ExecutionHashMismatch, m.GitApprovals, m.Simulations,
 		m.FollowStreamsActive, m.RBACDenied, m.BuildInfo, m.Mode,
 	)
 	m.BuildInfo.WithLabelValues(version).Set(1)

@@ -4,17 +4,25 @@ import { useRef, useState, type FormEvent } from 'react';
 import { useAccess, type AccessState } from '../api/access';
 import type { AccessCheck } from '../api/k8s';
 import { useAuth } from '../auth/AuthProvider';
+import { DocsLink } from '../components/AppLink';
 import { Text } from '../components/Text';
 import { runStateOf, type RunMode, type RunState } from '../data';
+import { markWords } from '../data/ownership';
+import { useFeedActions } from '../feed/actions';
 import { readTheme, saveTheme, type ThemeChoice } from '../prefs/theme';
 import { useData, useServices } from '../services';
+import { CAN_ACT } from '../sessions/mayAct';
 import { Failure, Spin } from '../sessions/parts';
 import { useMe } from '../sessions/useChange';
 import { MODE } from '../shell/Band';
 import { useResource } from '../state/resource';
 import { say } from '../state/ui';
 import { Icon } from '../ui/Icon';
-import { CAN_CONFIG, CAN_ROLE, CAN_TRIGGERS, Gate, PageHeader, Read, Refused, useWrite } from './parts';
+import { plural } from '../ui/words';
+import { ChangeDeck } from './ChangeDeck';
+import { Halted } from './Halted';
+import { CAN_CONFIG, CAN_ROLE, CAN_TRIGGERS, CopyBlock, Gate, PageHeader, Read, Refused, useWrite } from './parts';
+import { modeMessage, modeYaml, wayOf } from './runState';
 
 export function GeneralPage() {
   return (
@@ -44,17 +52,19 @@ function RunStateSection() {
 function RunStates({ state }: { state: RunState }) {
   const data = useData();
   const { k8s, ui } = useServices();
+  const { compose } = useFeedActions();
   const me = useMe();
-  const access = useAccess(CAN_CONFIG);
+  const config = useAccess(CAN_CONFIG);
+  const send = useAccess(CAN_ACT);
   const write = useWrite();
   const [picked, setPicked] = useState<RunMode | null>(null);
   const [reason, setReason] = useState('');
   const why = useRef<HTMLTextAreaElement>(null);
   const rows = useRef<HTMLDivElement>(null);
-  const now = state.mode;
-  const pick = picked !== now ? picked : null;
-  const to = pick && MODE[pick];
-  const denied = access.status === 'denied';
+  const { mode: now, mark } = state;
+  const way = wayOf(state);
+  const off = way === 'outside' || (!mark && config.status === 'denied');
+  const pick = !off && picked !== now ? picked : null;
 
   const choose = (mode: RunMode | null) => {
     setPicked(mode === now ? null : mode);
@@ -66,23 +76,36 @@ function RunStates({ state }: { state: RunState }) {
     e.preventDefault();
     const text = reason.trim();
     if (!pick || !text) return why.current?.focus();
+    if (way === 'kaddie') {
+      choose(null);
+      return compose(modeMessage(pick, text, mark));
+    }
     const ok = await write.run(async () => {
-      const written = await k8s.patchSreConfig({ spec: { mode: pick, reason: text, changedBy: me } });
-      data.runState.set(runStateOf(written));
-      void data.runState.refresh();
+      try {
+        // The version makes the server refuse this once someone has halted Kaddie or put the object under git since it was read.
+        const written = await k8s.patchSreConfig({ metadata: { resourceVersion: state.resourceVersion }, spec: { mode: pick, reason: text, changedBy: me } });
+        data.runState.set(runStateOf(written));
+      } finally {
+        void data.runState.refresh();
+      }
     });
     if (!ok) return;
-    setPicked(null);
-    setReason('');
+    choose(null);
     say(ui, MODE[pick].done);
     rows.current?.querySelector<HTMLElement>(`[data-do="modepick:${pick}"]`)?.focus({ preventScroll: true });
   };
 
   return (
     <>
-      <div className="opts" role="radiogroup" aria-labelledby="h-run" ref={rows}>
+      {mark && (
+        <p className="lead">
+          Kaddie’s settings are deployed from git by <Text value={markWords(mark)} />. The run state is changed in the manifest that declares them.
+        </p>
+      )}
+      <ChangeDeck page="general" />
+      <div className={way === 'outside' ? 'opts fixed' : 'opts'} role="radiogroup" aria-labelledby="h-run" ref={rows}>
         {MODES.map((mode) => (
-          <button key={mode} type="button" role="radio" aria-checked={mode === (pick ?? now)} data-do={`modepick:${mode}`} disabled={denied || write.busy} onClick={() => choose(mode)}>
+          <button key={mode} type="button" role="radio" aria-checked={mode === (pick ?? now)} data-do={`modepick:${mode}`} disabled={off || write.busy} onClick={() => choose(mode)}>
             <span className={`st ${MODE[mode].tone}`}>
               <Icon name={MODE[mode].ic} />
             </span>
@@ -106,27 +129,73 @@ function RunStates({ state }: { state: RunState }) {
           </button>
         ))}
       </div>
-      <Gate access={access} what="change Kaddie’s settings (patch sreconfigs)" />
-      {to && (
+      {way === 'outside' ? (
+        <Halted state={state} />
+      ) : mark ? (
+        <Gate access={send} what="send a change to a pull request (update sreproposals/status)" />
+      ) : (
+        <Gate access={config} what="change Kaddie’s settings (patch sreconfigs)" />
+      )}
+      {pick && way === 'manifest' && (
+        <div className="confirm">
+          <p>Kaddie can’t make this change: no pull request is opened while changes are paused. Set it in the manifest of SREConfig default, with a reason. It takes effect when that is merged and synced.</p>
+          <CopyBlock name="mode.yaml" text={modeYaml(pick, '', me || '<username>')} />
+          <div className="acts">
+            <button type="button" className="btn" data-do="modepick:" onClick={() => choose(null)}>
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+      {pick && way !== 'manifest' && (
         <form className="confirm" data-form="mode" onSubmit={submit}>
+          {way === 'page' && <p>Kaddie can’t make this change: no change can be applied while changes are paused. This page sets it instead.</p>}
           <label htmlFor="modereason">Why? Everyone sees this while it lasts.</label>
           <textarea id="modereason" ref={why} rows={2} maxLength={1024} required value={reason} onChange={(e) => setReason(e.target.value)} />
-          <p className="soft">
-            Recorded as set by <Text value={me} />.
-          </p>
+          {way === 'kaddie' && (
+            <p>
+              {mark
+                ? 'Kaddie drafts the change to the manifest and you send it to a pull request. It takes effect when that is merged and synced, not at once.'
+                : 'Kaddie drafts the change and you apply it in the session. It takes effect when you apply it, not before.'}
+              {pick === 'Halted' && (
+                <>
+                  {' '}
+                  To stop Kaddie sooner,{' '}
+                  <DocsLink onClick={() => say(ui, 'The steps are in docs/runbook.md, under “L1: Halt Kaddie”.')}>see the docs</DocsLink>.
+                </>
+              )}
+            </p>
+          )}
+          {pick === 'Halted' && <ClosesPullRequests />}
+          {way === 'page' && (
+            <p className="soft">
+              Recorded as set by <Text value={me} />.
+            </p>
+          )}
           <div className="acts">
-            <button className="btn pri" disabled={write.busy || !me} aria-busy={write.busy || undefined}>
+            <button className="btn pri" disabled={write.busy || (way === 'page' && !me)} aria-busy={write.busy || undefined}>
               {write.busy && <Spin />}
-              {to.act}
+              {MODE[pick].act}
             </button>
             <button type="button" className="btn" data-do="modepick:" disabled={write.busy} onClick={() => choose(null)}>
               Cancel
             </button>
           </div>
-          <Refused error={write.error} />
+          {way === 'page' && <Refused error={write.error} />}
         </form>
       )}
     </>
+  );
+}
+
+/** What a halt does to the pull requests that are open now. */
+function ClosesPullRequests() {
+  const open = useResource(useData().proposals).value?.filter((v) => v.proposal.status?.pr?.state === 'Open').length;
+  if (!open) return null;
+  return (
+    <p>
+      This closes {plural(open, 'open pull request')}. Kaddie doesn’t reopen {open === 1 ? 'it' : 'them'}.
+    </p>
   );
 }
 
@@ -165,6 +234,7 @@ const MINE: readonly [AccessCheck, string][] = [
   [CAN_CONFIG, 'Change the run state and settings'],
   [CAN_TRIGGERS, 'Add, change and delete triggers'],
   [CAN_ROLE, 'Change what Kaddie can read'],
+  [CAN_ACT, 'Send changes to a pull request'],
 ];
 
 function YourAccess() {
@@ -174,7 +244,8 @@ function YourAccess() {
   const config = useAccess(MINE[0]![0], attempt);
   const triggers = useAccess(MINE[1]![0], attempt);
   const role = useAccess(MINE[2]![0], attempt);
-  const answers: AccessState[] = [config, triggers, role];
+  const send = useAccess(MINE[3]![0], attempt);
+  const answers: AccessState[] = [config, triggers, role, send];
   const failed = answers.map((a) => (a.status === 'unknown' ? a.failed : undefined)).find((e) => e !== undefined);
   return (
     <section aria-labelledby="h-me">

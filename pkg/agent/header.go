@@ -45,6 +45,7 @@ func RenderHeader(st State, live LiveProposals, limit int) string {
 		top.WriteString("\n")
 	}
 	fmt.Fprintf(&top, "This run: %s, attempt %d\n", st.Run, st.Attempt)
+	top.WriteString(waitText(st))
 	top.WriteString(namespacesText(st))
 
 	used := top.Len() + sectionOverhead
@@ -118,6 +119,21 @@ func RenderHeader(st State, live LiveProposals, limit int) string {
 func HeaderHash(header string) string {
 	sum := sha256.Sum256([]byte(header))
 	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// waitText says how the session's last wait led to this run, or nothing when
+// the last run didn't wait.
+func waitText(st State) string {
+	w := st.LastWait
+	if w == nil {
+		return ""
+	}
+	asked := time.Duration(w.Seconds) * time.Second
+	if !st.Woken {
+		return fmt.Sprintf("Your last run was waiting until %s. A newer input started this run first, so that wait is over.\n", w.From.Add(asked).UTC().Format(time.RFC3339))
+	}
+	return fmt.Sprintf("Woken by your own wait: you asked for %s at %s, and %s passed. Waits in a row so far: %d.\n",
+		asked, w.From.UTC().Format(time.RFC3339), st.QueuedAt.Sub(w.From).Round(time.Second), st.WaitsInARow)
 }
 
 func namespacesText(st State) string {

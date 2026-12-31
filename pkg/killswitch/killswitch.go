@@ -87,7 +87,8 @@ func New(cfg Config) *Switch {
 	return s
 }
 
-func effective(cfg *v1alpha1.SREConfig) v1alpha1.Mode {
+// Effective is the mode that cfg stands for. nil is a missing SREConfig.
+func Effective(cfg *v1alpha1.SREConfig) v1alpha1.Mode {
 	if cfg == nil {
 		return v1alpha1.ModeHalted
 	}
@@ -188,7 +189,7 @@ func (s *Switch) observe(cfg *v1alpha1.SREConfig, confirmed bool) {
 	} else {
 		s.known = false
 	}
-	changed := s.setLocked(effective(cfg), cfg != nil && cfg.Spec.TriggersPaused)
+	changed := s.setLocked(Effective(cfg), cfg != nil && cfg.Spec.TriggersPaused)
 	s.mu.Unlock()
 	if changed && s.cfg.OnChange != nil {
 		s.cfg.OnChange()

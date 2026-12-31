@@ -20,6 +20,7 @@ export const ICONS = {
   clock: [['circle', { cx: '12', cy: '12', r: '8' }], ['path', { d: 'M12 7.500V12l3 2' }]],
   undo: [['path', { d: 'M8.500 5 4.500 9l4 4' }], ['path', { d: 'M4.500 9H14a5 5 0 0 1 0 10H9' }]],
   edit: [['path', { d: 'M4 20h4L19 9l-4-4L4 16z' }], ['path', { d: 'm13 7 4 4' }]],
+  trash: [['path', { d: 'M5 7h14' }], ['path', { d: 'M10 7V4.500h4V7' }], ['path', { d: 'm7 7 .800 12.500h8.400L17 7' }], ['path', { d: 'M10.500 10.500v5.500M13.500 10.500v5.500' }]],
   question: [['circle', { cx: '12', cy: '12', r: '8' }], ['path', { d: 'M9.700 9.800a2.400 2.400 0 1 1 3.300 2.200c-.700.300-1 .800-1 1.500v.300M12 16.300v.1' }]],
   proposed: [['rect', { x: '4.500', y: '4.500', width: '15', height: '15', rx: '2', 'stroke-dasharray': '3.400 2.400' }]],
   plus: [['path', { d: 'M12 5v14M5 12h14' }]],

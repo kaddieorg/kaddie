@@ -11,8 +11,10 @@ import { headline } from './changeWords';
 import { outcomeLine, SUMMARIZED, type Entry } from './conversation';
 import { MarkdownText } from './MarkdownText';
 import { ObjectName, Spin, When } from './parts';
-import { momentOf, stamp } from './time';
+import { PullRequest } from './PullRequest';
+import { dueOf, momentOf, stamp } from './time';
 import { resultHead, toolBadge, type ToolCall } from './toolCalls';
+import { useReadType } from './useReadType';
 
 export function TriggerName({ name }: { name: string }) {
   const navigate = useNavigate();
@@ -99,7 +101,7 @@ function Work({ sid, entry, opened }: { sid: string; entry: Extract<Entry, { kin
 
 function Outcome({ entry }: { entry: Extract<Entry, { kind: 'outcome' }> }) {
   const data = useData();
-  const view = useResource(data.proposal(entry.proposal)).value;
+  const { view } = useReadType(useResource(data.proposal(entry.proposal)).value);
   const kinds = useResource(data.kinds).value;
   const line = outcomeLine(entry, view ? headline(view, kinds ?? (() => undefined)) : null);
   const at = momentOf(entry.ts, Date.now());
@@ -181,6 +183,8 @@ export function EntryItem({ entry, sid, opened, actions, focus }: EntryContext &
       return <Work sid={sid} entry={entry} opened={opened} />;
     case 'change':
       return <ChangeBlockItem name={entry.name} drafted={entry.uid} actions={actions} focus={focus} />;
+    case 'pr':
+      return <PullRequest name={entry.name} actions={actions} />;
     case 'summarized':
       return (
         <li className="evt">
@@ -206,5 +210,14 @@ export function EntryItem({ entry, sid, opened, actions, focus }: EntryContext &
           {entry.followUp && <p role="status">{entry.followUp}</p>}
         </li>
       );
+    case 'waiting': {
+      const at = dueOf(entry.until, Date.now());
+      return (
+        <li className="evt">
+          <Icon name="clock" />
+          <span role="status">Waiting.{at && <> The next check is due at <When at={at} />.</>}</span>
+        </li>
+      );
+    }
   }
 }

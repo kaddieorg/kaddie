@@ -14,6 +14,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/llm"
 	"github.com/kaddieorg/kaddie/pkg/proposal"
 	"github.com/kaddieorg/kaddie/pkg/session"
+	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/prompts"
 )
 
@@ -61,12 +62,14 @@ func NewPin(st State, s Static) *Pin {
 }
 
 // Offer is what the catalog gives a run's prompt: the tools offered from the
-// first call, the deferred tools search_tools may load, and the lines the run
-// instructions carry about tools (kaddie-tools tab §9.1).
+// first call, the deferred tools search_tools may load, the lines the run
+// instructions carry about tools (kaddie-tools tab §9.1), and the registered
+// repositories the policy summary lists.
 type Offer struct {
-	Tools    []llm.ToolDef
-	Deferred map[string]llm.ToolDef
-	Notes    []string
+	Tools        []llm.ToolDef
+	Deferred     map[string]llm.ToolDef
+	Notes        []string
+	Repositories []api.Repository
 }
 
 func NewStatic(set prompts.Set, source string, offer Offer, live LiveProposals, cfg Config) (Static, error) {
@@ -77,7 +80,7 @@ func NewStatic(set prompts.Set, source string, offer Offer, live LiveProposals, 
 	if len(offer.Notes) > 0 {
 		instr = strings.TrimRight(instr, "\n") + "\n\n" + strings.Join(offer.Notes, "\n") + "\n"
 	}
-	policy := RenderPolicySummary(proposal.RenderPolicy(), MaxPolicyBytes)
+	policy := RenderPolicySummary(proposal.RenderPolicy()+repositoryLines(offer.Repositories), MaxPolicyBytes)
 	hash, err := PromptHash(set, offer.Tools, policy, instr)
 	if err != nil {
 		return Static{}, err
@@ -91,15 +94,35 @@ func NewStatic(set prompts.Set, source string, offer Offer, live LiveProposals, 
 
 const policyHeading = "POLICY SUMMARY. A proposal that matches one of these built-in protections is flagged high risk. Call get_protections for the details."
 
+// repositoryLines is the policy summary's line for each registered repository.
+// The names and paths are quoted, because the summary is outside the data
+// blocks: a line break in one can't start a line of its own.
+func repositoryLines(repos []api.Repository) string {
+	var b strings.Builder
+	for _, r := range repos {
+		b.WriteString("Registered repository " + strconv.Quote(r.Name) + ": target branch " + strconv.Quote(r.TargetBranch) + ", ")
+		if len(r.DeployPaths) == 0 {
+			b.WriteString("no deploy paths\n")
+			continue
+		}
+		paths := make([]string, len(r.DeployPaths))
+		for i, p := range r.DeployPaths {
+			paths[i] = strconv.Quote(p.Name) + " at " + strconv.Quote(p.Path)
+		}
+		b.WriteString("deploy paths " + strings.Join(paths, ", ") + "\n")
+	}
+	return b.String()
+}
+
 // RenderPolicySummary renders part 1c from the protection lines of base §6.3
-// (Appendix B.3): at most limit bytes, cut at a line, with a last line that
-// says so and names get_protections.
+// and the repository lines (Appendix B.3): at most limit bytes, cut at a line,
+// with a last line that says so and names get_protections.
 func RenderPolicySummary(lines string, limit int) string {
 	full := policyHeading + "\n" + strings.TrimSuffix(lines, "\n")
 	if len(full) <= limit {
 		return full
 	}
-	pointer := "[Truncated at " + strconv.Itoa(limit/1024) + " KiB. Call get_protections for the complete list.]"
+	pointer := "[Truncated at " + strconv.Itoa(limit/1024) + " KiB. Call get_protections for every protection, and list_repositories and get_resource of SREConfig/default for the registered repositories.]"
 	budget := limit - len(pointer) - 1
 	cut := cutUTF8(full, budget)
 	if i := strings.LastIndexByte(cut, '\n'); i >= 0 {

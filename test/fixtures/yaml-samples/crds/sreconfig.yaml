@@ -7,21 +7,10 @@ spec:
   reason: "Enabled after the platform team's review"
   changedBy: bob@example.com
   triggersPaused: false
-  api:
-    enabled: true
   repositories:
     - name: platform-config
       url: https://git.example.com/org/platform-config.git
       targetBranch: main
-      protectedPaths:
-        - "apps/*/base/**"
-        - "secrets/**"
-      pr:
-        branchPrefix: kaddie/
-        minRequiredApprovals: 2
-        labels: [kaddie-agent]
-        includeJustification: true
-        attestations: []
       deployPaths:
         - name: payments-prod
           path: apps/payments/overlays/prod

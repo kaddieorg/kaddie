@@ -9,8 +9,11 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 )
 
-// Metrics are kaddie-agent's Prometheus metrics (base §9.5). A nil *Metrics
-// records nothing.
+// gitSource is the source of the tools that read a registered repository.
+const gitSource = "git"
+
+// Metrics are kaddie-agent's Prometheus metrics (base §9.5, GitOps §12.4).
+// A nil *Metrics records nothing.
 type Metrics struct {
 	Sessions          *prometheus.CounterVec
 	LLMRequests       *prometheus.CounterVec
@@ -20,6 +23,8 @@ type Metrics struct {
 	Proposals         *prometheus.CounterVec
 	ProposalsRefused  *prometheus.CounterVec
 	ProposalsHighRisk *prometheus.CounterVec
+	GitProposals      *prometheus.CounterVec
+	RepoReads         *prometheus.CounterVec
 }
 
 // NewRegistry is the registry kaddie-agent serves: the Go and process
@@ -53,11 +58,17 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		ProposalsHighRisk: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "kaddie_agent_proposals_high_risk_total", Help: "Proposals created with findings, by the first finding's reason code.",
 		}, []string{"reason"}),
+		GitProposals: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "kaddie_agent_git_proposals_total", Help: "propose_git calls, by outcome (Created, Refused, Error). kaddie_agent_proposals_total counts them too.",
+		}, []string{"outcome"}),
+		RepoReads: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "kaddie_agent_repo_reads_total", Help: "Calls of the git source's tools, by outcome (Ok, Error, Refused, Interrupted). kaddie_agent_tool_calls_total counts them too.",
+		}, []string{"outcome"}),
 		Mode: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "kaddie_control_mode", Help: "1 for the control mode kaddie-tools last reported.",
 		}, []string{"mode"}),
 	}
-	reg.MustRegister(m.Sessions, m.LLMRequests, m.LLMTokens, m.ToolCalls, m.Mode, m.Proposals, m.ProposalsRefused, m.ProposalsHighRisk)
+	reg.MustRegister(m.Sessions, m.LLMRequests, m.LLMTokens, m.ToolCalls, m.Mode, m.Proposals, m.ProposalsRefused, m.ProposalsHighRisk, m.GitProposals, m.RepoReads)
 	return m
 }
 
@@ -76,9 +87,14 @@ func (m *Metrics) llm(outcome string, in, out int64) {
 	m.LLMTokens.WithLabelValues("output").Add(float64(out))
 }
 
-func (m *Metrics) tool(tool, outcome string) {
-	if m != nil {
-		m.ToolCalls.WithLabelValues(tool, outcome).Inc()
+// tool counts a call. e is nil for a tool the run doesn't have.
+func (m *Metrics) tool(e *toolEntry, tool, outcome string) {
+	if m == nil {
+		return
+	}
+	m.ToolCalls.WithLabelValues(tool, outcome).Inc()
+	if e != nil && e.source == gitSource {
+		m.RepoReads.WithLabelValues(outcome).Inc()
 	}
 }
 
@@ -90,11 +106,14 @@ func (m *Metrics) mode(mode string) {
 	m.Mode.WithLabelValues(mode).Set(1)
 }
 
-func (m *Metrics) proposal(outcome, reason string) {
+func (m *Metrics) proposal(tool, outcome, reason string) {
 	if m == nil {
 		return
 	}
 	m.Proposals.WithLabelValues(outcome).Inc()
+	if tool == ToolProposeGit {
+		m.GitProposals.WithLabelValues(outcome).Inc()
+	}
 	if reason != "" {
 		m.ProposalsRefused.WithLabelValues(reason).Inc()
 	}
@@ -106,11 +125,11 @@ func (m *Metrics) highRisk(reason string) {
 	}
 }
 
-func (m *Metrics) proposalFailed(err error) {
+func (m *Metrics) proposalFailed(tool string, err error) {
 	var apiErr *api.Error
 	if errors.As(err, &apiErr) {
-		m.proposal("Refused", apiErr.Reason)
+		m.proposal(tool, "Refused", apiErr.Reason)
 		return
 	}
-	m.proposal("Error", "")
+	m.proposal(tool, "Error", "")
 }

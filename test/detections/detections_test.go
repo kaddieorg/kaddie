@@ -17,12 +17,14 @@ import (
 )
 
 // v1Detections is every detection the release ships: base D1 to D12, HD1 to
-// HD9, UD2, UD4, UD5, kaddie-tools TD1 to TD5, and Session Store §16.4's
-// flapping leadership.
+// HD9, UD2, UD4, UD5, kaddie-tools TD1 to TD5, Session Store §16.4's flapping
+// leadership, and the GitOps detections that read the cluster. GD3 to GD6 read
+// the git host and are in hostDetections.
 var v1Detections = []string{
 	"D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12",
 	"HD1", "HD2", "HD3", "HD4", "HD5", "HD6", "HD7", "HD8", "HD9",
 	"TD1", "TD2", "TD3", "TD4", "TD5", "UD2", "UD4", "UD5", "SS16.4",
+	"GD1", "GD2", "GD8", "GD9", "GD10",
 }
 
 var uuidRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
@@ -204,7 +206,7 @@ func TestSigma_AuditRulesFireOnTheEventsTheyDescribeAndNotOnTheNormalFlow(t *tes
 		t.Errorf("%d normal-flow fixtures, want at least 8", normal)
 	}
 	for _, r := range rules {
-		if r.LogSource.Product == "kubernetes" && !firedBy[specID(t, r)] {
+		if id := specID(t, r); r.LogSource.Product == "kubernetes" && !strings.HasPrefix(id, "GD") && !firedBy[id] {
 			t.Errorf("no fixture fires %s (%s)", specID(t, r), r.Title)
 		}
 	}

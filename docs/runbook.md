@@ -6,6 +6,9 @@ the docs and tests they are called the _break-glass_ steps.
 There are six levels, L1 to L6. Each level is one command and needs no deploy.
 One command undoes it.
 
+To stop pull requests, or commits that are already merged, see
+[Stop changes through git](#stop-changes-through-git).
+
 **These steps never limit what a person can do with their own permissions.**
 They stop Kaddie's components, not people, and are not a security boundary.
 
@@ -35,17 +38,20 @@ the _kill switch_.
 - Run each command as a person allowed to make that change.
 - Use the namespace the chart is installed in. The commands below use
   `kaddie-system`.
-- The `helm upgrade` undo assumes release `kaddie`, chart `charts/kaddie` (or
-  the published chart) and the values you installed with. `--reuse-values`
-  keeps those values.
+- The `helm upgrade` undo assumes release `kaddie` in the `default` namespace,
+  where the [install guide](deployment.md#install) puts it, chart
+  `charts/kaddie` (or the published chart) and the values you installed with.
+  `--reuse-values` keeps those values.
 
 If a GitOps controller (Argo CD, Flux) manages the release, it restores what
 you delete or scale, usually within minutes. Suspend its sync for the
 `Application` or `HelmRelease` before L2, L3, L4 or L6. Resume it when you undo
 the step.
 
-L1 and L5 change `SREConfig`, which Helm doesn't own. GitOps controllers leave
-them alone.
+L1 and L5 change `SREConfig`, which Helm doesn't own. A sync of the chart leaves
+it alone. If a GitOps controller applies your `SREConfig` from git, its next
+sync puts back every field the manifest sets. Suspend its sync of that object
+before L1 or L5, and change the manifest before you resume it.
 
 ## L1: Halt Kaddie
 
@@ -60,9 +66,13 @@ kubectl patch sreconfig default --type merge \
 
 - kaddie-sessions accepts no start, resume, message or claim. It aborts queued
   runs with reason `Halted`. History stays readable, and export still works.
+  When the agent's wait in a session ends while Kaddie is halted, the run it
+  would start is aborted too.
 - kaddie-tools refuses every tool call and creates no proposals.
 - kaddie-agent aborts in-flight runs and makes no LLM calls.
 - kaddie-ui shows the mode and refuses to execute proposals.
+- kaddie-git-adapter closes every open pull request of kaddie and opens none.
+  It never reopens one.
 
 A missing `SREConfig/default` has the same effect as `Halted`.
 
@@ -87,7 +97,8 @@ Setting `Enabled` doesn't resume anything. Aborted runs stay aborted, and
 people start new sessions.
 
 For a smaller step, set `mode: ExecutionPaused`. The agent still investigates
-and proposes, but kaddie-ui refuses to execute proposals.
+and proposes, but kaddie-ui refuses to execute or approve proposals. Open pull
+requests stay open, with a failing `kaddie/static-checks`.
 
 ## L2: Stop Proposals
 
@@ -115,7 +126,7 @@ reads, and people use kaddie-ui.
 **Undo:** Run `helm upgrade` to recreate the binding:
 
 ```sh
-helm upgrade kaddie charts/kaddie --namespace kaddie-system --reuse-values
+helm upgrade kaddie charts/kaddie --namespace default --reuse-values
 ```
 
 Helm recreates any missing object in its release, so no other change is
@@ -186,7 +197,8 @@ kubectl patch sreconfig default --type merge -p '{"spec":{"triggersPaused":true}
 
 **Effect:** No trigger fires, in any mode: no session starts automatically, and
 the evaluator writes no trigger instances. It keeps watching, and it still
-updates each trigger's `status`. People can still start and use sessions.
+updates each trigger's `status`. People can still start and use sessions. A
+session in which the agent is already waiting still wakes.
 
 **Depends on:** kaddie-sessions behaving correctly, since it runs the
 evaluator. If it doesn't, use L6.
@@ -198,9 +210,8 @@ evaluator. If it doesn't, use L6.
 - `kaddie_sessions_triggers_paused` is `1` in the kaddie-sessions metrics. It
   doesn't change when `mode` is `Halted`, which also stops triggers.
 
-Anyone who can change `mode` can change `triggersPaused`. See
-[Enabling the system](deployment.md#enabling-the-system) for what declarative
-`SREConfig` manifests must omit.
+Anyone who can change `mode` can change `triggersPaused`. If you keep
+`SREConfig` in git, see [Enabling the system](deployment.md#enabling-the-system).
 
 **Undo:**
 
@@ -247,6 +258,133 @@ the pod to be ready and elected leader. Until then, callers get `503`.
 
 Stored sessions are unchanged. Runs that were in flight resume when their
 attempt allows, or end with their reason.
+
+## Stop Changes Through Git
+
+Kaddie changes git through pull requests. A merged pull request reaches the
+cluster through your reconciler, not through Kaddie, so L1 to L6 don't stop it.
+These levels cover that path:
+
+| Level | Do this | Stops | Needs |
+| ----- | ------- | ----- | ----- |
+| GL1 | [Halt Kaddie](#l1-halt-kaddie) | New proposals and pull requests. Closes the open ones. | Components behaving |
+| GL2 | [Stop proposals](#l2-stop-proposals) | New proposals | Nothing in Kaddie |
+| [GL3](#gl3-revoke-the-git-credential) | Revoke the token on the git host | Every push and pull request, even from a compromised cluster | Nothing in the cluster |
+| [GL4](#gl4-stop-kaddie-git-adapter) | Scale kaddie-git-adapter to zero | Renders, pushes and pull requests | Nothing |
+| [GL5](#gl5-suspend-the-reconciler) | Suspend the reconciler | Merged commits that aren't synced yet | The reconciler |
+| [GL6](#gl6-revert-a-merged-commit) | Revert the commit | Nothing. It undoes a change. | Your git host's process |
+
+If a bad commit is already merged, start with GL5.
+
+### GL3: Revoke the Git Credential
+
+Revoke the token of kaddie's user on the git host. Don't only delete it from the
+Secret: a copy of the token would still work.
+
+**Effect:** Nothing can push or open a pull request with the token. kaddie-tools
+uses the same token, so the agent can no longer read the repositories, and new
+Git proposals aren't rendered: they show `Waiting` with the reason
+`GitCredentialRefused`. Pull requests that are open stay open, because
+kaddie-git-adapter can't close them. Close them by hand.
+
+**Check:** The kaddie-git-adapter log shows `GitCredentialRefused`.
+
+**Undo:** Create a new token and put it in the
+[git credentials Secret](tools.md#create-the-credentials-secret). It counts
+within about 2 minutes.
+
+### GL4: Stop kaddie-git-adapter
+
+```sh
+kubectl -n kaddie-system scale deployment kaddie-git-adapter --replicas=0
+```
+
+**Effect:** New Git proposals aren't rendered, and approved ones aren't pushed.
+Open pull requests stay open, and nothing tracks or closes them. People can
+still merge them.
+
+**Check:**
+
+- `kubectl -n kaddie-system get pods -l app.kubernetes.io/name=kaddie-git-adapter`
+  returns no pods.
+
+**Undo:**
+
+```sh
+kubectl -n kaddie-system scale deployment kaddie-git-adapter --replicas=2
+```
+
+Use your `gitAdapter.replicas` value (default `2`). When kaddie-git-adapter
+returns, it pushes every proposal that was approved in the meantime. Dismissing
+an approved proposal isn't possible, so delete the ones you no longer want
+before you scale up.
+
+### GL5: Suspend the Reconciler
+
+This stops commits that are merged and not yet synced. It undoes nothing that is
+already applied.
+
+Suspend from the outside in. If another Application, ApplicationSet or
+Kustomization deploys the object you suspend, it can undo your change. Suspend
+that one first.
+
+#### Argo CD
+
+1. Print the automated sync settings, and keep them for the undo:
+
+   ```sh
+   kubectl -n argocd get applications.argoproj.io <app> -o jsonpath='{.spec.syncPolicy.automated}'
+   ```
+
+2. Turn automated sync off:
+
+   ```sh
+   kubectl -n argocd patch applications.argoproj.io <app> --type merge \
+     -p '{"spec":{"syncPolicy":{"automated":null}}}'
+   ```
+
+3. If a sync is running, stop it with `argocd app terminate-op <app>`.
+
+People can still sync the Application by hand. An ApplicationSet that generates
+the Application restores its settings, so change the ApplicationSet's template
+instead.
+
+**Undo:** Put back the settings you kept. For example:
+
+```sh
+kubectl -n argocd patch applications.argoproj.io <app> --type merge \
+  -p '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}'
+```
+
+#### Flux Kustomization
+
+```sh
+kubectl -n <namespace> patch kustomizations.kustomize.toolkit.fluxcd.io <name> --type merge \
+  -p '{"spec":{"suspend":true}}'
+```
+
+A HelmRelease that this Kustomization deploys keeps reconciling. Suspend it too.
+
+**Undo:** Run the same command with `"suspend":false`.
+
+#### Flux HelmRelease
+
+```sh
+kubectl -n <namespace> patch helmreleases.helm.toolkit.fluxcd.io <name> --type merge \
+  -p '{"spec":{"suspend":true}}'
+```
+
+**Undo:** Run the same command with `"suspend":false`.
+
+For Argo CD and for Flux, the undo applies everything that was merged in the
+meantime. Revert the bad commit first.
+
+### GL6: Revert a Merged Commit
+
+Open a pull request on the git host that reverts the merge, and merge it under
+your usual rules. If you suspended the reconciler, resume it after the merge.
+
+The proposal's `status.pr.mergeCommitSHA` names the commit.
 
 ## After an Incident
 

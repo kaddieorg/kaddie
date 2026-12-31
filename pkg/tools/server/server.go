@@ -1,8 +1,8 @@
 // Package server is the network face of kaddie-tools (kaddie-tools tab §9.1,
-// §10.2, §13, §14): the routes of pkg/tools/api, authentication of the agent,
-// the session and run headers, the kill switch, the tool lookup, argument
-// validation, truncation, the error model and the call's metrics and log
-// line. A tool does none of that: it gets validated arguments and returns a
+// §10.2, §13, §14): the routes of pkg/tools/api, authentication of the
+// agent and of kaddie-ui, the session and run headers, the kill switch, the
+// tool lookup, argument validation, truncation, the error model and the call's
+// metrics and log line. A tool does none of that: it gets validated arguments and returns a
 // result or an error.
 package server
 
@@ -79,10 +79,17 @@ type Config struct {
 	Mode      ModeSource
 	Redactor  TextRedactor
 	Proposals Proposals
-	Limits    Limits
-	Metrics   *Metrics
-	Log       *slog.Logger
-	Now       func() time.Time
+	// Repositories lists the registered repositories, redacted. Nil serves none.
+	Repositories func(context.Context) ([]api.Repository, error)
+	// RepositoryHealth reads each registered repository's tip, redacted.
+	RepositoryHealth func(context.Context) ([]api.RepositoryHealth, error)
+	// GitCredentialsSecret is the name of the Secret with the git hosts'
+	// credentials.
+	GitCredentialsSecret string
+	Limits               Limits
+	Metrics              *Metrics
+	Log                  *slog.Logger
+	Now                  func() time.Time
 	// Ready reports why the process isn't ready, or nil. It backs /readyz.
 	Ready func() error
 }
@@ -116,6 +123,8 @@ func New(cfg Config) *Server {
 	mux.HandleFunc("GET "+api.PathCatalog, s.catalog)
 	mux.HandleFunc("GET "+api.PathMode, s.mode)
 	mux.HandleFunc("GET "+api.PathProposals, s.proposals)
+	mux.HandleFunc("GET "+api.PathUICatalog, s.uiCatalog)
+	mux.HandleFunc("GET "+api.PathUIRepositories, s.uiRepositories)
 	mux.HandleFunc("POST "+api.PathCallPrefix+"{call}", s.call)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, api.NewError(api.ReasonUnknownTool, "no such route"))
@@ -183,12 +192,70 @@ func (s *Server) preflight(r *http.Request, haltedOK bool) (api.IDs, *api.Error)
 	return ids, nil
 }
 
+// preflightUI is the preflight of kaddie-ui's routes. They serve a person, so
+// they take no IDs and answer in Halted.
+func (s *Server) preflightUI(r *http.Request) *api.Error {
+	if _, err := s.Authn.Authenticate(r.Context(), r, authn.RouteUI); err != nil {
+		return api.NewError(api.ReasonUnauthenticated, "unauthenticated")
+	}
+	return nil
+}
+
 func (s *Server) catalog(w http.ResponseWriter, r *http.Request) {
-	if _, e := s.preflight(r, false); e != nil {
+	ids, e := s.preflight(r, false)
+	if e != nil {
 		s.refuse(w, e)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.Catalog.Current().API())
+	s.serveCatalog(w, r, ids)
+}
+
+func (s *Server) uiCatalog(w http.ResponseWriter, r *http.Request) {
+	if e := s.preflightUI(r); e != nil {
+		s.refuse(w, e)
+		return
+	}
+	s.serveCatalog(w, r, api.IDs{})
+}
+
+func (s *Server) uiRepositories(w http.ResponseWriter, r *http.Request) {
+	if e := s.preflightUI(r); e != nil {
+		s.refuse(w, e)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), s.Limits.Timeout)
+	defer cancel()
+	rows, err := s.RepositoryHealth(ctx)
+	if err != nil {
+		s.refuseRepositories(ctx, w, err, api.IDs{})
+		return
+	}
+	writeJSON(w, http.StatusOK, api.Repositories{CredentialsSecret: s.GitCredentialsSecret, ReadAt: s.Now().UTC(), Repositories: rows})
+}
+
+func (s *Server) serveCatalog(w http.ResponseWriter, r *http.Request, ids api.IDs) {
+	cat := s.Catalog.Current().API()
+	if s.Repositories != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), s.Limits.Timeout)
+		defer cancel()
+		registered, err := s.Repositories(ctx)
+		if err != nil {
+			s.refuseRepositories(ctx, w, err, ids)
+			return
+		}
+		cat.Repositories = append(cat.Repositories, registered...)
+	}
+	writeJSON(w, http.StatusOK, cat)
+}
+
+func (s *Server) refuseRepositories(ctx context.Context, w http.ResponseWriter, err error, ids api.IDs) {
+	e := s.toolError(ctx, err, s.Limits.Timeout)
+	if e.Reason == api.ReasonInternal {
+		// A failed read of the API server passes: the caller may retry.
+		e = api.NewError(api.ReasonSourceUnavailable, "the registered repositories could not be read")
+	}
+	s.Log.Warn("listing the registered repositories failed", "sessionId", ids.Session, "runId", ids.Run, "reason", e.Reason)
+	s.refuse(w, e)
 }
 
 func (s *Server) mode(w http.ResponseWriter, r *http.Request) {

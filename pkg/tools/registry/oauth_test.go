@@ -144,7 +144,7 @@ func newOAuthRig(t *testing.T, o mock.OAuth, edit ...func(*oauthOptions)) *oauth
 	r.prom.MustRegister(r.rejects)
 	r.reg, err = registry.New(registry.Options{
 		File: file, Log: slog.New(slog.NewJSONHandler(r.logs, nil)), Metrics: m,
-		Types: registry.Factories{config.TypeHTTP: httpsource.New},
+		Types: registry.Factories{config.TypeHTTP: httpsource.New, config.TypeGit: func(registry.Env) (registry.Source, error) { return &fake{}, nil }},
 		NewClient: func(c egress.Config) (*egress.Client, error) {
 			c.AllowLoopback = !opts.noLoopback
 			return egress.New(c)

@@ -10,6 +10,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/kaddieorg/kaddie/pkg/agent"
+	"github.com/kaddieorg/kaddie/pkg/session"
 	"github.com/kaddieorg/kaddie/prompts"
 )
 
@@ -41,6 +42,8 @@ type fileConfig struct {
 		WallClock            string `json:"wallClock"`
 		MaxProposals         int    `json:"maxProposals"`
 		MaxReadProposals     int    `json:"maxReadProposals"`
+		MaxWaits             int    `json:"maxWaits"`
+		MaxWait              string `json:"maxWait"`
 	} `json:"budgets"`
 	Context struct {
 		ClearAt               float64 `json:"clearAt"`
@@ -71,6 +74,7 @@ func defaultFileConfig() *fileConfig {
 	c.Budgets.MaxTurns, c.Budgets.MaxToolCalls = b.MaxTurns, b.MaxToolCalls
 	c.Budgets.MaxInputTokensPerRun, c.Budgets.WallClock = b.MaxInputTokensPerRun, b.WallClock.String()
 	c.Budgets.MaxProposals, c.Budgets.MaxReadProposals = b.MaxProposals, b.MaxReadProposals
+	c.Budgets.MaxWaits, c.Budgets.MaxWait = b.MaxWaits, b.MaxWait.String()
 	c.Context.ClearAt, c.Context.SummarizeAt = ctx.ClearAt, ctx.SummarizeAt
 	c.Context.KeepRecentToolResults, c.Context.KeepRecentTurns = ctx.KeepRecentToolResults, ctx.KeepRecentTurns
 	c.Context.TailRecords, c.Context.MaxCompactionsPerRun = ctx.TailRecords, ctx.MaxCompactionsPerRun
@@ -164,6 +168,15 @@ func (fc *fileConfig) resolve(p paths) (*Config, error) {
 	case fc.Context.HeaderBytes < 1 || fc.Context.CaseFileBytes < 1 || fc.Context.TailBytes < 1:
 		return nil, bad("context.headerBytes", "byte caps must be positive")
 	}
+	maxWait, err := time.ParseDuration(fc.Budgets.MaxWait)
+	switch {
+	case fc.Budgets.MaxWaits < 0:
+		return nil, bad("budgets.maxWaits", "must not be negative, got %d", fc.Budgets.MaxWaits)
+	case err != nil:
+		return nil, bad("budgets.maxWait", "%q is not a duration such as 30m", fc.Budgets.MaxWait)
+	case maxWait < time.Minute || maxWait > session.MaxWaitSeconds*time.Second || maxWait%time.Minute != 0:
+		return nil, bad("budgets.maxWait", "must be whole minutes from 1m to 24h, got %s", fc.Budgets.MaxWait)
+	}
 	for _, e := range []struct{ key, url string }{{"endpoints.sessions", fc.Endpoints.Sessions}, {"endpoints.tools", fc.Endpoints.Tools}} {
 		if len(e.url) < 9 || e.url[:8] != "https://" {
 			return nil, bad(e.key, "must be an https URL, got %q", e.url)
@@ -185,6 +198,7 @@ func (fc *fileConfig) resolve(p paths) (*Config, error) {
 				MaxTurns: fc.Budgets.MaxTurns, MaxToolCalls: fc.Budgets.MaxToolCalls,
 				MaxInputTokensPerRun: fc.Budgets.MaxInputTokensPerRun, WallClock: wall,
 				MaxProposals: fc.Budgets.MaxProposals, MaxReadProposals: fc.Budgets.MaxReadProposals,
+				MaxWaits: fc.Budgets.MaxWaits, MaxWait: maxWait,
 			},
 			Context: agent.ContextConfig{
 				ClearAt: fc.Context.ClearAt, SummarizeAt: fc.Context.SummarizeAt,

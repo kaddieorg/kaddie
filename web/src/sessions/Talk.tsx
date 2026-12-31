@@ -1,9 +1,14 @@
 import { useMemo } from 'react';
 
+import { obj, str } from '../api/decode';
+import type { WireRecord } from '../api/types';
+import { useData } from '../services';
+import { useResources } from '../state/resource';
 import { Icon } from '../ui/Icon';
 import type { BlockActions, Focus } from './ChangeBlockItem';
-import { conversation } from './conversation';
+import { conversation, type Approved } from './conversation';
 import { EntryItem, type Opened } from './Entries';
+import { gitStage, isApproved } from './gitStage';
 import { Failure, useWaiting } from './parts';
 import { LostSession } from './serverStates';
 import { useMe } from './useChange';
@@ -24,11 +29,25 @@ export interface TalkProps {
   focus: Focus | null;
 }
 
+/** The changes these records drafted that were approved for a pull request. The same map until one of them changes. */
+function useApproved(records: readonly WireRecord[]): ReadonlyMap<string, Approved> {
+  const data = useData();
+  const names = useMemo(() => [...new Set(records.flatMap((r) => (r.type === 'proposal_created' ? [str(obj(r.data).name)] : [])))], [records]);
+  const approved = useResources(names.map(data.proposal)).flatMap((read, i): [string, Approved][] => {
+    const p = read?.value?.proposal;
+    // Neither an approval nor what follows it depends on the expiry.
+    return p?.spec.type === 'Git' && isApproved(gitStage(p, 0, 0)) ? [[names[i]!, { uid: p.metadata.uid, at: p.status?.approval?.actedAt }]] : [];
+  });
+  const key = JSON.stringify(approved);
+  return useMemo(() => new Map(JSON.parse(key) as [string, Approved][]), [key]);
+}
+
 /** The conversation of one session: the same on the Sessions page and in the Ask Kaddie tab. */
 export function Talk({ list, sid, session, stick, opened, actions, focus }: TalkProps) {
   const me = useMe();
   const { records, summary } = session;
-  const entries = useMemo(() => conversation({ records, summary, me }), [records, summary, me]);
+  const approved = useApproved(records);
+  const entries = useMemo(() => conversation({ records, summary, me, approved }), [records, summary, me, approved]);
   const waiting = useWaiting(!!sid && session.loading && records.length === 0);
 
   return (

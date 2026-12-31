@@ -31,7 +31,7 @@ var update = flag.Bool("update", false, "rewrite test/e2e/golden from the cluste
 // only namespaced Role lives, and an ordinary namespace.
 var enumNamespaces = []string{systemNamespace, "default"}
 
-var components = []string{"kaddie-agent", "kaddie-sessions", "kaddie-tools", "kaddie-ui", "kaddie-git-writer", "kaddie-renderer"}
+var components = []string{"kaddie-agent", "kaddie-sessions", "kaddie-tools", "kaddie-ui", "kaddie-git-adapter"}
 
 // TestT1_T2_NoSecretsOrDangerousSubresources: kaddie-tools and kaddie-agent
 // can't read secrets in any namespace, and can't use pods/exec, attach,
@@ -75,83 +75,90 @@ func TestT1_T2_NoSecretsOrDangerousSubresources(t *testing.T) {
 // kaddie-system, plus those defaults; neither may write a lease.
 func TestT3_GT1_AgentAndToolsPermissions(t *testing.T) {
 	restoreChart(t)
-	for _, gitops := range []bool{false, true} {
-		t.Run(fmt.Sprintf("gitops=%v", gitops), func(t *testing.T) {
-			installChart(t, "--set", fmt.Sprintf("gitops.enabled=%v", gitops))
-			for _, ns := range enumNamespaces {
-				base := baselineSA(t, ns)
-				for _, p := range base {
-					if p.Group != "nonResourceURL" && !isKubernetesDefault(p) {
-						t.Errorf("an unbound ServiceAccount holds %s in %s, beyond the Kubernetes defaults", p, ns)
-					}
-				}
-				if extra := minus(rulesOf(t, saClientset(t, "kaddie-agent"), ns), base); len(extra) > 0 {
-					t.Errorf("kaddie-agent holds more than the defaults in %s: %v", ns, extra)
-				}
+	installChart(t)
+	checkAgentAndToolsPermissions(t)
+}
 
-				want := expandRules(liveRules(t, "ClusterRole", "", "kaddie-agent-read"))
-				want = append(want, expandRules(liveRules(t, "ClusterRole", "", "kaddie-tools"))...)
-				if ns == systemNamespace {
-					want = append(want, expandRules(liveRules(t, "Role", systemNamespace, "kaddie-agent-propose"))...)
-				}
-				got := minus(rulesOf(t, saClientset(t, "kaddie-tools"), ns), base)
-				if d := diffPerms(dedupe(want), got); d != "" {
-					t.Errorf("kaddie-tools in %s differs from base T3's set:\n%s", ns, d)
-				}
-				for _, p := range got {
-					if p.Resource == "leases" && p.Verb != "get" && p.Verb != "list" && p.Verb != "watch" {
-						t.Errorf("kaddie-tools may %s leases", p.Verb)
-					}
-				}
+func checkAgentAndToolsPermissions(t *testing.T) {
+	t.Helper()
+	for _, ns := range enumNamespaces {
+		base := baselineSA(t, ns)
+		for _, p := range base {
+			if p.Group != "nonResourceURL" && !isKubernetesDefault(p) {
+				t.Errorf("an unbound ServiceAccount holds %s in %s, beyond the Kubernetes defaults", p, ns)
 			}
-		})
+		}
+		if extra := minus(rulesOf(t, saClientset(t, "kaddie-agent"), ns), base); len(extra) > 0 {
+			t.Errorf("kaddie-agent holds more than the defaults in %s: %v", ns, extra)
+		}
+
+		want := expandRules(liveRules(t, "ClusterRole", "", "kaddie-agent-read"))
+		want = append(want, expandRules(liveRules(t, "ClusterRole", "", "kaddie-tools"))...)
+		if ns == systemNamespace {
+			want = append(want, expandRules(liveRules(t, "Role", systemNamespace, "kaddie-agent-propose"))...)
+		}
+		got := minus(rulesOf(t, saClientset(t, "kaddie-tools"), ns), base)
+		if d := diffPerms(dedupe(want), got); d != "" {
+			t.Errorf("kaddie-tools in %s differs from base T3's set:\n%s", ns, d)
+		}
+		for _, p := range got {
+			if p.Resource == "leases" && p.Verb != "get" && p.Verb != "list" && p.Verb != "watch" {
+				t.Errorf("kaddie-tools may %s leases", p.Verb)
+			}
+		}
 	}
 }
 
 // TestT4_GT2_GT4_HT1_EffectivePermissionsMatchGolden enumerates every
 // component ServiceAccount's effective permissions (what `kubectl auth can-i
-// --list` shows, minus what an unbound ServiceAccount has) with GitOps on
-// and off, checks none is forbidden by base §5, checks no component can
-// update another's lease, and compares the whole set with the reviewed
-// golden files in test/e2e/golden (regenerate with -update).
+// --list` shows, minus what an unbound ServiceAccount has), checks none is
+// forbidden by base §5, checks no component can update another's lease, and
+// compares the whole set with the reviewed golden files in test/e2e/golden
+// (regenerate with -update).
 func TestT4_GT2_GT4_HT1_EffectivePermissionsMatchGolden(t *testing.T) {
 	restoreChart(t)
-	for _, gitops := range []bool{false, true} {
-		mode := map[bool]string{false: "gitops-off", true: "gitops-on"}[gitops]
-		t.Run(mode, func(t *testing.T) {
-			installChart(t, "--set", fmt.Sprintf("gitops.enabled=%v", gitops))
-			for _, sa := range components {
-				exists := gitops || (sa != "kaddie-git-writer" && sa != "kaddie-renderer")
-				if !exists {
-					if err := admin.Get(ctx, client.ObjectKey{Namespace: systemNamespace, Name: sa}, &corev1.ServiceAccount{}); !apierrors.IsNotFound(err) {
-						t.Errorf("GT2: %s exists with GitOps off (err=%v)", sa, err)
-					}
-					continue
-				}
-				cs := saClientset(t, sa)
-				var lines []string
-				for _, ns := range enumNamespaces {
-					for _, p := range minus(rulesOf(t, cs, ns), baselineSA(t, ns)) {
-						if why := forbiddenPerm(p); why != "" {
-							t.Errorf("T4: %s holds %s in %s: %s", sa, p, ns, why)
-						}
-						lines = append(lines, ns+"\t"+p.String())
-					}
-				}
-				sort.Strings(lines)
-				golden(t, fmt.Sprintf("can-i-%s-%s.txt", sa, mode), strings.Join(lines, "\n")+"\n")
+	installChart(t)
+	checkEffectivePermissions(t)
+}
 
-				// No component can update another component's lease.
-				for _, owner := range []string{"kaddie-sessions", "kaddie-git-writer", "kaddie-renderer"} {
-					mayRenew := can(t, cs, authorizationv1.ResourceAttributes{Namespace: systemNamespace, Verb: "update",
-						Group: "coordination.k8s.io", Resource: "leases", Name: owner + "-leader"})
-					if mayRenew != (sa == owner) {
-						t.Errorf("T4: %s may update lease %s-leader = %v", sa, owner, mayRenew)
-					}
+func checkEffectivePermissions(t *testing.T) {
+	t.Helper()
+	for _, sa := range components {
+		cs := saClientset(t, sa)
+		var lines []string
+		for _, ns := range enumNamespaces {
+			for _, p := range minus(rulesOf(t, cs, ns), baselineSA(t, ns)) {
+				if why := forbiddenPerm(p); why != "" {
+					t.Errorf("T4: %s holds %s in %s: %s", sa, p, ns, why)
 				}
+				lines = append(lines, ns+"\t"+p.String())
 			}
-		})
+		}
+		sort.Strings(lines)
+		golden(t, fmt.Sprintf("can-i-%s.txt", sa), strings.Join(lines, "\n")+"\n")
+
+		// No component can update another component's lease.
+		for _, owner := range []string{"kaddie-sessions", "kaddie-git-adapter"} {
+			mayRenew := can(t, cs, authorizationv1.ResourceAttributes{Namespace: systemNamespace, Verb: "update",
+				Group: "coordination.k8s.io", Resource: "leases", Name: owner + "-leader"})
+			if mayRenew != (sa == owner) {
+				t.Errorf("T4: %s may update lease %s-leader = %v", sa, owner, mayRenew)
+			}
+		}
 	}
+}
+
+// TestGT1_GT2_GT4_PermissionsWithEveryWorkloadRunning looks at the permissions
+// again on a cluster where kaddie-git-adapter runs and a repository is
+// registered.
+func TestGT1_GT2_GT4_PermissionsWithEveryWorkloadRunning(t *testing.T) {
+	g := startGitea(t)
+	g.repository(t, "infra", newFile("app/web.yaml", "{apiVersion: v1, kind: ConfigMap, metadata: {name: web}}\n"))
+	g.giveCredentials(t)
+	installUIStack(t, stackOption{helm: gitAdapterValues(t, g), rollouts: []string{gitAdapter}})
+	registerRepositories(t, g.entry("infra", v1.DeployPath{Name: "app", Path: "app", Tool: "Plain", Namespace: "shop"}))
+	checkAgentAndToolsPermissions(t)
+	checkEffectivePermissions(t)
 }
 
 // TestT5_OperatorRoleAndBindings: kaddie-operator grants nothing outside
@@ -208,7 +215,7 @@ func TestT5_OperatorRoleAndBindings(t *testing.T) {
 // any of them; nobody may delete SREConfig.
 func TestT42_GT3_OnlyOperatorsChangeSREConfig(t *testing.T) {
 	restoreChart(t)
-	installChart(t, "--set", "gitops.enabled=true")
+	installChart(t)
 	deleteSREConfig(t)
 	t.Cleanup(func() { deleteSREConfig(t) })
 
@@ -219,8 +226,7 @@ func TestT42_GT3_OnlyOperatorsChangeSREConfig(t *testing.T) {
 	patches := map[string]string{
 		"mode":           `{"spec":{"mode":"Enabled","reason":"go","changedBy":"operator@example.com"}}`,
 		"triggersPaused": `{"spec":{"triggersPaused":true}}`,
-		"api.enabled":    `{"spec":{"api":{"enabled":false}}}`,
-		"repositories":   `{"spec":{"repositories":[{"name":"r","url":"https://git.example.com/r.git","targetBranch":"main","protectedPaths":["secrets/**"],"pr":{"minRequiredApprovals":3}}]}}`,
+		"repositories":   `{"spec":{"repositories":[{"name":"r","url":"https://git.example.com/r.git","targetBranch":"main","deployPaths":[{"name":"app","path":"apps/app","tool":"Kustomize"}]}]}}`,
 	}
 	cfg := &v1.SREConfig{ObjectMeta: metav1.ObjectMeta{Name: "default"}}
 	for field, patch := range patches {
@@ -229,7 +235,7 @@ func TestT42_GT3_OnlyOperatorsChangeSREConfig(t *testing.T) {
 		}
 	}
 	got := getSREConfig(t)
-	if got.Spec.Mode != v1.ModeEnabled || !got.Spec.TriggersPaused || *got.Spec.API.Enabled || len(got.Spec.Repositories) != 1 {
+	if got.Spec.Mode != v1.ModeEnabled || !got.Spec.TriggersPaused || len(got.Spec.Repositories) != 1 {
 		t.Errorf("operator's changes not applied: %+v", got.Spec)
 	}
 	if err := op.Delete(ctx, cfg.DeepCopy()); !apierrors.IsForbidden(err) {
@@ -250,44 +256,44 @@ func TestT42_GT3_OnlyOperatorsChangeSREConfig(t *testing.T) {
 }
 
 // TestHT1_SessionsReadsToolsPlusTriggers: kaddie-sessions' reads equal
-// kaddie-tools' reads plus sretriggers, with GitOps on and off, before and
-// after a rule is added to kaddie-agent-read (H11).
+// kaddie-tools' reads plus sretriggers, before and after a rule is added to
+// kaddie-agent-read (H11).
 func TestHT1_SessionsReadsToolsPlusTriggers(t *testing.T) {
 	restoreChart(t)
 	t.Cleanup(func() { resetAgentRead(t) })
 	added := rbacv1.PolicyRule{APIGroups: []string{"example.com"}, Resources: []string{"widgets"}, Verbs: []string{"get", "list", "watch"}}
-	for _, gitops := range []bool{false, true} {
-		t.Run(fmt.Sprintf("gitops=%v", gitops), func(t *testing.T) {
-			resetAgentRead(t)
-			installChart(t, "--set", fmt.Sprintf("gitops.enabled=%v", gitops))
-			check := func(when string) {
-				t.Helper()
-				tools := reads(rulesOf(t, saClientset(t, "kaddie-tools"), "default"))
-				// get on its own named lease comes from the lease template, not
-				// from reading cluster state (tools' unnamed leases read covers it).
-				sessions := slices.DeleteFunc(reads(rulesOf(t, saClientset(t, "kaddie-sessions"), "default")), func(p perm) bool {
-					return p == perm{"coordination.k8s.io", "leases", "kaddie-sessions-leader", "get"}
-				})
-				want := dedupe(append(tools, perm{"kaddie.org", "sretriggers", "", "get"},
-					perm{"kaddie.org", "sretriggers", "", "list"}, perm{"kaddie.org", "sretriggers", "", "watch"}))
-				if d := diffPerms(want, sessions); d != "" {
-					t.Errorf("%s: kaddie-sessions' reads != kaddie-tools' reads + sretriggers:\n%s", when, d)
-				}
-			}
-			check("as installed")
-			role := &rbacv1.ClusterRole{}
-			if err := admin.Get(ctx, client.ObjectKey{Name: "kaddie-agent-read"}, role); err != nil {
-				t.Fatal(err)
-			}
-			role.Rules = append(role.Rules, added)
-			if err := admin.Update(ctx, role); err != nil {
-				t.Fatal(err)
-			}
-			check("after adding a rule")
-			if !slices.Contains(reads(rulesOf(t, saClientset(t, "kaddie-sessions"), "default")), perm{"example.com", "widgets", "", "watch"}) {
-				t.Error("the added rule didn't reach kaddie-sessions")
-			}
+	resetAgentRead(t)
+	installChart(t)
+	check := func(when string) {
+		t.Helper()
+		// get on the read role is kaddie-tools' own: propose reads the role's
+		// owner, and no trigger is evaluated against it.
+		tools := slices.DeleteFunc(reads(rulesOf(t, saClientset(t, "kaddie-tools"), "default")), func(p perm) bool {
+			return p == perm{"rbac.authorization.k8s.io", "clusterroles", "kaddie-agent-read", "get"}
 		})
+		// get on its own named lease comes from the lease template, not
+		// from reading cluster state (tools' unnamed leases read covers it).
+		sessions := slices.DeleteFunc(reads(rulesOf(t, saClientset(t, "kaddie-sessions"), "default")), func(p perm) bool {
+			return p == perm{"coordination.k8s.io", "leases", "kaddie-sessions-leader", "get"}
+		})
+		want := dedupe(append(tools, perm{"kaddie.org", "sretriggers", "", "get"},
+			perm{"kaddie.org", "sretriggers", "", "list"}, perm{"kaddie.org", "sretriggers", "", "watch"}))
+		if d := diffPerms(want, sessions); d != "" {
+			t.Errorf("%s: kaddie-sessions' reads != kaddie-tools' reads + sretriggers:\n%s", when, d)
+		}
+	}
+	check("as installed")
+	role := &rbacv1.ClusterRole{}
+	if err := admin.Get(ctx, client.ObjectKey{Name: "kaddie-agent-read"}, role); err != nil {
+		t.Fatal(err)
+	}
+	role.Rules = append(role.Rules, added)
+	if err := admin.Update(ctx, role); err != nil {
+		t.Fatal(err)
+	}
+	check("after adding a rule")
+	if !slices.Contains(reads(rulesOf(t, saClientset(t, "kaddie-sessions"), "default")), perm{"example.com", "widgets", "", "watch"}) {
+		t.Error("the added rule didn't reach kaddie-sessions")
 	}
 }
 

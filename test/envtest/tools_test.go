@@ -32,6 +32,7 @@ import (
 	agenttools "github.com/kaddieorg/kaddie/pkg/agent/tools"
 	v1 "github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	"github.com/kaddieorg/kaddie/pkg/authn"
+	"github.com/kaddieorg/kaddie/pkg/proposal"
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
 	"github.com/kaddieorg/kaddie/pkg/tools/app"
 )
@@ -156,7 +157,7 @@ type toolsRig struct {
 // buildTools assembles the real kaddie-tools with the identity
 // system:serviceaccount:kaddie-system:kaddie-tools, whose rights are the two
 // ClusterRoles above, against the envtest API server. It doesn't run it.
-func buildTools(t *testing.T) (*app.App, *syncBuffer) {
+func buildTools(t *testing.T, tweaks ...func(*app.Config)) (*app.App, *syncBuffer) {
 	t.Helper()
 	for _, sa := range []string{"kaddie-agent", "kaddie-ui", "kaddie-tools"} {
 		ensureServiceAccount(t, systemNamespace, sa)
@@ -165,6 +166,7 @@ func buildTools(t *testing.T) (*app.App, *syncBuffer) {
 		{APIGroups: []string{"kaddie.org"}, Resources: []string{"sreconfigs", "sreproposals"}, Verbs: []string{"get", "list", "watch"}},
 		{APIGroups: []string{"apiextensions.k8s.io"}, Resources: []string{"customresourcedefinitions"}, Verbs: []string{"get", "list", "watch"}},
 		{APIGroups: []string{"authentication.k8s.io"}, Resources: []string{"tokenreviews"}, Verbs: []string{"create"}},
+		{APIGroups: []string{rbacv1.GroupName}, Resources: []string{"clusterroles"}, ResourceNames: []string{proposal.AgentReadRole}, Verbs: []string{"get"}},
 	})
 	clusterRole(t, agentReadRole, readRules())
 	setMode(t, v1.ModeEnabled)
@@ -175,11 +177,15 @@ func buildTools(t *testing.T) (*app.App, *syncBuffer) {
 		Groups:   []string{"system:serviceaccounts", "system:serviceaccounts:" + systemNamespace, "system:authenticated"},
 	}
 	logs := &syncBuffer{}
-	a, err := app.New(app.Config{
+	config := app.Config{
 		Rest: rc, Key: bytes.Repeat([]byte("k"), 40), Namespace: systemNamespace,
 		Log:               slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		DiscoveryInterval: 500 * time.Millisecond,
-	})
+	}
+	for _, tweak := range tweaks {
+		tweak(&config)
+	}
+	a, err := app.New(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,9 +207,9 @@ func runTools(t *testing.T, a *app.App) {
 }
 
 // newToolsRig runs the assembly of buildTools and serves it over HTTP.
-func newToolsRig(t *testing.T) *toolsRig {
+func newToolsRig(t *testing.T, tweaks ...func(*app.Config)) *toolsRig {
 	t.Helper()
-	a, logs := buildTools(t)
+	a, logs := buildTools(t, tweaks...)
 	runTools(t, a)
 	srv := httptest.NewServer(a.Server.Handler())
 	t.Cleanup(srv.Close)
@@ -611,8 +617,8 @@ func isReason(err error, reason string) bool {
 func TestTools_TT10_OnlyTheAgentWithTheToolsAudience(t *testing.T) {
 	r := newToolsRig(t)
 	cs := authnClientset(t)
-	get := func(token string, headers bool) (int, api.ErrorBody) {
-		req, _ := http.NewRequest(http.MethodGet, r.srv.URL+api.PathMode, nil)
+	getPath := func(path, token string, headers bool) (int, api.ErrorBody) {
+		req, _ := http.NewRequest(http.MethodGet, r.srv.URL+path, nil)
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -629,6 +635,12 @@ func TestTools_TT10_OnlyTheAgentWithTheToolsAudience(t *testing.T) {
 		var body api.ErrorBody
 		_ = json.Unmarshal(b, &body)
 		return resp.StatusCode, body
+	}
+	get := func(token string, headers bool) (int, api.ErrorBody) { return getPath(api.PathMode, token, headers) }
+	for sa, want := range map[string]int{"kaddie-ui": http.StatusOK, "kaddie-agent": http.StatusUnauthorized} {
+		if code, _ := getPath(api.PathUICatalog, saToken(t, cs, systemNamespace, sa, authn.ToolsAudience), true); code != want {
+			t.Errorf("%s token on kaddie-ui's catalog route: %d, want %d", sa, code, want)
+		}
 	}
 	if code, _ := get(saToken(t, cs, systemNamespace, "kaddie-agent", authn.ToolsAudience), true); code != http.StatusOK {
 		t.Errorf("agent token for kaddie-tools: %d", code)

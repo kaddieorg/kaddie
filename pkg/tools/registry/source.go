@@ -57,7 +57,7 @@ type Tool struct {
 	// Name is the tool's name at its source. The registry derives the wire
 	// and display names from it.
 	Name string
-	// Description is the source's or installer's text, without §9.3's
+	// Description is the source's, the code's or the installer's text, without §9.3's
 	// leading line, which the registry adds.
 	Description string
 	// InputSchema is the effective schema, overlay applied. The registry
@@ -84,7 +84,7 @@ type Env struct {
 	Config config.Source
 	// HTTP sends the source's requests with its credential. A handler returns
 	// the *api.Error that HTTP or egress.ReadLimited gives as it is: the
-	// server counts it.
+	// server counts it. It is nil for a source with no url.
 	HTTP *Sender
 	Log  *slog.Logger
 	// Metrics holds the counters a source type increments itself, such as

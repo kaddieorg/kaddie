@@ -241,9 +241,8 @@ func sortTypes(ts []Type) {
 }
 
 // canList is whether the agent may read a type. kaddie-tools' own identity
-// can list kaddie.org resources the agent must not (its role holds sreconfigs),
-// and base §5.4 lets kaddie-agent-read alone decide, so the read-role rule
-// comes first and the API server only answers for what it allows.
+// may list more of kaddie.org than the agent must, so the read-role rule (base
+// §5.4.4) comes first and the API server only answers for what it allows.
 func (s *Service) canList(ctx context.Context, group, resource string) (bool, error) {
 	if !proposal.ReadableResource(group, resource) {
 		return false, nil
@@ -371,7 +370,7 @@ func forbiddenMessage(t Type) string {
 	case ReadProposed:
 		return fmt.Sprintf("%s is read-proposed: a read proposal for it is open and no human has executed it, so its instances can't be read yet. Its type is still described by describe_type.", t.Ref())
 	default:
-		return fmt.Sprintf("%s is type-only: the agent's read role doesn't cover it, so its instances can't be read. A human adds it to the role (propose_read asks for that). Its type is still described by describe_type.", t.Ref())
+		return fmt.Sprintf("%s is type-only: the agent's read role doesn't cover it, so its instances can't be read. A human adds it to the role (propose can ask for that). Its type is still described by describe_type.", t.Ref())
 	}
 }
 

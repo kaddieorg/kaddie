@@ -10,8 +10,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
+	"github.com/kaddieorg/kaddie/pkg/internal/jsondoc"
 	"github.com/kaddieorg/kaddie/pkg/proposal/fieldpath"
-	"github.com/kaddieorg/kaddie/pkg/proposal/internal/jsondoc"
 	"github.com/kaddieorg/kaddie/pkg/proposal/schema"
 )
 

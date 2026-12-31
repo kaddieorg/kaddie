@@ -437,14 +437,9 @@ func summary(r initResult) string {
 
 func (s *Source) handler(name string, fixed map[string]json.RawMessage) catalog.Handler {
 	return func(ctx context.Context, c catalog.Call) (catalog.Result, error) {
-		args := map[string]json.RawMessage{}
-		if len(c.Args) > 0 && string(c.Args) != "null" {
-			if err := json.Unmarshal(c.Args, &args); err != nil {
-				return catalog.Result{}, api.NewError(api.ReasonInvalidArguments, "arguments must be a JSON object")
-			}
-		}
-		for k, v := range fixed {
-			args[k] = v
+		args, err := schema.MergeFixed(c.Args, fixed)
+		if err != nil {
+			return catalog.Result{}, api.NewError(api.ReasonInvalidArguments, err.Error())
 		}
 		var res callResult
 		if err := s.conn.call(ctx, "tools/call", map[string]any{"name": name, "arguments": args}, &res); err != nil {

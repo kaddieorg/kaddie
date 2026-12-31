@@ -42,6 +42,8 @@ export type Entry =
       calls: [ToolCall, ...ToolCall[]];
     })
   | (At & { kind: 'change'; name: string; uid: string })
+  /** The pull request of a change drafted earlier. `seq` is that of the change. */
+  | (At & { kind: 'pr'; name: string })
   | (At & { kind: 'summarized' })
   | (At & {
       kind: 'ended';
@@ -53,11 +55,25 @@ export type Entry =
       text: 'Queued. Kaddie starts when a runner is free.' | 'Kaddie is working';
       /** The second line when a message is waiting, else null. */
       followUp: 'Kaddie will read your last message when this run ends.' | null;
-    });
+    })
+  /** Between two runs: the last one asked to look again at `until`. */
+  | (At & { kind: 'waiting'; until: string });
 
 export const SUMMARIZED = 'Kaddie summed up the conversation so far to make room. Everything above is still here for you to read.';
 
-const OUTCOME_VERBS: Record<string, string> = { Executed: 'Applied', PartiallyExecuted: 'Partly applied', Failed: 'Failed', Dismissed: 'Dismissed' };
+type OutcomeEntry = Extract<Entry, { kind: 'outcome' }>;
+
+/** By the outcome in the signal (pkg/trigger ProposalOutcomeOf). */
+const OUTCOMES: Record<string, Pick<OutcomeEntry, 'verb' | 'icon'>> = {
+  Executed: { verb: 'Applied', icon: 'check' },
+  PartiallyExecuted: { verb: 'Partly applied', icon: 'bad' },
+  Failed: { verb: 'Failed', icon: 'bad' },
+  Dismissed: { verb: 'Dismissed', icon: 'close' },
+  RenderFailed: { verb: 'Couldn’t be rendered', icon: 'bad' },
+  PushFailed: { verb: 'Pull request not opened', icon: 'bad' },
+  Merged: { verb: 'Merged', icon: 'check' },
+  Closed: { verb: 'Pull request closed', icon: 'close' },
+};
 
 /** A budget_hit limit in words. The wall clock's is in seconds (pkg/agent/budget.go). */
 export function duration(seconds: number): string {
@@ -96,13 +112,22 @@ function signalObject(v: unknown): ObjectRefData | null {
   return name ? { apiGroup: str(o.apiGroup), kind: str(o.kind), namespace: str(o.namespace), name } : null;
 }
 
-export interface ConversationInput {
-  records: readonly WireRecord[];
-  summary: Pick<SessionSummary, 'currentRun' | 'followUpPending'> | null;
-  me: string;
+/** A change that was approved for a pull request. */
+export interface Approved {
+  uid: string;
+  /** Undefined when the status holds no time. */
+  at: string | undefined;
 }
 
-export function conversation({ records, summary, me }: ConversationInput): Entry[] {
+export interface ConversationInput {
+  records: readonly WireRecord[];
+  summary: Pick<SessionSummary, 'currentRun' | 'followUpPending' | 'lastRun'> | null;
+  me: string;
+  /** By the name of the change. */
+  approved?: ReadonlyMap<string, Approved>;
+}
+
+export function conversation({ records, summary, me, approved }: ConversationInput): Entry[] {
   const results = new Map<string, unknown>();
   for (const r of records) if (r.type === 'tool_result') results.set(str(obj(r.data).callId), r.data);
   const current = summary?.currentRun;
@@ -120,8 +145,16 @@ export function conversation({ records, summary, me }: ConversationInput): Entry
     out.push(e);
   };
 
+  /* No record marks a pull request, so it goes where its approval falls in time. */
+  let due: { seq: number; name: string; at: number }[] = [];
+
   for (const r of records) {
     const d = obj(r.data);
+    due = due.filter(({ seq, name, at }) => {
+      const later = Date.parse(r.ts) > at;
+      if (later) push({ kind: 'pr', seq, name });
+      return !later;
+    });
     switch (r.type) {
       case 'message': {
         const sender = r.actor.replace(/^human:/, '');
@@ -136,8 +169,7 @@ export function conversation({ records, summary, me }: ConversationInput): Entry
             seq: r.seq,
             ts: r.ts,
             proposal: str(obj(d.object).name),
-            verb: (Object.hasOwn(OUTCOME_VERBS, outcome) ? OUTCOME_VERBS[outcome] : null) ?? outcome,
-            icon: outcome === 'Executed' ? 'check' : outcome === 'Dismissed' ? 'close' : 'bad',
+            ...((Object.hasOwn(OUTCOMES, outcome) ? OUTCOMES[outcome] : null) ?? { verb: outcome, icon: 'bad' }),
           });
         } else {
           push({ kind: 'trigger', seq: r.seq, ts: r.ts, trigger: str(d.trigger), object: signalObject(d.object), goal: str(d.goal) });
@@ -157,9 +189,14 @@ export function conversation({ records, summary, me }: ConversationInput): Entry
         }
         break;
       }
-      case 'proposal_created':
-        push({ kind: 'change', seq: r.seq, name: str(d.name), uid: str(d.uid) });
+      case 'proposal_created': {
+        const name = str(d.name);
+        const uid = str(d.uid);
+        push({ kind: 'change', seq: r.seq, name, uid });
+        const approval = approved?.get(name);
+        if (approval && (!uid || approval.uid === uid)) due.push({ seq: r.seq, name, at: approval.at ? Date.parse(approval.at) : Infinity });
         break;
+      }
       case 'budget_hit': {
         const limit = num(d.limit);
         if (limit !== null) limits.set(r.run, limit);
@@ -172,25 +209,29 @@ export function conversation({ records, summary, me }: ConversationInput): Entry
         flush();
         const reason = str(d.reason);
         const outcome = asOutcome(d.outcome);
-        if (reason !== 'Done') out.push({ kind: 'ended', seq: r.seq, outcome, text: endText(outcome, reason, limits.get(r.run) ?? null) });
+        if (reason !== 'Done' && reason !== 'Waiting') out.push({ kind: 'ended', seq: r.seq, outcome, text: endText(outcome, reason, limits.get(r.run) ?? null) });
         break;
       }
     }
   }
   flush();
+  for (const { seq, name } of due) out.push({ kind: 'pr', seq, name });
+  const next = (records[records.length - 1]?.seq ?? 0) + 1;
   if (current) {
     out.push({
       kind: 'live',
-      seq: (records[records.length - 1]?.seq ?? 0) + 1,
+      seq: next,
       text: current.state === 'Queued' ? 'Queued. Kaddie starts when a runner is free.' : 'Kaddie is working',
       followUp: summary?.followUpPending ? 'Kaddie will read your last message when this run ends.' : null,
     });
+  } else if (summary?.lastRun?.wakeAt) {
+    out.push({ kind: 'waiting', seq: next, until: summary.lastRun.wakeAt });
   }
   return out;
 }
 
 /** The line a proposal-outcome signal draws: `lead`, the change, then `tail`. */
-export function outcomeLine(entry: Extract<Entry, { kind: 'outcome' }>, headline: string | null) {
+export function outcomeLine(entry: OutcomeEntry, headline: string | null) {
   return {
     lead: `${entry.verb}: `,
     /* A change that is no longer stored is named. */

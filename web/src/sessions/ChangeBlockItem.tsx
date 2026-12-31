@@ -10,9 +10,11 @@ import { say } from '../state/ui';
 import { Icon } from '../ui/Icon';
 import { plural } from '../ui/words';
 import type { Refusal } from '../api/exec';
+import { Asked } from './Asked';
 import { afterExecute, type ClosedBlock, type OpenBlock } from './change';
-import { AccessTable, ChangeTable, type Folds } from './ChangeTable';
+import type { Folds } from './ChangeTable';
 import { dismissChange } from './dismiss';
+import { GitActs, GitParts } from './GitChange';
 import { NotAllowed, useMayAct } from './mayAct';
 import { isWorkload, Btn, Failure, Spin, Stale, useWaiting, When } from './parts';
 import { useRollout } from './rollout';
@@ -23,6 +25,8 @@ import { useChange, useMe, type Ran } from './useChange';
 export interface BlockActions {
   /** Puts a request in the message box, for the person to send. */
   fill: (text: string) => void;
+  /** Opens a new session with a request in its message box, for the person to send. */
+  startNew: (text: string) => void;
   /** Sends a message to this session now, and leaves the list where the change is. */
   send: (text: string) => void;
   sending: boolean;
@@ -68,7 +72,7 @@ type Writing = 'apply' | 'dismiss' | null;
 export function ChangeBlockItem({ name, drafted = '', actions, focus }: { name: string; drafted?: string; actions: BlockActions; focus: Focus | null }) {
   const [li, seen] = useSeen();
   const [ran, setRan] = useState<Ran | null>(null);
-  const { block, view, preview, previewResource, requests, rereadObjects } = useChange(name, seen, ran, drafted);
+  const { block, view, preview, previewResource, requests, edits, rereadObjects } = useChange(name, seen, ran, drafted);
   const may = useMayAct();
   const data = useData();
   const exec = useExecApi();
@@ -99,7 +103,9 @@ export function ChangeBlockItem({ name, drafted = '', actions, focus }: { name: 
 
   // ?change= brings the block into view, again once its dry run has grown it.
   const [el, setEl] = useState<HTMLLIElement | null>(null);
-  const focused = focus?.name === name && block !== null;
+  /* The request to show the change that ended when it was approved here: its pull request is shown instead. */
+  const [left, setLeft] = useState<string | null>(null);
+  const focused = focus?.name === name && focus.key !== left && block !== null;
   const tested = !!preview.value;
   useEffect(() => {
     if (focused && el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center' });
@@ -127,7 +133,6 @@ export function ChangeBlockItem({ name, drafted = '', actions, focus }: { name: 
     );
   }
   if (block.state === 'gone') return <GoneChange name={name} lead={block.lead} tail={block.tail} />;
-  if (block.state === 'git') return null;
 
   const reread = () => Promise.all([view.refresh(), data.proposals.refresh()]);
 
@@ -224,6 +229,8 @@ export function ChangeBlockItem({ name, drafted = '', actions, focus }: { name: 
   };
   const open = block.state === 'open' ? block : null;
   const closed = block.state === 'closed' ? block : null;
+  const by = block.state === 'open' ? null : block.by;
+  const risk = block.state === 'closed' ? null : block.risk;
   // While the preview lists a reason, Apply is off and the reasons stand in its place.
   const off = !!open && open.refusals.length > 0;
   const reasons = off ? open.refusals : refused;
@@ -241,27 +248,31 @@ export function ChangeBlockItem({ name, drafted = '', actions, focus }: { name: 
           <h3 aria-level={2}>
             <Text value={block.headline} />
           </h3>
-          {closed && <p className="by">{closed.by}</p>}
+          {by && (
+            <p className="by">
+              <Text value={by} />
+            </p>
+          )}
           {block.justification && (
             <p className="words all">
               <Text value={block.justification} />
             </p>
           )}
-          {open?.risk && (
+          {risk && (
             <p className="risk">
               <Icon name="bad" />
               <span>
                 <b>High risk.</b>{' '}
-                <Text value={open.risk} />
+                <Text value={risk} />
               </span>
             </p>
           )}
         </div>
         <div className="cright">
-          {block.access ? (
-            <AccessTable access={block.access} />
+          {block.state === 'git' ? (
+            <GitParts block={block} edits={edits} folds={folds} preview={preview} />
           ) : (
-            <ChangeTable block={block} folds={folds} />
+            <Asked block={block} repository={view.value?.repository} folds={folds} />
           )}
           {rollout && (
             <p className="roll">
@@ -338,12 +349,24 @@ export function ChangeBlockItem({ name, drafted = '', actions, focus }: { name: 
           )}
         </div>
       )}
+      {block.state === 'git' && (
+        <GitActs
+          block={block}
+          preview={preview.value}
+          previewResource={previewResource}
+          reread={reread}
+          onApproved={() => {
+            setLeft(focus?.key ?? null);
+            actions.toEnd();
+          }}
+        />
+      )}
       {closed && refused.length > 0 && (
         <div className="cfoot">
           <CannotAct refusals={refused} />
         </div>
       )}
-      {closed && <ClosedFoot block={closed} requests={requests} actions={actions} redo={redo} navigate={navigate} />}
+      {closed && <ClosedFoot block={closed} requests={requests} settings={!!view.value?.repository} actions={actions} redo={redo} navigate={navigate} />}
     </li>
   );
 }
@@ -400,15 +423,18 @@ function ClosedFoot({
   actions,
   redo,
   navigate,
+  settings,
 }: {
   block: ClosedBlock;
   requests: ReturnType<typeof useChange>['requests'];
+  /** A repository request changes Kaddie's settings, which the Repositories page shows. */
+  settings: boolean;
   actions: BlockActions;
   redo: (text: string) => void;
   navigate: ReturnType<typeof useNavigate>;
 }) {
   const { name } = block;
-  const workload = requests.length
+  const workload = requests.length && !settings
     ? (block.requests.find((r) => isWorkload(r.object)) ?? block.requests.find((r) => r.exists && r.verbWord !== 'Delete' && r.object.kind !== 'Namespace'))?.object
     : undefined;
   const fly = block.outcome === 'Executed' && workload;

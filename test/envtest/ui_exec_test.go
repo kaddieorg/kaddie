@@ -326,7 +326,6 @@ func TestT19_UT8_ExecuteIsRefusedWithAReason(t *testing.T) {
 		want  string
 		rig   func(*testing.T) *uiRig
 		setup func(t *testing.T, p *v1.SREProposal)
-		prop  func(ns string) *v1.SREProposal
 		token func(t *testing.T) string
 	}{
 		{name: "expired", want: "Expired", rig: func(t *testing.T) *uiRig {
@@ -343,7 +342,6 @@ func TestT19_UT8_ExecuteIsRefusedWithAReason(t *testing.T) {
 			tok, _ := uiOperator(t, "refuse-noconfig", slices.DeleteFunc(operatorRules(), func(r rbacv1.PolicyRule) bool { return r.Resources[0] == "sreconfigs" })...)
 			return tok
 		}},
-		{name: "a Git proposal", want: "GitProposal", prop: func(string) *v1.SREProposal { return gitProposal(createEdit("a.yaml", "x")) }},
 	}
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -358,18 +356,7 @@ func TestT19_UT8_ExecuteIsRefusedWithAReason(t *testing.T) {
 			if tc.token != nil {
 				token = tc.token(t)
 			}
-			var p *v1.SREProposal
-			if tc.prop != nil {
-				p = tc.prop(rig.ns)
-				if err := k8s.Create(ctx, p); err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() {
-					_ = k8s.Delete(ctx, &v1.SREProposal{ObjectMeta: metav1.ObjectMeta{Name: p.Name, Namespace: systemNamespace}})
-				})
-			} else {
-				p = createProposal(t, cmCreate(rig.ns, "x", "1"))
-			}
+			p := createProposal(t, cmCreate(rig.ns, "x", "1"))
 			if tc.setup != nil {
 				tc.setup(t, p)
 			}
@@ -542,15 +529,6 @@ func TestT19_UT19_DismissRefusals(t *testing.T) {
 
 	if status, _ := rig.dismiss(t, token, p.Name, "not-the-uid"); status != http.StatusNotFound {
 		t.Errorf("a wrong uid = %d, want 404", status)
-	}
-
-	git := gitProposal(createEdit("a.yaml", "x"))
-	if err := k8s.Create(ctx, git); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = k8s.Delete(ctx, git) })
-	if status, resp := rig.dismiss(t, token, git.Name, string(git.UID)); status != http.StatusOK || resp.Result != uiexec.ResultRefused || resp.Refusals[len(resp.Refusals)-1].Reason != "GitProposal" {
-		t.Errorf("a Git proposal = %d %+v", status, resp)
 	}
 
 	late := newUIRig(t, "dismiss-late", func(d *uiexec.Deps) {

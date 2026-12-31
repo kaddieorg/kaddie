@@ -1,0 +1,38 @@
+{{- if .Values.gitAdapter.enabled }}
+{{- $np := .Values.gitAdapter.networkPolicy -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kaddie-git-adapter
+  namespace: {{ include "kaddie.namespace" . }}
+  labels:
+    {{- include "kaddie.gitAdapter.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "kaddie.gitAdapter.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- include "kaddie.networkPolicy.metricsIngress" . | nindent 4 }}
+  egress:
+    {{- range list $np.kubeAPIServer $np.gitHosts }}
+    - to:
+        {{- range .cidrs }}
+        - ipBlock: { cidr: {{ . }} }
+        {{- end }}
+      ports:
+        {{- range .ports }}
+        - { protocol: TCP, port: {{ . }} }
+        {{- end }}
+    {{- end }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+{{- end }}

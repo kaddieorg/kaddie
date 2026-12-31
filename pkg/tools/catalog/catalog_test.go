@@ -120,7 +120,7 @@ func TestNew_EntryCarriesItsLimitsAndEmptyListsEncodeAsArrays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(out) != `{"tools":[],"deferred":[],"sources":[],"unavailable":[]}` {
+	if string(out) != `{"tools":[],"deferred":[],"sources":[],"unavailable":[],"repositories":[]}` {
 		t.Errorf("empty catalog = %s", out)
 	}
 }

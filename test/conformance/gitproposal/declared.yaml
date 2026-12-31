@@ -1,0 +1,335 @@
+- name: "a created ClusterRoleBinding"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Create, content: "apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\nmetadata:\n  name: x\n  namespace: payments\n"}
+  declared:
+    - {reason: RBAC, edit: 0}
+
+- name: "a created Secret"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Create, content: "apiVersion: v1\nkind: Secret\nmetadata:\n  name: x\n  namespace: payments\n"}
+  declared:
+    - {reason: Secret, edit: 0}
+
+- name: "a created ExternalSecret"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Create, content: "apiVersion: external-secrets.io/v1\nkind: ExternalSecret\nmetadata:\n  name: x\n  namespace: payments\n"}
+  declared:
+    - {reason: SecretDeliveryKind, edit: 0}
+
+- name: "a created Argo CD Application"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Create, content: "apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata:\n  name: x\n  namespace: payments\n"}
+  declared:
+    - {reason: ReconcilerKind, edit: 0}
+
+- name: "a created Flux Kustomization"
+  tests: [GT32]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Create, content: "apiVersion: kustomize.toolkit.fluxcd.io/v1\nkind: Kustomization\nmetadata:\n  name: x\n  namespace: payments\n"}
+  declared:
+    - {reason: ReconcilerKind, edit: 0}
+
+- name: "a changed image"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Edit, oldText: "log:1", newText: "log:2"}
+  base:
+    files:
+      "a.yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\n  namespace: payments\nspec:\n  replicas: 3\n  template:\n    spec:\n      serviceAccountName: api\n      containers:\n        - name: api\n          image: api:1\n        - name: log\n          image: log:1\n"
+  files:
+    "a.yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\n  namespace: payments\nspec:\n  replicas: 3\n  template:\n    spec:\n      serviceAccountName: api\n      containers:\n        - name: api\n          image: api:1\n        - name: log\n          image: log:2\n"
+  declared:
+    - {reason: WorkloadField, edit: 0, field: "**.containers[*].image", changed: "spec.template.spec.containers[1].image"}
+
+- name: "a changed serviceAccountName"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Edit, oldText: "serviceAccountName: api", newText: "serviceAccountName: admin"}
+  base:
+    files:
+      "a.yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\n  namespace: payments\nspec:\n  replicas: 3\n  template:\n    spec:\n      serviceAccountName: api\n      containers:\n        - name: api\n          image: api:1\n        - name: log\n          image: log:1\n"
+  files:
+    "a.yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\n  namespace: payments\nspec:\n  replicas: 3\n  template:\n    spec:\n      serviceAccountName: admin\n      containers:\n        - name: api\n          image: api:1\n        - name: log\n          image: log:1\n"
+  declared:
+    - {reason: WorkloadField, edit: 0, field: "**.serviceAccountName", changed: "spec.template.spec.serviceAccountName"}
+
+- name: "a changed replica count"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Edit, oldText: "replicas: 3", newText: "replicas: 6"}
+  base:
+    files:
+      "a.yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\n  namespace: payments\nspec:\n  replicas: 3\n  template:\n    spec:\n      serviceAccountName: api\n      containers:\n        - name: api\n          image: api:1\n        - name: log\n          image: log:1\n"
+  files:
+    "a.yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\n  namespace: payments\nspec:\n  replicas: 6\n  template:\n    spec:\n      serviceAccountName: api\n      containers:\n        - name: api\n          image: api:1\n        - name: log\n          image: log:1\n"
+
+- name: "a changed comment"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Edit, oldText: "  replicas: 3\n", newText: "  replicas: 3 # three\n"}
+  base:
+    files:
+      "a.yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\n  namespace: payments\nspec:\n  replicas: 3\n  template:\n    spec:\n      serviceAccountName: api\n      containers:\n        - name: api\n          image: api:1\n        - name: log\n          image: log:1\n"
+  files:
+    "a.yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\n  namespace: payments\nspec:\n  replicas: 3 # three\n  template:\n    spec:\n      serviceAccountName: api\n      containers:\n        - name: api\n          image: api:1\n        - name: log\n          image: log:1\n"
+
+- name: "one document of several changes"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Edit, oldText: "two", newText: "2"}
+  base:
+    files:
+      "a.yaml": "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\n  namespace: payments\ndata:\n  k: one\n---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: s\n  namespace: payments\nstringData:\n  k: two\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: b\n  namespace: payments\ndata:\n  k: three\n"
+  files:
+    "a.yaml": "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\n  namespace: payments\ndata:\n  k: one\n---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: s\n  namespace: payments\nstringData:\n  k: 2\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: b\n  namespace: payments\ndata:\n  k: three\n"
+  declared:
+    - {reason: Secret, edit: 0, document: 1}
+
+- name: "another document than the Secret changes"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Edit, oldText: "three", newText: "3"}
+  base:
+    files:
+      "a.yaml": "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\n  namespace: payments\ndata:\n  k: one\n---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: s\n  namespace: payments\nstringData:\n  k: two\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: b\n  namespace: payments\ndata:\n  k: three\n"
+  files:
+    "a.yaml": "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\n  namespace: payments\ndata:\n  k: one\n---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: s\n  namespace: payments\nstringData:\n  k: two\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: b\n  namespace: payments\ndata:\n  k: 3\n"
+
+- name: "a document inserted before an unchanged Secret"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Edit, oldText: "k: one\n", newText: "k: one\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\n  namespace: payments\ndata:\n  k: x\n"}
+  base:
+    files:
+      "a.yaml": "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\n  namespace: payments\ndata:\n  k: one\n---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: s\n  namespace: payments\nstringData:\n  k: two\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: b\n  namespace: payments\ndata:\n  k: three\n"
+  files:
+    "a.yaml": "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\n  namespace: payments\ndata:\n  k: one\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\n  namespace: payments\ndata:\n  k: x\n---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: s\n  namespace: payments\nstringData:\n  k: two\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: b\n  namespace: payments\ndata:\n  k: three\n"
+
+- name: "a renamed Secret is a new one"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Edit, oldText: "name: s", newText: "name: t"}
+  base:
+    files:
+      "a.yaml": "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\n  namespace: payments\ndata:\n  k: one\n---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: s\n  namespace: payments\nstringData:\n  k: two\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: b\n  namespace: payments\ndata:\n  k: three\n"
+  files:
+    "a.yaml": "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\n  namespace: payments\ndata:\n  k: one\n---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: t\n  namespace: payments\nstringData:\n  k: two\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: b\n  namespace: payments\ndata:\n  k: three\n"
+  declared:
+    - {reason: Secret, edit: 0, document: 1}
+
+- name: "files that declare no object"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "values.yaml", operation: Create, content: "kind: Secret\nimage: x\n"}
+      - {path: "kustomization.yaml", operation: Create, content: "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources: [a.yaml]\n"}
+      - {path: "notes.txt", operation: Create, content: "text\n"}
+
+- name: "a List holding a Secret"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Create, content: "apiVersion: v1\nkind: List\nitems:\n  - apiVersion: v1\n    kind: ConfigMap\n    metadata:\n      name: a\n      namespace: payments\n  - apiVersion: v1\n    kind: Secret\n    metadata:\n      name: b\n      namespace: payments\n"}
+  declared:
+    - {reason: Secret, edit: 0}
+
+- name: "a SecretList whose items leave out the kind"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Create, content: "apiVersion: v1\nkind: SecretList\nitems:\n  - metadata: {name: b}\n"}
+  declared:
+    - {reason: Secret, edit: 0}
+
+- name: "a Secret in a list of another kind"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Create, content: "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: a}\nitems:\n  - {apiVersion: v1, kind: Secret, metadata: {name: b}}\n"}
+  declared:
+    - {reason: Secret, edit: 0}
+
+- name: "a Secret in JSON"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.json", operation: Create, content: "{\"apiVersion\":\"v1\",\"kind\":\"Secret\",\"metadata\":{\"name\":\"s\"}}"}
+  declared:
+    - {reason: Secret, edit: 0}
+
+- name: "a key that only looks like kind doesn't hide a Secret"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Create, content: "apiVersion: v1\nkind: Secret\n\"\\u212Aind\": ConfigMap\nmetadata: {name: s}\n"}
+  declared:
+    - {reason: Secret, edit: 0}
+
+- name: "a Secret under generateName"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Create, content: "apiVersion: v1\nkind: Secret\nmetadata: {generateName: s-}\n"}
+  declared:
+    - {reason: Secret, edit: 0}
+
+- name: "an object lands in the deploy path's namespace"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Create, content: "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n"}
+  namespaces: ["payments", "kube-system"]
+  declared:
+    - {reason: SystemNamespace, edit: 0}
+
+- name: "an object's own namespace wins"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Create, content: "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n  namespace: payments\n"}
+  namespaces: ["kube-system"]
+
+- name: "an object with an invalid namespace"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Create, content: "apiVersion: v1\nkind: Secret\nmetadata:\n  name: x\n  namespace: Not_Valid\n"}
+  declared:
+    - {reason: Malformed, edit: 0}
+
+- name: "the read role stays read-only"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Edit, oldText: "verbs: [get]", newText: "verbs: [get, list]"}
+  base:
+    files:
+      "a.yaml": "apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: kaddie-agent-read\nrules:\n  - {apiGroups: [apps], resources: [deployments], verbs: [get]}\n"
+  namespaces: ["kaddie-system"]
+  files:
+    "a.yaml": "apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: kaddie-agent-read\nrules:\n  - {apiGroups: [apps], resources: [deployments], verbs: [get, list]}\n"
+
+- name: "the read role gains a write"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Edit, oldText: "verbs: [get]", newText: "verbs: [get, patch]"}
+  base:
+    files:
+      "a.yaml": "apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: kaddie-agent-read\nrules:\n  - {apiGroups: [apps], resources: [deployments], verbs: [get]}\n"
+  files:
+    "a.yaml": "apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: kaddie-agent-read\nrules:\n  - {apiGroups: [apps], resources: [deployments], verbs: [get, patch]}\n"
+  declared:
+    - {reason: ReadRoleRule, edit: 0}
+
+- name: "SREConfig gains a repository"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Edit, oldText: "/a', targetBranch: main}\n", newText: "/a', targetBranch: main}\n    - {name: b, url: 'https://git.example.com/b', targetBranch: main}\n"}
+  base:
+    files:
+      "a.yaml": "apiVersion: kaddie.org/v1alpha1\nkind: SREConfig\nmetadata:\n  name: default\nspec:\n  mode: Enabled\n  repositories:\n    - {name: a, url: 'https://git.example.com/a', targetBranch: main}\n"
+  namespaces: ["kaddie-system"]
+  files:
+    "a.yaml": "apiVersion: kaddie.org/v1alpha1\nkind: SREConfig\nmetadata:\n  name: default\nspec:\n  mode: Enabled\n  repositories:\n    - {name: a, url: 'https://git.example.com/a', targetBranch: main}\n    - {name: b, url: 'https://git.example.com/b', targetBranch: main}\n"
+
+- name: "SREConfig changes its mode"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Edit, oldText: "Enabled", newText: "Halted"}
+  base:
+    files:
+      "a.yaml": "apiVersion: kaddie.org/v1alpha1\nkind: SREConfig\nmetadata:\n  name: default\nspec:\n  mode: Enabled\n  repositories:\n    - {name: a, url: 'https://git.example.com/a', targetBranch: main}\n"
+  files:
+    "a.yaml": "apiVersion: kaddie.org/v1alpha1\nkind: SREConfig\nmetadata:\n  name: default\nspec:\n  mode: Halted\n  repositories:\n    - {name: a, url: 'https://git.example.com/a', targetBranch: main}\n"
+  declared:
+    - {reason: KaddieGroup, edit: 0}
+
+- name: "SREConfig gains a repository next to another object"
+  tests: [GT9]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Edit, oldText: "/a', targetBranch: main}\n", newText: "/a', targetBranch: main}\n    - {name: b, url: 'https://git.example.com/b', targetBranch: main}\n"}
+      - {path: "b.yaml", operation: Create, content: "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\n  namespace: payments\ndata:\n  k: x\n"}
+  base:
+    files:
+      "a.yaml": "apiVersion: kaddie.org/v1alpha1\nkind: SREConfig\nmetadata:\n  name: default\nspec:\n  mode: Enabled\n  repositories:\n    - {name: a, url: 'https://git.example.com/a', targetBranch: main}\n"
+  files:
+    "a.yaml": "apiVersion: kaddie.org/v1alpha1\nkind: SREConfig\nmetadata:\n  name: default\nspec:\n  mode: Enabled\n  repositories:\n    - {name: a, url: 'https://git.example.com/a', targetBranch: main}\n    - {name: b, url: 'https://git.example.com/b', targetBranch: main}\n"
+  declared:
+    - {reason: KaddieGroup, edit: 0}

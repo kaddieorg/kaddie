@@ -17,7 +17,7 @@ app.kubernetes.io/name: kaddie-tools
 
 {{/* The mount path of every volume of the pod. */}}
 {{- define "kaddie.tools.mountPaths" -}}
-{{- toJson (dict "config" "/etc/kaddie-tools" "sa-token" "/var/run/secrets/kubernetes.io/serviceaccount" "tls" "/var/run/secrets/kaddie/tls" "redaction-key" "/var/run/secrets/kaddie/redaction" "tmp" "/tmp") -}}
+{{- toJson (dict "config" "/etc/kaddie-tools" "tls" "/var/run/secrets/kaddie/tls" "redaction-key" "/var/run/secrets/kaddie/redaction" "tmp" "/tmp" "git-credentials" "/var/run/secrets/kaddie/git" "git-cache" "/var/cache/kaddie-tools/git") -}}
 {{- end -}}
 
 {{/* config.yaml, the contract pkg/tools/config parses. */}}
@@ -27,7 +27,6 @@ app.kubernetes.io/name: kaddie-tools
   "clusterDomain" $t.clusterDomain
   "defaults" $t.defaults
   "sources" $t.sources
-  "agentRead" (dict "ownership" .Values.agentRead.ownership)
   "proposals" (dict "expirySeconds" .Values.proposals.expirySeconds) -}}
 {{- toYaml $cfg -}}
 {{- end -}}

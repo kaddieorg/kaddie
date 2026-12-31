@@ -110,14 +110,3 @@ func sample(t *testing.T, elem ...string) *unstructured.Unstructured {
 	}
 	return o
 }
-
-// gitopsModes runs f with GitOps off and on.
-func gitopsModes(t *testing.T, f func(t *testing.T, gitops bool, args []string)) {
-	for _, gitops := range []bool{false, true} {
-		name, args := "gitops-off", []string{}
-		if gitops {
-			name, args = "gitops-on", []string{"--set", "gitops.enabled=true"}
-		}
-		t.Run(name, func(t *testing.T) { f(t, gitops, args) })
-	}
-}

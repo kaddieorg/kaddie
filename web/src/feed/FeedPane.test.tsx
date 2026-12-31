@@ -3,7 +3,7 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { apiError, defaultBackend, json, kubeForbidden, renderApp, summary, type FakeBackend } from '../test/harness';
+import { apiError, defaultBackend, json, kubeForbidden, renderApp, sreConfig, SRECONFIG_PATH, summary, type FakeBackend } from '../test/harness';
 
 const TRIGGERS = '/api/k8s/apis/kaddie.org/v1alpha1/sretriggers';
 const DISMISS = '/api/proposals/limit/dismiss';
@@ -170,6 +170,66 @@ describe('what is kept', () => {
   });
 });
 
+describe('the picked card follows the card acted on', () => {
+  const pickedKeys = () => cards().filter((c) => c.classList.contains('picked')).map((c) => c.dataset.key);
+  const creating = () => {
+    const view = proposal('new');
+    const request = { verb: 'create', apiVersion: 'v1', resource: 'configmaps', namespace: 'payments', name: '', body: '{"kind":"ConfigMap","metadata":{"name":"limits"}}' };
+    return { ...view, proposal: { ...view.proposal, spec: { ...view.proposal.spec, api: { requests: [request] } } } };
+  };
+
+  it('moves to another card when its button is pressed, and stays when its own is', async () => {
+    renderApp({ backend: backend() });
+    await read();
+    press(`sel:${WARNING}`);
+    press('prop:limit');
+    press('drawer:feed');
+    expect(pickedKeys()).toEqual(['review:limit']);
+    press('prop:limit');
+    press('drawer:feed');
+    expect(pickedKeys()).toEqual(['review:limit']);
+  });
+
+  it('picks nothing when no card was picked', async () => {
+    renderApp({ backend: backend() });
+    await read();
+    press('prop:limit');
+    press('drawer:feed');
+    expect(pickedKeys()).toEqual([]);
+  });
+
+  it('clears when the other card names no object', async () => {
+    renderApp({ backend: backend().on('GET', '/api/proposals', { items: [creating()] }) });
+    await read();
+    press(`sel:${WARNING}`);
+    press('prop:new');
+    press('drawer:feed');
+    expect(cards()).toHaveLength(2);
+    expect(pickedKeys()).toEqual([]);
+  });
+
+  it.each(['review:limit', WARNING])('clears when a change is dismissed while %s is picked', async (key) => {
+    // The list still has the change, so its card is there to show that it isn't picked.
+    const b = backend().on('POST', DISMISS, { result: 'Dismissed' });
+    renderApp({ backend: b });
+    await read();
+    press(`sel:${key}`);
+    press('dismiss:limit');
+    expect(pickedKeys()).toEqual(['review:limit']);
+    await waitFor(() => expect(pickedKeys()).toEqual([]));
+    expect(cards()).toHaveLength(2);
+  });
+
+  it('stays on a card whose Dismiss failed', async () => {
+    renderApp({ backend: backend().on('POST', DISMISS, () => apiError(409, 'Conflict', 'someone else is applying it')) });
+    await read();
+    press(`sel:${WARNING}`);
+    press('dismiss:limit');
+    await screen.findByText('someone else is applying it');
+    expect(pickedKeys()).toEqual(['review:limit']);
+  });
+});
+
 describe('what a card does', () => {
   it('Investigate pins the card and writes the message, and sends nothing', async () => {
     const b = backend();
@@ -268,6 +328,192 @@ describe('what a card does', () => {
     press('nsclear', pane());
     await read();
     expect(pane().querySelector('.scope')).toBeNull();
+  });
+});
+
+describe('a change that goes through a pull request', () => {
+  const PATCH = proposal('any').proposal.spec.api.requests[0]!;
+  const approval = { phase: 'ReadyForPR', actedBy: 'alice', actedAt: minutesAgo(4) };
+  const render = { phase: 'Rendered', requests: [PATCH] };
+  const edits = [{ operation: 'Edit', path: 'charts/shop/values.yaml', oldText: 'replicas: 2', newText: 'replicas: 3' }];
+  const pr = (url: string) => ({ render, approval, pr: { state: 'Open', number: 12, branch: 'kaddie/u1', url } });
+  const git = (status: object) => {
+    const view = proposal('shop');
+    return { ...view, proposal: { ...view.proposal, spec: { type: 'Git', sessionId: 'ses_1', git: { repository: 'platform', edits } }, status } };
+  };
+  const config = (mode = 'Enabled') => ({
+    metadata: { name: 'default', resourceVersion: '1' },
+    spec: { mode, repositories: [{ name: 'platform', url: 'https://git.example.com/ops/platform.git', targetBranch: 'main' }] },
+  });
+  const serving = (status: object, mode?: string) =>
+    backend()
+      .on('GET', '/api/proposals', { items: [git(status)] })
+      .on('GET', SRECONFIG_PATH, config(mode));
+  const card = () => cards().find((c) => c.dataset.key !== WARNING)!;
+  const buttons = () => [...card().querySelectorAll<HTMLButtonElement>('.acts .btn')].map((b) => `${b.textContent}${b.disabled ? ' (off)' : ''}`);
+
+  it.each<[string, object, string | undefined, string[]]>([
+    ['not rendered yet', {}, undefined, ['Review change', 'Dismiss']],
+    ['not rendered yet while changes are paused', {}, 'ExecutionPaused', ['Review change', 'Dismiss (off)']],
+    ['not rendered yet while Kaddie is halted', {}, 'Halted', ['Review change']],
+    ['waiting for a person', { render: { phase: 'Waiting', reason: 'NoGitCredential' } }, undefined, ['Review change', 'Dismiss']],
+    ['in review', { render }, undefined, ['Review change', 'Dismiss']],
+    ['in review while changes are paused', { render }, 'ExecutionPaused', ['Review change', 'Dismiss (off)']],
+    ['in review while Kaddie is halted', { render }, 'Halted', ['Review change']],
+    ['pull request open', pr('https://git.example.com/ops/platform/pulls/12'), undefined, ['View pull request', 'Open change']],
+    ['pull request not opened', { render, approval, pushFailure: { reason: 'BaseTooOld' } }, undefined, ['Ask Kaddie for a new change', 'Open change']],
+  ])('%s: its buttons', async (_name, status, mode, want) => {
+    renderApp({ backend: serving(status, mode) });
+    await read();
+    await waitFor(() => expect(buttons()).toEqual(want));
+    expect(document.getElementById('n')!.textContent).toBe('2');
+  });
+
+  it('shows the edited files until it is rendered, then what it changes in the cluster', async () => {
+    const b = serving({});
+    const { unmount } = renderApp({ backend: b });
+    await read();
+    await waitFor(() => expect(card().textContent).toContain('Pull request to platform, into main'));
+    expect(card().querySelector('h3')!.textContent).toBe('Edit charts/shop/values.yaml');
+    expect(card().querySelector('pre.diff')).toBeTruthy();
+    unmount();
+
+    renderApp({ backend: serving({ render }).on('GET', '/api/k8s/apis/apps/v1/namespaces/payments/deployments/checkout', { spec: { replicas: 2 } }) });
+    await read();
+    await waitFor(() => expect([...card().querySelectorAll('td')].map((d) => d.textContent)).toEqual(['2', '3']));
+    expect(card().querySelector('pre.diff')).toBeNull();
+  });
+
+  it.each([
+    [{ phase: 'Unrenderable', requests: [PATCH], deployPaths: [{ name: 'eu', rendered: false, reason: 'no such chart' }] }, 'Kaddie couldn’t render this change. eu: no such chart'],
+    [{ phase: 'Failed', reason: 'TooLarge' }, 'TooLarge The rendered result is too large to show.'],
+    [
+      { phase: 'Waiting', reason: 'BranchNotFound', message: 'The repository platform has no branch main.' },
+      'BranchNotFound Kaddie can’t render this change yet. The repository platform has no branch main. Create the branch, or correct the target branch in SREConfig.',
+    ],
+  ])('says why there is no full render: %o', async (partly, line) => {
+    renderApp({ backend: serving({ render: partly }) });
+    await read();
+    await waitFor(() => expect(card().querySelector('.cright .kube')?.textContent).toBe(line));
+  });
+
+  it('reads no object of a long list until its row is opened', async () => {
+    const names = ['a', 'b', 'c', 'd'];
+    const b = serving({ render: { phase: 'Rendered', requests: names.map((name) => ({ ...PATCH, name })) } });
+    names.forEach((n) => b.on('GET', `/api/k8s/apis/apps/v1/namespaces/payments/deployments/${n}`, { spec: { replicas: 2 } }));
+    const reads = () => b.calls.filter((c) => /\/deployments\/[a-d]$/.test(c.path)).map((c) => c.path.slice(-1));
+    renderApp({ backend: b });
+    await read();
+    expect(reads()).toEqual([]);
+    press('fold:req:shop:2');
+    await waitFor(() => expect([...card().querySelectorAll('td')].map((d) => d.textContent)).toEqual(['2', '3']));
+    expect(reads()).toEqual(['c']);
+  });
+
+  const NOT_A_LINK = 'Not a link: this address isn’t a page of the registered repository platform.';
+  it.each([
+    ['https://git.example.com/ops/platform/pulls/12', false],
+    ['https://git.example.net/ops/platform/pulls/12', true],
+    ['https://git.example.com/evil/platform/pulls/12', true],
+    ['javascript:alert(1)', true],
+  ])('an open pull request says its number and address %s, links to it, or warns when the address is not the repository’s: %s', async (url, warns) => {
+    renderApp({ backend: serving(pr(url)) });
+    await read();
+    await waitFor(() => expect(card().textContent).toContain('Target branchmain'));
+    expect(card().textContent).toContain('#12');
+    expect(card().textContent).toContain(url);
+    expect(card().textContent!.includes(NOT_A_LINK)).toBe(warns);
+    expect(card().querySelector('a.btn')?.getAttribute('href') ?? null).toBe(warns ? null : url);
+  });
+
+  it('says that an address can’t be checked when its repository is no longer registered', async () => {
+    renderApp({ backend: serving(pr('https://git.example.com/ops/platform/pulls/12')).on('GET', SRECONFIG_PATH, { ...config(), spec: { mode: 'Enabled' } }) });
+    await read();
+    await waitFor(() => expect(card().querySelector('.cright .kube')?.textContent).toBe('Not a link: platform is no longer registered, so this address can’t be checked.'));
+  });
+
+  it('that was not opened says why, and asks for a new change in the session that drafted it', async () => {
+    const pushFailure = { reason: 'EditsDontApply', details: [{ edit: 0, check: 'OldTextNotFound' }] };
+    const b = serving({ render, approval, pushFailure }).on('POST', '/api/sessions/ses_1/messages', {});
+    renderApp({ backend: b });
+    await read();
+    expect(card().textContent).toContain('The edits no longer fit the files.');
+    expect(card().querySelector('pre')!.textContent).toBe('charts/shop/values.yaml: OldTextNotFound');
+    press('redo:shop');
+    await waitFor(() => expect(b.callsTo('POST', '/api/sessions/ses_1/messages')[0]?.body).toMatchObject({ text: 'The pull request wasn’t opened. Draft a new change.' }));
+  });
+
+  it('is an access request when all it does is let Kaddie read one more type', async () => {
+    const pods = { apiGroups: [''], resources: ['pods'], verbs: ['get', 'list', 'watch'] };
+    const body = JSON.stringify({ rules: [pods, { ...pods, resources: ['nodes'] }] });
+    const role = { ...PATCH, apiVersion: 'rbac.authorization.k8s.io/v1', resource: 'clusterroles', namespace: '', name: 'kaddie-agent-read', body };
+    const b = serving({ render: { phase: 'Rendered', requests: [role] } });
+    b.on('GET', '/api/k8s/apis/rbac.authorization.k8s.io/v1/clusterroles/kaddie-agent-read', { metadata: { name: 'kaddie-agent-read' }, rules: [pods] });
+    renderApp({ backend: b });
+    await read();
+    expect(card().querySelector('.strip b')!.textContent).toBe('Access request');
+    expect(card().querySelector('h3')!.textContent).toBe('Let Kaddie read nodes');
+    expect([...card().querySelectorAll('tr')].map((r) => r.textContent)).toEqual(['API groupcore', 'Resourcenodes', 'Allowsget, list, watch', 'WhereEvery namespace']);
+  });
+
+  it('moves the pick to its card when its button is pressed, and lets go of it once dismissed', async () => {
+    renderApp({ backend: serving({ render }).on('POST', '/api/proposals/shop/dismiss', { result: 'Dismissed' }) });
+    await read();
+    press(`sel:${WARNING}`);
+    press('prop:shop');
+    press('drawer:feed');
+    expect(card().classList.contains('picked')).toBe(true);
+    press('dismiss:shop');
+    await waitFor(() => expect(pane().querySelector('li.card.picked')).toBeNull());
+  });
+});
+
+describe('a repository request', () => {
+  const deployPaths = [
+    { name: 'shop', path: 'charts/shop', tool: 'Helm', namespace: 'payments', extraArgs: ['--set', 'title=My shop'] },
+    { name: 'base', path: 'base', tool: 'Kustomize', extraArgs: ['--enable-helm'] },
+    { name: 'crds', path: 'crds', tool: 'Plain' },
+  ];
+  it.each([
+    [
+      { action: 'Add', name: 'platform', url: 'https://git.example.com/platform.git', targetBranch: 'main', deployPaths: [] },
+      'Register the repository platform',
+      ['Nameplatform', 'Addresshttps://git.example.com/platform.git', 'Target branchmain', 'Deploy pathsNone yet'],
+    ],
+    [
+      { action: 'Set', name: 'platform', deployPaths },
+      'Set the deploy paths of platform',
+      [
+        'Nameplatform',
+        'Deploy pathsshopFolder charts/shop, namespace paymentshelm template . --namespace payments --set \'title=My shop\'' +
+          'baseFolder basekubectl kustomize . --enable-helm' +
+          'crdsFolder crdsPlain YAML files, read as they are',
+      ],
+    ],
+  ])('says what it asks for: $action', async (repository, head, rows) => {
+    renderApp({ backend: backend().on('GET', '/api/proposals', { items: [{ ...proposal('ask', ''), repository }] }) });
+    await read();
+    const card = cards().find((c) => c.dataset.key === 'repo:ask')!;
+    expect(card.querySelector('.strip b')!.textContent).toBe('Repository request');
+    expect(card.querySelector('h3')!.textContent).toBe(head);
+    expect([...card.querySelectorAll('tr')].map((r) => r.textContent)).toEqual(rows);
+    expect([...card.querySelectorAll('.acts .btn')].map((b) => b.textContent)).toEqual(['Review request', 'Dismiss']);
+  });
+
+  const marked = { ...sreConfig('Enabled'), metadata: { name: 'default', labels: { 'kustomize.toolkit.fluxcd.io/name': 'kaddie', 'kustomize.toolkit.fluxcd.io/namespace': 'flux-system' } } };
+  const BY = 'Flux Kustomization (flux-system/kaddie) deploys Kaddie’s settings from git, so a sync may ';
+  const added = { action: 'Add', name: 'platform', url: 'https://git.example.com/platform.git', targetBranch: 'main', deployPaths };
+  it.each<[string, object, string, object, string | null]>([
+    ['open, and marked', marked, '', added, `${BY}remove this entry. Once this is applied, Kaddie drafts a pull request that adds it to the manifest, or tells you that it has to be added there by hand.`],
+    ['open, marked, for a repository that is registered', marked, '', { action: 'Set', name: 'platform', deployPaths }, `${BY}undo this change. Once this is applied, Kaddie drafts a pull request that makes it in the manifest, or tells you that it has to be made there by hand.`],
+    ['open, and not marked', sreConfig('Enabled'), '', added, null],
+    ['failed, and marked', marked, 'Failed', added, null],
+  ])('says that a sync may undo it only while it is open and the settings are deployed from git: %s', async (_, config, phase, repository, note) => {
+    const { services } = renderApp({ backend: backend().on('GET', SRECONFIG_PATH, config).on('GET', '/api/proposals', { items: [{ ...proposal('ask', '', phase), repository }] }) });
+    await read();
+    await waitFor(() => expect(services.data.runState.get().value).toBeDefined());
+    const card = cards().find((c) => c.dataset.key !== WARNING)!;
+    expect(card.querySelector('.kube')?.textContent ?? null).toBe(note);
   });
 });
 

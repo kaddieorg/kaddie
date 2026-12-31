@@ -23,7 +23,6 @@ func chartConfig(t *testing.T) map[string]any {
 		t.Fatal(err)
 	}
 	var values struct {
-		AgentRead map[string]any `json:"agentRead"`
 		Proposals map[string]any `json:"proposals"`
 		Tools     map[string]any `json:"tools"`
 	}
@@ -33,7 +32,6 @@ func chartConfig(t *testing.T) map[string]any {
 	return map[string]any{
 		"defaults":  values.Tools["defaults"],
 		"sources":   values.Tools["sources"],
-		"agentRead": map[string]any{"ownership": values.AgentRead["ownership"]},
 		"proposals": map[string]any{"expirySeconds": values.Proposals["expirySeconds"]},
 	}
 }
@@ -62,14 +60,14 @@ func TestParse_AcceptsWhatTheChartRenders(t *testing.T) {
 		t.Fatalf("the chart's default config is refused: %v", err)
 	}
 	want := config.Limits{Timeout: 10 * time.Second, MaxConcurrent: 4, CallsPerMinute: 60, MaxResultBytes: 65536, MaxResponseBytes: 8388608, MaxArgumentBytes: 16384}
-	if c.Defaults != want || c.ClusterDomain != "cluster.local" || c.AgentRead.Ownership != "cluster" || c.Proposals.Expiry != 0 {
+	if c.Defaults != want || c.ClusterDomain != "cluster.local" || c.Proposals.Expiry != 0 {
 		t.Fatalf("config = %+v", c)
 	}
 }
 
 func TestParse_EmptyFileIsTheDefaults(t *testing.T) {
 	c := mustParse(t, "")
-	if c.Defaults.MaxResultBytes != 65536 || len(c.Sources) != 0 {
+	if c.Defaults.MaxResultBytes != 65536 || len(c.Sources) != 1 || c.Sources[0].Name != "git" {
 		t.Fatalf("config = %+v", c)
 	}
 }
@@ -78,7 +76,6 @@ func TestParse_EmptyFileIsTheDefaults(t *testing.T) {
 const full = `
 clusterDomain: cluster.local
 defaults: { limits: { timeout: 10s, maxConcurrent: 4, callsPerMinute: 60, maxResultBytes: 65536, maxResponseBytes: 8388608, maxArgumentBytes: 16384 } }
-agentRead: { ownership: cluster }
 proposals: { expirySeconds: 3600 }
 sources:
   - name: catalog
@@ -121,7 +118,7 @@ sources:
 
 func TestParse_TheContractShape(t *testing.T) {
 	c := mustParse(t, full)
-	if c.Proposals.Expiry != time.Hour || len(c.Sources) != 2 {
+	if c.Proposals.Expiry != time.Hour || len(c.Sources) != 3 {
 		t.Fatalf("config = %+v", c)
 	}
 	cat, graf := c.Sources[0], c.Sources[1]
@@ -203,8 +200,6 @@ func TestTT5_FileErrorsNameTheKey(t *testing.T) {
 		{"result cap under the marker", `defaults: { limits: { maxResultBytes: 100 } }`, "defaults.limits.maxResultBytes", "at least 1024"},
 		{"no response cap", `defaults: { limits: { maxResponseBytes: 0 } }`, "defaults.limits.maxResponseBytes", "at least 1"},
 		{"no argument cap", `defaults: { limits: { maxArgumentBytes: 0 } }`, "defaults.limits.maxArgumentBytes", "at least 1"},
-		{"unknown ownership", `agentRead: { ownership: both }`, "agentRead.ownership", "cluster or git"},
-		{"git ownership before T12.10", `agentRead: { ownership: git }`, "agentRead.ownership", "T12.10"},
 		{"negative expiry", `proposals: { expirySeconds: -1 }`, "proposals.expirySeconds", "negative"},
 		{"bad cluster domain", `clusterDomain: "Cluster Local"`, "clusterDomain", "DNS name"},
 		{"sources not a list", `sources: { a: { type: mcp } }`, "sources", "must be a list"},
@@ -241,7 +236,8 @@ func withSibling(t *testing.T, doc string) string {
 }
 
 // invalid parses doc and returns what it says of each invalid source, as
-// "name path: problem", and the names of the valid ones.
+// "name path: problem", and the names of the valid ones. The git source, which
+// every config has, isn't among them.
 func invalid(t *testing.T, doc string) (bad []string, ok []string) {
 	t.Helper()
 	c, err := parse(t, doc)
@@ -255,7 +251,9 @@ func invalid(t *testing.T, doc string) (bad []string, ok []string) {
 		bad = append(bad, inv.Name+" "+inv.Err.Path+": "+inv.Err.Problem)
 	}
 	for _, s := range c.Sources {
-		ok = append(ok, s.Name)
+		if s.Name != config.GitName {
+			ok = append(ok, s.Name)
+		}
 	}
 	return bad, ok
 }
@@ -271,8 +269,7 @@ func TestTT5_ASourceErrorMakesOnlyThatSourceInvalid(t *testing.T) {
 		{"bad source name", `sources: [ { name: Grafana_1, type: mcp, url: "https://a.example" } ]`, "sources[0].name", "must match"},
 		{"source name ending in -", `sources: [ { name: a-, type: mcp, url: "https://a.example" } ]`, "sources[0].name", "not ending in -"},
 		{"source name too long", `sources: [ { name: abcdefghijklmnopqrstuvwxy, type: mcp, url: "https://a.example" } ]`, "sources[0].name", "must match"},
-		{"unknown type", `sources: [ { name: a, type: ftp, url: "https://a.example" } ]`, "sources[0].type", "mcp or http"},
-		{"git before v2", `sources: [ { name: a, type: git, url: "https://a.example" } ]`, "sources[0].type", "v2"},
+		{"unknown type", `sources: [ { name: a, type: ftp, url: "https://a.example" } ]`, "sources[0].type", "mcp, http or git"},
 		{"prometheus withdrawn", `sources: [ { name: a, type: prometheus, url: "https://a.example" } ]`, "sources[0].type", "http source"},
 		{"no url", `sources: [ { name: a, type: mcp } ]`, "sources[0].url", "required"},
 		{"not a url scheme", `sources: [ { name: a, type: mcp, url: "ftp://a.example" } ]`, "sources[0].url", "https://"},
@@ -322,8 +319,8 @@ func TestTT5_ASourceErrorMakesOnlyThatSourceInvalid(t *testing.T) {
 		{"header secret without a secret", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { X-A: { secretKey: k } } } ]`, "sources[0].headers.X-A.secretKey", "no secret"},
 		{"header value with newline", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { X-A: { value: "a\nb" } } } ]`, "sources[0].headers.X-A.value", "control"},
 		{"bad header name", `sources: [ { name: a, type: mcp, url: "https://a.example", headers: { "X A": { value: x } } } ]`, "sources[0].headers.X A", "header name"},
-		{"mcp override with request", `sources: [ { name: a, type: mcp, url: "https://a.example", tools: [ { name: t, request: { path: /x } } ] } ]`, "sources[0].tools[0].request", "no request"},
-		{"mcp override with required", `sources: [ { name: a, type: mcp, url: "https://a.example", tools: [ { name: t, required: [x] } ] } ]`, "sources[0].tools[0].required", "no required"},
+		{"mcp override with request", `sources: [ { name: a, type: mcp, url: "https://a.example", tools: [ { name: t, request: { path: /x } } ] } ]`, "sources[0].tools[0].request", "only for http tools"},
+		{"mcp override with required", `sources: [ { name: a, type: mcp, url: "https://a.example", tools: [ { name: t, required: [x] } ] } ]`, "sources[0].tools[0].required", "only for http tools"},
 		{"mcp override without a name", `sources: [ { name: a, type: mcp, url: "https://a.example", tools: [ { description: x } ] } ]`, "sources[0].tools[0].name", "required"},
 		{"mcp overrides naming one tool twice", `sources: [ { name: a, type: mcp, url: "https://a.example", tools: [ { name: t }, { name: t } ] } ]`, "sources[0].tools[1].name", "unique"},
 		{"http short description", httpSource(`{ name: get, description: "Too short.", request: { path: /x } }`), "sources[0].tools[0].description", "at least 20"},
@@ -426,7 +423,7 @@ sources:
   - { name: b, type: mcp, url: "https://b.example", headers: *h, <<: { secret: b-token } }
 defaults: { limits: *lim }
 `)
-	if len(c.Invalid) != 0 || len(c.Sources) != 2 {
+	if len(c.Invalid) != 0 || len(c.Sources) != 3 {
 		t.Fatalf("sources = %+v, invalid = %+v", c.Sources, c.Invalid)
 	}
 	if c.Defaults.MaxConcurrent != 2 || *c.Sources[1].Headers["X-A"].Value != "on" || c.Sources[1].SecretDir == "" {
@@ -468,7 +465,7 @@ func TestTT5_ConflictsMakeEverySourceInvolvedInvalid(t *testing.T) {
 
 func TestParse_InvalidSourcesKeepTheirNameAndPlace(t *testing.T) {
 	c := mustParse(t, `sources: [ { name: ok1, type: mcp, url: "https://a.example" }, { type: mcp }, { name: `+strings.Repeat("x", 100)+` }, { name: ok2, type: mcp, url: "https://b.example" } ]`)
-	if len(c.Sources) != 2 || c.Sources[0].Index != 0 || c.Sources[1].Index != 3 {
+	if len(c.Sources) != 3 || c.Sources[0].Index != 0 || c.Sources[1].Index != 3 {
 		t.Fatalf("sources = %+v", c.Sources)
 	}
 	if len(c.Invalid) != 2 || c.Invalid[0].Index != 1 || c.Invalid[0].Name != "sources[1]" || c.Invalid[1].Index != 2 || c.Invalid[1].Name != strings.Repeat("x", 64) {
@@ -556,5 +553,78 @@ func TestTT20_AnOAuth2Source(t *testing.T) {
 	o := c.Sources[0].Auth.OAuth2
 	if o.TokenURL.String() != "https://idp.example/oauth2/token?tenant=a" || strings.Join(o.Scopes, " ") != "metrics_read logs_read" || o.Audience != "" || o.ClientAuth != config.ClientAuthBasic {
 		t.Errorf("oauth2 = %+v", o)
+	}
+}
+
+// gitOf is the git source of doc, which must be valid.
+func gitOf(t *testing.T, doc string) config.Source {
+	t.Helper()
+	c := mustParse(t, doc)
+	for _, s := range c.Sources {
+		if s.Name == config.GitName {
+			return s
+		}
+	}
+	t.Fatalf("no git source: sources = %+v, invalid = %+v", c.Sources, c.Invalid)
+	return config.Source{}
+}
+
+func TestParse_TheGitSourceNeedsNoEntry(t *testing.T) {
+	s := gitOf(t, `
+defaults: { limits: { timeout: 7s } }
+sources: [ { name: a, type: mcp, url: "https://a.example" } ]`)
+	if s.Type != config.TypeGit || !s.Enabled || s.Limits.Timeout != 7*time.Second || s.Options != (config.GitOptions{MaxFileBytes: 65536, MaxEntries: 1000}) {
+		t.Errorf("git = %+v", s)
+	}
+	if s := gitOf(t, `defaults: { limits: { maxResultBytes: 2048 } }`); s.Options.MaxFileBytes != 2048 {
+		t.Errorf("maxFileBytes = %d, want it held to maxResultBytes", s.Options.MaxFileBytes)
+	}
+}
+
+func TestParse_AGitEntry(t *testing.T) {
+	s := gitOf(t, `
+sources:
+  - name: git
+    type: git
+    enabled: false
+    limits: { timeout: 20s }
+    options: { maxFileBytes: 1000, maxEntries: 5 }
+    tools: [ { name: read_repo_file, description: Reads our repositories., inputs: { path: { pattern: "^deploy/" } } } ]`)
+	if s.Enabled || s.Limits.Timeout != 20*time.Second || s.Options != (config.GitOptions{MaxFileBytes: 1000, MaxEntries: 5}) || len(s.Tools) != 1 {
+		t.Errorf("git = %+v", s)
+	}
+}
+
+// A mistake in the git entry takes the source offline: serving it without
+// the installer's limits would hide the mistake.
+func TestTT5_AMistakeInTheGitEntryTakesTheSourceOffline(t *testing.T) {
+	for _, tc := range []struct{ name, entry, path string }{
+		{"another name", `{ name: repos, type: git }`, ".name"},
+		{"no name", `{ type: git }`, ".name"},
+		{"the name on another type", `{ name: git, type: mcp, url: "https://a.example" }`, ".name"},
+		{"url", `{ name: git, type: git, url: "https://a.example" }`, ".url"},
+		{"secret", `{ name: git, type: git, secret: s }`, ".secret"},
+		{"auth", `{ name: git, type: git, auth: { type: none } }`, ".auth"},
+		{"headers", `{ name: git, type: git, headers: { X-A: { value: x } } }`, ".headers"},
+		{"tls", `{ name: git, type: git, tls: { caSecret: ca } }`, ".tls"},
+		{"unknown option", `{ name: git, type: git, options: { depth: 1 } }`, ".options.depth"},
+		{"no file bytes", `{ name: git, type: git, options: { maxFileBytes: 0 } }`, ".options.maxFileBytes"},
+		{"file bytes over the result limit", `{ name: git, type: git, options: { maxFileBytes: 65537 } }`, ".options.maxFileBytes"},
+		{"no entries", `{ name: git, type: git, options: { maxEntries: 0 } }`, ".options.maxEntries"},
+		{"unknown tool", `{ name: git, type: git, tools: [ { name: push } ] }`, ".tools[0].name"},
+		{"tool listed twice", `{ name: git, type: git, tools: [ { name: read_repo_file }, { name: read_repo_file } ] }`, ".tools[1].name"},
+		{"tool with a request", `{ name: git, type: git, tools: [ { name: read_repo_file, request: { path: / } } ] }`, ".tools[0].request"},
+		{"not JSON", `{ name: git, type: git, limits: { maxConcurrent: .inf } }`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := mustParse(t, "sources:\n  - "+tc.entry)
+			if len(c.Sources) != 0 || len(c.Invalid) != 1 || c.Invalid[0].Err.Path != "sources[0]"+tc.path {
+				t.Errorf("sources = %+v, invalid = %+v, want an error at sources[0]%s", c.Sources, c.Invalid, tc.path)
+			}
+		})
+	}
+	bad, _ := invalid(t, `sources: [ { name: a, type: mcp, url: "https://a.example", options: { maxEntries: 5 } } ]`)
+	if len(bad) != 1 || !strings.HasPrefix(bad[0], "a sources[0].options: ") {
+		t.Errorf("options on an mcp source: invalid = %q", bad)
 	}
 }

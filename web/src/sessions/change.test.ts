@@ -15,6 +15,7 @@ import {
   type ClosedBlock,
   type OpenBlock,
 } from './change';
+import { addedReadType } from './changeWords';
 import { fieldTable } from './fields';
 
 /* Sample changes in the shapes of GET /api/proposals/{name} and its preview. */
@@ -443,7 +444,7 @@ describe('an access request', () => {
 
   it('is granted from the conversation and shows the access it adds', () => {
     const block = open(changeBlock(input(scope, { preview: allOk(1) })));
-    expect(block).toMatchObject({ label: 'Access request', icon: 'key', headline: 'Let Kaddie read poddisruptionbudgets', access: { resource: 'poddisruptionbudgets', allows: 'get, list, watch', where: 'Every namespace' } });
+    expect(block).toMatchObject({ label: 'Access request', icon: 'key', headline: 'Let Kaddie read poddisruptionbudgets', access: { group: 'policy', resource: 'poddisruptionbudgets', allows: 'get, list, watch', where: 'Every namespace' } });
     expect(block.apply.label).toBe('Grant this access');
     expect(block.dryRun?.text).toBe('The cluster would accept this with your permissions.');
     expect(headline(scope, kindOf)).toBe('Let Kaddie read poddisruptionbudgets');
@@ -609,7 +610,68 @@ describe('a large change that stopped', () => {
 });
 
 /* backup, grafana, build, scale: the words a drafted change goes by. */
+describe('the type a Git change lets Kaddie read', () => {
+  const rule = (group: string, resources: string[], verbs = ['get', 'list', 'watch']) => ({ apiGroups: [group], resources, verbs });
+  const live = [rule('', ['pods', 'services']), rule('apps', ['deployments'])];
+  const NODES = rule('', ['nodes']);
+  const patch = (body: object, name = 'kaddie-agent-read') => ({
+    verb: 'patch',
+    apiVersion: 'rbac.authorization.k8s.io/v1',
+    resource: 'clusterroles',
+    name,
+    patchType: 'application/merge-patch+json',
+    body: JSON.stringify(body),
+  });
+  const added = (requests: object[], type = 'Git') =>
+    addedReadType({ metadata: { name: 'read', uid: 'u' }, spec: { type, git: { repository: 'platform', edits: [] } }, status: { render: { phase: 'Rendered', requests } } }, live);
+
+  it('is the one rule that the live role lacks, whatever the order', () => {
+    expect(added([patch({ rules: [rule('apps', ['deployments'], ['watch', 'get', 'list']), NODES, rule('', ['services', 'pods'])] })])).toEqual({ group: '', resource: 'nodes' });
+  });
+
+  it.each<[string, object[]]>([
+    ['adds nothing', [patch({ rules: live })]],
+    ['adds two rules', [patch({ rules: [...live, NODES, rule('batch', ['jobs'])] })]],
+    ['adds a rule for two types', [patch({ rules: [...live, rule('', ['nodes', 'events'])] })]],
+    ['adds a rule that writes', [patch({ rules: [...live, rule('', ['nodes'], ['get', 'list', 'watch', 'delete'])] })]],
+    ['adds a rule for named objects', [patch({ rules: [...live, { ...NODES, resourceNames: ['node-1'] }] })]],
+    ['adds a rule for every group', [patch({ rules: [...live, rule('*', ['nodes'])] })]],
+    ['adds a rule for every type', [patch({ rules: [...live, rule('', ['*'])] })]],
+    ['drops a live rule', [patch({ rules: [live[0]!, NODES] })]],
+    ['changes more of the role', [patch({ metadata: { labels: { a: 'b' } }, rules: [...live, NODES] })]],
+    ['is about another role', [patch({ rules: [...live, NODES] }, 'other')]],
+    ['changes another object', [patch({ rules: [...live, NODES] }), patch({ rules: [] }, 'other')]],
+    ['is not rendered', []],
+  ])('is none for a change that %s', (_, requests) => {
+    expect(added(requests)).toBeUndefined();
+  });
+});
+
 describe('the headline', () => {
+  it.each([
+    ['Rendered', 'Pause changes'],
+    ['Unrenderable', 'Change the mode of default'],
+  ])('says that a Git change only sets the run state when all of it is rendered: %s', (phase, words) => {
+    const requests = [{ ...req('patch', 'sreconfigs', '', 'default'), apiVersion: 'kaddie.org/v1alpha1', patchType: 'application/merge-patch+json', body: '{"spec":{"mode":"ExecutionPaused"}}' }];
+    const { proposal, ...rest } = view('x', []);
+    expect(headline({ ...rest, proposal: { ...proposal, spec: { type: 'Git', git: { repository: 'platform', edits: [] } }, status: { render: { phase, requests } } } }, kindOf)).toBe(words);
+  });
+
+  it.each<['create' | 'patch', object, string]>([
+    ['patch', { spec: { mode: 'ExecutionPaused', reason: 'Bad deploy', changedBy: 'alice' } }, 'Pause changes'],
+    ['patch', { spec: { mode: 'Halted' } }, 'Halt Kaddie'],
+    ['patch', { spec: { mode: 'Enabled' } }, 'Resume Kaddie'],
+    ['patch', { spec: { triggersPaused: true } }, 'Pause automatic sessions'],
+    ['patch', { spec: { triggersPaused: false } }, 'Turn automatic sessions on'],
+    ['patch', [{ op: 'replace', path: '/spec/mode', value: 'Halted' }], 'Halt Kaddie'],
+    ['patch', { spec: { mode: 'ExecutionPaused', triggersPaused: true } }, 'Change sreconfigs default'],
+    ['patch', { metadata: { labels: { a: 'b' } }, spec: { mode: 'ExecutionPaused' } }, 'Change sreconfigs default'],
+    ['create', { spec: { mode: 'Enabled' } }, 'Create sreconfigs default'],
+  ])('names a change of the settings by what it does, when that is all it does: %s %j', (verb, body, words) => {
+    const patchType = verb === 'create' ? '' : Array.isArray(body) ? 'application/json-patch+json' : 'application/merge-patch+json';
+    expect(headline(view('x', [{ ...req('patch', 'sreconfigs', '', 'default'), verb, apiVersion: 'kaddie.org/v1alpha1', patchType, body: JSON.stringify(body) }]), kindOf)).toBe(words);
+  });
+
   const of = (...requests: ReturnType<typeof req>[]) => headline(view('x', requests), kindOf);
 
   it('is built from the verb, kind, name and changed field', () => {
@@ -619,6 +681,19 @@ describe('the headline', () => {
     expect(of(req('patch', 'deployments', 'n', 'a', [['spec.paused', true]]))).toBe('Change Deployment a');
     expect(of(req('create', 'deployments', 'storefront', 'search-cache'), req('create', 'services', 'storefront', 'search-cache'))).toBe('Create Deployment search-cache and 1 more change');
     expect(of(req('delete', 'configmaps', 'n', 'a'))).toBe('Delete ConfigMap a');
+  });
+
+  it.each([
+    [{ action: 'Add', name: 'platform', url: 'https://git.example.com/platform.git', targetBranch: 'main', deployPaths: [] }, 'Register the repository platform', 'Register this repository'],
+    [{ action: 'Set', name: 'platform', deployPaths: [] }, 'Set the deploy paths of platform', 'Set these deploy paths'],
+  ] as const)('names the repository of a repository request, which its block calls one: %o', (repository, words, button) => {
+    const asked = { ...view('x', [req('patch', 'sreconfigs', '', 'default')]), repository: { ...repository, deployPaths: [] } };
+    expect(headline(asked, kindOf)).toBe(words);
+    expect(changeBlock({ name: 'x', view: asked, preview: null, ran: null, live: () => ({ state: 'loading' }), kindOf, siblings: [], me: 'alice', expirySeconds: 0, now: NOW })).toMatchObject({
+      headline: words,
+      label: 'Repository request',
+      apply: { label: button },
+    });
   });
 
   it('uses the resource name for a kind the cluster’s types do not list', () => {

@@ -176,6 +176,10 @@ export function SessionsPage() {
               focus={change ? { name: change, key: location.key } : null}
               actions={{
                 fill,
+                startNew: (text) => {
+                  newSession();
+                  fill(text);
+                },
                 send: (text) => {
                   stick.release();
                   void sender.send(id, text);

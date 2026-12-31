@@ -21,11 +21,17 @@ func TestSourceReasonsAre502AndNotRetryable(t *testing.T) {
 }
 
 func TestCatalogEncodesEmptyListsAsArraysAndCarriesNoHash(t *testing.T) {
-	b, err := json.Marshal(api.Catalog{Tools: []api.ToolDef{}, Deferred: []api.ToolDef{}, Sources: []api.SourceSummary{{Name: "g", Summary: "s"}}, Unavailable: []api.Unavailable{}})
+	b, err := json.Marshal(api.Catalog{Tools: []api.ToolDef{}, Deferred: []api.ToolDef{}, Sources: []api.SourceSummary{{Name: "g", Summary: "s"}}, Unavailable: []api.Unavailable{}, Repositories: []api.Repository{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := string(b); got != `{"tools":[],"deferred":[],"sources":[{"name":"g","summary":"s"}],"unavailable":[]}` || strings.Contains(got, "ash") {
+	if got := string(b); got != `{"tools":[],"deferred":[],"sources":[{"name":"g","summary":"s"}],"unavailable":[],"repositories":[]}` || strings.Contains(got, "ash") {
 		t.Errorf("catalog = %s", got)
+	}
+}
+
+func TestReconcilerManagedIs422AndNotRetryable(t *testing.T) {
+	if status, retryable := api.Status(api.ReasonReconcilerManaged); status != http.StatusUnprocessableEntity || retryable {
+		t.Errorf("ReconcilerManaged = %d, retryable %v", status, retryable)
 	}
 }

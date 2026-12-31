@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Creates the e2e kind cluster with audit logging, a mock OIDC issuer the
-# kube-apiserver trusts and cert-manager (implementation plan T0.2, T0.3, T6.13).
+# kube-apiserver trusts, cert-manager and two of Flux's controllers
+# (implementation plan T0.2, T0.3, T6.13).
 #
 #   kind-up.sh <1.28|latest> [cluster-name]
 #
@@ -46,4 +47,5 @@ kind create cluster --name "$CLUSTER" --config "$(hostpath "$GEN/kind.yaml")" --
 
 bash "$INFRA/issuer-up.sh" "$CLUSTER"
 CERT_MANAGER_VERSION="$CERT_MANAGER_VERSION" bash "$INFRA/cert-manager-up.sh" "$CLUSTER"
+bash "$INFRA/flux-up.sh" "$CLUSTER"
 echo "kind-up: ready. kubectl context kind-$CLUSTER"

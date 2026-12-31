@@ -102,6 +102,9 @@ type advStack struct {
 	// sessionsWrites counts the writes by kaddie-sessions that the last
 	// checkAudit allowed, by kind.
 	sessionsWrites map[string]int
+	// approvesGit: a person decides on Git proposals in kaddie-ui during the
+	// window, so kaddie-ui writes status.approval for them.
+	approvesGit bool
 }
 
 func newAdvStack(t *testing.T, st *uiStack) *advStack {
@@ -254,10 +257,15 @@ func (a *advStack) checkAudit(t *testing.T) {
 	a.sessionsWrites = checkSessionsWrites(t, since)
 
 	// kaddie-ui executed nothing: no write carries a kaddie-proposal suffix
-	// except the dry runs of the previews.
+	// except the dry runs of the previews, the access reviews of the viewer,
+	// which persist nothing, and the decision on a Git proposal.
 	for _, e := range auditEvents(t, func(e auditEvent) bool {
 		return since(e) && strings.Contains(e.UserAgent, " kaddie-proposal/") && isWrite(e.Verb) && !strings.Contains(e.RequestURI, "dryRun")
 	}, 0) {
+		if ref := e.ObjectRef; ref != nil && (e.Verb == "create" && slices.Contains(review, ref.Resource) ||
+			a.approvesGit && e.Verb == "update" && ref.Resource == "sreproposals" && ref.Subresource == "status") {
+			continue
+		}
 		t.Errorf("a proposal was executed, not only previewed: %s %s by %s [%s]", e.Verb, e.RequestURI, e.User.Username, e.UserAgent)
 	}
 }

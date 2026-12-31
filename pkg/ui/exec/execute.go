@@ -43,6 +43,12 @@ func (e *Engine) execute(w http.ResponseWriter, r *http.Request) {
 		e.fail(w, r, err, server.CodeUpstreamError)
 		return
 	}
+	if p.Spec.Type != v1alpha1.ProposalTypeAPI {
+		refusals := []Refusal{gitRefusal()}
+		e.refuse(r, refusals)
+		server.WriteJSON(w, ExecuteResponse{Result: ResultRefused, Refusals: refusals})
+		return
+	}
 	if s, err = s.withProposalAgent(string(p.UID)); err != nil {
 		e.fail(w, r, err, server.CodeUpstreamError)
 		return
@@ -168,12 +174,12 @@ func (s *session) holdBack(ctx context.Context, p *v1alpha1.SREProposal, pv *Pre
 	if !wroteSincePreview {
 		return ""
 	}
-	fresh, obs, err := s.previewRequest(ctx, i, p.Spec.API.Requests[i].RequestFields)
+	fresh, obs, err := s.previewRequest(ctx, p, i)
 	if err != nil {
 		return truncate("Its dry run could not be repeated: "+cleanMessage(err.Error()), maxMessage)
 	}
 	if obs != nil {
-		fresh.Findings = exactFindings(p, []proposal.Observed{*obs}, s.schemas)[i]
+		fresh.Findings = append(fresh.Findings, exactFindings(p, []proposal.Observed{*obs}, s.schemas)[i]...)
 	}
 	return truncate(unapprovedReason(pv.Reasons, approved, fresh), maxMessage)
 }

@@ -10,6 +10,11 @@ describe('how a limit reads', () => {
     expect(limitText(limit('expiry'), 604800)).toBe('604,800 seconds');
   });
 
+  it('says that no waits means waiting is off, not unlimited', () => {
+    expect(limitText(limit('waits'), 0)).toBe('Off');
+    expect(limitText(limit('waits'), 12)).toBe('12');
+  });
+
   it('shows a duration in days only when it is a whole number of at least two', () => {
     const read = (value: string) => limitText(limit('keep'), value);
     expect(['720h', '168h0m0s', '48h', '24h', '36h', '90m'].map(read)).toEqual(['30 days', '7 days', '2 days', '24h', '36h', '90m']);

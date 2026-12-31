@@ -202,6 +202,7 @@ func TestHT18_ProposalOutcomeWhenMatchesEveryOutcomeAndNoOpenProposal(t *testing
 		{"execution not yet set", m("execution", m()), false},
 		{"approved, rendered, pr open", m("render", m("phase", "Rendered"), "approval", m("phase", "ReadyForPR"), "pr", m("state", "Open")), false},
 		{"unrenderable", m("render", m("phase", "Unrenderable")), false},
+		{"render waiting", m("render", m("phase", "Waiting", "reason", "NoGitCredential")), false},
 	}
 	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 	for _, c := range cases {

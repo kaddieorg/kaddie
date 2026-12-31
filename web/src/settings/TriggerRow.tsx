@@ -1,39 +1,34 @@
-/* One trigger: its line, and when it is open its spec, its mode and what can be done with it. */
+/* One trigger: its line, and when it is open its spec, its mode and what Kaddie can be asked to do with it. */
+import { useId } from 'react';
+
 import type { TriggerItem } from '../api/k8s';
 import { ObjectRef } from '../components/ObjectRef';
 import { Text } from '../components/Text';
+import { markWords } from '../data/ownership';
+import { useFeedActions } from '../feed/actions';
 import { subjectOf } from '../feed/feed';
 import { useData } from '../services';
-import { Btn, Failure, Spin } from '../sessions/parts';
+import { Failure } from '../sessions/parts';
 import { useResource } from '../state/resource';
 import { Icon } from '../ui/Icon';
+import type { IconName } from '../ui/icons';
 import { plural } from '../ui/words';
-import { Refused, type Write } from './parts';
-import { triggerOf, type Trigger } from './trigger';
+import { stopOf, WhyOff } from './parts';
+import { deleteAsk, editAsk, modeAsk, triggerOf, type Trigger } from './trigger';
 
 export interface TriggerRowProps {
   item: TriggerItem;
   open: boolean;
-  /** The delete of this trigger waits for its confirmation. */
-  confirming: boolean;
-  denied: boolean;
-  /** The mode or delete write under way from this row. */
-  write: Write;
-  /** The mode being written, while `write` is busy. */
-  writing: 'Shadow' | 'Active' | null;
-  onToggle: () => void;
-  onMode: (mode: 'Shadow' | 'Active') => void;
-  onAsk: (text: string) => void;
-  onConfirm: (confirming: boolean) => void;
-  onDelete: () => void;
+  /** Opens the trigger of this name in place of the one that is open. '' closes it. */
+  onOpen: (name: string) => void;
 }
 
-export function TriggerRow({ item, open, confirming, denied, write, writing, onToggle, onMode, onAsk, onConfirm, onDelete }: TriggerRowProps) {
+export function TriggerRow({ item, open, onOpen }: TriggerRowProps) {
   const t = triggerOf(item);
   const bad = !!t.invalid;
   return (
     <li>
-      <button type="button" className="trow" data-do={`trig:${t.name}`} aria-expanded={open} onClick={onToggle}>
+      <button type="button" className="trow" data-do={`trig:${t.name}`} aria-expanded={open} onClick={() => onOpen(open ? '' : t.name)}>
         <span className={`mode ${bad ? 'bad' : t.mode.toLowerCase()}`}>{bad ? 'Not valid' : t.mode}</span>
         <span className="it">
           <b>
@@ -52,85 +47,87 @@ export function TriggerRow({ item, open, confirming, denied, write, writing, onT
         </span>
         <Icon name="down" className="chev" />
       </button>
-      {open && (
-        <div className="tbody">
-          {t.invalid && (
-            <p className="err" id={`trigwhy-${t.name}`}>
-              <Icon name="bad" />
-              <span>
-                It can’t run until this is fixed:{' '}
-                <code>
-                  <Text value={t.invalid.message ?? ''} />
-                </code>
-              </span>
-            </p>
-          )}
-          <Spec t={t} />
-          <div className="pickmode">
-            <div className="seg" role="group" aria-label={`Mode of ${t.name}`}>
-              {(['Shadow', 'Active'] as const).map((mode) => {
-                /* A trigger that is not valid cannot be made Active (it could never fire). The line above already
-                   says why, so the button points at it and no words are added. Setting one that is Active back to
-                   Shadow stays possible. */
-                const refused = bad && mode === 'Active' && t.mode !== 'Active';
-                return (
-                  <button
-                    key={mode}
-                    type="button"
-                    data-do={`trigmode:${t.name}:${mode}`}
-                    aria-pressed={t.mode === mode}
-                    disabled={denied || write.busy || refused}
-                    aria-describedby={refused ? `trigwhy-${t.name}` : undefined}
-                    aria-busy={writing === mode || undefined}
-                    onClick={() => t.mode !== mode && onMode(mode)}
-                  >
-                    {writing === mode && <Spin />}
-                    {mode}
-                  </button>
-                );
-              })}
-            </div>
-            <p className="soft">
-              {t.mode === 'Shadow'
-                ? 'Shadow: records that this trigger fired without starting an agent session'
-                : t.resumes
-                  ? 'Active: the agent session is resumed when this trigger fires'
-                  : 'Active: a new agent session is started when this trigger fires'}
-            </p>
-          </div>
-          <Refused error={write.error} />
-          {t.own ? (
-            <p className="soft">Kaddie installs this trigger itself, so it can’t be deleted here.</p>
-          ) : confirming ? (
-            <div className="confirm">
-              <p>
-                <b>
-                  Delete <Text value={t.name} />?
-                </b>{' '}
-                It stops watching at once. Sessions it already started are kept.
-              </p>
-              <div className="acts">
-                <Btn act={`trigdelyes:${t.name}`} pri busy={write.busy} onClick={onDelete}>
-                  Delete trigger
-                </Btn>
-                <Btn act="trigdel:" disabled={write.busy} onClick={() => onConfirm(false)}>
-                  Cancel
-                </Btn>
-              </div>
-            </div>
-          ) : (
-            <div className="acts">
-              <Btn act={`trigask:${t.name}`} pri={bad} onClick={() => onAsk(`${bad ? 'Fix' : 'Change'} the trigger ${t.name}: `)}>
-                {bad ? 'Fix with Kaddie' : 'Change with Kaddie'}
-              </Btn>
-              <Btn act={`trigdel:${t.name}`} disabled={denied || write.busy} onClick={() => onConfirm(true)}>
-                Delete
-              </Btn>
-            </div>
-          )}
-        </div>
-      )}
+      {open && <Body t={t} />}
     </li>
+  );
+}
+
+function Body({ t }: { t: Trigger }) {
+  const stop = stopOf(useResource(useData().runState).value);
+  const id = useId();
+  const [invalid, off] = [`${id}invalid`, `${id}off`];
+  const why = stop ? off : undefined;
+  return (
+    <div className="tbody">
+      {t.invalid && (
+        <p className="err" id={invalid}>
+          <Icon name="bad" />
+          <span>
+            It can’t run until this is fixed:{' '}
+            <code>
+              <Text value={t.invalid.message ?? ''} />
+            </code>
+          </span>
+        </p>
+      )}
+      <Spec t={t} />
+      <p className="soft">
+        {t.mode === 'Shadow'
+          ? 'Shadow: records that this trigger fired without starting an agent session'
+          : t.resumes
+            ? 'Active: the agent session is resumed when this trigger fires'
+            : 'Active: a new agent session is started when this trigger fires'}
+      </p>
+      {t.mark && (
+        <p className="soft">
+          <Text value={`Deployed from git by ${markWords(t.mark)}.`} /> A change to it is a pull request, which Kaddie drafts.
+        </p>
+      )}
+      <WhyOff cant="change this trigger" paused id={off} />
+      <div className="acts">
+        <Ask act={`trigask:${t.name}`} message={editAsk(t)} icon="edit" look={t.invalid ? 'pri' : ''} off={!!stop} why={why}>
+          {t.invalid ? 'Fix trigger' : 'Edit trigger'}
+        </Ask>
+        {t.mode === 'Shadow' ? (
+          /* A trigger that is not valid could never fire, so it can't be made Active. The line above says why. */
+          <Ask act={`trigmodeask:${t.name}:Active`} message={modeAsk(t)} icon="bolt" look="t-ok" off={!!stop || !!t.invalid} why={why ?? (t.invalid ? invalid : undefined)}>
+            Make active
+          </Ask>
+        ) : (
+          <Ask act={`trigmodeask:${t.name}:Shadow`} message={modeAsk(t)} icon="eye" look="t-info" off={!!stop} why={why}>
+            Move to shadow mode
+          </Ask>
+        )}
+        {!t.own && (
+          <Ask act={`trigdelask:${t.name}`} message={deleteAsk(t)} icon="trash" look="t-bad" off={!!stop} why={why}>
+            Delete trigger
+          </Ask>
+        )}
+      </div>
+      {t.own && <p className="soft">Kaddie installs this trigger itself, so it can’t be deleted here.</p>}
+    </div>
+  );
+}
+
+interface AskProps {
+  act: string;
+  /** Written into a new conversation, for the person to send. */
+  message: string;
+  icon: IconName;
+  look: '' | 'pri' | 't-ok' | 't-info' | 't-bad';
+  off: boolean;
+  /** The id of the line that says why the button is off. */
+  why: string | undefined;
+  children: string;
+}
+
+function Ask({ act, message, icon, look, off, why, children }: AskProps) {
+  const { compose } = useFeedActions();
+  return (
+    <button type="button" className={look ? `btn ${look}` : 'btn'} data-do={act} disabled={off} aria-describedby={why} onClick={() => compose(message)}>
+      <Icon name={icon} />
+      {children}
+    </button>
   );
 }
 

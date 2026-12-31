@@ -33,6 +33,10 @@ const resourceURL = "urn:kaddie:tool-input.json"
 
 type Schema struct {
 	compiled *jsonschema.Schema
+	// FileText names a top-level argument that quotes files, whose tool judges
+	// the invisible characters in it. Its strings may hold them, and carriage
+	// returns.
+	FileText string
 }
 
 // Compile compiles raw, which must describe an object. It sets
@@ -131,7 +135,7 @@ func (s *Schema) Validate(args json.RawMessage, maxBytes int) error {
 		return &Error{[]string{"/: arguments must be a JSON object"}}
 	}
 	var out []string
-	walk(v, nil, &out)
+	s.walk(v, nil, &out)
 	if len(out) > 0 {
 		return &Error{out}
 	}
@@ -174,16 +178,17 @@ func slicesCompact(s []string) []string {
 	return out
 }
 
-func walk(v any, path []string, out *[]string) {
+func (s *Schema) walk(v any, path []string, out *[]string) {
 	if len(path) >= MaxDepth {
 		if isContainer(v) {
 			*out = append(*out, violation(path, fmt.Sprintf("nested deeper than %d levels", MaxDepth)))
 		}
 		return
 	}
+	fileText := len(path) > 0 && path[0] == s.FileText
 	switch x := v.(type) {
 	case string:
-		if r, bad := forbiddenRune(x); bad {
+		if r, bad := forbiddenRune(x, fileText); bad {
 			*out = append(*out, violation(path, fmt.Sprintf("contains the forbidden character U+%04X", r)))
 		}
 	case map[string]any:
@@ -193,15 +198,15 @@ func walk(v any, path []string, out *[]string) {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			if r, bad := forbiddenRune(k); bad {
+			if r, bad := forbiddenRune(k, false); bad {
 				*out = append(*out, violation(path, fmt.Sprintf("a property name contains the forbidden character U+%04X", r)))
 				continue
 			}
-			walk(x[k], append(path[:len(path):len(path)], k), out)
+			s.walk(x[k], append(path[:len(path):len(path)], k), out)
 		}
 	case []any:
 		for i, e := range x {
-			walk(e, append(path[:len(path):len(path)], fmt.Sprint(i)), out)
+			s.walk(e, append(path[:len(path):len(path)], fmt.Sprint(i)), out)
 		}
 	}
 }
@@ -214,14 +219,14 @@ func isContainer(v any) bool {
 	return false
 }
 
-func forbiddenRune(s string) (rune, bool) {
+func forbiddenRune(s string, fileText bool) (rune, bool) {
 	for i := 0; i < len(s); {
 		r, n := utf8.DecodeRuneInString(s[i:])
 		i += n
-		if r == '\t' || r == '\n' {
+		if r == '\t' || r == '\n' || fileText && r == '\r' {
 			continue
 		}
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Co, r) {
+		if unicode.IsControl(r) || !fileText && (unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Co, r)) {
 			return r, true
 		}
 	}

@@ -6,7 +6,7 @@
 //
 // A problem inside one source makes only that source invalid: Config.Invalid
 // lists it and the registry reports it unavailable with ConfigInvalid. A
-// problem anywhere else (the file, clusterDomain, defaults, agentRead,
+// problem anywhere else (the file, clusterDomain, defaults,
 // proposals) is an error for the whole file. Problems that depend on the far
 // side (a missing Secret, an unreachable server, a schema an MCP server
 // sends) are not structural: the source registry reports them as
@@ -44,6 +44,17 @@ type SourceType string
 const (
 	TypeHTTP SourceType = "http"
 	TypeMCP  SourceType = "mcp"
+	// TypeGit is the built-in source that reads the registered repositories.
+	TypeGit SourceType = "git"
+)
+
+// GitName is the name of the git source, the only one of its type.
+const GitName = "git"
+
+// The tools of the git source.
+const (
+	GitListRepoFiles = "list_repo_files"
+	GitReadRepoFile  = "read_repo_file"
 )
 
 type AuthType string
@@ -70,9 +81,9 @@ type Config struct {
 	ClusterDomain string
 	Defaults      Limits
 	// Sources are the valid sources and Invalid the rest, each in file order.
+	// The git source comes last when the file has no entry for it.
 	Sources   []Source
 	Invalid   []InvalidSource
-	AgentRead AgentRead
 	Proposals Proposals
 }
 
@@ -83,12 +94,9 @@ type InvalidSource struct {
 	// Name is the source's name, cut to catalog.MaxNameBytes, or sources[i]
 	// when it has none.
 	Name string
+	// Type is http or mcp, or empty when the entry doesn't say one of them.
+	Type SourceType
 	Err  *Error
-}
-
-type AgentRead struct {
-	// Ownership is cluster; git arrives with v2.
-	Ownership string
 }
 
 type Proposals struct {
@@ -113,7 +121,7 @@ type Source struct {
 	Type    SourceType
 	Enabled bool
 	// URL is an origin plus an optional base path, with no userinfo, query or
-	// fragment.
+	// fragment; nil for git.
 	URL *url.URL
 	// SecretDir is where the source's Secret is mounted; empty for none.
 	SecretDir string
@@ -121,8 +129,19 @@ type Source struct {
 	Headers   map[string]HeaderValue
 	TLS       TLS
 	Limits    Limits
-	// Tools are the tools of an http source, or the overrides of an mcp source.
+	// Tools are the tools of an http source, or the overrides of an mcp or git
+	// source.
 	Tools []Tool
+	// Options are set for git only.
+	Options GitOptions
+}
+
+// GitOptions are the caps only the git source has.
+type GitOptions struct {
+	// MaxFileBytes is at most the source's MaxResultBytes, so a file is never
+	// cut.
+	MaxFileBytes int
+	MaxEntries   int
 }
 
 // Auth maps each credential field to a key of the source's Secret: token for
@@ -161,10 +180,10 @@ type Tool struct {
 	Name        string
 	Description string
 	// Inputs are JSON Schema properties: for http they define the tool's
-	// inputs, for mcp they are an overlay on the server's schema.
+	// inputs, for mcp and git they are an overlay on the tool's own schema.
 	Inputs   map[string]json.RawMessage
 	Required []string
-	// Request is an http tool's request; nil for mcp.
+	// Request is an http tool's request; nil for the other types.
 	Request *Request
 }
 
@@ -197,6 +216,8 @@ var defaultLimits = Limits{
 	Timeout: 10 * time.Second, MaxConcurrent: 4, CallsPerMinute: 60,
 	MaxResultBytes: 64 << 10, MaxResponseBytes: 8 << 20, MaxArgumentBytes: 16 << 10,
 }
+
+var defaultGitOptions = GitOptions{MaxFileBytes: 64 << 10, MaxEntries: 1000}
 
 const (
 	defaultClusterDomain = "cluster.local"
@@ -366,9 +387,6 @@ type rawConfig struct {
 		Limits rawLimits `json:"limits"`
 	} `json:"defaults"`
 	Sources   []json.RawMessage `json:"sources"`
-	AgentRead struct {
-		Ownership *string `json:"ownership"`
-	} `json:"agentRead"`
 	Proposals struct {
 		ExpirySeconds *int `json:"expirySeconds"`
 	} `json:"proposals"`
@@ -396,6 +414,12 @@ type rawSource struct {
 	TLS     *rawTLS              `json:"tls"`
 	Limits  rawLimits            `json:"limits"`
 	Tools   []rawTool            `json:"tools"`
+	Options *rawGitOptions       `json:"options"`
+}
+
+type rawGitOptions struct {
+	MaxFileBytes *int `json:"maxFileBytes"`
+	MaxEntries   *int `json:"maxEntries"`
 }
 
 type rawAuth struct {
@@ -442,7 +466,7 @@ type rawRef struct {
 }
 
 func (r *rawConfig) resolve() (*Config, error) {
-	c := &Config{ClusterDomain: defaultClusterDomain, AgentRead: AgentRead{Ownership: "cluster"}}
+	c := &Config{ClusterDomain: defaultClusterDomain}
 	if r.ClusterDomain != nil {
 		c.ClusterDomain = *r.ClusterDomain
 		if !dnsName.MatchString(c.ClusterDomain) {
@@ -452,16 +476,6 @@ func (r *rawConfig) resolve() (*Config, error) {
 	var err error
 	if c.Defaults, err = r.Defaults.Limits.resolve("defaults.limits", defaultLimits); err != nil {
 		return nil, err
-	}
-	if o := r.AgentRead.Ownership; o != nil {
-		c.AgentRead.Ownership = *o
-	}
-	switch c.AgentRead.Ownership {
-	case "cluster":
-	case "git":
-		return nil, bad("agentRead.ownership", "git ownership arrives with v2 (implementation plan T12.10); until then propose_read builds only cluster-mode read proposals")
-	default:
-		return nil, bad("agentRead.ownership", "must be cluster or git, got %q", c.AgentRead.Ownership)
 	}
 	if e := r.Proposals.ExpirySeconds; e != nil {
 		if *e < 0 {

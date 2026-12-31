@@ -5,7 +5,8 @@ import { isApiError } from '../api/errors';
 import type { SessionSummary, WireRecord } from '../api/types';
 import { Text } from '../components/Text/Text';
 import { routes } from '../routes';
-import { useSessionsApi } from '../services';
+import { useData, useSessionsApi } from '../services';
+import { useResource } from '../state/resource';
 import { Icon } from '../ui/Icon';
 import { changeSummary } from './change';
 import { deletion, details, NO_CASE_FILE } from './details';
@@ -14,8 +15,10 @@ import { useChange, useMe, useOpenChanges } from './useChange';
 
 function ChangeLink({ sid, name }: { sid: string; name: string }) {
   const navigate = useNavigate();
-  const { block } = useChange(name, false, null);
-  if (!block || block.state === 'gone' || block.state === 'git') return null;
+  const isGit = useResource(useData().proposal(name)).value?.proposal.spec.type === 'Git';
+  /* What the cluster holds now comes with the preview of a Git change. */
+  const { block } = useChange(name, isGit, null);
+  if (!block || block.state === 'gone') return null;
   const line = changeSummary(block);
   return (
     <li>
@@ -53,7 +56,7 @@ function Delete({ summary, onDeleted }: { summary: SessionSummary; onDeleted: (s
   const [asking, setAsking] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const { allowed, why } = deletion(summary.proposals.filter((p) => open.has(p)).length);
+  const { allowed, why } = deletion(summary.proposals.flatMap((p) => open.get(p) ?? []));
 
   const remove = async () => {
     setDeleting(true);

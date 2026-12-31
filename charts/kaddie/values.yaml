@@ -4,11 +4,6 @@
 # every component treats as Halted; the install notes print the command that
 # creates it (base §4.3).
 
-gitops:
-  # Adds the GitOps write path: kaddie-git-writer and kaddie-renderer, their
-  # ServiceAccounts and roles.
-  enabled: false
-
 rbac:
   # Subjects bound to the kaddie-operator ClusterRole, for example
   #   - kind: Group
@@ -18,13 +13,12 @@ rbac:
   operators: []
 
 agentRead:
-  # Who owns the rules of the kaddie-agent-read ClusterRole (base §5.4.2).
-  # "cluster": the chart renders the role on first install only, annotated
-  # helm.sh/resource-policy: keep, so rules added later survive upgrades and
-  # uninstall. "git" ownership arrives with implementation plan T12.10.
-  ownership: cluster
-  # Extra read rules added at install time, as {group, resource} pairs,
-  # for example {group: cert-manager.io, resource: certificates}.
+  # Read rules added to the shipped ones in the kaddie-agent-read ClusterRole,
+  # as {group, resource} pairs, for example
+  # {group: cert-manager.io, resource: certificates}.
+  # Installed by hand, the chart renders the role on first install only, so
+  # rules added in the cluster survive upgrades and uninstall. Under Argo CD or
+  # Flux it renders the role on every sync (base §5.4.2).
   extraResources: []
 
 tls:
@@ -43,7 +37,7 @@ tls:
 
 networkPolicy:
   # Namespace allowed to scrape the metrics port of every component. One value
-  # for all four NetworkPolicies.
+  # for every NetworkPolicy.
   metricsNamespaceSelector:
     matchLabels:
       kubernetes.io/metadata.name: monitoring
@@ -55,6 +49,13 @@ proposals:
   # with some requests already applied never expires. Rendered into every
   # component that reads proposals (Session Store §4).
   expirySeconds: 0
+
+# The Secret holding the git credentials: one key per git host, named after the
+# host without a port, whose value is a token for it. kaddie-tools reads the
+# registered repositories with it, and kaddie-git-adapter renders the proposed
+# changes. The chart never creates it. Both run without it, and see a change to
+# it without a restart.
+gitCredentialsSecretName: kaddie-git-credentials
 
 sessions:
   # Renders the kaddie-sessions Deployment and its Service, ConfigMap,
@@ -238,6 +239,14 @@ agent:
     wallClock: 20m
     maxProposals: 3
     maxReadProposals: 10
+    # To follow something slow, such as a rollout, the agent can end its run
+    # and be woken in the same session later. maxWaits is how often it may do
+    # that in a row before a new message or signal. 0 turns waiting off; it
+    # does not mean unlimited. Each wake counts toward
+    # sessions.budgets.global.triggered.maxRunsPerDay.
+    maxWaits: 12
+    # The longest single wait, in whole minutes, from 1m to 24h.
+    maxWait: 30m
 
 tools:
   # Renders the kaddie-tools Deployment and its Service, ConfigMap and
@@ -267,12 +276,15 @@ tools:
   # The cluster's DNS domain. An http:// source URL is allowed only for a host
   # ending in .svc or .svc.<clusterDomain>; every other host needs https://.
   clusterDomain: cluster.local
+  gitCache:
+    # Size of the emptyDir that holds the git trees kaddie-tools fetches, per
+    # replica. One fetch may take up to 40 percent of it, and at most 256 MiB.
+    sizeLimit: 1Gi
   # Rendered into /etc/kaddie-tools/config.yaml. A change to defaults or
   # sources reloads in place within about a minute, with no rollout, except
   # one that adds or removes a Secret volume (docs/tools.md).
   defaults:
-    # Every source inherits these unless its own limits set them. The chart
-    # writes each source's limits out in full.
+    # Every source inherits these unless its own limits set them.
     limits:
       timeout: 10s                # per call, connect to last byte
       maxConcurrent: 4            # calls in flight to one source, per replica
@@ -288,7 +300,7 @@ tools:
   #     enabled: true           # false keeps the entry but serves no tools
   #     url: https://catalog.internal/api   # origin plus an optional base path
   #     secret: tools-catalog   # the source's one Secret in kaddie-system, mounted at /var/run/secrets/kaddie/sources/<name>/
-  #     auth:                   # none (the default), bearer {keys: {token}} or basic {keys: {username, password}}
+  #     auth:                   # none (the default), bearer {keys: {token}}, basic {keys: {username, password}} or oauth2 (docs/tools.md)
   #       type: bearer
   #       keys: { token: token }            # credential field -> key in secret, always written out
   #     headers:                # a fixed value or a key in secret; never Authorization, Host or Mcp-*
@@ -299,6 +311,60 @@ tools:
   #     limits: { timeout: 15s }            # overrides defaults.limits for this source
   #     tools: []               # http: the tools that exist; mcp: optional overrides of the server's tools
   sources: []
+
+gitAdapter:
+  # Renders the kaddie-git-adapter Deployment and its ConfigMap and
+  # NetworkPolicy. It shows what a Git proposal would change in the cluster,
+  # and does nothing while SREConfig registers no repository. false only
+  # leaves it out, for tests of the rest of the chart.
+  enabled: true
+  # One replica leads and the others stand by.
+  replicas: 2
+  # Both containers run this image. Pinned by digest. The all-zero digest is a
+  # placeholder that renders but pulls nothing: set the real digest at install
+  # time.
+  image:
+    repository: ghcr.io/kaddieorg/kaddie-git-adapter
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  imagePullPolicy: IfNotPresent
+  # Of the controller container. The render-sandbox container is limited to
+  # 1 CPU and limits.memory.
+  resources: {}
+  networkPolicy:
+    # The only destinations of the pod besides cluster DNS. The defaults allow
+    # any address on the usual ports: narrow them to the control plane and to
+    # your git hosts, so that nothing a repository contains can reach another
+    # address.
+    kubeAPIServer:
+      cidrs: [0.0.0.0/0]
+      ports: [443, 6443]
+    gitHosts:
+      cidrs: [0.0.0.0/0]
+      ports: [443]
+
+  # Rendered into /etc/kaddie-git-adapter/config.yaml.
+  limits:
+    # Per render of one deploy path. A render over one is cut off, and the
+    # proposal's preview is recorded as Failed (SandboxLimit).
+    timeout: 60s
+    # Also the memory limit of the render-sandbox container, which keeps 64 MiB
+    # of it for itself.
+    memory: 512Mi
+    outputBytes: 10485760       # 10 MiB of manifests
+    objects: 5000
+    # Of a repository's tree. The clone and two copies of it share a volume of
+    # 1 GiB.
+    repoBytes: 268435456        # 256 MiB
+    repoFiles: 50000
+  # A preview over one of these is recorded as Failed (TooLarge). They can only
+  # be lowered: the CRD allows no more.
+  maxRequests: 200
+  maxRenderBytes: 524288
+  # Render a proposal again when its repository entry or deploy paths change
+  # while it awaits approval.
+  rerenderOnConfigChange: true
+  # How often open pull requests are checked again, 1-60.
+  recheckIntervalMinutes: 15
 
 ui:
   # Renders the kaddie-ui Deployment and its Service, ConfigMap and (with

@@ -11,6 +11,13 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/session"
 )
 
+// readProposeArgs asks to read one type, and readSpec is the spec of the
+// proposal that comes of it.
+const (
+	readProposeArgs = `{"requests":[{"verb":"patch","apiVersion":"rbac.authorization.k8s.io/v1","resource":"clusterroles","name":"kaddie-agent-read","patchType":"application/json-patch+json","body":"[{\"op\":\"add\",\"path\":\"/rules/-\",\"value\":{\"apiGroups\":[\"batch\"],\"resources\":[\"jobs\"],\"verbs\":[\"get\",\"list\",\"watch\"]}}]"}],"justification":"scale it up"}`
+	readSpec        = `{"type":"Api","api":` + readProposeArgs + `}`
+)
+
 func TestApplyFoldsCountersAttributionCaseFileAndProposals(t *testing.T) {
 	st := NewState("ses_1", "run_2")
 	seq := uint64(0)
@@ -29,16 +36,16 @@ func TestApplyFoldsCountersAttributionCaseFileAndProposals(t *testing.T) {
 	add("run_1", session.TypeContextAssembled, session.ContextAssembledData{})
 	// this run
 	add("run_2", session.TypeLLMTurn, session.LLMTurn{InputTokens: 10, OutputTokens: 2, ToolCalls: []session.ToolCallRef{
-		{ID: "b", Name: "propose_read", Arguments: json.RawMessage(`{}`)}, {ID: "c", Name: "propose", Arguments: json.RawMessage(`{}`)},
+		{ID: "b", Name: "propose", Arguments: json.RawMessage(readProposeArgs)}, {ID: "c", Name: "propose", Arguments: json.RawMessage(`{}`)},
 	}})
-	add("run_2", session.TypeToolCall, session.ToolCallData{CallID: "b", Tool: "propose_read", Namespaces: []string{"beta"}})
-	add("run_2", session.TypeProposalCreated, session.ProposalCreatedData{Name: "p-2", Spec: json.RawMessage(`{"type":"Api"}`)})
+	add("run_2", session.TypeToolCall, session.ToolCallData{CallID: "b", Tool: "propose", Namespaces: []string{"beta"}})
+	add("run_2", session.TypeProposalCreated, session.ProposalCreatedData{Name: "p-2", Spec: json.RawMessage(readSpec)})
 	add("run_2", session.TypeToolResult, session.ToolResultData{CallID: "b", Outcome: session.ToolOutcomeOk, Content: "made"})
 	add("run_2", session.TypeToolCall, session.ToolCallData{CallID: "c", Tool: "propose"})
 	add("run_2", session.TypeProposalCreated, session.ProposalCreatedData{Name: "p-3", Spec: json.RawMessage(`{"type":"Api"}`)})
 	add("run_2", session.TypeToolResult, session.ToolResultData{CallID: "c", Outcome: session.ToolOutcomeOk})
 	// recorded by reconciliation, with no call announcing it
-	add("run_2", session.TypeProposalCreated, session.ProposalCreatedData{Name: "p-4", Spec: json.RawMessage(`{"type":"Api","api":{"requests":[{"resource":"clusterroles","name":"kaddie-agent-read"}]}}`)})
+	add("run_2", session.TypeProposalCreated, session.ProposalCreatedData{Name: "p-4", Spec: json.RawMessage(readSpec)})
 	add("run_2", session.TypeBudgetHit, session.BudgetHitData{Budget: "maxTurns", Limit: 20})
 
 	want := Counters{Turns: 1, ToolCalls: 2, InputTokens: 10, Proposals: 1, ReadProposals: 2}

@@ -26,6 +26,8 @@ export interface LastRun {
   reason: string;
   endedAt: string;
   summary: string;
+  /** When a run that ended with a wait is followed by the next one. */
+  wakeAt?: string;
 }
 
 export interface SessionSummary {
@@ -124,7 +126,6 @@ export interface PublicConfig {
   maxConcurrentPreviews: number;
   clientErrorReporting: boolean;
   proposalExpirySeconds: number;
-  agentReadOwnership: string;
   recurrenceThreshold?: number;
   version: string;
 }

@@ -27,6 +27,8 @@ type fakeKube struct {
 	status int
 	list   v1alpha1.SREProposalList
 	one    *v1alpha1.SREProposal
+	// config answers a read of SREConfig; a nil one is missing.
+	config func() (status int, body []byte)
 }
 
 func (f *fakeKube) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -42,6 +44,10 @@ func (f *fakeKube) RoundTrip(req *http.Request) (*http.Response, error) {
 		body, _ = json.Marshal(f.list)
 	case strings.Contains(req.URL.Path, "/sreproposals/") && f.one != nil:
 		body, _ = json.Marshal(f.one)
+	case strings.HasSuffix(req.URL.Path, "/sreconfigs/default") && f.config != nil:
+		status, body = f.config()
+	case strings.HasSuffix(req.URL.Path, "/selfsubjectaccessreviews"):
+		body = []byte(`{"status":{"allowed":true}}`)
 	default:
 		status = http.StatusNotFound
 	}
@@ -154,6 +160,56 @@ func TestT11_GetFlagsOneProposalAndDoesNotCountTheMetric(t *testing.T) {
 	}
 }
 
+func TestListSaysWhichChangesAreRepositoryRequests(t *testing.T) {
+	const (
+		shopPath = `{"name":"shop","path":"apps/shop","tool":"Helm","namespace":"shop","extraArgs":["--values","prod.yaml"]}`
+		docsPath = `{"name":"docs","path":".","tool":"Plain"}`
+		add      = `{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[` + shopPath + `,` + docsPath + `]}}`
+		test     = `{"op":"test","path":"/spec/repositories/1/name","value":"shop"}`
+		set      = `{"op":"replace","path":"/spec/repositories/1/deployPaths","value":[` + shopPath + `]}`
+		pause    = `{"op":"replace","path":"/spec/mode","value":"ExecutionPaused"}`
+	)
+	tests := []struct {
+		name, patchType, body string
+		want                  string // the JSON of repository, or "" for none
+	}{
+		{"adds an entry", "json-patch", `[` + add + `]`,
+			`{"action":"Add","name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[` + shopPath + `,` + docsPath + `]}`},
+		{"sets the deploy paths of an entry", "json-patch", `[` + test + `,` + set + `]`,
+			`{"action":"Set","name":"shop","deployPaths":[` + shopPath + `]}`},
+		{"removes every deploy path of an entry", "json-patch", `[` + test + `,{"op":"replace","path":"/spec/repositories/1/deployPaths","value":[]}]`,
+			`{"action":"Set","name":"shop","deployPaths":[]}`},
+		{"changes the mode", "json-patch", `[` + pause + `]`, ""},
+		{"adds an entry and changes the mode", "json-patch", `[` + add + `,` + pause + `]`, ""},
+		{"adds two entries", "json-patch", `[` + add + `,` + add + `]`, ""},
+		{"removes an entry", "json-patch", `[{"op":"remove","path":"/spec/repositories/1"}]`, ""},
+		{"changes the target branch of an entry", "json-patch", `[` + test + `,{"op":"replace","path":"/spec/repositories/1/targetBranch","value":"prod"}]`, ""},
+		{"sets deploy paths without testing the name", "json-patch", `[` + set + `]`, ""},
+		{"replaces the list with a merge patch", "merge-patch", `{"spec":{"repositories":[{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main"}]}}`, ""},
+	}
+	f := &fakeKube{}
+	for _, tt := range tests {
+		p := named("change", "")
+		p.Spec.API.Requests = []v1alpha1.APIRequest{{RequestFields: v1alpha1.RequestFields{
+			Verb: v1alpha1.RequestVerbPatch, APIVersion: "kaddie.org/v1alpha1", Resource: "sreconfigs", Name: "default",
+			PatchType: v1alpha1.PatchType("application/" + tt.patchType + "+json"), Body: tt.body,
+		}}}
+		f.list.Items = append(f.list.Items, *p)
+	}
+	_, _, h := newFakeEngine(f)
+	var got struct {
+		Items []struct{ Repository json.RawMessage }
+	}
+	if rr := serve(h, "/api/proposals", "t"); json.Unmarshal(rr.Body.Bytes(), &got) != nil || len(got.Items) != len(tests) {
+		t.Fatalf("status %d: %s", rr.Code, rr.Body)
+	}
+	for i, tt := range tests {
+		if repository := string(got.Items[i].Repository); repository != tt.want {
+			t.Errorf("a change that %s: repository = %s, want %s", tt.name, repository, tt.want)
+		}
+	}
+}
+
 func TestT11_ListCachesNothingAcrossRequests(t *testing.T) {
 	f := &fakeKube{list: v1alpha1.SREProposalList{Items: []v1alpha1.SREProposal{*named("a", secretCreate)}}}
 	_, _, h := newFakeEngine(f)
@@ -174,14 +230,15 @@ func TestUIExec_GitProposalWithAFailedRenderIsHighRisk(t *testing.T) {
 	git := func(phase v1alpha1.RenderPhase, push bool) *v1alpha1.SREProposal {
 		p := &v1alpha1.SREProposal{ObjectMeta: metav1.ObjectMeta{Name: "g", Namespace: "kaddie-system"}}
 		p.Spec.Type = v1alpha1.ProposalTypeGit
-		p.Spec.Git = &v1alpha1.GitProposal{Repository: "r", BaseSHA: strings.Repeat("a", 40), Edits: []v1alpha1.GitEdit{{Path: "a.yaml", Operation: "replace"}}}
+		p.Spec.Git = &v1alpha1.GitProposal{Repository: "r", BaseSHA: strings.Repeat("a", 40), Edits: []v1alpha1.GitEdit{{Path: "a.yaml", Operation: v1alpha1.EditOperationDelete}}}
 		p.Status.Render = &v1alpha1.RenderStatus{Phase: phase}
 		if push {
 			p.Status.PushFailure = &v1alpha1.PushFailure{}
 		}
 		return p
 	}
-	f := &fakeKube{list: v1alpha1.SREProposalList{Items: []v1alpha1.SREProposal{*git("Failed", false), *git("Rendered", false), *git("Rendered", true)}}}
+	f := &fakeKube{config: registering(v1alpha1.Repository{Name: "r"}),
+		list: v1alpha1.SREProposalList{Items: []v1alpha1.SREProposal{*git("Failed", false), *git("Rendered", false), *git("Rendered", true)}}}
 	_, m, h := newFakeEngine(f)
 	var got ProposalListResponse
 	_ = json.Unmarshal(serve(h, "/api/proposals", "t").Body.Bytes(), &got)
@@ -191,7 +248,7 @@ func TestUIExec_GitProposalWithAFailedRenderIsHighRisk(t *testing.T) {
 	if got.Items[1].HighRisk || got.Items[2].HighRisk {
 		t.Error("a rendered proposal, or a push failure, is not high risk")
 	}
-	if n := testutil.ToFloat64(m.HighRisk.WithLabelValues("Git", reasonRenderFailed)); n != 1 {
+	if n := testutil.ToFloat64(m.HighRisk.WithLabelValues("Git", ReasonRenderFailed)); n != 1 {
 		t.Errorf("Git/RenderFailed = %v, want 1", n)
 	}
 }
@@ -233,16 +290,19 @@ func TestUT13_ListFlagAgreesWithKaddieToolsOnTheConformanceVectors(t *testing.T)
 		t.Fatal(err)
 	}
 	s := &session{schemas: schema.Vendored()}
+	reg := registrations{repositories: []v1alpha1.Repository{{Name: "platform"}}}
 	engine := conformance.Engine{
-		Static: func(p *v1alpha1.SREProposal) []proposal.Finding { return s.viewOf(p.DeepCopy()).Static },
-		Exact:  uiEngine().Exact,
+		Static: func(p *v1alpha1.SREProposal) []proposal.Finding {
+			return withoutEdits(s.viewOf(p.DeepCopy(), reg).Static)
+		},
+		Exact: uiEngine().Exact,
 	}
 	for _, v := range vectors {
 		t.Run(v.Name, func(t *testing.T) {
 			for _, d := range conformance.Check(v, engine) {
 				t.Error(d)
 			}
-			view := s.viewOf(v.Proposal.DeepCopy())
+			view := s.viewOf(v.Proposal.DeepCopy(), reg)
 			if want := len(v.Static) > 0 || hasRenderFailed(&v.Proposal); view.HighRisk != want {
 				t.Errorf("highRisk = %v, want %v", view.HighRisk, want)
 			}

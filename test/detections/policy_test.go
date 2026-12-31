@@ -143,7 +143,7 @@ func TestAuditPolicy_TheDeployPolicyRecordsWhatTheRulesRead(t *testing.T) {
 		raw, _ := os.ReadFile(testutil.Path("deploy", "detections", "sigma", file))
 		if strings.Contains(string(raw), "requestObject.") && r.LogSource.Product == "kubernetes" {
 			switch specID(t, r) {
-			case "D11", "UD5":
+			case "D11", "UD5", "GD1", "GD8":
 			default:
 				t.Errorf("%s reads requestObject but is not one the audit-policy docs say needs it", file)
 			}

@@ -1,0 +1,289 @@
+- name: "an edit keeps comments and whitespace"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Edit, oldText: "b: 1", newText: "b: 2"}
+  base:
+    files:
+      "a.yaml": "# keep\na: 1   # this\nb: 1\n"
+  files:
+    "a.yaml": "# keep\na: 1   # this\nb: 2\n"
+
+- name: "oldText that doesn't occur"
+  tests: [GT13]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Edit, oldText: "c: 1", newText: "c: 2"}
+  base:
+    files:
+      "a.yaml": "# keep\na: 1   # this\nb: 1\n"
+  refused: {reason: NoMatch, edit: 0}
+
+- name: "oldText that occurs twice"
+  tests: [GT13]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Edit, oldText: ": 1", newText: ": 2"}
+  base:
+    files:
+      "a.yaml": "# keep\na: 1   # this\nb: 1\n"
+  refused: {reason: SeveralMatches, edit: 0}
+
+- name: "oldText that overlaps itself"
+  tests: [GT13]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.txt", operation: Edit, oldText: "aa", newText: "b"}
+  base:
+    files:
+      "a.txt": "aaa"
+  refused: {reason: SeveralMatches, edit: 0}
+
+- name: "empty oldText"
+  tests: [GT13]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.txt", operation: Edit, oldText: "", newText: "b"}
+  base:
+    files:
+      "a.txt": ""
+  refused: {reason: SeveralMatches, edit: 0}
+
+- name: "line endings must match"
+  tests: [GT13]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.txt", operation: Edit, oldText: "a\nb", newText: "c"}
+  base:
+    files:
+      "a.txt": "a\r\nb"
+  refused: {reason: NoMatch, edit: 0}
+
+- name: "the second edit fails"
+  tests: [GT13]
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Edit, oldText: "b: 1", newText: "b: 2"}
+      - {path: "b.yaml", operation: Edit, oldText: "x", newText: "y"}
+  base:
+    files:
+      "a.yaml": "# keep\na: 1   # this\nb: 1\n"
+      "b.yaml": "a: 1\n"
+  refused: {reason: NoMatch, edit: 1}
+
+- name: "Edit of a missing file"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "n.yaml", operation: Edit, oldText: "a", newText: "b"}
+  base:
+    files:
+      "a.yaml": "# keep\na: 1   # this\nb: 1\n"
+  refused: {reason: FileMissing, edit: 0}
+
+- name: "Edit of a directory"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "d", operation: Edit, oldText: "a", newText: "b"}
+  base:
+    files:
+      "d/a": "a"
+  refused: {reason: NotAFile, edit: 0}
+
+- name: "Edit of a symlink"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "l", operation: Edit, oldText: "a", newText: "b"}
+  base:
+    symlinks: ["l"]
+  refused: {reason: NotAFile, edit: 0}
+
+- name: "Edit of an encrypted file"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "s", operation: Edit, oldText: "a", newText: "b"}
+  base:
+    encrypted: ["s"]
+  refused: {reason: EncryptedFile, edit: 0}
+
+- name: "Edit of a binary file"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "s", operation: Edit, oldText: "a", newText: "b"}
+  base:
+    binary: ["s"]
+  refused: {reason: BinaryFile, edit: 0}
+
+- name: "Edit of a large file"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "s", operation: Edit, oldText: "a", newText: "b"}
+  base:
+    tooLarge: ["s"]
+  refused: {reason: FileTooLarge, edit: 0}
+
+- name: "Edit that breaks a YAML file"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Edit, oldText: "b: 1", newText: "b: [1"}
+  base:
+    files:
+      "a.yaml": "# keep\na: 1   # this\nb: 1\n"
+  refused: {reason: NoLongerParses, edit: 0}
+
+- name: "Edit of a template that never parsed"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "t.yaml", operation: Edit, oldText: "a: 1", newText: "a: 2"}
+  base:
+    files:
+      "t.yaml": "{{ if .x }}\na: 1\n{{ end }}\n"
+  files:
+    "t.yaml": "{{ if .x }}\na: 2\n{{ end }}\n"
+
+- name: "Edit of text that isn't YAML"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "README.md", operation: Edit, oldText: "Hello", newText: "Note: a: b"}
+  base:
+    files:
+      "README.md": "Hello"
+  files:
+    "README.md": "Note: a: b"
+
+- name: "Create of an existing file"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Create, content: "a: 1\n"}
+  base:
+    files:
+      "a.yaml": "# keep\na: 1   # this\nb: 1\n"
+  refused: {reason: FileExists, edit: 0}
+
+- name: "Create of an existing directory"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "d", operation: Create, content: "a: 1\n"}
+  base:
+    files:
+      "d/a": "a"
+  refused: {reason: FileExists, edit: 0}
+
+- name: "Create beneath a file"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml/b", operation: Create, content: "a: 1\n"}
+  base:
+    files:
+      "a.yaml": "# keep\na: 1   # this\nb: 1\n"
+  refused: {reason: NotADirectory, edit: 0}
+
+- name: "Create beneath a symlink"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "l/b", operation: Create, content: "a: 1\n"}
+  base:
+    symlinks: ["l"]
+  refused: {reason: NotADirectory, edit: 0}
+
+- name: "Create beneath a file the proposal creates"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "x", operation: Create, content: "a: 1\n"}
+      - {path: "x/b", operation: Create, content: "a: 1\n"}
+  refused: {reason: NotADirectory, edit: 1}
+
+- name: "Create beneath a file the proposal deletes"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Delete}
+      - {path: "a.yaml/b", operation: Create, content: "a: 1\n"}
+  base:
+    files:
+      "a.yaml": "# keep\na: 1   # this\nb: 1\n"
+
+- name: "Delete of a file"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "a.yaml", operation: Delete}
+  base:
+    files:
+      "a.yaml": "# keep\na: 1   # this\nb: 1\n"
+    binary: ["b"]
+
+- name: "Delete of a binary and of a large file"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "b", operation: Delete}
+      - {path: "c", operation: Delete}
+  base:
+    binary: ["b"]
+    tooLarge: ["c"]
+
+- name: "Delete of a missing file"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "n", operation: Delete}
+  base:
+    files:
+      "a.yaml": "# keep\na: 1   # this\nb: 1\n"
+  refused: {reason: FileMissing, edit: 0}
+
+- name: "Delete of a directory"
+  git:
+    repository: platform-config
+    baseSHA: 3f9c2e1b7a4d6c8e0f2a4b6c8d0e2f4a6b8c0d2e
+    edits:
+      - {path: "d", operation: Delete}
+  base:
+    files:
+      "d/a": "a"
+  refused: {reason: NotAFile, edit: 0}

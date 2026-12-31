@@ -19,22 +19,12 @@ import (
 // (T26). Everything else touching RBAC stays an RBAC finding, and a patch of
 // that role that breaks the read-role rule is a ReadRoleRule finding.
 
-const (
-	rbacGroup     = "rbac.authorization.k8s.io"
-	agentReadRole = "kaddie-agent-read"
-)
+const rbacGroup = "rbac.authorization.k8s.io"
+
+// AgentReadRole is the ClusterRole that decides what the agent can read.
+const AgentReadRole = "kaddie-agent-read"
 
 const readRoleExplanation = "The request patches the kaddie-agent-read ClusterRole in a way that is not just adding read-only rules. It could give the agent write access, access to Secrets or exec, or control over RBAC."
-
-func applyException(reason Reason, t target, readRoleProposal bool, readRolePasses func() bool) (Reason, bool) {
-	if reason != RBAC || !readRoleProposal || !targetsAgentReadRole(t) {
-		return reason, true
-	}
-	if readRolePasses() {
-		return reason, false
-	}
-	return ReadRoleRule, true
-}
 
 // targetsAgentReadRole reports whether t is a patch of the ClusterRole
 // kaddie-agent-read: named exactly, no subresource, and no namespace, which a
@@ -42,7 +32,7 @@ func applyException(reason Reason, t target, readRoleProposal bool, readRolePass
 func targetsAgentReadRole(t target) bool {
 	return t.group == rbacGroup && t.resource == "clusterroles" && t.subresource == "" &&
 		t.verb == v1alpha1.RequestVerbPatch && len(t.namespaces) == 0 &&
-		len(t.names) == 1 && t.names[0] == agentReadRole
+		len(t.names) == 1 && t.names[0] == AgentReadRole
 }
 
 // IsAgentReadRolePatch reports whether req patches the ClusterRole
@@ -54,34 +44,22 @@ func IsAgentReadRolePatch(req v1alpha1.RequestFields) bool {
 
 // IsReadRoleProposal reports whether p is a read-role proposal: an Api
 // proposal whose every request patches the ClusterRole kaddie-agent-read.
-// It is the only kind of Api proposal api.enabled never stops (base §10.1),
-// and the only kind in which the read-role exception holds. It says nothing
+// It is the only kind in which the read-role exception holds. It says nothing
 // about whether the patches pass the read-role rule; EvaluateStatic reports
 // that.
 func IsReadRoleProposal(p *v1alpha1.SREProposal) bool {
-	return p.Spec.Type == v1alpha1.ProposalTypeAPI && p.Spec.API != nil && readRoleProposal(p.Spec.API.Requests)
-}
-
-func readRoleProposal(reqs []v1alpha1.APIRequest) bool {
-	if len(reqs) == 0 {
-		return false
-	}
-	for _, r := range reqs {
-		if !IsAgentReadRolePatch(r.RequestFields) {
-			return false
-		}
-	}
-	return true
+	return p.Spec.Type == v1alpha1.ProposalTypeAPI && p.Spec.API != nil && everyTarget(p.Spec.API.Requests, targetsAgentReadRole)
 }
 
 var readVerbs = []string{"get", "list", "watch"}
 
 // ReadableResource reports whether the read-role rule lets kaddie-agent-read
 // hold a read rule for a group's resource as far as the kaddie.org group is
-// concerned: of that group only sreproposals is readable (base §5.4.4). Every
-// other group passes here; its other limits are readRoleViolations' business.
+// concerned: of that group only sreproposals and sreconfigs are readable (base
+// §5.4.4). Every other group passes here; its other limits are
+// readRoleViolations' business.
 func ReadableResource(group, resource string) bool {
-	return group != v1alpha1.Group || resource == "sreproposals"
+	return group != v1alpha1.Group || resource == "sreproposals" || resource == "sreconfigs"
 }
 
 // readRoleViolations returns what is wrong with one rule of kaddie-agent-read
@@ -117,7 +95,7 @@ func readRoleViolations(r rbacv1.PolicyRule) []string {
 		out = append(out, "RBAC API group")
 	}
 	if slices.Contains(r.APIGroups, v1alpha1.Group) && slices.ContainsFunc(r.Resources, func(res string) bool { return !ReadableResource(v1alpha1.Group, res) }) {
-		out = append(out, "kaddie.org resource other than sreproposals")
+		out = append(out, "kaddie.org resource other than sreproposals and sreconfigs")
 	}
 	return slices.Compact(out)
 }

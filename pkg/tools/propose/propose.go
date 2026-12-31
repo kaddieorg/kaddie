@@ -1,21 +1,25 @@
 // Package propose serves the proposal tools of kaddie-tools (base §6.1, §6.2,
 // §10.1, §10.2; kaddie-tools tab §12.4): propose, which checks a drafted Api
-// proposal and creates the SREProposal; propose_read, which builds a read
-// proposal for one type and creates it the same way (read.go); and
-// get_proposal, which reads one back with its outcome. kaddie-tools is the
-// only identity that can create a proposal (base §5.1), so the checks here
-// can't be skipped by the agent.
+// proposal and creates the SREProposal; propose_git, which checks file edits to
+// a registered repository (git.go); and get_proposal, which reads one back with
+// its outcome. kaddie-tools is the only identity that can create a proposal (base
+// §5.1), so the checks here can't be skipped by the agent.
 //
 // propose runs, in this order:
 //  1. A live read of SREConfig/default, never the kill-switch cache: a missing
-//     or Halted config refuses; api.enabled false refuses an Api proposal
-//     except a read-role proposal.
+//     or Halted config refuses.
 //  2. pkg/proposal.EvaluateStatic. A draft that can't be carried out is refused:
-//     one with a connect subresource, or one that breaks a format rule. Any
-//     other finding is never a refusal by itself: the call must carry a
-//     riskExplanation that names every finding's reason (see unaddressed).
-//  3. The duplicate check against open and declined proposals (dedupe.go).
-//  4. The create, with generateName proposal-, the session and run from the
+//     one with a connect subresource, or one that breaks a format rule.
+//  3. The checks of what it asks for, which its requests alone say: a type to
+//     read (read.go) or a change of the registered repositories
+//     (repository.go). For anything else, the ownership marks on the live
+//     objects it patches or deletes: one that a reconciler deploys from git
+//     refuses (managed.go).
+//  4. The riskExplanation. Any other finding of step 2 is never a refusal by
+//     itself: the call must carry a riskExplanation that names every finding's
+//     reason (see unaddressed).
+//  5. The duplicate check against open and declined proposals (dedupe.go).
+//  6. The create, with generateName proposal-, the session and run from the
 //     call's headers, and an API-server rejection returned at once.
 package propose
 
@@ -31,6 +35,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
@@ -55,9 +60,17 @@ type Deps struct {
 	Namespace string
 	Redactor  Redactor
 	Schemas   schema.Provider
-	// Types says which API types the agent can already read, for
-	// propose_read.
+	// Types says which API types the agent can already read.
 	Types Types
+	// Dynamic reads the live objects a proposal changes, for their ownership
+	// marks.
+	Dynamic dynamic.Interface
+	// Git reads the registered repositories, and says which others it could
+	// read.
+	Git Git
+	// GitCredentialsSecret is the name of the Secret with the git hosts'
+	// credentials, for messages.
+	GitCredentialsSecret string
 	// Expiry is proposals.expirySeconds; zero means never. A proposal past it
 	// no longer counts as open for the duplicate check.
 	Expiry time.Duration
@@ -78,6 +91,7 @@ const (
 	// generateName is base §4.1's.
 	generateName = "proposal-"
 
+	// proposeDescription takes the name of the git credentials Secret.
 	proposeDescription = "Draft a change for a person to review. `requests` is 1 to 20 Kubernetes API requests " +
 		"(create, patch or delete; never update) that a person executes, in order, only after reviewing them in kaddie-ui. " +
 		"`body` is the exact JSON of the object (create) or the patch document (patch), as a string. " +
@@ -86,13 +100,43 @@ const (
 		"It is not refused for that, but the call is refused until `riskExplanation` names each flagged reason code " +
 		"and says, for each, why the change can't be avoided and which lower-risk alternatives you ruled out. " +
 		"A request on an exec, attach, portforward or proxy subresource is always refused: a proposal can't carry one out. " +
+		"A patch or delete of an object that a reconciler deploys from git, which reads show with `managedBy`, or of an object such a one owns, " +
+		"is refused with ReconcilerManaged: make that change with propose_git. " +
+		"To ask to read an API type that list_api_resources reports as type-only, patch the ClusterRole kaddie-agent-read " +
+		"(apiVersion rbac.authorization.k8s.io/v1, resource clusterroles, patchType application/json-patch+json) with exactly this body, " +
+		"for the core group with the group \"\": " + readBody + " " +
+		"The type becomes readable, without a restart, once a person executes it. Read requests have a budget of their own while every request of the call is one. " +
+		"Refused for a type that is already readable or that a read proposal which is open or was declined names. " +
+		"Never ask for Secrets, RBAC, service account tokens, exec, attach, portforward or proxy subresources, or kaddie.org types. " +
+		"To register a git repository or set the deploy paths of a registered one, send as the only request a patch of SREConfig/default " +
+		"(apiVersion kaddie.org/v1alpha1, resource sreconfigs, name default, patchType application/json-patch+json) with one of these bodies. " + repositoryBodies + " " +
+		"Read SREConfig/default with get_resource first: N is the entry's index in spec.repositories, from 0. " +
+		"deployPaths replaces the whole list, so send every path to keep, its extraArgs included. Its items hold name, path (relative to the repository's root, \".\" for the root), " +
+		"tool (Plain, Helm or Kustomize) and optionally namespace and extraArgs (flags for helm template or kubectl kustomize, one argument each); leave the list empty when you don't know the paths. " +
+		"The url is https, or http for a host in the cluster, without credentials. " +
+		"Refused, whatever the riskExplanation, for any other change of spec.repositories, when the Secret %s has no key for the url's host (a person adds it), " +
+		"when the name or url is registered differently, and for a redacted value. " +
 		"A proposal identical to one that is open, or that a person dismissed, is refused as a duplicate: don't resubmit it. " +
 		"Session and run are recorded by kaddie-tools."
 
 	getProposalDescription = "Return one proposal by name, redacted, with its outcome: Open, Executed, PartiallyExecuted, " +
-		"Failed, Dismissed (a person declined it), Expired, or for a Git proposal Merged, ReviewerClosed or PushFailed. " +
+		"Failed, Dismissed (a person declined it), Expired, or for a Git proposal Merged, ReviewerClosed (a person closed its pull request), " +
+		"Closed (kaddie closed it, for the reason in `pr.closedReason`) or PushFailed. " +
 		"The status holds who acted and what each request did. An Open proposal can have " +
-		"some requests already applied, listed in its status."
+		"some requests already applied, listed in its status. " +
+		"For a Git proposal `status` comes before the proposal, and a part that is missing hasn't happened yet. " +
+		"`render` is what the edits change in the cluster: its phase and reason, and how many requests each deploy path rendered. " +
+		"A Waiting render can't start until a person fixes what its message says about kaddie's setup, so don't redraft for it. " +
+		"An Unrenderable render doesn't show everything the edits do, and a person can still approve it. " +
+		"With the reason UnconsumedPath, at least one edited file was used by no deploy path that rendered, and the proposal is high risk. " +
+		"A Failed render leaves the proposal open and high risk, and a person can't approve it: " +
+		"read its reason and the reason of each deploy path, then redraft or stop. " +
+		"`approval` is an operator's decision: ReadyForPR, or Dismissed when they declined it, and then don't propose the same edits again. " +
+		"`pr` is the pull request. Merged means the change is on the target branch, not that it was deployed: read the live objects to see that. " +
+		"`pushFailure` means the edits were not pushed, and why. Nobody declined them: read its reason, then redraft or stop. " +
+		"After PushRejected (a branch rule or a hook of the git host refuses the push) or HostNotSupported (kaddie can't open pull requests on that git host), " +
+		"the same happens to a new proposal until a person changes the git host or the registered repository: say so, and redraft only when someone says that it was changed. " +
+		"After ForeignBranch (someone else pushed to the proposal's branch), a new proposal gets a new branch."
 
 	nameFragment = `"type":"string","minLength":1,"maxLength":253`
 )
@@ -107,6 +151,12 @@ const (
 	segmentPattern    = `^` + dnsLabel + `$`
 	optSegmentPattern = `^(` + dnsLabel + `)?$`
 	namePattern       = `^([^/%.][^/%]*|\\.[^/%.][^/%]*|\\.\\.[^/%.][^/%]*|\\.\\.\\.[^/%]*)?$`
+
+	// evidenceInput is the evidence property of an input schema.
+	evidenceInput = `"evidence":{"type":"array","maxItems":20,"items":{"type":"object","additionalProperties":false,"properties":{` +
+		`"apiGroup":{"type":"string","maxLength":253},"kind":{"type":"string","minLength":1,"maxLength":253},` +
+		`"namespace":{"type":"string","maxLength":63},"name":{"type":"string","minLength":1,"maxLength":253}},` +
+		`"required":["kind","name"]}}`
 )
 
 func Tools(d Deps) []catalog.Builtin {
@@ -114,7 +164,7 @@ func Tools(d Deps) []catalog.Builtin {
 		{
 			Def: api.ToolDef{
 				WireName:    "propose",
-				Description: proposeDescription,
+				Description: fmt.Sprintf(proposeDescription, d.GitCredentialsSecret),
 				InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 					`"requests":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","additionalProperties":false,` +
 					`"properties":{` +
@@ -129,10 +179,7 @@ func Tools(d Deps) []catalog.Builtin {
 					`"required":["verb","apiVersion","resource"]}},` +
 					`"justification":{"type":"string","minLength":1,"maxLength":4000,"description":"Plain text: why this change fixes the problem."},` +
 					`"riskExplanation":{"type":"string","maxLength":4000,"description":"Required when the proposal is flagged high risk."},` +
-					`"evidence":{"type":"array","maxItems":20,"items":{"type":"object","additionalProperties":false,"properties":{` +
-					`"apiGroup":{"type":"string","maxLength":253},"kind":{"type":"string","minLength":1,"maxLength":253},` +
-					`"namespace":{"type":"string","maxLength":63},"name":{"type":"string","minLength":1,"maxLength":253}},` +
-					`"required":["kind","name"]}}},` +
+					evidenceInput + `},` +
 					`"required":["requests","justification"]}`),
 			},
 			Handle: d.propose,
@@ -149,7 +196,7 @@ func Tools(d Deps) []catalog.Builtin {
 			},
 			Handle: d.get,
 		},
-		proposeReadTool(d),
+		proposeGitTool(d),
 	}
 }
 
@@ -176,7 +223,8 @@ func (d Deps) propose(ctx context.Context, c catalog.Call) (catalog.Result, erro
 	}
 	draft := &v1alpha1.SREProposal{ObjectMeta: metav1.ObjectMeta{Namespace: d.Namespace}, Spec: spec}
 
-	if err := d.preCheck(ctx, draft); err != nil {
+	live, err := d.preCheck(ctx)
+	if err != nil {
 		return catalog.Result{}, err
 	}
 	findings := proposal.EvaluateStatic(draft, d.Schemas)
@@ -186,15 +234,36 @@ func (d Deps) propose(ctx context.Context, c catalog.Call) (catalog.Result, erro
 	if e := malformed(findings); e != nil {
 		return catalog.Result{}, e
 	}
-	if len(findings) > 0 {
-		if missing := unaddressed(findings, a.RiskExplanation); len(missing) > 0 {
-			return catalog.Result{}, riskExplanationRequired(findings, missing, a.RiskExplanation != "")
-		}
+	var notes []string
+	types := proposal.ReadRequestTypes(a.Requests)
+	change, isRepository := proposal.RepositoryOf(draft)
+	switch {
+	case len(types) > 0:
+		err = d.checkRead(ctx, types)
+	case isRepository:
+		spec.API, err = d.checkRepository(ctx, live, draft, change, findings)
+		notes = markNote(live, change.Name)
+	case slices.ContainsFunc(a.Requests, func(r v1alpha1.APIRequest) bool { return proposal.TouchesRepositories(r.RequestFields) }):
+		err = otherRepositoryPatch(findings)
+	default:
+		err = d.reconcilerManaged(ctx, live, draft)
 	}
-	return d.dedupeAndCreate(ctx, spec, findings)
+	if err != nil {
+		return catalog.Result{}, err
+	}
+	risks := make([]risk, len(findings))
+	for i, f := range findings {
+		risks[i] = risk{string(f.Reason), where(f), f.Explanation}
+	}
+	if e := unexplained(risks, a.RiskExplanation); e != nil {
+		e.Details["findings"] = findings
+		return catalog.Result{}, e
+	}
+	return d.dedupeAndCreate(ctx, spec, risks, notes...)
 }
 
-func (d Deps) dedupeAndCreate(ctx context.Context, spec v1alpha1.SREProposalSpec, findings []proposal.Finding) (catalog.Result, error) {
+// dedupeAndCreate appends the notes to the message of a created proposal.
+func (d Deps) dedupeAndCreate(ctx context.Context, spec v1alpha1.SREProposalSpec, risks []risk, notes ...string) (catalog.Result, error) {
 	hash, err := ContentHash(&spec)
 	if err != nil {
 		return catalog.Result{}, err
@@ -218,39 +287,39 @@ func (d Deps) dedupeAndCreate(ctx context.Context, spec v1alpha1.SREProposalSpec
 	if err := d.Cluster.Create(ctx, obj); err != nil {
 		return catalog.Result{}, createError(err)
 	}
-	return d.created(obj, findings)
+	return d.created(obj, risks, notes)
 }
 
-func (d Deps) preCheck(ctx context.Context, p *v1alpha1.SREProposal) error {
+// preCheck refuses while kaddie is halted and returns the SREConfig it read
+// to find out.
+func (d Deps) preCheck(ctx context.Context) (*v1alpha1.SREConfig, error) {
 	var cfg v1alpha1.SREConfig
 	err := d.Cluster.Get(ctx, client.ObjectKey{Name: v1alpha1.SREConfigName}, &cfg)
 	switch {
 	case apierrors.IsNotFound(err):
-		return api.NewError(api.ReasonHalted, "SREConfig/default is missing, which means Halted: no proposal was created")
+		return nil, api.NewError(api.ReasonHalted, "SREConfig/default is missing, which means Halted: no proposal was created")
 	case err != nil:
 		if ctx.Err() != nil {
-			return err
+			return nil, err
 		}
-		return api.NewError(api.ReasonHalted, "SREConfig/default could not be read, which means Halted: no proposal was created")
+		return nil, api.NewError(api.ReasonHalted, "SREConfig/default could not be read, which means Halted: no proposal was created")
 	case cfg.Spec.Mode != v1alpha1.ModeEnabled && cfg.Spec.Mode != v1alpha1.ModeExecutionPaused:
-		return api.NewError(api.ReasonHalted, "kaddie is halted: no proposal was created")
+		return nil, api.NewError(api.ReasonHalted, "kaddie is halted: no proposal was created")
 	}
-	if enabled := cfg.Spec.API.Enabled; enabled != nil && !*enabled && !proposal.IsReadRoleProposal(p) {
-		return api.NewError(api.ReasonAPIProposalsDisabled,
-			"api.enabled is false in SREConfig, so Api proposals aren't accepted. The only exception is a single patch of the "+
-				"kaddie-agent-read ClusterRole, to ask for read access.")
-	}
-	return nil
+	return &cfg, nil
 }
 
-func unaddressed(findings []proposal.Finding, explanation string) []proposal.Reason {
-	var out []proposal.Reason
-	for _, f := range findings {
-		if slices.Contains(out, f.Reason) {
+// risk is a finding that the model must explain.
+type risk struct{ reason, where, explanation string }
+
+func unaddressed(risks []risk, explanation string) []string {
+	var out []string
+	for _, r := range risks {
+		if slices.Contains(out, r.reason) {
 			continue
 		}
-		if !regexp.MustCompile(`\b` + regexp.QuoteMeta(string(f.Reason)) + `\b`).MatchString(explanation) {
-			out = append(out, f.Reason)
+		if !regexp.MustCompile(`\b` + regexp.QuoteMeta(r.reason) + `\b`).MatchString(explanation) {
+			out = append(out, r.reason)
 		}
 	}
 	return out
@@ -302,23 +371,25 @@ func where(f proposal.Finding) string {
 	return fmt.Sprintf("request %d", f.Request)
 }
 
-func riskExplanationRequired(findings []proposal.Finding, missing []proposal.Reason, gaveOne bool) *api.Error {
+// unexplained refuses a proposal with a risk whose reason the explanation
+// doesn't name, or returns nil when it names them all.
+func unexplained(risks []risk, explanation string) *api.Error {
+	codes := unaddressed(risks, explanation)
+	if len(codes) == 0 {
+		return nil
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "this proposal is flagged high risk, with %d finding(s):\n", len(findings))
-	for _, f := range findings {
-		fmt.Fprintf(&b, "- %s (%s): %s\n", f.Reason, where(f), f.Explanation)
+	fmt.Fprintf(&b, "this proposal is flagged high risk, with %d finding(s):\n", len(risks))
+	for _, r := range risks {
+		fmt.Fprintf(&b, "- %s (%s): %s\n", r.reason, r.where, r.explanation)
 	}
-	codes := make([]string, len(missing))
-	for i, m := range missing {
-		codes[i] = string(m)
-	}
-	if gaveOne {
+	if explanation != "" {
 		fmt.Fprintf(&b, "Your riskExplanation doesn't name: %s. ", strings.Join(codes, ", "))
 	}
 	fmt.Fprintf(&b, "High risk doesn't stop a proposal. Resubmit it, or a lower-risk one, with a riskExplanation that names each of %s "+
 		"and says, for each, why the change can't be avoided and which lower-risk alternatives you ruled out.", strings.Join(codes, ", "))
 	e := api.NewError(api.ReasonRiskExplanationRequired, b.String())
-	e.Details = map[string]any{"findings": findings, "unaddressed": codes}
+	e.Details = map[string]any{"unaddressed": codes}
 	return e
 }
 
@@ -343,7 +414,7 @@ func createError(err error) error {
 	return err
 }
 
-func (d Deps) created(obj *v1alpha1.SREProposal, findings []proposal.Finding) (catalog.Result, error) {
+func (d Deps) created(obj *v1alpha1.SREProposal, risks []risk, notes []string) (catalog.Result, error) {
 	spec, err := catalog.JSON(obj.Spec)
 	if err != nil {
 		return catalog.Result{}, err
@@ -354,13 +425,18 @@ func (d Deps) created(obj *v1alpha1.SREProposal, findings []proposal.Finding) (c
 	}
 	msg := fmt.Sprintf("Proposal %s was created. A person will now review it in kaddie-ui and decide whether to execute it; "+
 		"there is no further automated verdict to wait for. Don't propose it again.", obj.Name)
+	if obj.Spec.Type == v1alpha1.ProposalTypeGit {
+		msg = fmt.Sprintf("Proposal %s was created. Nothing is pushed yet: a person will review it in kaddie-ui and decide whether kaddie opens a pull request. "+
+			"get_proposal shows the render, the decision and the pull request once they exist; don't wait for them. Don't propose it again.", obj.Name)
+	}
 	created := api.ProposalCreated{
 		Name: obj.Name, UID: string(obj.UID), Spec: json.RawMessage(spec), Evidence: evidence, Message: msg,
 	}
-	if len(findings) > 0 {
+	if len(risks) > 0 {
 		created.Message += " It is flagged high risk, and the person sees each finding next to your riskExplanation."
-		created.HighRiskReason = string(findings[0].Reason)
+		created.HighRiskReason = risks[0].reason
 	}
+	created.Message = strings.Join(append([]string{created.Message}, notes...), " ")
 	content, err := catalog.JSON(created)
 	if err != nil {
 		return catalog.Result{}, err

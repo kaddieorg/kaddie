@@ -1,0 +1,50 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kaddie-sessions
+  namespace: kaddie-system
+data:
+  config.yaml: |
+    api:                                                # Session API behaviour.
+      port: 8443                                        # Session API over TLS.
+      claimMaxWait: 30s                                 # Longest a ClaimRun long-poll waits.
+      follow: { maxStreamsPerUser: 20, maxStreams: 1000, bufferRecords: 1000, keepalive: 15s }   # Live-follow limits.
+      list: { maxPageSize: 200, maxAccessReviewsPerRequest: 200 }   # ListSessions paging and access-review bound.
+      dedupeWindow: 10m                                 # How long retry keys (clientRequestId, agentThreadId) are remembered.
+    caches:                                             # Authentication and authorization caches.
+      tokenReviewTTL: 60s                               # Never longer than the token's own expiry.
+      accessReviewTTL: 60s                              # SubjectAccessReview results, at most 60 s.
+    leaderElection:                                     # Lease timings; the lease name is the --lease-name argument.
+      leaseDuration: 15s                                # How long a standby waits before taking over.
+      renewDeadline: 10s                                # How long the leader retries renewal before giving up and exiting.
+      retryPeriod: 2s                                   # Interval between election attempts.
+    store:                                              # The one active session store driver, always a gRPC sidecar.
+      driver: postgres                                  # filesystem, s3, postgres or custom; informational for chart rules (filesystem requires one replica).
+      socket: /var/run/kaddie/store/store.sock          # The only store setting kaddie-sessions reads; the sidecar's image, Secret and egress are Helm values, and kaddie-sessions holds no store credential.
+    retentionDays: null                                 # Unset keeps sessions forever; 1–3650 deletes a session that many days after its last activity.
+    budgets:                                            # Run and global limits; operational, not security controls. Sessions have none.
+      run:                                              # Per run.
+        maxAttempts: 3                                  # Resumes after lost leases before the run fails.
+        leaseSeconds: 60                                # How long an agent holds a run without a heartbeat.
+      global:                                           # Across the installation.
+        maxConcurrentRuns: 10                           # Runs in progress at once.
+        triggered:                                      # Limits on automatic sessions.
+          maxRunsPerDay: 200                            # Runs per day that a trigger or a due wait starts, across the installation.
+    quotas:                                             # Per-human limits.
+      human: { startsPerHour: 20 }                      # Session starts per hour for each human.
+    webhooks:                                           # Webhook trigger listener.
+      enabled: true                                     # No listener and no webhook port exist unless this is true.
+      port: 9443                                        # Dedicated webhook port, never shared with the session API.
+      rateLimitPerMinute: 60                            # Requests per minute per webhook path.
+      secrets: [kaddie-webhook-alertmanager]            # Secrets the chart mounts for webhook auth; a trigger naming any other is invalid.
+    proposalRetention:                                  # Deletion of SREProposal objects from the API server.
+      interval: 15m                                     # How often the leader's retention loop runs.
+      retention: 720h                                   # Closed proposals (an outcome, a failed push, or expired) are deleted 30 days after they closed; open ones never are.
+    proposals:                                          # Chart-wide proposal settings, also rendered into every component that reads proposals.
+      expirySeconds: 0                                  # 0 means proposals never expire.
+    triggers:                                           # Trigger evaluator limits.
+      celCostLimit: 1000000                             # CEL cost limit per evaluation.
+      celTimeout: 100ms                                 # CEL time limit per evaluation.
+      resync: 60s                                       # Full re-evaluation interval.
+      statusMinInterval: 10s                            # Minimum gap between sretriggers/status writes per trigger.
+      maxInstancesPerTrigger: 10000                     # Trigger instances per trigger and mode; a fire that would create one more is suppressed.

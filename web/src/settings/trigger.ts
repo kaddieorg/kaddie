@@ -1,5 +1,7 @@
-/* What one SRETrigger says on Settings, Triggers. Pure. */
+/* What one SRETrigger says on Settings, Triggers, and what the page's buttons ask Kaddie for. Pure. */
 import type { TriggerItem } from '../api/k8s';
+import type { RunState } from '../data';
+import { markOf, type Mark } from '../data/ownership';
 
 /** The trigger the chart installs and removes itself (charts/kaddie, rules.trigger-seed). */
 const OWN = 'proposal-outcome';
@@ -14,7 +16,8 @@ const HELD: Readonly<Record<string, string>> = {
   MissingName: 'the match had no name',
 };
 
-export function triggerOf({ metadata, spec = {}, status = {} }: TriggerItem) {
+export function triggerOf(item: TriggerItem) {
+  const { metadata, spec = {}, status = {} } = item;
   const { watch, schedule, webhook } = spec;
   return {
     name: metadata.name,
@@ -23,6 +26,7 @@ export function triggerOf({ metadata, spec = {}, status = {} }: TriggerItem) {
     goal: spec.session?.goal ?? '',
     resumes: spec.session?.resume === 'ProposalSession',
     own: metadata.name === OWN,
+    mark: markOf(item, { group: 'kaddie.org', kind: 'SRETrigger' }),
     cron: schedule?.cron ?? '',
     zone: schedule?.timezone || 'UTC',
     path: webhook?.path ?? '',
@@ -39,6 +43,21 @@ export function triggerOf({ metadata, spec = {}, status = {} }: TriggerItem) {
 }
 
 export type Trigger = ReturnType<typeof triggerOf>;
+
+/** Follows a request about an object that is deployed from git, or '' when it is not. */
+export const inGit = (what: string, mark: Mark | null) => (mark ? ` ${what} is deployed from git, so propose the change to its manifest.` : '');
+
+/** Left open, for the person to say what should change. */
+export const editAsk = (t: Trigger) => `${t.invalid ? 'Fix' : 'Change'} the trigger ${t.name}: `;
+
+/** Asks for the mode the trigger is not in. */
+export const modeAsk = (t: Trigger) => `${t.mode === 'Shadow' ? `Activate the trigger ${t.name}` : `Move the trigger ${t.name} to shadow mode`}.${inGit('It', t.mark)}`;
+
+export const deleteAsk = (t: Trigger) => `Delete the trigger ${t.name}.${inGit('It', t.mark)}`;
+
+/** Asks for the other side of Automatic sessions. */
+export const automaticAsk = ({ triggersPaused, mark }: RunState) =>
+  `${triggersPaused ? 'Turn automatic sessions on' : 'Pause automatic sessions'}.${inGit('SREConfig default', mark)}`;
 
 /** Oldest first, so a new trigger joins at the end. */
 export function inOrder(triggers: readonly TriggerItem[]): TriggerItem[] {

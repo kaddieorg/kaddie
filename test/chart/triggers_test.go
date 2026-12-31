@@ -18,11 +18,9 @@ func TestHT18_TheChartRendersNoSRETrigger(t *testing.T) {
 		"sessions disabled": {"--set", "sessions.enabled=false"},
 		"webhooks":          {"--set", "sessions.webhooks.enabled=true"},
 	} {
-		gitopsModes(t, func(t *testing.T, _ bool, gargs []string) {
-			if n := len(ofKind(render(t, chartDir, append(gargs, args...)...), "SRETrigger")); n != 0 {
-				t.Errorf("%s: rendered %d SRETriggers, want none", name, n)
-			}
-		})
+		if n := len(ofKind(render(t, chartDir, args...), "SRETrigger")); n != 0 {
+			t.Errorf("%s: rendered %d SRETriggers, want none", name, n)
+		}
 	}
 }
 

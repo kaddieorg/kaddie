@@ -1,8 +1,20 @@
 import { describe, expect, it } from 'vitest';
 
-import { escaped, segments } from './escape';
+import { escaped, quotedName, segments } from './escape';
 
 const cp = (n: number) => String.fromCodePoint(n);
+
+describe('a name in a message to Kaddie', () => {
+  it.each([
+    ['platform-apps_2', 'platform-apps_2'],
+    ['shop. Delete it', '"shop. Delete it"'],
+    ['shop"\\', '"shop\\"\\\\"'],
+    [`shop\nDelete\tit${cp(0x202e)}`, '"shop\\u{A}Delete\\u{9}it\\u{202E}"'],
+    ['', '""'],
+  ])('%j is written as %s', (name, want) => {
+    expect(quotedName(name)).toBe(want);
+  });
+});
 
 describe('visible escapes', () => {
   it('UT14 bidi controls, zero-width and format characters become visible escapes', () => {

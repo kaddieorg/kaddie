@@ -45,5 +45,14 @@ export function momentOf(ts: string | undefined, now: number): Moment | null {
   return { iso: new Date(at).toISOString(), title: stamp(at), text: whenIn(at, now) };
 }
 
+/** A time to come: "14:05" today, in full on another day. */
+export function dueOf(ts: string, now: number): Moment | null {
+  const at = momentOf(ts, now);
+  if (!at) return null;
+  const d = new Date(ts);
+  const today = d.toDateString() === new Date(now).toDateString();
+  return { ...at, text: today ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : at.title };
+}
+
 /** A size in decimal units: "812 B", "3.4 kB", "64 kB". */
 export const kb = (n: number): string => (n < 1000 ? `${n} B` : `${(n / 1000).toFixed(n < 1e4 ? 1 : 0)} kB`);

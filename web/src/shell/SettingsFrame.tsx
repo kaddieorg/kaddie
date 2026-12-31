@@ -1,4 +1,4 @@
-/* Settings: the list of the six pages beside the one picked. It is drawn by the page, and at once while the page's
+/* Settings: the list of the seven pages beside the one picked. It is drawn by the page, and at once while the page's
    file is still being fetched. */
 import type { ReactNode, Ref } from 'react';
 import { useNavigate } from 'react-router-dom';

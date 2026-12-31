@@ -30,7 +30,9 @@ would print 3500000 as 3.5e+06, which the agent refuses.
   "maxInputTokensPerRun" (int64 $a.budgets.maxInputTokensPerRun)
   "wallClock" $a.budgets.wallClock
   "maxProposals" (int64 $a.budgets.maxProposals)
-  "maxReadProposals" (int64 $a.budgets.maxReadProposals) -}}
+  "maxReadProposals" (int64 $a.budgets.maxReadProposals)
+  "maxWaits" (int64 $a.budgets.maxWaits)
+  "maxWait" $a.budgets.maxWait -}}
 {{- $ctx := dict
   "clearAt" .Values.sessions.context.clearAt
   "summarizeAt" .Values.sessions.context.summarizeAt

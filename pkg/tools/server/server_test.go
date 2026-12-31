@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -80,6 +82,8 @@ type rig struct {
 	props   *fakeProposals
 	store   *catalog.Store
 	metrics *server.Metrics
+	repos   func(context.Context) ([]api.Repository, error)
+	health  func(context.Context) ([]api.RepositoryHealth, error)
 	logs    *bytes.Buffer
 }
 
@@ -182,7 +186,13 @@ func newRig(t *testing.T, limits server.Limits) *rig {
 		Authn:    authn.NewAuthenticator(authn.AuthenticatorConfig{Reviewer: reviewer, Audience: authn.ToolsAudience, Log: log}),
 		Catalog:  r.store,
 		Mode:     r.mode,
-		Redactor: r.red, Proposals: r.props, Limits: limits, Metrics: r.metrics, Log: log,
+		Redactor: r.red, Proposals: r.props, Limits: limits, Repositories: func(ctx context.Context) ([]api.Repository, error) {
+			if r.repos == nil {
+				return nil, nil
+			}
+			return r.repos(ctx)
+		}, RepositoryHealth: func(ctx context.Context) ([]api.RepositoryHealth, error) { return r.health(ctx) },
+		GitCredentialsSecret: "kaddie-git-credentials", Metrics: r.metrics, Log: log,
 	})
 	r.ts = httptest.NewServer(r.srv.Handler())
 	t.Cleanup(r.ts.Close)
@@ -297,6 +307,42 @@ func TestTT10_TokensAndIDs(t *testing.T) {
 	}
 }
 
+func TestUIRoutes_AnswerOnlyKaddieUIAndAlsoWhileHalted(t *testing.T) {
+	r := newRig(t, server.Limits{})
+	row := api.RepositoryHealth{Name: "infra", URL: "https://git.example.com/infra.git", TargetBranch: "main", Credential: true, TipReadable: true, TipSHA: "abc"}
+	r.health = func(context.Context) ([]api.RepositoryHealth, error) { return []api.RepositoryHealth{row}, nil }
+	asUI := opts{token: "ui-tools", session: "-", run: "-"}
+	for _, mode := range []v1alpha1.Mode{v1alpha1.ModeEnabled, v1alpha1.ModeHalted} {
+		r.mode.set(mode)
+		for _, path := range []string{api.PathUICatalog, api.PathUIRepositories} {
+			for _, tok := range []string{agentTok, "sessions", "default", "other-sa", "garbage"} {
+				if p := r.do("GET", path, opts{token: tok}); p.status != http.StatusUnauthorized || p.err(t).Reason != api.ReasonUnauthenticated {
+					t.Errorf("%s: %s with token %s: %d %s", mode, path, tok, p.status, p.body)
+				}
+			}
+		}
+		var cat api.Catalog
+		if p := r.do("GET", api.PathUICatalog, asUI); p.status != http.StatusOK || json.Unmarshal(p.body, &cat) != nil || len(cat.Tools) == 0 {
+			t.Errorf("%s: catalog: %d %s", mode, p.status, p.body)
+		}
+		var got api.Repositories
+		p := r.do("GET", api.PathUIRepositories, asUI)
+		if p.status != http.StatusOK || json.Unmarshal(p.body, &got) != nil {
+			t.Fatalf("%s: repositories: %d %s", mode, p.status, p.body)
+		}
+		if got.CredentialsSecret != "kaddie-git-credentials" || time.Since(got.ReadAt).Abs() > time.Minute || !slices.Equal(got.Repositories, []api.RepositoryHealth{row}) {
+			t.Errorf("%s: repositories = %+v", mode, got)
+		}
+	}
+
+	r.health = func(context.Context) ([]api.RepositoryHealth, error) {
+		return nil, errors.New("connection to etcd refused")
+	}
+	if p := r.do("GET", api.PathUIRepositories, asUI); p.status/100 != 5 || strings.Contains(string(p.body), "etcd") {
+		t.Errorf("SREConfig can't be read: %d %s", p.status, p.body)
+	}
+}
+
 func TestCallPassesIDsFromHeadersAndAttribution(t *testing.T) {
 	r := newRig(t, server.Limits{})
 	cr := r.call("echo", `{"text":"hi"}`, opts{session: "ses_hdr", run: "run_hdr"}).result(t)
@@ -321,13 +367,52 @@ func TestTT1_CatalogEndpoint(t *testing.T) {
 	if len(c.Tools) != 11 || c.Tools[0].WireName != "echo" {
 		t.Errorf("%d tools", len(c.Tools))
 	}
-	for _, key := range []string{`"deferred":[]`, `"sources":[]`, `"unavailable":[]`} {
+	for _, key := range []string{`"deferred":[]`, `"sources":[]`, `"unavailable":[]`, `"repositories":[]`} {
 		if !strings.Contains(string(p.body), key) {
 			t.Errorf("catalog body lacks %s: %s", key, p.body)
 		}
 	}
 	if strings.Contains(strings.ToLower(string(p.body)), "hash") {
 		t.Errorf("catalog body carries a hash: %s", p.body)
+	}
+}
+
+func TestCatalogCarriesTheRepositoriesRegisteredAtEachRequest(t *testing.T) {
+	r := newRig(t, server.Limits{})
+	for _, want := range [][]api.Repository{
+		{{Name: "infra", TargetBranch: "main", DeployPaths: []api.DeployPath{{Name: "api", Path: "charts/api"}}}},
+		{{Name: "infra", TargetBranch: "main", DeployPaths: []api.DeployPath{}}, {Name: "web", TargetBranch: "prod", DeployPaths: []api.DeployPath{}}},
+	} {
+		r.repos = func(context.Context) ([]api.Repository, error) { return want, nil }
+		p := r.do("GET", api.PathCatalog, opts{})
+		var c api.Catalog
+		if err := json.Unmarshal(p.body, &c); err != nil || p.status != 200 {
+			t.Fatalf("catalog: %d %s: %v", p.status, p.body, err)
+		}
+		if !reflect.DeepEqual(c.Repositories, want) || len(c.Tools) != 11 {
+			t.Errorf("repositories = %+v with %d tools, want %+v with 11", c.Repositories, len(c.Tools), want)
+		}
+	}
+}
+
+func TestCatalogIsRefusedWhenTheRepositoriesCannotBeListed(t *testing.T) {
+	for _, tc := range []struct {
+		err       error
+		reason    string
+		retryable bool
+	}{
+		{errors.New("dial " + secret), api.ReasonSourceUnavailable, true},
+		{redact.ErrRedactionFailed, api.ReasonRedactionFailed, false},
+	} {
+		r := newRig(t, server.Limits{})
+		r.repos = func(context.Context) ([]api.Repository, error) { return nil, tc.err }
+		p := r.do("GET", api.PathCatalog, opts{})
+		if e := p.err(t); e.Reason != tc.reason || e.Retryable != tc.retryable {
+			t.Errorf("%v: %+v, want %s", tc.err, e, tc.reason)
+		}
+		if strings.Contains(string(p.body)+r.logs.String(), secret) {
+			t.Errorf("%s: the secret is in the answer or the log", tc.reason)
+		}
 	}
 }
 

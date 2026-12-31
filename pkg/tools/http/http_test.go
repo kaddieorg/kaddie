@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -382,6 +383,29 @@ func TestAnUnreachableSourceFailsTheCallSourceUnavailable(t *testing.T) {
 	}
 	if strings.Contains(r.logs.String(), "tok-1") || strings.Contains(e.Message, "tok-1") {
 		t.Error("the credential leaked")
+	}
+}
+
+func TestHTTP_ASourceThatIsDownIsListedWithItsType(t *testing.T) {
+	r := newRig(t, `
+sources:
+  - name: down
+    type: http
+    url: %[1]s/api
+    secret: absent
+    auth: { type: bearer, keys: { token: token } }
+    tools:
+      - name: get_status
+        description: Read the status of the deployment pipeline.
+        request: { path: /status }
+  - { name: mistaken, type: http, url: "%[1]s", surprise: true }
+`)
+	want := []api.Unavailable{
+		{Source: "down", Type: "http", Reason: api.AvailSecretNotMounted},
+		{Source: "mistaken", Type: "http", Reason: api.AvailConfigInvalid},
+	}
+	if got := r.reg.Store().Current().API().Unavailable; !slices.Equal(got, want) {
+		t.Errorf("unavailable = %+v, want %+v", got, want)
 	}
 }
 

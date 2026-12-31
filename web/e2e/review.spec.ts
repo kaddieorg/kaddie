@@ -20,11 +20,12 @@ test('R6 UT7 Dismiss, the run state and automatic sessions are off, with the per
   await expectAccessible(page, 'the Feed and the run state for someone who may not change either');
 
   await view.locator('[data-do="go:triggers"]').click();
-  await expect(view.getByRole('switch', { name: 'Automatic sessions' })).toBeDisabled();
+  await expect(view.getByRole('button', { name: 'Pause automatic sessions' })).toBeDisabled();
   expect(watch.requests().filter((r) => r.method !== 'GET' && /\/(dismiss|execute)$|sreconfigs/.test(r.url))).toEqual([]);
 });
 
-test('R7 the system: the parts are ready, and the run state and automatic sessions are changed as the operator', async ({ page }) => {
+// The Go test has paused changes. While Kaddie runs the page asks Kaddie for a pause and writes nothing itself.
+test('R7 the system: the parts are ready, a pause is lifted and Kaddie is asked to pause automatic sessions, as the operator', async ({ page }) => {
   await signInAs(page, operator(), '/settings/system');
   const view = page.locator('#view');
   await expect(view.getByRole('heading', { name: 'System', level: 1 })).toBeVisible();
@@ -37,28 +38,18 @@ test('R7 the system: the parts are ready, and the run state and automatic sessio
   const reason = form.getByRole('textbox', { name: 'Why? Everyone sees this while it lasts.' });
   const running = view.locator('[data-do="modepick:Enabled"]');
   const paused = view.locator('[data-do="modepick:ExecutionPaused"]');
-  await expect(running.locator('small')).toHaveText('Now');
-
-  await paused.click();
-  await reason.fill('e2e: pausing execution');
-  await expectAccessible(page, 'the run state with a reason asked for');
-  await form.getByRole('button', { name: 'Pause changes' }).click();
   await expect(paused.locator('small')).toHaveText('Now');
-  await expect(form).toHaveCount(0);
-  await waitForTest('mode-paused');
 
   await running.click();
   await reason.fill('e2e: resuming');
+  await expectAccessible(page, 'the run state with a reason asked for');
   await form.getByRole('button', { name: 'Resume' }).click();
   await expect(running.locator('small')).toHaveText('Now');
   await expect(form).toHaveCount(0);
   await waitForTest('mode-resumed');
 
   await view.locator('[data-do="go:triggers"]').click();
-  const automatic = view.getByRole('switch', { name: 'Automatic sessions' });
-  await expect(automatic).toHaveAttribute('aria-checked', 'true');
-  await automatic.click();
-  await expect(automatic).toHaveAttribute('aria-checked', 'false');
-  await expect(page.locator('#say')).toContainText('Automatic sessions are paused.');
-  await waitForTest('triggers-paused');
+  await view.getByRole('button', { name: 'Pause automatic sessions' }).click();
+  await expect(page.locator('#msg')).toHaveValue('Pause automatic sessions.');
+  await waitForTest('triggers-asked');
 });

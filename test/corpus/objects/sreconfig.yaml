@@ -1,0 +1,24 @@
+# keep: spec.repositories[0].url
+# keep: spec.repositories[0].deployPaths[0].path
+# keep: spec.repositories[0].deployPaths[0].extraArgs[0]
+# keep: spec.repositories[0].deployPaths[0].extraArgs[1]
+apiVersion: kaddie.org/v1alpha1
+kind: SREConfig
+metadata:
+  name: default
+spec:
+  repositories:
+    - name: infra
+      url: https://git.example.com/org/infra.git
+      targetBranch: main
+      deployPaths:
+        - name: api
+          path: charts/api
+          tool: Helm
+          extraArgs:
+            - --values
+            - values-prod.yaml
+            - --set
+            - auth.password={{alnum:20}}
+            - --set-string
+            - apiToken={{alnum:32}}

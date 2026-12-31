@@ -37,7 +37,8 @@ type kubeCall struct {
 func (c kubeCall) dryRun() bool { return strings.Contains(c.Query, "dryRun=All") }
 
 func (c kubeCall) liveWrite() bool {
-	return c.Method != http.MethodGet && !c.dryRun() && !strings.HasSuffix(c.Path, "/selfsubjectreviews")
+	return c.Method != http.MethodGet && !c.dryRun() && !strings.HasSuffix(c.Path, "/selfsubjectreviews") &&
+		!strings.HasSuffix(c.Path, "/selfsubjectaccessreviews")
 }
 
 type recorder struct {

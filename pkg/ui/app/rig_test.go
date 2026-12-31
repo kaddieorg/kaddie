@@ -22,6 +22,8 @@ import (
 	"testing/fstest"
 	"time"
 
+	authorizationv1 "k8s.io/api/authorization/v1"
+
 	kauthn "github.com/kaddieorg/kaddie/pkg/authn"
 	"github.com/kaddieorg/kaddie/pkg/ui/app"
 	"github.com/kaddieorg/kaddie/pkg/ui/server"
@@ -88,11 +90,13 @@ type requestLog struct {
 	reqs []recorded
 }
 
-func (l *requestLog) add(r *http.Request) {
+func (l *requestLog) add(r *http.Request) recorded {
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.reqs = append(l.reqs, recorded{Method: r.Method, Path: r.URL.EscapedPath(), Query: r.URL.RawQuery, Header: r.Header.Clone(), Body: string(body)})
+	got := recorded{Method: r.Method, Path: r.URL.EscapedPath(), Query: r.URL.RawQuery, Header: r.Header.Clone(), Body: string(body)}
+	l.reqs = append(l.reqs, got)
+	return got
 }
 
 func (l *requestLog) all() []recorded {
@@ -125,11 +129,13 @@ type fakeKube struct {
 	log   *requestLog
 	mu    sync.Mutex
 	users map[string]kauthn.Identity
+	// maySee are the tokens that may get sreconfigs/default.
+	maySee map[string]bool
 }
 
 func newFakeKube(t *testing.T) *fakeKube {
 	t.Helper()
-	k := &fakeKube{log: &requestLog{}, users: map[string]kauthn.Identity{}}
+	k := &fakeKube{log: &requestLog{}, users: map[string]kauthn.Identity{}, maySee: map[string]bool{}}
 	k.Server, k.down = tlsServer(t, http.HandlerFunc(k.serve))
 	return k
 }
@@ -146,11 +152,20 @@ func (k *fakeKube) revoke(token string) {
 	delete(k.users, token)
 }
 
+const accessReviewPath = "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews"
+
+func (k *fakeKube) allowConfig(token string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.maySee[token] = true
+}
+
 func (k *fakeKube) serve(w http.ResponseWriter, r *http.Request) {
-	k.log.add(r)
+	got := k.log.add(r)
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	k.mu.Lock()
 	id, known := k.users[token]
+	maySee := k.maySee[token]
 	k.mu.Unlock()
 	switch {
 	case r.URL.Path == "/version":
@@ -163,6 +178,13 @@ func (k *fakeKube) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": map[string]any{"userInfo": map[string]any{
 			"username": id.Username, "uid": id.UID, "groups": id.Groups, "extra": id.Extra,
 		}}})
+	case r.URL.Path == accessReviewPath && strings.Contains(got.Body, "sreconfigs"):
+		var review authorizationv1.SelfSubjectAccessReview
+		_ = json.Unmarshal([]byte(got.Body), &review)
+		a := review.Spec.ResourceAttributes
+		review.Status.Allowed = maySee && a != nil && *a == authorizationv1.ResourceAttributes{Verb: "get", Group: "kaddie.org", Resource: "sreconfigs", Name: "default"}
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(review)
 	case strings.HasSuffix(r.URL.Path, "/forbidden"):
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(`{"kind":"Status","code":403,"reason":"Forbidden","details":{"resource":"pods"}}`))
@@ -256,6 +278,29 @@ func (s *fakeSessions) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+type fakeTools struct {
+	*httptest.Server
+	down   *flaky
+	log    *requestLog
+	status atomic.Int32
+}
+
+func newFakeTools(t *testing.T) *fakeTools {
+	t.Helper()
+	f := &fakeTools{log: &requestLog{}}
+	f.Server, f.down = tlsServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.log.add(r)
+		w.Header().Set("Content-Type", "application/json")
+		if s := int(f.status.Load()); s != 0 {
+			w.WriteHeader(s)
+			_, _ = w.Write([]byte(`{"error":{"reason":"Internal","message":"internal error"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"servedAt":"` + r.URL.Path + `"}`))
+	}))
+	return f
+}
+
 type rig struct {
 	t        *testing.T
 	Issuer   *oidc.Issuer
@@ -263,14 +308,16 @@ type rig struct {
 	issuerUp *flaky
 	Kube     *fakeKube
 	Sessions *fakeSessions
+	Tools    *fakeTools
 	Logs     *syncBuf
 	Server   *server.Server
 	UI       *httptest.Server
 	Metrics  *httptest.Server
 
-	TokenFile  string
-	SecretFile string
-	Cfg        *app.Config
+	TokenFile      string
+	ToolsTokenFile string
+	SecretFile     string
+	Cfg            *app.Config
 }
 
 type rigOpts struct {
@@ -285,7 +332,7 @@ func str(s string) *string { return &s }
 
 func newRig(t *testing.T, o rigOpts) *rig {
 	t.Helper()
-	r := &rig{t: t, Logs: &syncBuf{}, Kube: newFakeKube(t), Sessions: newFakeSessions(t)}
+	r := &rig{t: t, Logs: &syncBuf{}, Kube: newFakeKube(t), Sessions: newFakeSessions(t), Tools: newFakeTools(t)}
 
 	r.IssuerS = httptest.NewUnstartedServer(nil)
 	r.IssuerS.StartTLS()
@@ -309,6 +356,7 @@ func newRig(t *testing.T, o rigOpts) *rig {
 	if aud != "" {
 		r.WriteSessionsToken(aud, "")
 	}
+	r.ToolsTokenFile = filepath.Join(dir, "kaddie-tools")
 	clientID := "kaddie-ui"
 	if o.clientID != nil {
 		clientID = *o.clientID
@@ -322,8 +370,10 @@ oidc:
 %ssessionsURL: %s
 caFile: %s
 sessionsTokenFile: %s
+toolsURL: %s
+toolsTokenFile: %s
 clientErrorReporting: %t
-`, r.IssuerS.URL, "kaddie-ui", writeCA(t, r.IssuerS), secretLine(o.secretFile), r.Sessions.URL, writeCA(t, r.Sessions.Server), r.TokenFile, o.clientErrors)
+`, r.IssuerS.URL, "kaddie-ui", writeCA(t, r.IssuerS), secretLine(o.secretFile), r.Sessions.URL, writeCA(t, r.Sessions.Server), r.TokenFile, r.Tools.URL, r.ToolsTokenFile, o.clientErrors)
 	cfgPath := filepath.Join(dir, "config.yaml")
 	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o600); err != nil {
 		t.Fatal(err)

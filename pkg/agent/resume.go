@@ -39,7 +39,7 @@ func Resume(ctx context.Context, r *Run) error {
 
 	paired := map[string]api.ProposalView{}
 	for _, c := range calls {
-		if is, _ := proposalTool(c.Name); is && !wrap && len(unrecorded) > 0 {
+		if proposalTool(c.Name) && !wrap && len(unrecorded) > 0 {
 			paired[c.ID], unrecorded = unrecorded[0], unrecorded[1:]
 		}
 	}
@@ -56,7 +56,7 @@ func Resume(ctx context.Context, r *Run) error {
 
 	for _, c := range calls {
 		ref := session.ToolCallRef{ID: c.ID, Name: c.Name, Arguments: c.Arguments}
-		if is, _ := proposalTool(c.Name); is && !wrap {
+		if proposalTool(c.Name) && !wrap {
 			if v, ok := paired[c.ID]; ok {
 				res := session.ToolResultData{Outcome: session.ToolOutcomeOk, Content: ackContent(v.Name, v.UID, reconciledMessage)}
 				if err := r.appendResolved(ctx, ref, res, Rec{Type: session.TypeProposalCreated, Data: createdFrom(v)}); err != nil {
@@ -96,7 +96,8 @@ func (r *Run) runProposals(ctx context.Context) (views []api.ProposalView, err e
 func (r *Run) appendResolved(ctx context.Context, c session.ToolCallRef, res session.ToolResultData, extra ...Rec) error {
 	call := newCallData(c)
 	metricTool := "unknown"
-	if e := r.idx.byName[c.Name]; e != nil {
+	e := r.idx.byName[c.Name]
+	if e != nil {
 		metricTool = c.Name
 		if e.display != "" {
 			call.Tool, call.Source = e.display, e.source
@@ -104,7 +105,7 @@ func (r *Run) appendResolved(ctx context.Context, c session.ToolCallRef, res ses
 	}
 	res.CallID, res.Tool = c.ID, call.Tool
 	res.Bytes = len(res.Content) + len(res.Error)
-	r.a.Metrics.tool(metricTool, res.Outcome)
+	r.a.Metrics.tool(e, metricTool, res.Outcome)
 	recs := append([]Rec{{Type: session.TypeToolCall, Data: call}}, extra...)
 	return r.Append(ctx, append(recs, Rec{Type: session.TypeToolResult, Data: res})...)
 }

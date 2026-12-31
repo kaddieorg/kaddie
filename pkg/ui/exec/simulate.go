@@ -179,7 +179,7 @@ func (e *Engine) simulateExact(r *http.Request, s *session, p *v1alpha1.SREPropo
 	if why != "" {
 		return ExactResult{Reason: "The request can't be executed: " + why + "."}, nil
 	}
-	rp, obs, err := s.previewRequest(ctx, 0, req)
+	rp, obs, err := s.previewRequest(ctx, p, 0)
 	if err != nil {
 		if errors.Is(err, errUnauthenticated) || ctx.Err() != nil {
 			return ExactResult{}, err
@@ -197,9 +197,6 @@ func (e *Engine) simulateExact(r *http.Request, s *session, p *v1alpha1.SREPropo
 		}
 		return ExactResult{Reason: reason, DryRun: &dr}, nil
 	}
-	findings := exactFindings(p, []proposal.Observed{*obs}, s.schemas)[0]
-	if findings == nil {
-		findings = []Finding{}
-	}
-	return ExactResult{Available: true, DryRun: &rp.DryRun, Changes: rp.Diff, Findings: findings}, nil
+	rp.Findings = append(rp.Findings, exactFindings(p, []proposal.Observed{*obs}, s.schemas)[0]...)
+	return ExactResult{Available: true, DryRun: &rp.DryRun, Changes: rp.Diff, Findings: rp.Findings}, nil
 }

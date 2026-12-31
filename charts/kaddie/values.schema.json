@@ -6,15 +6,6 @@
     "global": {
       "type": "object"
     },
-    "gitops": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        }
-      }
-    },
     "rbac": {
       "type": "object",
       "additionalProperties": false,
@@ -56,12 +47,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "ownership": {
-          "type": "string",
-          "enum": [
-            "cluster"
-          ]
-        },
         "extraResources": {
           "type": "array",
           "items": {
@@ -121,6 +106,10 @@
         }
       }
     },
+    "gitCredentialsSecretName": {
+      "type": "string",
+      "minLength": 1
+    },
     "sessions": {
       "type": "object",
       "additionalProperties": false,
@@ -162,16 +151,24 @@
         "networkPolicy": {
           "type": "object",
           "additionalProperties": false,
+          "required": [
+            "kubeAPIServer"
+          ],
           "properties": {
             "kubeAPIServer": {
               "type": "object",
               "additionalProperties": false,
+              "required": [
+                "cidrs",
+                "ports"
+              ],
               "properties": {
                 "cidrs": {
                   "type": "array",
                   "items": {
                     "type": "string"
-                  }
+                  },
+                  "minItems": 1
                 },
                 "ports": {
                   "type": "array",
@@ -179,7 +176,8 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 65535
-                  }
+                  },
+                  "minItems": 1
                 }
               }
             },
@@ -625,6 +623,14 @@
             "maxReadProposals": {
               "type": "integer",
               "minimum": 0
+            },
+            "maxWaits": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxWait": {
+              "type": "string",
+              "pattern": "^[0-9]+(ns|us|ms|s|m|h)([0-9]+(ns|us|ms|s|m|h))*$"
             }
           }
         }
@@ -675,6 +681,16 @@
         "redactionKeySecretName": {
           "type": "string",
           "minLength": 1
+        },
+        "gitCache": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sizeLimit": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*(Mi|Gi|Ti|M|G|T)$"
+            }
+          }
         },
         "clusterDomain": {
           "type": "string",
@@ -730,6 +746,152 @@
         "sources": {
           "type": "array",
           "description": "External tool sources. kaddie-tools checks each entry, not Helm: a misconfigured source goes offline with ConfigInvalid (docs/tools.md)."
+        }
+      }
+    },
+    "gitAdapter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "replicas": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repository": {
+              "type": "string"
+            },
+            "digest": {
+              "type": "string"
+            }
+          }
+        },
+        "imagePullPolicy": {
+          "type": "string",
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        },
+        "resources": {
+          "type": "object"
+        },
+        "networkPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kubeAPIServer",
+            "gitHosts"
+          ],
+          "properties": {
+            "kubeAPIServer": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "cidrs",
+                "ports"
+              ],
+              "properties": {
+                "cidrs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                },
+                "ports": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535
+                  },
+                  "minItems": 1
+                }
+              }
+            },
+            "gitHosts": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "cidrs",
+                "ports"
+              ],
+              "properties": {
+                "cidrs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                },
+                "ports": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535
+                  },
+                  "minItems": 1
+                }
+              }
+            }
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "timeout": {
+              "type": "string",
+              "pattern": "^[0-9]+(ns|us|ms|s|m|h)([0-9]+(ns|us|ms|s|m|h))*$"
+            },
+            "memory": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*(Mi|Gi)$"
+            },
+            "outputBytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "objects": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "repoBytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "repoFiles": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "maxRequests": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "maxRenderBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 524288
+        },
+        "rerenderOnConfigChange": {
+          "type": "boolean"
+        },
+        "recheckIntervalMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
         }
       }
     },

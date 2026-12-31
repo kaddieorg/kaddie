@@ -89,26 +89,24 @@ func TestHS12_SingleReplicaChart(t *testing.T) {
 		{"custom", customImageArgs},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gitopsModes(t, func(t *testing.T, _ bool, args []string) {
-				objs := render(t, chartDir, append(slices.Clone(args), tc.args...)...)
-				if find(objs, "PodDisruptionBudget", "kaddie-sessions") != nil {
-					t.Error("a PodDisruptionBudget is rendered")
-				}
-				d := find(objs, "Deployment", "kaddie-sessions")
-				if d == nil {
-					t.Fatal("no kaddie-sessions Deployment")
-				}
-				if r := nestedInt(d.Object, "spec", "replicas"); r != 1 {
-					t.Errorf("replicas = %d, want 1", r)
-				}
-				strategy, _, _ := unstructured.NestedMap(d.Object, "spec", "strategy")
-				if !reflect.DeepEqual(strategy, map[string]any{"type": "Recreate"}) {
-					t.Errorf("strategy = %v, want Recreate", strategy)
-				}
-				if _, found := podSpec(t, d)["topologySpreadConstraints"]; found {
-					t.Error("topologySpreadConstraints rendered")
-				}
-			})
+			objs := render(t, chartDir, tc.args...)
+			if find(objs, "PodDisruptionBudget", "kaddie-sessions") != nil {
+				t.Error("a PodDisruptionBudget is rendered")
+			}
+			d := find(objs, "Deployment", "kaddie-sessions")
+			if d == nil {
+				t.Fatal("no kaddie-sessions Deployment")
+			}
+			if r := nestedInt(d.Object, "spec", "replicas"); r != 1 {
+				t.Errorf("replicas = %d, want 1", r)
+			}
+			strategy, _, _ := unstructured.NestedMap(d.Object, "spec", "strategy")
+			if !reflect.DeepEqual(strategy, map[string]any{"type": "Recreate"}) {
+				t.Errorf("strategy = %v, want Recreate", strategy)
+			}
+			if _, found := podSpec(t, d)["topologySpreadConstraints"]; found {
+				t.Error("topologySpreadConstraints rendered")
+			}
 
 			for _, n := range []string{"2", "3"} {
 				_, err := helmTemplate(chartDir, append([]string{"--set", "sessions.replicas=" + n}, tc.args...)...)
@@ -254,6 +252,16 @@ func TestSessionsNetworkPolicyIngressAndEgress(t *testing.T) {
 	}
 	if !declared {
 		t.Error("the custom driver's declared egress is missing")
+	}
+}
+
+// An empty list in a NetworkPolicy rule admits every address or port.
+func TestSessionsKubeAPIServerListsCannotBeEmpty(t *testing.T) {
+	const kubeAPIServer = "sessions.networkPolicy.kubeAPIServer"
+	for _, value := range []string{"=null", ".cidrs=null", ".cidrs=[]", ".ports=null", ".ports=[]"} {
+		if _, err := helmTemplate(chartDir, "--set-json", kubeAPIServer+value); err == nil {
+			t.Errorf("%s%s rendered", kubeAPIServer, value)
+		}
 	}
 }
 

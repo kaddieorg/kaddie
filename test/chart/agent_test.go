@@ -20,54 +20,52 @@ func agentDeployment(t *testing.T, args ...string) *unstructured.Unstructured {
 }
 
 func TestAgentDeploymentMatchesTheHarnessSample(t *testing.T) {
-	gitopsModes(t, func(t *testing.T, _ bool, args []string) {
-		d := agentDeployment(t, args...)
-		if r := nestedInt(d.Object, "spec", "replicas"); r != 2 {
-			t.Errorf("replicas = %d, want 2", r)
+	d := agentDeployment(t)
+	if r := nestedInt(d.Object, "spec", "replicas"); r != 2 {
+		t.Errorf("replicas = %d, want 2", r)
+	}
+	spec := podSpec(t, d)
+	if spec["serviceAccountName"] != "kaddie-agent" {
+		t.Errorf("serviceAccountName = %v", spec["serviceAccountName"])
+	}
+	if spec["automountServiceAccountToken"] != false {
+		t.Errorf("automountServiceAccountToken = %v, want false", spec["automountServiceAccountToken"])
+	}
+	c := containerNamed(t, spec, "kaddie-agent")
+	if img, _ := c["image"].(string); !strings.Contains(img, "@sha256:") {
+		t.Errorf("image %q is not pinned by digest", img)
+	}
+	if got, want := c["args"], []any{"--config=/etc/kaddie-agent/config.yaml"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("args = %v, want %v", got, want)
+	}
+	sc := c["securityContext"].(map[string]any)
+	if sc["allowPrivilegeEscalation"] != false || sc["readOnlyRootFilesystem"] != true {
+		t.Errorf("container securityContext = %v", sc)
+	}
+	psc := spec["securityContext"].(map[string]any)
+	if psc["runAsNonRoot"] != true {
+		t.Errorf("pod securityContext = %v", psc)
+	}
+	for _, p := range []string{"readinessProbe", "livenessProbe"} {
+		if _, ok := c[p]; !ok {
+			t.Errorf("no %s", p)
 		}
-		spec := podSpec(t, d)
-		if spec["serviceAccountName"] != "kaddie-agent" {
-			t.Errorf("serviceAccountName = %v", spec["serviceAccountName"])
+	}
+	for _, v := range []string{"config", "llm-credentials", "component-tokens", "kaddie-ca"} {
+		if !contains(mountedVolumes(c), v) {
+			t.Errorf("volume %s isn't mounted", v)
 		}
-		if spec["automountServiceAccountToken"] != false {
-			t.Errorf("automountServiceAccountToken = %v, want false", spec["automountServiceAccountToken"])
+		if volumeNamed(spec, v) == nil {
+			t.Errorf("volume %s isn't declared", v)
 		}
-		c := containerNamed(t, spec, "kaddie-agent")
-		if img, _ := c["image"].(string); !strings.Contains(img, "@sha256:") {
-			t.Errorf("image %q is not pinned by digest", img)
-		}
-		if got, want := c["args"], []any{"--config=/etc/kaddie-agent/config.yaml"}; !reflect.DeepEqual(got, want) {
-			t.Errorf("args = %v, want %v", got, want)
-		}
-		sc := c["securityContext"].(map[string]any)
-		if sc["allowPrivilegeEscalation"] != false || sc["readOnlyRootFilesystem"] != true {
-			t.Errorf("container securityContext = %v", sc)
-		}
-		psc := spec["securityContext"].(map[string]any)
-		if psc["runAsNonRoot"] != true {
-			t.Errorf("pod securityContext = %v", psc)
-		}
-		for _, p := range []string{"readinessProbe", "livenessProbe"} {
-			if _, ok := c[p]; !ok {
-				t.Errorf("no %s", p)
-			}
-		}
-		for _, v := range []string{"config", "llm-credentials", "component-tokens", "kaddie-ca"} {
-			if !contains(mountedVolumes(c), v) {
-				t.Errorf("volume %s isn't mounted", v)
-			}
-			if volumeNamed(spec, v) == nil {
-				t.Errorf("volume %s isn't declared", v)
-			}
-		}
-		if _, ok := d.GetAnnotations()["checksum/config"]; ok {
-			t.Error("checksum annotation belongs on the pod template")
-		}
-		ann, _, _ := unstructured.NestedStringMap(d.Object, "spec", "template", "metadata", "annotations")
-		if ann["checksum/config"] == "" {
-			t.Error("pod template has no checksum/config annotation")
-		}
-	})
+	}
+	if _, ok := d.GetAnnotations()["checksum/config"]; ok {
+		t.Error("checksum annotation belongs on the pod template")
+	}
+	ann, _, _ := unstructured.NestedStringMap(d.Object, "spec", "template", "metadata", "annotations")
+	if ann["checksum/config"] == "" {
+		t.Error("pod template has no checksum/config annotation")
+	}
 }
 
 func TestAgentMountsTheLLMSecretTokensAndCA(t *testing.T) {
@@ -164,6 +162,8 @@ budgets:
   wallClock: 20m
   maxProposals: 3
   maxReadProposals: 10
+  maxWaits: 12
+  maxWait: 30m
 context:
   clearAt: 0.60
   summarizeAt: 0.85
@@ -212,6 +212,8 @@ func TestAgentChartRefusals(t *testing.T) {
 		{"tag instead of digest", []string{"--set", "agent.image.digest=latest"}, "sha256 digest"},
 		{"empty secret name", []string{"--set", "agent.llmSecretName="}, "/agent/llmSecretName"},
 		{"unknown value", []string{"--set", "agent.nope=1"}, "nope"},
+		{"negative waits", []string{"--set", "agent.budgets.maxWaits=-1"}, "/agent/budgets/maxWaits"},
+		{"wait without a unit", []string{"--set-string", "agent.budgets.maxWait=30"}, "/agent/budgets/maxWait"},
 		{"fractional replicas", []string{"--set", "agent.replicas=1.5"}, "replicas"},
 		{"cleartext LLM endpoint", []string{"--set", "agent.llm.endpoint=http://llm.example.com"}, "endpoint"},
 	} {

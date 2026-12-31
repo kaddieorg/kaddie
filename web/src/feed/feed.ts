@@ -4,15 +4,15 @@
 
    Pure: what was read goes in, and the cards, their order, their groups and their counts come out. The rule for the
    whole page: a card is here only while there is something for you to do about it. Sessions, and changes that are
-   applied, dismissed or expired, have no card. */
+   applied, merged, closed, dismissed or expired, have no card. */
 import { arr, obj, splitApiVersion, str } from '../api/decode';
 import type { WarningEvent } from '../api/events';
 import type { ProposalView } from '../api/exec';
 import type { LiveProposal, TriggerItem } from '../api/k8s';
 import type { ObjectRefData, SessionSummary, TriggerInstance } from '../api/types';
 import { executionOf, isOpenChange, replaced } from '../sessions/change';
-import { headline, target, type KindOf } from '../sessions/changeWords';
-import { changeRequest } from '../sessions/fields';
+import { headline, requestsOf, target, type KindOf } from '../sessions/changeWords';
+import { GIT_STAGES, gitStage, type GitStage } from '../sessions/gitStage';
 import { dayOf, type Day } from '../sessions/time';
 import type { IconName } from '../ui/icons';
 import { plural } from '../ui/words';
@@ -20,7 +20,7 @@ import { warningHead } from './words';
 
 /* ---------- The shapes ---------- */
 
-export type FeedKind = 'review' | 'access' | 'failed' | 'warning' | 'broken';
+export type FeedKind = 'review' | 'access' | 'repo' | 'pr' | 'failed' | 'warning' | 'broken';
 /** The tabs over the Feed. */
 export type FeedFilter = 'all' | 'changes' | 'warnings';
 export const FEED_FILTERS: readonly { id: FeedFilter; label: string }[] = [
@@ -39,19 +39,28 @@ export interface Face {
 /**
  * One rule per card type. Which type a card is (standing, signalsOf, feedItems):
  *   review   an SREProposal with no status.execution.phase, not expired
- *   access   the same, where GET /api/proposals also returns readType
- *   failed   status.execution.phase Failed or PartiallyExecuted, until the same spec.sessionId makes a newer one
+ *   access   the same, where the view has a readType: from GET /api/proposals, or worked out for a Git proposal (useFeed)
+ *   repo     the same, where GET /api/proposals also returns repository
+ *   pr       a Git proposal whose pull request is open
+ *   failed   status.execution.phase Failed or PartiallyExecuted, or a Git proposal whose pull request was not opened,
+ *            until the same spec.sessionId makes a newer one
  *   warning  an entry of GET /api/events, or a current instance of a trigger in shadow mode, that no change covers
  *            and no running session is looking at
  *   broken   an SRETrigger whose Valid condition is False
+ * A Git proposal is a review or access card until someone decides on it (gitStanding). `waits`: it is in the group
+ * "Waiting for you".
  */
-const KINDS: Record<FeedKind, Face & { tab: 'changes' | 'warnings' }> = {
-  review: { label: 'Change to review', icon: 'edit', tone: 'ask', tab: 'changes' },
-  access: { label: 'Access request', icon: 'key', tone: 'ask', tab: 'changes' },
-  failed: { label: 'Change failed', icon: 'bad', tone: 'bad', tab: 'changes' },
-  warning: { label: 'Warning from Kubernetes', icon: 'bad', tone: 'warn', tab: 'warnings' },
-  broken: { label: 'Trigger not working', icon: 'bad', tone: 'alarm', tab: 'warnings' },
+const KINDS: Record<FeedKind, Face & { tab: 'changes' | 'warnings'; waits: boolean }> = {
+  review: { label: 'Change to review', icon: 'edit', tone: 'ask', tab: 'changes', waits: true },
+  access: { label: 'Access request', icon: 'key', tone: 'ask', tab: 'changes', waits: true },
+  repo: { label: 'Repository request', icon: 'edit', tone: 'ask', tab: 'changes', waits: true },
+  pr: { label: GIT_STAGES.open.strip, icon: GIT_STAGES.open.icon, tone: 'ask', tab: 'changes', waits: true },
+  failed: { label: 'Change failed', icon: 'bad', tone: 'bad', tab: 'changes', waits: false },
+  warning: { label: 'Warning from Kubernetes', icon: 'bad', tone: 'warn', tab: 'warnings', waits: false },
+  broken: { label: 'Trigger not working', icon: 'bad', tone: 'alarm', tab: 'warnings', waits: false },
 };
+
+const FAILED = { failed: KINDS.failed.label, partly: 'Change partly applied', notopened: GIT_STAGES.notopened.strip } as const;
 
 /**
  * Something that is wrong with an object. Two sources say so: Kubernetes, and a trigger in shadow mode that
@@ -120,18 +129,20 @@ interface ChangeFields {
   view: ProposalView;
   session: string;
   origin: Origin;
+  /** Null for a change that is applied to the cluster directly. */
+  stage: GitStage | null;
+  /** A warning this change covers: the card says one line about it. Null once the change was applied or tried. */
+  warned: Signal | null;
 }
 
 export type FeedItem = ItemBase &
   (
     | (ChangeFields & {
-        kind: 'review' | 'access';
-        /** A warning this open change covers: the card says one line about it. */
-        warned: Signal | null;
+        kind: 'review' | 'access' | 'repo' | 'pr';
       })
     | (ChangeFields & {
         kind: 'failed';
-        partly: boolean;
+        how: keyof typeof FAILED;
       })
     | { kind: 'warning'; signal: Signal; looked: LastLook | null }
     | {
@@ -150,11 +161,15 @@ export type ChangeItem = Extract<FeedItem, { name: string }>;
 export function faceOf(item: FeedItem): Face {
   if (item.kind === 'warning' && item.signal.source === 'shadow') return { label: 'Trigger fired in shadow mode', icon: 'eye', tone: 'info' };
   const { label, icon, tone } = KINDS[item.kind];
-  return { label: item.kind === 'failed' && item.partly ? 'Change partly applied' : label, icon, tone };
+  return { label: item.kind === 'failed' ? FAILED[item.how] : label, icon, tone };
 }
 
-/** An open change and an access request wait for someone. Warnings are never in this group. */
-export const isWaiting = (item: FeedItem): boolean => item.kind === 'review' || item.kind === 'access';
+/** What waits for someone: an open change, a request and an open pull request. Warnings are never in this group. */
+export const isWaiting = (item: FeedItem): boolean => KINDS[item.kind].waits;
+
+/** Whether the card has a Dismiss button. A pull request is closed on the git host. */
+export const canDismiss = (item: FeedItem): boolean =>
+  (item.kind === 'review' || item.kind === 'access' || item.kind === 'repo') && (item.stage === null || item.stage === 'review' || item.stage === 'rendering');
 
 /* ---------- Signals ---------- */
 
@@ -217,28 +232,48 @@ const settled = (look: LastLook | null, w: Signal): boolean => !!look && look.co
 
 /* ---------- Changes ---------- */
 
-type Standing = 'review' | 'access' | 'failed' | null;
+type Standing = 'review' | 'access' | 'repo' | 'pr' | 'failed' | null;
 
-/** Whether a change has a card, and which: the rules of KINDS. Null: applied, dismissed, expired or replaced. */
+const isGit = (p: LiveProposal): boolean => p.spec.type === 'Git';
+
+/** When a Git proposal last moved. Its status has no time for a pull request being opened. */
+const movedAt = (p: LiveProposal): string => p.status?.pushFailure?.at || p.status?.approval?.actedAt || p.metadata.creationTimestamp || '';
+
+function gitStanding(view: ProposalView, stage: GitStage, siblings: readonly LiveProposal[]): Standing {
+  switch (stage) {
+    case 'rendering':
+    case 'review':
+      return view.readType ? 'access' : 'review';
+    case 'open':
+      return 'pr';
+    case 'notopened':
+      return replaced(view.proposal, movedAt(view.proposal), siblings) ? null : 'failed';
+    case 'opening':
+    case 'merged':
+    case 'closed':
+    case 'dismissed':
+    case 'expired':
+      return null;
+  }
+}
+
+/** Whether a change has a card, and which: the rules of KINDS. */
 function standing(view: ProposalView, siblings: readonly LiveProposal[], expirySeconds: number, now: number): Standing {
   const p = view.proposal;
+  if (isGit(p)) return gitStanding(view, gitStage(p, expirySeconds, now), siblings);
   const execution = executionOf(p);
   if (execution?.phase) {
     const stopped = execution.phase === 'Failed' || execution.phase === 'PartiallyExecuted';
     return stopped && !replaced(p, execution.actedAt, siblings) ? 'failed' : null;
   }
   if (!isOpenChange(p, expirySeconds, now)) return null;
-  return view.readType ? 'access' : 'review';
+  return view.readType ? 'access' : view.repository ? 'repo' : 'review';
 }
-
-/** Git proposals are left out of the Feed until kaddie-git-writer exists. */
-const changesOf = (proposals: readonly ProposalView[]) => proposals.filter((v) => v.proposal.spec.type !== 'Git');
 
 /** The sessions the changes with a card came from: any that is not in the pages of the list is read on its own. */
 export function cardSessions(proposals: readonly ProposalView[], expirySeconds: number, now: number): string[] {
-  const all = changesOf(proposals);
-  const siblings = all.map((v) => v.proposal);
-  const ids = all.flatMap((v) => (v.proposal.spec.sessionId && standing(v, siblings, expirySeconds, now) ? [v.proposal.spec.sessionId] : []));
+  const siblings = proposals.map((v) => v.proposal);
+  const ids = proposals.flatMap((v) => (v.proposal.spec.sessionId && standing(v, siblings, expirySeconds, now) ? [v.proposal.spec.sessionId] : []));
   return [...new Set(ids)].sort();
 }
 
@@ -249,12 +284,14 @@ function originOf(session: SessionSummary | null | undefined, id: string, me: st
   return { from: 'person', who: session.requestedBy === me ? 'You' : session.requestedBy, title: session.title };
 }
 
-/** How many open changes touch each namespace: the numbers in the namespace picker. */
+/** How many changes that wait for someone touch each namespace: the numbers in the namespace picker. */
 export function openByNamespace(proposals: readonly ProposalView[], expirySeconds: number, now: number): Record<string, number> {
   const counts: Record<string, number> = {};
+  const siblings = proposals.map((v) => v.proposal);
   for (const v of proposals) {
-    if (!isOpenChange(v.proposal, expirySeconds, now)) continue;
-    for (const n of spacesOf(arr(v.proposal.spec.api?.requests).map((r) => str(obj(r).namespace)))) counts[n] = (counts[n] ?? 0) + 1;
+    const kind = standing(v, siblings, expirySeconds, now);
+    if (!kind || !KINDS[kind].waits) continue;
+    for (const n of spacesOf(requestsOf(v.proposal).map((r) => r.namespace))) counts[n] = (counts[n] ?? 0) + 1;
   }
   return counts;
 }
@@ -292,9 +329,8 @@ export function feedItems(input: FeedInput): FeedItem[] {
   const byId = new Map(input.listed.map((s) => [s.id, s]));
   const sessionOf = (id: string) => byId.get(id) ?? input.fetched(id);
 
-  const all = changesOf(input.proposals);
-  const siblings = all.map((v) => v.proposal);
-  const changes = all
+  const siblings = input.proposals.map((v) => v.proposal);
+  const changes = input.proposals
     .map((view) => {
       const p = view.proposal;
       const execution = executionOf(p);
@@ -304,8 +340,9 @@ export function feedItems(input: FeedInput): FeedItem[] {
         view,
         acted,
         execution,
+        stage: isGit(p) ? gitStage(p, expirySeconds, now) : null,
         standing: standing(view, siblings, expirySeconds, now),
-        at: time(acted?.actedAt || p.metadata.creationTimestamp) || 0,
+        at: time(isGit(p) ? movedAt(p) : acted?.actedAt || p.metadata.creationTimestamp) || 0,
         warned: null as Signal | null,
       };
     })
@@ -319,11 +356,12 @@ export function feedItems(input: FeedInput): FeedItem[] {
 
   const warnings: FeedItem[] = [];
   for (const w of input.signals) {
-    // An open change covers a warning its session looked at. A closed one covers it until the warning is seen again.
+    // An open change covers a warning its session looked at, also while its pull request is being opened and it has no
+    // card. A closed one covers it until the warning is seen again.
     const covering = changes.find((c) => {
       const id = c.view.proposal.spec.sessionId;
       const s = id ? sessionOf(id) : null;
-      return !!s && looked(s, w) && (c.acted ? w.last <= time(c.acted.actedAt) : c.standing !== null);
+      return !!s && looked(s, w) && (c.acted ? w.last <= time(c.acted.actedAt) : c.standing !== null || c.stage === 'opening');
     });
     if (covering) {
       covering.warned = w;
@@ -349,7 +387,7 @@ export function feedItems(input: FeedInput): FeedItem[] {
   const cards = changes.flatMap((c): FeedItem[] => {
     if (!c.standing) return [];
     const p = c.view.proposal;
-    const requests = arr(p.spec.api?.requests).map(changeRequest);
+    const requests = requestsOf(p);
     const session = p.spec.sessionId ?? '';
     const covered = c.warned ? (c.warned.source === 'kubernetes' ? [c.warned.owner, c.warned.about] : [c.warned.owner]) : [];
     const base = {
@@ -363,10 +401,12 @@ export function feedItems(input: FeedInput): FeedItem[] {
       view: c.view,
       session,
       origin: originOf(session ? sessionOf(session) : null, session, input.me),
+      stage: c.stage,
+      warned: c.acted ? null : c.warned,
     };
-    if (c.standing === 'failed') return [{ ...base, kind: 'failed', partly: c.acted?.phase === 'PartiallyExecuted' }];
+    if (c.standing === 'failed') return [{ ...base, kind: 'failed', how: c.stage ? 'notopened' : c.acted?.phase === 'PartiallyExecuted' ? 'partly' : 'failed' }];
     const creates = requests.flatMap((r, i) => (r.verb === 'create' && c.execution?.results[i]?.outcome !== 'Succeeded' ? [target(r, kindOf)] : []));
-    return [{ ...base, creates, kind: c.standing, warned: c.warned }];
+    return [{ ...base, creates, kind: c.standing }];
   });
 
   const broken = input.triggers.flatMap((t): FeedItem[] => {
@@ -399,7 +439,7 @@ export const inNamespaces = (item: FeedItem, namespaces: readonly string[]): boo
 export interface FeedView {
   /** The number on each tab. All is also the number on the Feed button. */
   counts: Record<FeedFilter, number>;
-  /** "Waiting for you": open changes and access requests, newest first, whatever their age. */
+  /** "Waiting for you": the items of `isWaiting`, newest first, whatever their age. */
   waiting: FeedItem[];
   /** Everything else, newest first, split by the day of the card's own time. */
   days: { day: Day; items: FeedItem[] }[];

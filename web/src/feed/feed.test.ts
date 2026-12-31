@@ -6,8 +6,9 @@ import type { ProposalView } from '../api/exec';
 import type { TriggerItem } from '../api/k8s';
 import type { SessionSummary, TriggerInstance } from '../api/types';
 import { cutSteps } from '../sessions/change';
+import type { LiveProposal } from '../api/k8s';
 import { obj, summary } from '../test/harness';
-import { cardSessions, faceOf, feedItems, feedView, inNamespaces, isShadowFiring, lastLook, openByNamespace, signalsOf, type FeedInput, type FeedItem, type Signal } from './feed';
+import { cardSessions, faceOf, feedItems, feedView, inNamespaces, isShadowFiring, isWaiting, lastLook, openByNamespace, signalsOf, type FeedInput, type FeedItem, type Signal } from './feed';
 import { feedMarks } from './cluster';
 import { askText, brokenLine, lookedLine, times, warningHead } from './words';
 
@@ -40,8 +41,8 @@ interface ChangeOptions {
   requests?: object[];
   created?: number;
   execution?: { phase?: string; actedAt?: number; results?: string[] };
-  type?: 'API' | 'Git';
   readType?: string;
+  repository?: ProposalView['repository'];
 }
 
 function change(name: string, o: ChangeOptions = {}): ProposalView {
@@ -50,7 +51,7 @@ function change(name: string, o: ChangeOptions = {}): ProposalView {
     proposal: {
       metadata: { name, uid: `uid-${name}`, creationTimestamp: ago(o.created ?? 10) },
       spec: {
-        type: o.type ?? 'API',
+        type: 'API',
         api: { requests: o.requests ?? [patchImage('payments', 'checkout')] },
         ...(o.session ? { sessionId: o.session } : {}),
       },
@@ -71,7 +72,21 @@ function change(name: string, o: ChangeOptions = {}): ProposalView {
     renderFailed: false,
     highRisk: false,
     ...(o.readType ? { readType: { group: 'policy', resource: o.readType } } : {}),
+    ...(o.repository ? { repository: o.repository } : {}),
   } as ProposalView;
+}
+
+type GitStatus = NonNullable<LiveProposal['status']>;
+
+const rendered = (...requests: object[]): GitStatus => ({ render: { phase: 'Rendered', requests } });
+const approved = (minutes = 5): GitStatus => ({ ...rendered(patchImage('edge', 'gateway')), approval: { phase: 'ReadyForPR', actedBy: 'alice', actedAt: ago(minutes) } });
+const withPR = (state: string): GitStatus => ({ ...approved(), pr: { state, number: 7 } });
+const notOpened = (minutes: number): GitStatus => ({ ...approved(minutes + 1), pushFailure: { reason: 'BaseTooOld', at: ago(minutes) } });
+
+function gitChange(name: string, status: GitStatus = {}, o: ChangeOptions = {}): ProposalView {
+  const view = change(name, o);
+  const edits = [{ operation: 'Edit', path: 'charts/gateway/values.yaml', oldText: 'replicas: 2', newText: 'replicas: 3' }];
+  return { ...view, proposal: { ...view.proposal, spec: { ...view.proposal.spec, type: 'Git', api: undefined, git: { repository: 'platform', edits } }, status } };
 }
 
 const warning = (name: string, o: { first?: number; last?: number; reason?: string; namespace?: string; count?: number } = {}): WarningEvent => ({
@@ -162,13 +177,12 @@ describe('what has a card', () => {
     });
   });
 
-  it('a change that is applied, dismissed or expired, a Git proposal and a session have none', () => {
+  it('a change that is applied, dismissed or expired, and a session have none', () => {
     const list = items({
       proposals: [
         change('applied', { execution: { phase: 'Executed' } }),
         change('dismissed', { execution: { phase: 'Dismissed' } }),
         change('expired', { created: 120 }),
-        change('git', { type: 'Git' }),
       ],
       sessions: [session('ses_1', { ended: 5 })],
     });
@@ -184,6 +198,74 @@ describe('what has a card', () => {
       proposals: [change('first', { session: 'ses_1', created: 30, execution: { phase: 'Failed', actedAt: 20 } }), change('second', { session: 'ses_1', created: 5 })],
     });
     expect(keys(list)).toEqual(['review:second']);
+  });
+});
+
+describe('a change that goes through a pull request', () => {
+  const REVIEW = 'Change to review';
+  it.each<[string, ProposalView, [string, string, boolean] | null]>([
+    ['not rendered yet', gitChange('g'), ['review:g', REVIEW, true]],
+    ['in review', gitChange('g', rendered(patchImage('edge', 'gateway'))), ['review:g', REVIEW, true]],
+    ['in review, asking for read access', gitChange('g', rendered(patchImage('', 'read')), { readType: 'nodes' }), ['access:g', 'Access request', true]],
+    ['approved, no pull request yet', gitChange('g', approved()), null],
+    ['pull request not opened', gitChange('g', notOpened(4)), ['failed:g', 'Pull request not opened', false]],
+    ['pull request open, long after it would have expired', gitChange('g', withPR('Open'), { created: 6000 }), ['pr:g', 'Pull request open', true]],
+    ['merged', gitChange('g', withPR('Merged')), null],
+    ['closed', gitChange('g', withPR('Closed')), null],
+    ['dismissed', gitChange('g', { approval: { phase: 'Dismissed', actedBy: 'alice' } }), null],
+    ['expired', gitChange('g', rendered(), { created: 120 }), null],
+  ])('%s', (_name, view, card) => {
+    const list = items({ proposals: [view] });
+    expect(list.map((i) => [i.key, faceOf(i).label, isWaiting(i)])).toEqual(card ? [card] : []);
+    expect(feedView(list, [], 'changes', NOW).counts).toEqual({ all: list.length, changes: list.length, warnings: 0 });
+  });
+
+  it('that was not opened leaves once its session has drafted a newer change', () => {
+    const failed = gitChange('first', notOpened(20), { session: 'ses_1', created: 30 });
+    const newer = (created: number, session: string) => keys(items({ proposals: [failed, gitChange('second', {}, { session, created })] }));
+    expect(newer(5, 'ses_1')).toEqual(['review:second']);
+    expect(newer(25, 'ses_1')).toContain('failed:first');
+    expect(newer(5, 'ses_2')).toContain('failed:first');
+  });
+
+  it('is about the namespaces and objects of its rendered requests, and marks what it would create', () => {
+    const view = gitChange('g', rendered(patchImage('edge', 'gateway'), createMap('data', 'limits')));
+    const [item] = items({ proposals: [view] });
+    expect(item).toMatchObject({ spaces: ['edge', 'data'], marks: [{ name: 'gateway' }], creates: [{ name: 'limits' }] });
+    expect(openByNamespace([view, gitChange('open', withPR('Open')), gitChange('merged', withPR('Merged'))], 3600, NOW)).toEqual({ edge: 2, data: 1 });
+  });
+
+  it('covers a warning its session looked at, also while its pull request is being opened', () => {
+    const given = (status: GitStatus) => ({
+      events: [warning('checkout', { first: 40, last: 1 })],
+      proposals: [gitChange('g', status, { session: 'ses_1' })],
+      sessions: [session('ses_1', { ended: 20 })],
+    });
+    expect(items(given(approved()))).toEqual([]);
+    expect(items(given(withPR('Open')))).toMatchObject([{ key: 'pr:g', warned: { reason: 'BackOff' } }]);
+    expect(keys(items(given(withPR('Closed'))))).toEqual(['warning:payments/Deployment/checkout']);
+  });
+});
+
+describe('the numbers in the namespace picker', () => {
+  it('are the waiting cards about each namespace, of changes applied directly and through a pull request', () => {
+    const proposals = [
+      change('api'),
+      change('two', { requests: [patchImage('payments', 'web'), patchImage('payments', 'api'), patchImage('data', 'kafka')] }),
+      change('repository', { requests: [patchImage('', 'default')], repository: { action: 'Set', name: 'platform', deployPaths: [] } }),
+      change('failed', { execution: { phase: 'Failed' } }),
+      change('applied', { execution: { phase: 'Executed' } }),
+      gitChange('rendering'),
+      gitChange('review', rendered(patchImage('payments', 'web'), createMap('data', 'limits'))),
+      gitChange('opening', approved()),
+      gitChange('not-opened', notOpened(4)),
+      gitChange('open', withPR('Open')),
+      gitChange('merged', withPR('Merged')),
+    ];
+    const waiting = items({ proposals }).filter(isWaiting);
+    const cards = (namespace: string) => waiting.filter((i) => i.spaces.includes(namespace)).length;
+    expect(openByNamespace(proposals, 3600, NOW)).toEqual({ payments: cards('payments'), data: cards('data'), edge: cards('edge') });
+    expect([cards('payments'), cards('data'), cards('edge')]).toEqual([3, 2, 1]);
   });
 });
 
@@ -387,8 +469,8 @@ describe('a change card', () => {
   });
 
   it('asks for the sessions of the changes that have a card, and no others', () => {
-    const proposals = [change('a', { session: 'ses_a' }), change('b', { session: 'ses_b', execution: { phase: 'Executed' } }), change('c', { session: 'ses_c', type: 'Git' })];
-    expect(cardSessions(proposals, 3600, NOW)).toEqual(['ses_a']);
+    const proposals = [change('a', { session: 'ses_a' }), change('b', { session: 'ses_b', execution: { phase: 'Executed' } }), gitChange('c', withPR('Open'), { session: 'ses_c' }), gitChange('d', withPR('Merged'), { session: 'ses_d' })];
+    expect(cardSessions(proposals, 3600, NOW)).toEqual(['ses_a', 'ses_c']);
   });
 
   it('cuts a list of more than seven to six and a button', () => {

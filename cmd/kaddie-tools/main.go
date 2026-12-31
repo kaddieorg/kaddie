@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"k8s.io/apimachinery/pkg/api/resource"
+
 	"github.com/kaddieorg/kaddie/pkg/redact"
 	"github.com/kaddieorg/kaddie/pkg/servingcert"
 	"github.com/kaddieorg/kaddie/pkg/tools/config"
@@ -31,6 +33,10 @@ const (
 const (
 	defaultKeyFile = "/var/run/secrets/kaddie/redaction/hmacKey"
 	defaultTLSDir  = "/var/run/secrets/kaddie/tls"
+
+	defaultGitCredentialsDir = "/var/run/secrets/kaddie/git" //nolint:gosec // G101: a directory, not a credential.
+	defaultGitCacheDir       = "/var/cache/kaddie-tools/git"
+	defaultGitCacheSize      = "1Gi"
 )
 
 // keyHelp tells the installer which Secret holds the key and how to create
@@ -49,12 +55,17 @@ type flags struct {
 	apiAddr     string
 	metricsAddr string
 	healthAddr  string
+
+	gitCredentialsDir    string
+	gitCredentialsSecret string
+	gitCacheDir          string
+	gitCacheSize         resource.QuantityValue
 }
 
 func main() { os.Exit(run(os.Args[1:], os.Stderr)) }
 
 func run(args []string, stderr io.Writer) int {
-	var f flags
+	f := flags{gitCacheSize: resource.QuantityValue{Quantity: resource.MustParse(defaultGitCacheSize)}}
 	fs := flag.NewFlagSet("kaddie-tools", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&f.config, "config", "/etc/kaddie-tools/config.yaml", "path to config.yaml")
@@ -64,6 +75,10 @@ func run(args []string, stderr io.Writer) int {
 	fs.StringVar(&f.apiAddr, "api-address", ":8443", "address of the HTTPS API")
 	fs.StringVar(&f.metricsAddr, "metrics-address", ":9090", "address of /metrics")
 	fs.StringVar(&f.healthAddr, "health-address", ":8081", "address of /healthz and /readyz")
+	fs.StringVar(&f.gitCredentialsDir, "git-credentials-dir", defaultGitCredentialsDir, "directory holding one git credential per host, in a file named after it")
+	fs.StringVar(&f.gitCredentialsSecret, "git-credentials-secret", "kaddie-git-credentials", "name of the Secret mounted at --git-credentials-dir, for messages")
+	fs.StringVar(&f.gitCacheDir, "git-cache-dir", defaultGitCacheDir, "directory for fetched git trees")
+	fs.Var(&f.gitCacheSize, "git-cache-size", "size limit of the volume --git-cache-dir is on, such as 1Gi")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return exitBadConfig
@@ -73,6 +88,10 @@ func run(args []string, stderr io.Writer) int {
 		return exitOK
 	}
 
+	if f.gitCacheSize.Sign() <= 0 {
+		fmt.Fprintf(stderr, "kaddie-tools: --git-cache-size must be above 0, got %s\n", f.gitCacheSize.String())
+		return exitBadConfig
+	}
 	file, err := config.Load(f.config)
 	if err != nil {
 		fmt.Fprintln(stderr, "kaddie-tools:", err)

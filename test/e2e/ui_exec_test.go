@@ -144,7 +144,7 @@ func TestT17_T18_T19_T20_T22_UT6_UT7_UT8_UT9_UT10_UT11_ExecutionAsTheOperator(t 
 			t.Errorf("whoami = %d %s, actedBy = %s", code, body, ex.ActedBy)
 		}
 
-		all := auditWritesFor(t, string(p.UID), 7)
+		all := auditWritesFor(t, string(p.UID), 9)
 		type want struct{ verb, resource, sub, name string }
 		var writes, dryRuns []auditEvent
 		for _, w := range all {
@@ -154,8 +154,10 @@ func TestT17_T18_T19_T20_T22_UT6_UT7_UT8_UT9_UT10_UT11_ExecutionAsTheOperator(t 
 				writes = append(writes, w)
 			}
 		}
-		if len(dryRuns) != 3 {
-			t.Errorf("the audit log shows %d dry-run writes with the suffix, want the preview's 3", len(dryRuns))
+		// The preview dry-runs all three; Execute repeats the dry run of each
+		// request after the first before it writes.
+		if len(dryRuns) != 5 {
+			t.Errorf("the audit log shows %d dry-run writes with the suffix, want the preview's 3 and 2 repeats", len(dryRuns))
 		}
 		wants := []want{{"create", "configmaps", "", ""}, {"patch", "configmaps", "", "b"}, {"delete", "configmaps", "", "c"}}
 		var object []auditEvent
@@ -225,7 +227,7 @@ func TestT17_T18_T19_T20_T22_UT6_UT7_UT8_UT9_UT10_UT11_ExecutionAsTheOperator(t 
 			t.Error("the third request ran after the stop")
 		}
 		ex := storedProposal(t, p.Name).Status.Execution
-		if ex == nil || ex.Phase != "PartiallyExecuted" || ex.ActedBy != oidcInfo.UsernamePrefix+limitedEmail || len(ex.Results) != 3 || ex.Results[2].Outcome != "Skipped" {
+		if ex == nil || ex.Phase != "PartiallyExecuted" || ex.ActedBy != oidcInfo.UsernamePrefix+limitedEmail || len(ex.Results) != 3 || ex.Results[1].Outcome != "Skipped" || ex.Results[2].Outcome != "Skipped" {
 			t.Fatalf("status.execution = %+v", ex)
 		}
 		denials := auditEvents(t, func(e auditEvent) bool {
@@ -323,9 +325,6 @@ func TestT17_T18_T19_T20_T22_UT6_UT7_UT8_UT9_UT10_UT11_ExecutionAsTheOperator(t 
 				t.Errorf("a Git proposal previewed %d requests", len(pv.Requests))
 			}
 			refused(t, op, g.Name, pv, "GitProposal")
-			if got := st.dismiss(t, op, g.Name, string(g.UID)); got.Result != uiexec.ResultRefused || reasonsOf(got.Refusals)[0] != "GitProposal" {
-				t.Errorf("dismissing a Git proposal here = %+v", got)
-			}
 		})
 
 		t.Run("high risk is never refused, only confirmed first", func(t *testing.T) {

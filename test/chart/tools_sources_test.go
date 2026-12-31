@@ -48,8 +48,8 @@ func docsExamples(t *testing.T) map[string]string {
 		}
 		out[v.Tools.Sources[0].Name] = m[1]
 	}
-	if len(out) != 4 {
-		t.Fatalf("docs/tools.md has %d values examples, want the grafana, catalog, prometheus and OAuth ones", len(out))
+	if len(out) != 5 {
+		t.Fatalf("docs/tools.md has %d values examples, want the grafana, catalog, prometheus, OAuth and git ones", len(out))
 	}
 	return out
 }
@@ -295,7 +295,7 @@ tools:
 		t.Errorf("defaults = %v", cfg["defaults"])
 	}
 	c := parsedConfig(t, objs)
-	if len(c.Sources) != 2 || len(c.Invalid) != 0 {
+	if len(c.Sources) != 3 || c.Sources[2].Name != config.GitName || len(c.Invalid) != 0 {
 		t.Fatalf("parsed = %+v", c)
 	}
 	inv, docs := c.Sources[0], c.Sources[1]
@@ -380,7 +380,8 @@ func uniqueMounts(t *testing.T, spec map[string]any) {
 }
 
 // offline renders sources and returns what kaddie-tools says of each invalid
-// one, as "name path: problem", and the names it serves. The render must
+// one, as "name path: problem", and the names it serves besides git, which
+// every config has. The render must
 // succeed and its pod must be one the API server accepts.
 func offline(t *testing.T, args []string) (bad, ok []string) {
 	t.Helper()
@@ -391,7 +392,9 @@ func offline(t *testing.T, args []string) (bad, ok []string) {
 		bad = append(bad, inv.Name+" "+inv.Err.Path+": "+inv.Err.Problem)
 	}
 	for _, s := range c.Sources {
-		ok = append(ok, s.Name)
+		if s.Name != config.GitName {
+			ok = append(ok, s.Name)
+		}
 	}
 	return bad, ok
 }
@@ -416,10 +419,11 @@ func wentOffline(t *testing.T, args []string, want ...string) {
 	}
 }
 
-// TestTT5_HelmTemplateFailsNamingTheField covers the chart half of TT5: helm
-// template never fails for a mistake inside tools.sources. It renders, and
-// kaddie-tools takes the source offline with ConfigInvalid, naming the key.
-func TestTT5_HelmTemplateFailsNamingTheField(t *testing.T) {
+// TestTT5_HelmTemplateRendersAMistakeInASource covers the chart half of TT5:
+// helm template never fails for a mistake inside tools.sources. It renders a
+// pod the API server accepts, and kaddie-tools takes the source offline with
+// ConfigInvalid, naming the key.
+func TestTT5_HelmTemplateRendersAMistakeInASource(t *testing.T) {
 	long := strings.Repeat("a", 62)
 	for _, tc := range []struct {
 		name, sources string
@@ -440,6 +444,9 @@ func TestTT5_HelmTemplateFailsNamingTheField(t *testing.T) {
 		{"placeholder with no parameter", `[{"name":"g","type":"http","url":"https://g.example.com","tools":[
 			{"name":"a",` + okDesc + `,"request":{"path":"/x/{id}"}}]}]`,
 			[]string{"g sources[0].tools[0].request.pathParams:"}},
+		{"two sources with one name and one Secret", `[{"name":"g","type":"mcp","url":"https://m.example.com/mcp","secret":"s"},
+			{"name":"g","type":"mcp","url":"https://m.example.com/mcp","secret":"s"}]`,
+			[]string{"g sources[0].name:", "g sources[1].name:"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) { wentOffline(t, sources(tc.sources), tc.want...) })
 	}
@@ -461,10 +468,8 @@ func TestToolsSourceRefusals(t *testing.T) {
 		name, sources string
 		want          []string
 	}{
-		{"duplicate source names", `[{"name":"g",` + mcp + `},{"name":"g",` + mcp + `}]`,
-			[]string{"g sources[0].name:", "g sources[1].name:"}},
-		{"git arrives with v2", `[{"name":"g","type":"git","url":"https://git.example.com"}]`,
-			[]string{"g sources[0].type:"}},
+		{"git source under another name", `[{"name":"g","type":"git"}]`,
+			[]string{"g sources[0].name:"}},
 		{"unknown type", `[{"name":"g","type":"prometheus","url":"https://p.example.com"}]`,
 			[]string{"g sources[0].type:"}},
 		{"oauth2 without its block", `[{"name":"g",` + mcp + `,"secret":"s","auth":{"type":"oauth2","keys":{"clientId":"id","clientSecret":"s"}}}]`,
@@ -756,6 +761,10 @@ func TestInstallNotes_ToolSourceSecretsNameTheirKeys(t *testing.T) {
 			"Tool source mtls trusts the CA bundle in the Secret mtls-ca, key ca.crt.",
 			"kubectl -n kaddie-system create secret generic mtls-ca --from-file=ca.crt=<CA bundle>\n",
 			"kubectl -n kaddie-system create secret tls mtls-client --cert=<client certificate> --key=<its key>\n",
+		}},
+		"git": {"{}", []string{
+			"The Secret is optional",
+			"kubectl -n kaddie-system create secret generic kaddie-git-credentials --from-literal=<git host>=<token>",
 		}},
 		"shared Secret": {`
 tools:

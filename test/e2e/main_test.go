@@ -75,6 +75,8 @@ var defaultValues = []string{
 	// Same for the agent: its image is a placeholder until a test installs
 	// the stack (checkpoint5_test.go).
 	"--set", "agent.enabled=false",
+	// And for kaddie-git-adapter (git_render_test.go).
+	"--set", "gitAdapter.enabled=false",
 	// Tests create the TLS Secrets themselves, which also covers
 	// tls.mode=existing. tls_test.go covers the default mode, cert-manager.
 	"--set", "tls.mode=existing",

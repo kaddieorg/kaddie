@@ -1,6 +1,6 @@
-// Package api is the wire contract between kaddie-agent and kaddie-tools:
-// HTTP+JSON over TLS on port 8443 (kaddie-tools tab §9.1, §13). The server in
-// pkg/tools/server and the client in pkg/agent/tools both use these types.
+// Package api is the wire contract of kaddie-tools: HTTP+JSON over TLS on port
+// 8443 (kaddie-tools tab §9.1, §13). The server in pkg/tools/server, the
+// client in pkg/agent/tools and kaddie-ui's proxy use it.
 package api
 
 import (
@@ -30,6 +30,10 @@ const (
 	// PathCallPrefix + wireName + PathCallSuffix calls a tool.
 	PathCallPrefix = "/v1/tools/"
 	PathCallSuffix = ":call"
+
+	// kaddie-ui's routes, which take no session or run.
+	PathUICatalog      = "/v1/ui/catalog"
+	PathUIRepositories = "/v1/ui/repositories"
 )
 
 // MaxRequestBytes caps a request body (§13.1): it fits the largest proposal.
@@ -55,6 +59,8 @@ type Unavailable struct {
 	Source string `json:"source"`
 	Tool   string `json:"tool,omitempty"`
 	Reason string `json:"reason"`
+	// Type is mcp or http, for a whole external source.
+	Type string `json:"type,omitempty"`
 }
 
 // SourceSummary describes one available deferred source for search_tools: the
@@ -62,6 +68,19 @@ type Unavailable struct {
 type SourceSummary struct {
 	Name    string `json:"name"`
 	Summary string `json:"summary"`
+}
+
+// Repository is one registered git repository, for the policy summary (harness
+// §4.8.2). Its strings are redacted like any read.
+type Repository struct {
+	Name         string       `json:"name"`
+	TargetBranch string       `json:"targetBranch"`
+	DeployPaths  []DeployPath `json:"deployPaths"`
+}
+
+type DeployPath struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
 }
 
 // Catalog is GET /v1/catalog. Tools are always offered to the model; Deferred
@@ -72,6 +91,29 @@ type Catalog struct {
 	Deferred    []ToolDef       `json:"deferred"`
 	Sources     []SourceSummary `json:"sources"`
 	Unavailable []Unavailable   `json:"unavailable"`
+	// Repositories are those registered when the catalog was served.
+	Repositories []Repository `json:"repositories"`
+}
+
+// RepositoryHealth is whether a registered repository can be read now. Its
+// strings are redacted like any read.
+type RepositoryHealth struct {
+	Name         string `json:"name"`
+	URL          string `json:"url"`
+	TargetBranch string `json:"targetBranch"`
+	Credential   bool   `json:"credential"`
+	TipReadable  bool   `json:"tipReadable"`
+	TipSHA       string `json:"tipSHA,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+	Message      string `json:"message,omitempty"`
+}
+
+// Repositories is GET /v1/ui/repositories.
+type Repositories struct {
+	// CredentialsSecret is the name of the Secret with the git hosts' credentials.
+	CredentialsSecret string             `json:"credentialsSecret"`
+	ReadAt            time.Time          `json:"readAt"`
+	Repositories      []RepositoryHealth `json:"repositories"`
 }
 
 type CallRequest struct {
@@ -151,11 +193,15 @@ const (
 	ReasonUnknownTool             = "UnknownTool"
 	ReasonDuplicate               = "Duplicate"
 	ReasonRiskExplanationRequired = "RiskExplanationRequired"
-	ReasonAPIProposalsDisabled    = "ApiProposalsDisabled"
 	ReasonRepositoryNotRegistered = "RepositoryNotRegistered"
-	ReasonProtectedPath           = "ProtectedPath"
-	ReasonReadAlreadyGranted      = "ReadAlreadyGranted"
-	ReasonEditsDontApply          = "EditsDontApply"
+	// ReasonReconcilerManaged: a reconciler deploys the target from git and
+	// would undo the change (GitOps §7.4).
+	ReasonReconcilerManaged = "ReconcilerManaged"
+	// ReasonNoGitCredential: kaddie-git-credentials has no key for the
+	// repository's host.
+	ReasonNoGitCredential    = "NoGitCredential" //nolint:gosec // G101: the name of a reason, not a credential.
+	ReasonReadAlreadyGranted = "ReadAlreadyGranted"
+	ReasonEditsDontApply     = "EditsDontApply"
 	// ReasonRejected is an API-server rejection of a proposal create (base
 	// §6.1), returned to the model at once (base §10.2).
 	ReasonRejected          = "Rejected"
@@ -230,9 +276,9 @@ var statusTable = map[string]statusRule{
 	ReasonNotFound:                {http.StatusNotFound, false},
 	ReasonDuplicate:               {http.StatusUnprocessableEntity, false},
 	ReasonRiskExplanationRequired: {http.StatusUnprocessableEntity, false},
-	ReasonAPIProposalsDisabled:    {http.StatusUnprocessableEntity, false},
 	ReasonRepositoryNotRegistered: {http.StatusUnprocessableEntity, false},
-	ReasonProtectedPath:           {http.StatusUnprocessableEntity, false},
+	ReasonReconcilerManaged:       {http.StatusUnprocessableEntity, false},
+	ReasonNoGitCredential:         {http.StatusUnprocessableEntity, false},
 	ReasonReadAlreadyGranted:      {http.StatusUnprocessableEntity, false},
 	ReasonEditsDontApply:          {http.StatusUnprocessableEntity, false},
 	ReasonRejected:                {http.StatusUnprocessableEntity, false},

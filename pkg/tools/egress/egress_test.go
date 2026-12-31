@@ -380,7 +380,8 @@ func TestTT13_EveryDialRefusalIsReportedOnce(t *testing.T) {
 	}{
 		"an allowed address that refuses the connection, then a refused one": {closed, []string{"127.0.0.1", "169.254.169.254"}, "",
 			[]string{"169.254.169.254:" + closed}, []bool{false}},
-		"two refused addresses": {closed, []string{"169.254.169.254", "0.0.0.0"}, api.ReasonDestination,
+		// Not 0.0.0.0: on Windows, Go dials 127.0.0.1 in its place.
+		"two refused addresses": {closed, []string{"169.254.169.254", "169.254.0.1"}, api.ReasonDestination,
 			nil, []bool{true, false}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -409,35 +410,20 @@ func TestTT13_EveryDialRefusalIsReportedOnce(t *testing.T) {
 }
 
 // A refused address is reported even when the dial goes on to an allowed
-// one and the request succeeds. The server listens on a non-loopback
-// address of this host, so that loopback, refused here, sorts first.
+// one and the request succeeds. Both addresses are loopback, so the resolver
+// keeps their order and the refused one is dialled first.
 func TestTT13_ARefusalBeforeAnAddressThatAnswersIsReported(t *testing.T) {
-	var local string
-	addrs, _ := net.InterfaceAddrs()
-	for _, a := range addrs {
-		if p, ok := a.(*net.IPNet); ok && p.IP.To4() != nil && !p.IP.IsLoopback() && !p.IP.IsLinkLocalUnicast() {
-			local = p.IP.String()
-			break
-		}
-	}
-	if local == "" {
-		t.Skip("this host has no non-loopback IPv4 address")
-	}
 	var hits atomic.Int32
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
-	l, err := net.Listen("tcp", net.JoinHostPort(local, "0"))
-	if err != nil {
-		t.Skipf("can't listen on %s: %v", local, err)
-	}
-	srv.Listener = l
-	srv.StartTLS()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
 	defer srv.Close()
-	_, port, _ := net.SplitHostPort(l.Addr().String())
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	const refused = "127.0.0.2"
+	egress.AlsoRefuse(t, refused)
 
 	var r refusals
 	target := "https://example.com:" + port
-	cfg := egress.Config{URL: mustURL(t, target), CA: caOf(srv), OnRefused: r.record}
-	c, err := egress.New(egress.WithResolver(cfg, fakeDNS("127.0.0.1", local)))
+	cfg := egress.Config{URL: mustURL(t, target), CA: caOf(srv), OnRefused: r.record, AllowLoopback: true}
+	c, err := egress.New(egress.WithResolver(cfg, fakeDNS(refused, "127.0.0.1")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,10 +432,92 @@ func TestTT13_ARefusalBeforeAnAddressThatAnswersIsReported(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if got, returned := r.seen(); fmt.Sprint(got, returned) != fmt.Sprint([]string{"127.0.0.1:" + port}, []bool{false}) {
-		t.Errorf("OnRefused saw %v %v, want 127.0.0.1 once, not returned", got, returned)
+	if got, returned := r.seen(); fmt.Sprint(got, returned) != fmt.Sprint([]string{refused + ":" + port}, []bool{false}) {
+		t.Errorf("OnRefused saw %v %v, want %s once, not returned", got, returned, refused)
 	}
 	if hits.Load() != 1 {
 		t.Errorf("the server saw %d requests", hits.Load())
+	}
+}
+
+func TestHTTPClient_AppliesTheClientsRules(t *testing.T) {
+	var hits atomic.Int32
+	other := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer other.Close()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/same":
+			http.Redirect(w, r, "/landed", http.StatusFound)
+		case "/cross":
+			http.Redirect(w, r, other.URL, http.StatusFound)
+		}
+	}))
+	defer srv.Close()
+	hc := client(t, srv).HTTPClient(100)
+
+	resp, err := hc.Get(srv.URL + "/same")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.Request.URL.Path != "/landed" {
+		t.Errorf("the response names %s as its request, want /landed", resp.Request.URL)
+	}
+	for url, want := range map[string]string{
+		srv.URL + "/cross": api.ReasonRedirectRefused,
+		other.URL:          api.ReasonDestination,
+	} {
+		resp, err := hc.Get(url)
+		if err == nil {
+			resp.Body.Close()
+		}
+		if reason(err) != want {
+			t.Errorf("%s: err = %v, want %s", url, err, want)
+		}
+	}
+	if hits.Load() != 0 {
+		t.Error("the other origin was reached")
+	}
+
+	var r refusals
+	blocked := client(t, srv, func(c *egress.Config) { c.AllowLoopback, c.OnRefused = false, r.record })
+	resp, err = blocked.HTTPClient(100).Get(srv.URL)
+	if err == nil {
+		resp.Body.Close()
+	}
+	if addrs, _ := r.seen(); reason(err) != api.ReasonDestination || len(addrs) != 1 {
+		t.Errorf("a loopback address: err = %v with refusals %v, want Destination and one", err, addrs)
+	}
+}
+
+func TestHTTPClient_LimitsBodies(t *testing.T) {
+	const errorLimit = 64 << 10
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var status, size int
+		_, _ = fmt.Sscanf(r.URL.Path, "/%d/%d", &status, &size)
+		w.WriteHeader(status)
+		_, _ = w.Write(make([]byte, size))
+	}))
+	defer srv.Close()
+	for _, tc := range []struct {
+		max          int64
+		status, size int
+		want         int
+		reason       string
+	}{
+		{100, 200, 100, 100, ""},
+		{100, 200, 101, 100, api.ReasonResponseTooLarge},
+		{2 * errorLimit, 200, 2 * errorLimit, 2 * errorLimit, ""},
+		{2 * errorLimit, 500, errorLimit + 1, errorLimit, api.ReasonResponseTooLarge},
+	} {
+		resp, err := client(t, srv).HTTPClient(tc.max).Get(fmt.Sprintf("%s/%d/%d", srv.URL, tc.status, tc.size))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if len(b) != tc.want || reason(err) != tc.reason {
+			t.Errorf("%+v: read %d bytes, err = %v", tc, len(b), err)
+		}
 	}
 }

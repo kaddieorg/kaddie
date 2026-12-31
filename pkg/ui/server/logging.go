@@ -11,7 +11,7 @@ import (
 // request beyond its status. Handlers set fields through Annotate; the zero
 // value is fine.
 type Annotation struct {
-	// Upstream is "kube", "sessions" or "issuer"; empty when none was called.
+	// Upstream is "kube", "sessions", "tools" or "issuer"; empty when none was called.
 	Upstream string
 	// Reason is the stable reason code of a refusal or failure.
 	Reason string

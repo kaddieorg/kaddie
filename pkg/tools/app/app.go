@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"sync/atomic"
@@ -32,10 +33,13 @@ import (
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	"github.com/kaddieorg/kaddie/pkg/authn"
+	"github.com/kaddieorg/kaddie/pkg/gitrepo"
 	"github.com/kaddieorg/kaddie/pkg/killswitch"
 	proposalschema "github.com/kaddieorg/kaddie/pkg/proposal/schema"
 	"github.com/kaddieorg/kaddie/pkg/redact"
 	"github.com/kaddieorg/kaddie/pkg/tools/config"
+	"github.com/kaddieorg/kaddie/pkg/tools/egress"
+	"github.com/kaddieorg/kaddie/pkg/tools/git"
 	httpsource "github.com/kaddieorg/kaddie/pkg/tools/http"
 	"github.com/kaddieorg/kaddie/pkg/tools/kube/discovery"
 	"github.com/kaddieorg/kaddie/pkg/tools/kube/events"
@@ -48,12 +52,13 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/tools/mcp"
 	"github.com/kaddieorg/kaddie/pkg/tools/propose"
 	"github.com/kaddieorg/kaddie/pkg/tools/registry"
+	"github.com/kaddieorg/kaddie/pkg/tools/repos"
 	"github.com/kaddieorg/kaddie/pkg/tools/server"
 )
 
 // SourceTypes are the external source types this build serves (kaddie-tools
-// tab §7). A config naming any other type is refused at startup and on
-// reload.
+// tab §7), besides the built-in git source, which New adds. A config naming
+// any other type is refused at startup and on reload.
 var SourceTypes = registry.Factories{
 	config.TypeHTTP: httpsource.New,
 	config.TypeMCP:  mcp.New,
@@ -79,6 +84,16 @@ type Config struct {
 	// nil means the defaults and no sources, with no file to watch.
 	Tools *config.File
 	Log   *slog.Logger
+	// GitCredentialsDir is where the Secret GitCredentialsSecret is mounted.
+	GitCredentialsDir    string
+	GitCredentialsSecret string
+	// GitCacheDir and GitCacheBytes are the git cache volume and its size
+	// limit. Without them the git source is unavailable with ConfigInvalid.
+	GitCacheDir   string
+	GitCacheBytes int64
+	// GitClient builds the client of a git host's origin. nil means one with
+	// the address rules of every source.
+	GitClient func(*url.URL) (*egress.Client, error)
 	// ExtraReady adds a check to /readyz, such as the TLS pair being readable.
 	ExtraReady func() error
 	// DiscoveryInterval defaults to discovery.DefaultInterval.
@@ -176,6 +191,31 @@ func New(cfg Config) (*App, error) {
 	})
 	a.Discovery = svc
 
+	modeGauge := killswitch.NewModeGauge()
+	a.sw = killswitch.New(killswitch.Config{Client: control, Mode: modeGauge, MaxAge: cfg.ModeMaxAge, Logger: log})
+	reg, metrics, err := NewRegistry(red, modeGauge)
+	if err != nil {
+		return nil, err
+	}
+	a.Registry = reg
+	registered := func(ctx context.Context) ([]v1alpha1.Repository, error) { return repositories(ctx, control) }
+	gitClient := cfg.GitClient
+	if gitClient == nil {
+		gitClient = func(u *url.URL) (*egress.Client, error) {
+			return egress.New(egress.Config{URL: u, ClusterDomain: file.Config.ClusterDomain, OnRefused: registry.OnRefused(log, metrics.Sources, config.GitName)})
+		}
+	}
+	gitRepos := git.NewService(git.Deps{
+		Repositories: registered,
+		Credentials:  gitrepo.NewCredentials(cfg.GitCredentialsDir, cfg.GitCredentialsSecret),
+		NewClient:    gitClient,
+		Halted:       a.halted,
+		CacheDir:     cfg.GitCacheDir, CacheBytes: cfg.GitCacheBytes,
+		Log: log,
+	})
+
+	repoDeps := repos.Deps{Repositories: registered, Git: gitRepos, GitCredentialsSecret: cfg.GitCredentialsSecret, Redactor: red, Log: log}
+
 	builtins := discovery.Tools(discovery.Deps{
 		Service: svc,
 		Schemas: discovery.KubeSchemas{CRDs: crds, OpenAPI: func() openapi.Client { return kube.Discovery().OpenAPIV3() }},
@@ -187,18 +227,14 @@ func New(cfg Config) (*App, error) {
 	builtins = append(builtins, topology.Tools(topology.Deps{Dynamic: dyn, Types: svc, Redactor: red})...)
 	builtins = append(builtins, kubemetrics.Tools(kubemetrics.Deps{Dynamic: dyn, Types: svc, Redactor: red})...)
 	builtins = append(builtins, protections.Tools()...)
+	builtins = append(builtins, repos.Tools(repoDeps)...)
 	builtins = append(builtins, propose.Tools(propose.Deps{
-		Cluster: control, Namespace: cfg.Namespace, Redactor: red, Schemas: proposalschema.Vendored(), Types: svc, Expiry: file.Config.Proposals.Expiry,
+		Cluster: control, Namespace: cfg.Namespace, Redactor: red, Schemas: proposalschema.Vendored(), Types: svc, Dynamic: dyn, Git: gitRepos, GitCredentialsSecret: cfg.GitCredentialsSecret, Expiry: file.Config.Proposals.Expiry,
 	})...)
 
-	modeGauge := killswitch.NewModeGauge()
-	a.sw = killswitch.New(killswitch.Config{Client: control, Mode: modeGauge, MaxAge: cfg.ModeMaxAge, Logger: log})
-	reg, metrics, err := NewRegistry(red, modeGauge)
-	if err != nil {
-		return nil, err
-	}
-	a.Registry = reg
-	a.Sources, err = registry.New(registry.Options{File: file, Builtins: builtins, Types: SourceTypes, Log: log, Metrics: metrics.Sources})
+	types := maps.Clone(SourceTypes)
+	types[config.TypeGit] = gitRepos.Factory
+	a.Sources, err = registry.New(registry.Options{File: file, Builtins: builtins, Types: types, Log: log, Metrics: metrics.Sources})
 	if err != nil {
 		return nil, err
 	}
@@ -207,11 +243,27 @@ func New(cfg Config) (*App, error) {
 		Authn: authn.NewAuthenticator(authn.AuthenticatorConfig{
 			Reviewer: authn.NewKubeTokenReviewer(kube), Audience: authn.ToolsAudience, TTL: tokenReviewTTL, Log: log,
 		}),
-		Catalog: a.Sources.Store(), Mode: a.sw, Redactor: red, Proposals: a.pstore,
+		Catalog: a.Sources.Store(), Mode: a.sw, Redactor: red, Proposals: a.pstore, Repositories: repoDeps.Registered,
+		RepositoryHealth: repoDeps.Health, GitCredentialsSecret: cfg.GitCredentialsSecret,
 		Limits: limits, Metrics: metrics.Server, Log: log,
 		Ready: func() error { return a.ready(cfg.ExtraReady) },
 	})
 	return a, nil
+}
+
+// repositories reads the registered repositories from the API server. No
+// SREConfig means none.
+func repositories(ctx context.Context, c client.Reader) ([]v1alpha1.Repository, error) {
+	var cfg v1alpha1.SREConfig
+	if err := c.Get(ctx, client.ObjectKey{Name: v1alpha1.SREConfigName}, &cfg); err != nil {
+		return nil, client.IgnoreNotFound(err)
+	}
+	return cfg.Spec.Repositories, nil
+}
+
+func (a *App) halted(ctx context.Context) bool {
+	m, _ := a.sw.Mode(ctx)
+	return m != v1alpha1.ModeEnabled && m != v1alpha1.ModeExecutionPaused
 }
 
 // Metrics are the collectors of the server and of the source registry.

@@ -135,12 +135,13 @@ spec:
                 render:
                   type: object
                   properties:
-                    phase: { type: string, enum: [Rendered, Unrenderable, Failed] }
+                    phase: { type: string, enum: [Waiting, Rendered, Unrenderable, Failed] }
                     reason: { type: string, maxLength: 63 }
+                    message: { type: string, maxLength: 2048 }
                     headTreeSHA: { type: string, maxLength: 64 }
                     rendererVersion: { type: string, maxLength: 63 }
                     renderedAt: { type: string, format: date-time }
-                    targets:
+                    deployPaths:
                       type: array
                       maxItems: 50
                       items:
@@ -187,9 +188,10 @@ spec:
                     state: { type: string, enum: [Open, Merged, Closed] }
                     closedReason: { type: string }
                     mergeCommitSHA: { type: string }
+                    mergedAt: { type: string, format: date-time }
                     mergedBy: { type: string }
                     approvedBy: { type: array, items: { type: string } }
-                    targets:
+                    deployPaths:
                       type: array
                       items:
                         type: object
@@ -199,6 +201,8 @@ spec:
                 pushFailure:
                   type: object
                   properties:
+                    # BaseTooOld, EditsDontApply, TreeMismatch, TooLarge,
+                    # PushRejected, ForeignBranch or HostNotSupported
                     reason: { type: string }
                     details:
                       type: array

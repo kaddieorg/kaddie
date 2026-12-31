@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -20,6 +22,10 @@ import (
 const LabelContentHash = "kaddie.org/content-hash"
 
 const hashLen = 63
+
+// closedByReviewer is the status.pr.closedReason of a PR a person closed
+// (GitOps §9.4).
+const closedByReviewer = "ClosedByReviewer"
 
 // State is where a proposal stands, from its status (base §4.1, §5.3).
 type State string
@@ -39,9 +45,12 @@ const (
 	StateDismissed State = "Dismissed"
 	// StateMerged is a Git proposal whose PR merged.
 	StateMerged State = "Merged"
-	// StateReviewerClosed is a Git proposal whose PR was closed unmerged.
+	// StateReviewerClosed is a Git proposal whose PR a person closed unmerged.
 	StateReviewerClosed State = "ReviewerClosed"
-	// StatePushFailed: kaddie-git-writer couldn't push the approved edits. No
+	// StateClosed is a Git proposal whose PR kaddie-git-adapter closed itself,
+	// for the reason in status.pr.closedReason. No person declined it.
+	StateClosed State = "Closed"
+	// StatePushFailed: kaddie-git-adapter couldn't push the approved edits. No
 	// PR exists and no human declined, so a redraft is welcome (plan T5.5).
 	StatePushFailed State = "PushFailed"
 )
@@ -57,6 +66,9 @@ func StateOf(p *v1alpha1.SREProposal, expiry time.Duration, now time.Time) State
 		case st.PR != nil && st.PR.State == v1alpha1.PRStateMerged:
 			return StateMerged
 		case st.PR != nil && st.PR.State == v1alpha1.PRStateClosed:
+			if r := st.PR.ClosedReason; r != "" && r != closedByReviewer {
+				return StateClosed
+			}
 			return StateReviewerClosed
 		case st.PushFailure != nil:
 			return StatePushFailed
@@ -91,13 +103,20 @@ func (s State) declined() bool { return s == StateDismissed || s == StateReviewe
 // leaves out what the model words freely (justification, riskExplanation,
 // evidence) and the correlation IDs, so a redraft with other words, or from
 // another run, is the same proposal. A request body is normalised as JSON, so
-// key order and whitespace don't make a proposal new.
+// key order and whitespace don't make a proposal new. Nor does the order of
+// file edits, which each have a path of their own. The base commit does: the
+// same edits on a newer tip are a new proposal (GitOps §9.4).
 func ContentHash(spec *v1alpha1.SREProposalSpec) (string, error) {
 	norm := struct {
 		Type v1alpha1.ProposalType `json:"type"`
 		API  *v1alpha1.APIProposal `json:"api,omitempty"`
 		Git  *v1alpha1.GitProposal `json:"git,omitempty"`
-	}{Type: spec.Type, Git: spec.Git}
+	}{Type: spec.Type}
+	if spec.Git != nil {
+		git := *spec.Git
+		git.Edits = slices.SortedStableFunc(slices.Values(git.Edits), func(a, b v1alpha1.GitEdit) int { return strings.Compare(a.Path, b.Path) })
+		norm.Git = &git
+	}
 	if spec.API != nil {
 		norm.API = &v1alpha1.APIProposal{Requests: make([]v1alpha1.APIRequest, len(spec.API.Requests))}
 		for i, r := range spec.API.Requests {
@@ -125,11 +144,20 @@ func findDuplicate(ctx context.Context, c client.Reader, namespace, hash string,
 	if err := c.List(ctx, &list, client.InNamespace(namespace), client.MatchingLabels{LabelContentHash: hash}); err != nil {
 		return nil, err
 	}
+	return oldestBlocking(list.Items, expiry, now, func(p *v1alpha1.SREProposal) bool {
+		got, err := ContentHash(&p.Spec)
+		return err == nil && got == hash
+	}), nil
+}
+
+// oldestBlocking returns the oldest of the proposals that match and still
+// block the same proposal, or nil.
+func oldestBlocking(items []v1alpha1.SREProposal, expiry time.Duration, now time.Time, match func(*v1alpha1.SREProposal) bool) *duplicate {
 	var found *duplicate
 	var foundAt time.Time
-	for i := range list.Items {
-		p := &list.Items[i]
-		if got, err := ContentHash(&p.Spec); err != nil || got != hash {
+	for i := range items {
+		p := &items[i]
+		if !match(p) {
 			continue
 		}
 		state := StateOf(p, expiry, now)
@@ -140,7 +168,7 @@ func findDuplicate(ctx context.Context, c client.Reader, namespace, hash string,
 			found, foundAt = &duplicate{Name: p.Name, State: state}, at
 		}
 	}
-	return found, nil
+	return found
 }
 
 func (d *duplicate) refuse() *api.Error {

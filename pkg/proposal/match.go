@@ -1,7 +1,7 @@
 // Package proposal is the shared rule engine (base §6.5): the built-in
 // protections, static and exact evaluation, and the acting precondition
 // CanAct. kaddie-tools and kaddie-ui import it, so they can't disagree about
-// whether a proposal is high risk (invariant I11). kaddie-git-writer must not.
+// whether a proposal is high risk (invariant I11). kaddie-git-adapter must not.
 package proposal
 
 import (
@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
+	"github.com/kaddieorg/kaddie/pkg/internal/jsondoc"
 	"github.com/kaddieorg/kaddie/pkg/proposal/fieldpath"
-	"github.com/kaddieorg/kaddie/pkg/proposal/internal/jsondoc"
 )
 
 // Rule is the fixed rule shape of base §4.2. A request matches a rule when

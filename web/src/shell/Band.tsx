@@ -93,7 +93,7 @@ export const MODE: Record<RunMode, Mode> = {
     name: 'Changes paused',
     ic: 'clock',
     tone: 'warn',
-    effect: 'No change can be applied. Kaddie still investigates and drafts, and sessions continue.',
+    effect: 'No change can be applied and no pull request is opened. Kaddie still investigates and drafts, and sessions continue.',
     act: 'Pause changes',
     done: 'Changes are paused. Nothing can be applied until someone resumes.',
   },
@@ -101,20 +101,23 @@ export const MODE: Record<RunMode, Mode> = {
     name: 'Halted',
     ic: 'bad',
     tone: 'bad',
-    effect: 'Everything stops except reading what already happened. Runs in progress are stopped, no session starts, no trigger fires and no change can be applied.',
+    effect: 'Everything stops except reading what already happened. Runs in progress are stopped, no session starts, no trigger fires and no change can be applied. Every pull request Kaddie has open is closed for good.',
     act: 'Halt Kaddie',
     done: 'Kaddie is halted.',
   },
 };
 
+/** What is said of a halt that is there because SREConfig/default does not exist. */
+export const NOT_SET_UP = 'Kaddie isn’t set up yet';
+
 /** Shown in the band of every page while Kaddie is not running, so nobody wonders why nothing happens. It leads to the switch. */
 function ModePill() {
   const navigate = useNavigate();
-  const mode = useResource(useData().runState).value?.mode;
-  if (!mode || mode === 'Enabled') return null;
-  const m = MODE[mode];
+  const run = useResource(useData().runState).value;
+  if (!run || run.mode === 'Enabled') return null;
+  const m = MODE[run.mode];
   return (
-    <button type="button" className={`pill ${m.tone}`} data-do="go:general" onClick={() => navigate(routes.settings('general'))}>
+    <button type="button" className={`pill ${m.tone}`} title={run.missing ? NOT_SET_UP : undefined} data-do="go:general" onClick={() => navigate(routes.settings('general'))}>
       <Icon name={m.ic} />
       {m.name}
     </button>

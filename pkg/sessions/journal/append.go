@@ -100,7 +100,7 @@ func (j *Journal) fence(cause error) error {
 }
 
 func (j *Journal) commit(e *entry, records []session.Record, tail session.Tail, trial session.Summary, key string) Result {
-	owed := records[0].Seq == 1 || (restorable(trial) && !restorable(e.sum))
+	owed := records[0].Seq == 1 || (trial.Unfinished() && !e.sum.Unfinished())
 	e.sum = trial
 	e.tail = tail
 	res := Result{FirstSeq: records[0].Seq, LastSeq: records[len(records)-1].Seq}
@@ -113,10 +113,6 @@ func (j *Journal) commit(e *entry, records []session.Record, tail session.Tail, 
 	}
 	j.notify(Commit{Session: e.id, Records: records, Summary: cloneSummary(e.sum)})
 	return res
-}
-
-func restorable(s session.Summary) bool {
-	return s.CurrentRun != nil || s.FollowUpPending
 }
 
 func (j *Journal) resync(ctx context.Context, e *entry) error {

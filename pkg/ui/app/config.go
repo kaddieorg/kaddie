@@ -33,6 +33,10 @@ type Config struct {
 	SessionsURL       string `json:"sessionsURL"`
 	CAFile            string `json:"caFile"`
 	SessionsTokenFile string `json:"sessionsTokenFile"`
+	// ToolsURL is the kaddie-tools API, reached the same way with the
+	// projected token in ToolsTokenFile.
+	ToolsURL       string `json:"toolsURL"`
+	ToolsTokenFile string `json:"toolsTokenFile"`
 	// TLS is the serving key pair, kaddie-ui-tls. Both empty serves plain
 	// HTTP, for an ingress that terminates TLS (ui.tls.terminateAt ingress).
 	TLS struct {
@@ -43,10 +47,7 @@ type Config struct {
 	RecurrenceThreshold   int  `json:"recurrenceThreshold"`
 	MaxConcurrentPreviews int  `json:"maxConcurrentPreviews"`
 	ClientErrorReporting  bool `json:"clientErrorReporting"`
-	AgentRead             struct {
-		Ownership string `json:"ownership"`
-	} `json:"agentRead"`
-	Proposals struct {
+	Proposals             struct {
 		ExpirySeconds int64 `json:"expirySeconds"`
 	} `json:"proposals"`
 	Listen        string `json:"listen"`
@@ -57,6 +58,7 @@ func defaultConfig() *Config {
 	c := &Config{ //nolint:gosec // G101: the *File fields are paths of mounted secrets, not credentials.
 		CAFile:                "/var/run/secrets/kaddie/ca/ca.crt",
 		SessionsTokenFile:     "/var/run/secrets/kaddie/tokens/kaddie-sessions",
+		ToolsTokenFile:        "/var/run/secrets/kaddie/tools-token/kaddie-tools",
 		InboxRefreshSeconds:   30,
 		RecurrenceThreshold:   2,
 		MaxConcurrentPreviews: 8,
@@ -67,7 +69,6 @@ func defaultConfig() *Config {
 	c.TLS.KeyFile = "/var/run/secrets/kaddie/tls/tls.key"
 	c.OIDC.Scopes = []string{"openid", "profile", "email"}
 	c.OIDC.ClientSecretName = "kaddie-ui-oidc"
-	c.AgentRead.Ownership = "cluster"
 	return c
 }
 
@@ -112,6 +113,12 @@ func (c *Config) validate() error {
 		return bad("caFile", "must not be empty")
 	case c.SessionsTokenFile == "":
 		return bad("sessionsTokenFile", "must not be empty")
+	case c.ToolsURL == "":
+		return bad("toolsURL", "is required")
+	case absoluteURL(c.ToolsURL) != nil:
+		return bad("toolsURL", "%v", absoluteURL(c.ToolsURL))
+	case c.ToolsTokenFile == "":
+		return bad("toolsTokenFile", "must not be empty")
 	case (c.TLS.CertFile == "") != (c.TLS.KeyFile == ""):
 		return bad("tls", "certFile and keyFile must be set together, or both empty for plain HTTP")
 	case c.InboxRefreshSeconds < 1:
@@ -120,8 +127,6 @@ func (c *Config) validate() error {
 		return bad("recurrenceThreshold", "must not be negative, got %d", c.RecurrenceThreshold)
 	case c.MaxConcurrentPreviews < 1:
 		return bad("maxConcurrentPreviews", "must be at least 1, got %d", c.MaxConcurrentPreviews)
-	case c.AgentRead.Ownership != "cluster" && c.AgentRead.Ownership != "git":
-		return bad("agentRead.ownership", "must be cluster or git, got %q", c.AgentRead.Ownership)
 	case c.Proposals.ExpirySeconds < 0:
 		return bad("proposals.expirySeconds", "must not be negative, got %d", c.Proposals.ExpirySeconds)
 	case c.Listen == "":

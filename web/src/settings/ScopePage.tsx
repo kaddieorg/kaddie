@@ -1,24 +1,23 @@
 /* Settings, Read access: every kind the cluster serves, whether Kaddie can read it, and the button that asks for
    that to change. The page writes nothing. */
-import { useMemo } from 'react';
-
 import { useAccess } from '../api/access';
 import { PermissionError } from '../api/errors';
-import type { RbacRule } from '../api/k8s';
 import { DocsLink } from '../components/AppLink';
 import { Text } from '../components/Text';
-import type { Discovery } from '../data';
+import type { Discovery, ReadRole } from '../data';
+import { markWords, type Mark } from '../data/ownership';
 import { useFeedActions } from '../feed/actions';
 import { useData, useServices } from '../services';
-import { isOpenChange } from '../sessions/change';
+import { CAN_ACT } from '../sessions/mayAct';
 import { Btn, failureText } from '../sessions/parts';
 import { useResource, type ReadView } from '../state/resource';
 import { say } from '../state/ui';
 import { Icon } from '../ui/Icon';
 import { plural } from '../ui/words';
-import { ChangeDeck } from './ChangeDeck';
+import { Deck } from './ChangeDeck';
 import { CAN_ROLE, Gate, PageHeader, Read, useReadAgainWhenApplied } from './parts';
 import { byGroup, filterKinds, kindKey, kindRows, scopeAsk, type KindRow, type ScopeTab } from './scope';
+import { usePageChanges } from './usePageChanges';
 
 /** What the person has set on the page. It is kept while they look at another Settings page. */
 export interface ScopeView {
@@ -36,8 +35,8 @@ export interface ScopePageProps {
 }
 
 /** The two reads the rows need, as one. */
-function both(types: ReadView<Discovery>, role: ReadView<RbacRule[] | null>): ReadView<{ types: Discovery; rules: RbacRule[] | null }> {
-  const value = types.value !== undefined && role.value !== undefined ? { types: types.value, rules: role.value } : undefined;
+function both(types: ReadView<Discovery>, role: ReadView<ReadRole | null>): ReadView<{ types: Discovery; role: ReadRole | null }> {
+  const value = types.value !== undefined && role.value !== undefined ? { types: types.value, role: role.value } : undefined;
   return {
     value,
     error: types.error ?? role.error,
@@ -53,15 +52,12 @@ export function ScopePage({ view, onView }: ScopePageProps) {
   const data = useData();
   const types = useResource(data.apiTypes);
   const role = useResource(data.readRole);
-  const proposals = useResource(data.proposals).value;
-  const expiry = useResource(data.config).value?.proposalExpirySeconds ?? 0;
-  const access = useAccess(CAN_ROLE);
+  const waiting = usePageChanges('scope');
+  const mark = role.value?.mark ?? null;
+  const access = useAccess(mark ? CAN_ACT : CAN_ROLE);
   useReadAgainWhenApplied('scope', () => void role.refresh());
 
-  const rows = useMemo(
-    () => (types.value && role.value ? kindRows(types.value.types, role.value, (proposals ?? []).filter((v) => isOpenChange(v.proposal, expiry, Date.now()))) : null),
-    [types.value, role.value, proposals, expiry],
-  );
+  const rows = types.value && role.value ? kindRows(types.value.types, role.value.rules, waiting.changes) : null;
   const can = rows?.filter((r) => r.read).length ?? 0;
   const counted = (n: number) => (rows ? ` ${n}` : '');
   const tabs: [ScopeTab, string][] = [
@@ -76,7 +72,12 @@ export function ScopePage({ view, onView }: ScopePageProps) {
   return (
     <>
       <PageHeader title="Read access">The kinds of object Kaddie can read, in every namespace.</PageHeader>
-      <ChangeDeck page="scope" />
+      {mark && (
+        <p className="soft">
+          The role kaddie-agent-read is deployed from git by <Text value={markWords(mark)} />. A change of access is a pull request to the chart’s values.
+        </p>
+      )}
+      <Deck page="scope" {...waiting} />
       {instead ? (
         <p className="soft">{instead}</p>
       ) : (
@@ -98,15 +99,19 @@ export function ScopePage({ view, onView }: ScopePageProps) {
           <Read of={both(types, role)} what="the kinds and Kaddie’s read access" rows={8}>
             {({ types: found }) => (
               <>
-                {rows && <Kinds rows={rows} view={view} onView={onView} />}
+                {rows && <Kinds rows={rows} mark={mark} view={view} onView={onView} />}
                 {found.failed.length > 0 && <Unread groups={found.failed} retry={() => void types.refresh()} />}
               </>
             )}
           </Read>
-          <Gate access={access} what="apply a change to this role (update the ClusterRole kaddie-agent-read)" />
+          <Gate
+            access={access}
+            what={mark ? 'send a change of access to a pull request (update sreproposals/status)' : 'apply a change to this role (update the ClusterRole kaddie-agent-read)'}
+          />
           <p className="soft">
-            Kaddie drafts the change and you apply it, in the session the button opens. When a session needs a kind it can’t read, Kaddie drafts the request by itself, and it
-            shows up at the top of this page and in the Feed.
+            {mark
+              ? 'Kaddie drafts the change and you send it to a pull request, in the session the button opens. The access changes when it is merged and synced.'
+              : 'Kaddie drafts the change and you apply it, in the session the button opens. When a session needs a kind it can’t read, Kaddie drafts the request by itself, and it shows up at the top of this page and in the Feed.'}
           </p>
         </>
       )}
@@ -127,7 +132,7 @@ function Unread({ groups, retry }: { groups: readonly string[]; retry: () => voi
   );
 }
 
-function Kinds({ rows, view, onView }: { rows: readonly KindRow[] } & ScopePageProps) {
+function Kinds({ rows, mark, view, onView }: { rows: readonly KindRow[]; mark: Mark | null } & ScopePageProps) {
   const groups = byGroup(filterKinds(rows, view.query, view.tab));
   if (!groups.length) {
     if (view.query.trim()) {
@@ -159,7 +164,7 @@ function Kinds({ rows, view, onView }: { rows: readonly KindRow[] } & ScopePageP
             {!shut && (
               <ul className="rows kinds">
                 {group.rows.map((r) => (
-                  <Row key={kindKey(r.group, r.resource)} row={r} />
+                  <Row key={kindKey(r.group, r.resource)} row={r} mark={mark} />
                 ))}
               </ul>
             )}
@@ -170,7 +175,7 @@ function Kinds({ rows, view, onView }: { rows: readonly KindRow[] } & ScopePageP
   );
 }
 
-function Row({ row }: { row: KindRow }) {
+function Row({ row, mark }: { row: KindRow; mark: Mark | null }) {
   const { ui } = useServices();
   const { compose, showChange } = useFeedActions();
   const verb = row.read ? 'change' : 'grant';
@@ -188,7 +193,7 @@ function Row({ row }: { row: KindRow }) {
         {row.byHand && (
           <span className="hand">
             {`Kaddie can’t ${verb} this. To ${verb} it yourself, `}
-            <DocsLink onClick={() => say(ui, 'The docs page for this isn’t written yet.')}>see the docs</DocsLink>.
+            <DocsLink onClick={() => say(ui, 'The steps are in docs/triggers.md, under “Add read access”.')}>see the docs</DocsLink>.
           </span>
         )}
       </span>
@@ -198,11 +203,16 @@ function Row({ row }: { row: KindRow }) {
       </span>
       <span className="act">
         {row.byHand ? null : row.request ? (
-          <button type="button" className="btn pri small" data-do={`prop:${row.request.name}`} onClick={() => showChange(row.request!.sessionId, row.request!.name)}>
-            Review change
+          <button
+            type="button"
+            className={row.request.review ? 'btn pri small' : 'btn small'}
+            data-do={`prop:${row.request.name}`}
+            onClick={() => showChange(row.request!.sessionId, row.request!.name)}
+          >
+            {row.request.review ? 'Review change' : 'Open change'}
           </button>
         ) : (
-          <button type="button" className="btn small" data-do={`scopeask:${kindKey(row.group, row.resource)}`} onClick={() => compose(scopeAsk(row))}>
+          <button type="button" className="btn small" data-do={`scopeask:${kindKey(row.group, row.resource)}`} onClick={() => compose(scopeAsk(row, mark))}>
             {row.read ? 'Remove access' : 'Grant access'}
           </button>
         )}

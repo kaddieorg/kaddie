@@ -10,6 +10,7 @@ import (
 const (
 	CodeUnauthenticated    = "Unauthenticated"
 	CodeNotAllowed         = "NotAllowed"
+	CodeForbidden          = "Forbidden"
 	CodeAssertionRejected  = "AssertionRejected"
 	CodeSignInUnavailable  = "SignInUnavailable"
 	CodeNotFound           = "NotFound"

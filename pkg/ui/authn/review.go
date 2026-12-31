@@ -14,6 +14,9 @@ import (
 	"sync"
 	"time"
 
+	authorizationv1 "k8s.io/api/authorization/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	kauthn "github.com/kaddieorg/kaddie/pkg/authn"
 	"github.com/kaddieorg/kaddie/pkg/ui/server"
 	"github.com/kaddieorg/kaddie/pkg/ui/upstream"
@@ -34,7 +37,7 @@ var (
 	// expired, revoked or never valid. The caller answers 401.
 	ErrTokenRejected = errors.New("the kube-apiserver does not accept the token")
 	// ErrReviewUnavailable means the review could not be made.
-	ErrReviewUnavailable = errors.New("the identity review could not be made")
+	ErrReviewUnavailable = errors.New("the review could not be made")
 )
 
 // ReviewerDeps configures NewReviewer.
@@ -47,14 +50,14 @@ type ReviewerDeps struct {
 	Now       func() time.Time
 }
 
-// Reviewer asks the kube-apiserver who a kube token belongs to
-// (SelfSubjectReview), as the viewer, and caches the answer for at most
-// ReviewTTL keyed by the token's SHA-256. The cache holds the identity only,
-// never the token.
+// Reviewer asks the kube-apiserver, as the viewer, who a kube token belongs to
+// (SelfSubjectReview) and what they may do (SelfSubjectAccessReview). It caches
+// the identity for at most ReviewTTL keyed by the token's SHA-256. The cache
+// holds the identity only, never the token.
 type Reviewer struct {
 	d      ReviewerDeps
 	client *http.Client
-	url    string
+	host   string
 	now    func() time.Time
 
 	mu    sync.Mutex
@@ -78,7 +81,7 @@ func NewReviewer(d ReviewerDeps) *Reviewer {
 	return &Reviewer{
 		d:      d,
 		client: &http.Client{Transport: rt, CheckRedirect: noRedirect},
-		url:    strings.TrimRight(d.KubeAPIServer, "/") + "/apis/authentication.k8s.io/v1/selfsubjectreviews",
+		host:   strings.TrimRight(d.KubeAPIServer, "/"),
 		now:    now,
 		cache:  map[[32]byte]cached{},
 	}
@@ -118,37 +121,10 @@ func (rv *Reviewer) Review(ctx context.Context, token string) (id kauthn.Identit
 }
 
 func (rv *Reviewer) call(ctx context.Context, token string) (kauthn.Identity, error) {
-	ctx, cancel := context.WithTimeout(ctx, reviewTimeout)
-	defer cancel()
-	body := []byte(`{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview"}`)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rv.url, bytes.NewReader(body))
+	raw, err := rv.post(ctx, token, "SelfSubjectReview", "/apis/authentication.k8s.io/v1/selfsubjectreviews",
+		[]byte(`{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview"}`))
 	if err != nil {
-		return kauthn.Identity{}, fmt.Errorf("%w: %w", ErrReviewUnavailable, err)
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "kaddie-ui/"+rv.d.Version)
-	resp, err := rv.client.Do(req)
-	if err != nil {
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			err = ue.Err
-		}
-		return kauthn.Identity{}, fmt.Errorf("%w: kube-apiserver unreachable: %w", ErrReviewUnavailable, err)
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxReviewBody))
-	if err != nil {
-		return kauthn.Identity{}, fmt.Errorf("%w: reading the answer: %w", ErrReviewUnavailable, err)
-	}
-	switch {
-	case resp.StatusCode == http.StatusUnauthorized:
-		return kauthn.Identity{}, ErrTokenRejected
-	case resp.StatusCode == http.StatusForbidden:
-		return kauthn.Identity{}, fmt.Errorf("%w: the kube-apiserver forbids SelfSubjectReview (system:basic-user grants it to every authenticated user)", ErrReviewUnavailable)
-	case resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK:
-		return kauthn.Identity{}, fmt.Errorf("%w: SelfSubjectReview answered HTTP %d (it needs Kubernetes 1.28 or later)", ErrReviewUnavailable, resp.StatusCode)
+		return kauthn.Identity{}, err
 	}
 	var out struct {
 		Status struct {
@@ -170,6 +146,60 @@ func (rv *Reviewer) call(ctx context.Context, token string) (kauthn.Identity, er
 	return kauthn.Identity{Username: u.Username, UID: u.UID, Groups: nonNil(u.Groups), Extra: nonNilMap(u.Extra)}, nil
 }
 
+func (rv *Reviewer) allowed(ctx context.Context, token string, attrs authorizationv1.ResourceAttributes) (bool, error) {
+	body, err := json.Marshal(authorizationv1.SelfSubjectAccessReview{
+		TypeMeta: metav1.TypeMeta{APIVersion: authorizationv1.SchemeGroupVersion.String(), Kind: "SelfSubjectAccessReview"},
+		Spec:     authorizationv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &attrs},
+	})
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrReviewUnavailable, err)
+	}
+	raw, err := rv.post(ctx, token, "SelfSubjectAccessReview", "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews", body)
+	if err != nil {
+		return false, err
+	}
+	var out authorizationv1.SelfSubjectAccessReview
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return false, fmt.Errorf("%w: SelfSubjectAccessReview answered something that is not JSON", ErrReviewUnavailable)
+	}
+	return out.Status.Allowed, nil
+}
+
+func (rv *Reviewer) post(ctx context.Context, token, kind, path string, body []byte) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, reviewTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rv.host+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrReviewUnavailable, err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "kaddie-ui/"+rv.d.Version)
+	resp, err := rv.client.Do(req)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return nil, fmt.Errorf("%w: kube-apiserver unreachable: %w", ErrReviewUnavailable, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxReviewBody))
+	if err != nil {
+		return nil, fmt.Errorf("%w: reading the answer: %w", ErrReviewUnavailable, err)
+	}
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized:
+		return nil, ErrTokenRejected
+	case resp.StatusCode == http.StatusForbidden:
+		return nil, fmt.Errorf("%w: the kube-apiserver forbids %s (system:basic-user grants it to every authenticated user)", ErrReviewUnavailable, kind)
+	case resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK:
+		return nil, fmt.Errorf("%w: %s answered HTTP %d (kaddie-ui needs Kubernetes 1.28 or later)", ErrReviewUnavailable, kind, resp.StatusCode)
+	}
+	return raw, nil
+}
+
 func nonNil(s []string) []string {
 	if s == nil {
 		return []string{}
@@ -188,7 +218,8 @@ func nonNilMap(m map[string][]string) map[string][]string {
 type Viewer struct {
 	Identity kauthn.Identity
 	// Token is the viewer's kube token. It is for the kube-apiserver only
-	// (ui §3.5): never log it, never send it to kaddie-sessions.
+	// (ui §3.5): never log it, never send it to kaddie-sessions or
+	// kaddie-tools.
 	Token string
 }
 
@@ -219,14 +250,35 @@ func (rv *Reviewer) Authenticate(w http.ResponseWriter, r *http.Request) (Viewer
 	if called {
 		server.Annotate(r).Upstream = "kube"
 	}
-	switch {
-	case errors.Is(err, ErrTokenRejected):
-		server.WriteError(w, r, http.StatusUnauthorized, server.CodeUnauthenticated, "the kube-apiserver does not accept your token (expired or revoked); sign in again")
-		return Viewer{}, false
-	case err != nil:
-		server.WriteError(w, r, http.StatusBadGateway, server.CodeUpstreamError, err.Error())
+	if err != nil {
+		reviewFailed(w, r, err)
 		return Viewer{}, false
 	}
 	server.Annotate(r).User = id.Username
 	return Viewer{Identity: id, Token: token}, true
+}
+
+// Authorize reports whether the viewer may do attrs. When they may not, or it
+// can't tell, it writes the error envelope (403 Forbidden, or as Authenticate
+// does) and returns false.
+func (rv *Reviewer) Authorize(w http.ResponseWriter, r *http.Request, v Viewer, attrs authorizationv1.ResourceAttributes) bool {
+	allowed, err := rv.allowed(r.Context(), v.Token, attrs)
+	server.Annotate(r).Upstream = "kube"
+	switch {
+	case err != nil:
+		reviewFailed(w, r, err)
+		return false
+	case !allowed:
+		server.WriteError(w, r, http.StatusForbidden, server.CodeForbidden, fmt.Sprintf("You are not allowed to %s %s/%s.", attrs.Verb, attrs.Resource, attrs.Name))
+		return false
+	}
+	return true
+}
+
+func reviewFailed(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, ErrTokenRejected) {
+		server.WriteError(w, r, http.StatusUnauthorized, server.CodeUnauthenticated, "the kube-apiserver does not accept your token (expired or revoked); sign in again")
+		return
+	}
+	server.WriteError(w, r, http.StatusBadGateway, server.CodeUpstreamError, "Your access could not be checked: "+err.Error()+".")
 }

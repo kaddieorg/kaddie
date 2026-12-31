@@ -14,11 +14,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 
 {{/* Component ServiceAccounts, in the order the chart renders them. */}}
 {{- define "kaddie.components" -}}
-{{- $c := list "kaddie-agent" "kaddie-sessions" "kaddie-tools" "kaddie-ui" -}}
-{{- if .Values.gitops.enabled -}}
-{{- $c = concat $c (list "kaddie-git-writer" "kaddie-renderer") -}}
-{{- end -}}
-{{- toJson $c -}}
+{{- toJson (list "kaddie-agent" "kaddie-sessions" "kaddie-tools" "kaddie-ui" "kaddie-git-adapter") -}}
 {{- end -}}
 
 {{/* Ports the Deployments, Services and NetworkPolicies share. */}}
@@ -26,7 +22,14 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{- define "kaddie.tools.apiPort" -}}8443{{- end -}}
 {{- define "kaddie.ui.apiPort" -}}8443{{- end -}}
 
-{{/* The ingress rule that admits the metrics scrape, shared by all four NetworkPolicies. */}}
+{{/* Tells a component that mounts the git credentials Secret its name, for messages. The binaries know the default. */}}
+{{- define "kaddie.gitCredentialsSecretFlag" -}}
+{{- if ne .Values.gitCredentialsSecretName "kaddie-git-credentials" -}}
+- --git-credentials-secret={{ .Values.gitCredentialsSecretName }}
+{{- end -}}
+{{- end -}}
+
+{{/* The ingress rule that admits the metrics scrape, shared by every NetworkPolicy. */}}
 {{- define "kaddie.networkPolicy.metricsIngress" -}}
 - from:
     - namespaceSelector:

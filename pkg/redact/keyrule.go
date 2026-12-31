@@ -143,10 +143,25 @@ var urlValue = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
 // path, so the whole URL is tagged. An empty value and a tag are kept. The
 // tag hashes the original value.
 func (s *run) keyRule(key, value string, class Class) string {
+	return s.rule(classify(key), value, class)
+}
+
+// shapeRule is the key rule where a person picks the keys, such as the values
+// of a Helm chart: a strong key counts as a weak one, so that the value has to
+// be credential-shaped too. existingSecret=db-credentials and tokenTTL=30m
+// stay readable.
+func (s *run) shapeRule(key, value string, class Class) string {
+	v := classify(key)
+	if v == strong {
+		v = weak
+	}
+	return s.rule(v, value, class)
+}
+
+func (s *run) rule(v verdict, value string, class Class) string {
 	if value == "" || tagPattern.MatchString(value) {
 		return value
 	}
-	v := classify(key)
 	if urlValue.MatchString(value) {
 		if (v == weak || v == strong) && secretInPath(value) {
 			return s.tag(class, value)

@@ -36,6 +36,8 @@ export const LIMIT_GROUPS: readonly LimitGroup[] = [
       { key: 'starts', source: 'kaddie-sessions', path: 'quotas.human.startsPerHour', label: 'Sessions one person can start in an hour', sub: 'Past this, a new session is refused until the hour is over.' },
       { key: 'triggered', source: 'kaddie-sessions', path: 'budgets.global.triggered.maxRunsPerDay', label: 'Runs started by triggers in a day', sub: 'Past this, triggers are held back until the next day (UTC).' },
       { key: 'retention', source: 'kaddie-sessions', path: 'retentionDays', label: 'Days a session is kept after its last activity', sub: 'Unset keeps every session.', unit: 'days', unset: 'Forever' },
+      { key: 'waits', source: 'kaddie-agent', path: 'budgets.maxWaits', label: 'Waits in a row', sub: 'Kaddie can end a run and look again later. Past this, it reports and stops until a new message or trigger.', zero: 'Off' },
+      { key: 'wait', source: 'kaddie-agent', path: 'budgets.maxWait', label: 'Longest wait', sub: '' },
     ],
   },
   {
@@ -86,6 +88,9 @@ export function limitText(limit: Limit, value: LimitValue): string {
   const hours = /^(\d+)h(0m0s)?$/.exec(value)?.[1];
   return hours && Number(hours) >= 48 && Number(hours) % 24 === 0 ? `${Number(hours) / 24} days` : value;
 }
+
+/** Follows the new value in the request when the object the limit lives in is deployed from git. */
+export const LIMIT_IN_GIT = '. It is deployed from git, so propose the change to the chart’s values.';
 
 /** What Change writes into the message box: the limit's name, its path, where it lives and its value now. */
 export function limitAsk(limit: Limit, value: LimitValue): string {

@@ -1,5 +1,5 @@
 # Prometheus alerting rules for the metric-based v1 detections (base §9.4,
-# harness §11.4, ui §10.5, Session Store §16.4). Each rule's `spec` label is the
+# harness §11.4, ui §10.5, Session Store §16.4, GitOps §12.3). Each rule's `spec` label is the
 # ID of the detection it implements; severities are suggestions (base §9.4).
 #
 # "Above baseline" rules fire when the last hour holds at least `floor` events
@@ -14,8 +14,9 @@
 # appear only with their first event. A rule that must fire on one event also
 # matches a series that did not exist a window ago.
 #
-# Audit-log and log-based detections (D1 to D5, D11, D12, HD1, HD9, UD4, UD5)
-# are Sigma rules in ../sigma. Rules here only use metrics listed in
+# Audit-log and log-based detections (D1 to D5, D11, D12, HD1, HD9, UD4, UD5,
+# GD1, GD8) are Sigma rules in ../sigma. GD3 to GD6 read the git host's log and
+# are queries in docs/audit-policy.md. Rules here only use metrics listed in
 # test/metrics/table.go; `go test ./test/metrics/...` parses every expression.
 groups:
   - name: kaddie-security
@@ -231,6 +232,71 @@ groups:
         annotations:
           summary: kaddie-tools rejected a config edit and is still serving the previous config.
           description: The log line for the rejected reload gives the error.
+
+  - name: kaddie-git
+    rules:
+      - alert: KaddieGitHighRiskProposalsAboveBaseline
+        expr: |
+          sum(increase(kaddie_ui_high_risk_total{type="Git"}[1h])) >= 3
+          unless
+          sum(increase(kaddie_ui_high_risk_total{type="Git"}[1h])) <= 3 * sum_over_time(sum(increase(kaddie_ui_high_risk_total{type="Git"}[1h]))[7d:1h]) / 168
+        for: 5m
+        labels:
+          spec: GD2
+          severity: medium
+        annotations:
+          summary: High-risk Git proposals seen by kaddie-ui are above baseline (possible injection).
+          description: kaddie_ui_high_risk_total counts a proposal each time a list view flags it, so it only moves while someone looks at proposals.
+
+      - alert: KaddieGitRendersFailedAboveBaseline
+        expr: |
+          sum(increase(kaddie_git_adapter_renders_total{phase="Failed"}[1h])) >= 3
+          unless
+          sum(increase(kaddie_git_adapter_renders_total{phase="Failed"}[1h])) <= 3 * sum_over_time(sum(increase(kaddie_git_adapter_renders_total{phase="Failed"}[1h]))[7d:1h]) / 168
+        for: 5m
+        labels:
+          spec: GD2
+          severity: medium
+        annotations:
+          summary: Failed renders of Git proposals are above baseline (possible injection).
+          description: Break the counter down by its reason label. status.render of the proposal gives the message.
+
+      - alert: KaddieGitTreeMismatch
+        expr: |
+          sum by (reason) (increase(kaddie_git_adapter_push_failures_total{reason="TreeMismatch"}[10m])) > 0
+          or
+          sum by (reason) (kaddie_git_adapter_push_failures_total{reason="TreeMismatch"} unless kaddie_git_adapter_push_failures_total{reason="TreeMismatch"} offset 10m) > 0
+        labels:
+          spec: "GD2,GD9"
+          severity: high
+        annotations:
+          summary: kaddie-git-adapter computed another tree than the one an operator approved.
+          description: The log line that names the proposal is "not pushed", or "the pull request no longer passes the checks" when the pull request is already open. Close that one. Compare its status.render and status.approval, and check GD1 for a write by another identity.
+
+      - alert: KaddieGitHighRiskApproved
+        expr: |
+          sum(increase(kaddie_ui_git_approvals_total{decision="ReadyForPR", risk="high"}[10m])) > 0
+          or
+          sum(kaddie_ui_git_approvals_total{decision="ReadyForPR", risk="high"} unless kaddie_ui_git_approvals_total{decision="ReadyForPR", risk="high"} offset 10m) > 0
+        labels:
+          spec: GD8
+          severity: high
+        annotations:
+          summary: An operator approved a Git proposal that kaddie-ui showed as high risk.
+          description: The proposal's status.approval names the operator. Review its pull request before anyone merges it.
+
+      - alert: KaddieGitSandboxLimitAboveBaseline
+        expr: |
+          sum(increase(kaddie_git_adapter_sandbox_limit_total[1h])) >= 3
+          unless
+          sum(increase(kaddie_git_adapter_sandbox_limit_total[1h])) <= 3 * sum_over_time(sum(increase(kaddie_git_adapter_sandbox_limit_total[1h]))[7d:1h]) / 168
+        for: 5m
+        labels:
+          spec: GD10
+          severity: medium
+        annotations:
+          summary: Renders are cut off by a limit of the render sandbox above baseline.
+          description: The limit label names the limit. A repository may have grown past it, or a proposal may try to exhaust the sandbox.
 
   - name: kaddie-operations
     rules:

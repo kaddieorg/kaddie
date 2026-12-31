@@ -306,7 +306,7 @@ func TestTT25_AResumedAttemptRestoresTheLoadedToolsAndDropsOnesTheCatalogLost(t 
 	h.mustRun()
 
 	req := h.mock().Requests()[0]
-	want := append(slices.Clone(staticNames), ToolSearchTools, loaded[1])
+	want := append(slices.Clone(staticNames), ToolWait, ToolSearchTools, loaded[1])
 	if got := toolNamesOf(req.Tools); !reflect.DeepEqual(got, want) {
 		t.Errorf("the resumed attempt's tools = %v, want %v", got, want)
 	}

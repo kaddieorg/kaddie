@@ -5,15 +5,18 @@
    permissions, and execute pauses before a later step whose dry run had not passed, leaving the change open for the
    person to continue or stop. */
 import { arr, obj, str } from '../api/decode';
-import type { ExecuteResponse, Preview, ProposalView, Refusal } from '../api/exec';
+import type { ApproveRequest, ExecuteResponse, Finding, Preview, ProposalView, Refusal, StaticFinding } from '../api/exec';
 import type { LiveProposal } from '../api/k8s';
+import { objectLabel } from '../components/ObjectRef/resource';
+import type { IconName } from '../ui/icons';
 import { plural } from '../ui/words';
 import {
   VERBS,
   dryRunLine,
-  headlineOf,
+  headline,
+  liveNotes,
   mark,
-  removedReadType,
+  renderProblem,
   resultLine,
   target,
   testLine,
@@ -23,7 +26,9 @@ import {
   type KindOf,
   type RequestView,
 } from './changeWords';
-import { changeRequest, requestFields, type LiveRead } from './fields';
+import { changeRequest, renderedFields, requestFields, type LiveRead } from './fields';
+import type { GitEdit } from './GitEdits';
+import { GIT_STAGES, gitStage, isApproved, isRendered, type GitStage } from './gitStage';
 import { momentOf, type Moment } from './time';
 
 /* ---------- What happened to a change ---------- */
@@ -88,6 +93,27 @@ export function isOpenChange(p: LiveProposal, expirySeconds: number, now: number
   return p.spec.type !== 'Git' && !execution?.phase && !expired(p, execution, expirySeconds, now);
 }
 
+/** Where a change is that still holds its session: an Api change that waits for someone, or a Git change at a held stage. */
+export type OpenStage = 'api' | GitStage;
+
+/** Null once nothing more is to come for the change. */
+export function openStage(p: LiveProposal, expirySeconds: number, now: number): OpenStage | null {
+  if (p.spec.type !== 'Git') return isOpenChange(p, expirySeconds, now) ? 'api' : null;
+  const stage = gitStage(p, expirySeconds, now);
+  return GIT_STAGES[stage].held ? stage : null;
+}
+
+/** Whether a person still has to decide on it in the session. */
+export const isUndecided = (stage: OpenStage): boolean => stage === 'api' || !isApproved(stage);
+
+const accessOf = ({ readType }: ProposalView): Base['access'] => (readType ? { group: readType.group || 'core', resource: readType.resource, allows: 'get, list, watch', where: 'Every namespace' } : null);
+
+/** What an open change says it is. */
+const openStrip = (view: ProposalView) =>
+  view.readType
+    ? ({ strip: 'Access request', icon: 'key', tone: 'ask' } as const)
+    : ({ strip: view.repository ? 'Repository request' : 'Change to review', icon: 'edit', tone: 'ask' } as const);
+
 /** Whether a newer change from the same session already took this one's place. */
 export function replaced(p: LiveProposal, actedAt: string, siblings: readonly LiveProposal[]): boolean {
   const session = p.spec.sessionId;
@@ -103,14 +129,35 @@ interface Base {
    * The strip: label, icon and tone.
    */
   label: string;
-  icon: 'edit' | 'key' | 'check' | 'close' | 'bad' | 'clock';
+  icon: IconName;
   tone: 'ask' | 'ok' | 'calm' | 'bad';
   time: Moment | null;
   justification: string;
-  access: { resource: string; allows: 'get, list, watch'; where: 'Every namespace' } | null;
+  access: { group: string; resource: string; allows: 'get, list, watch'; where: 'Every namespace' } | null;
   requests: RequestView[];
   /** Above a list of more than three: "13 steps · 68 fields", with a button that opens or closes every row. */
   count: string | null;
+}
+
+/** Something to confirm, with everything that it holds for. */
+export interface Reason {
+  text: string;
+  about: 'object' | 'file';
+  /** One for each request or edit. Empty for a reason about the whole change. */
+  names: string[];
+}
+
+/** What a person may decide about a Git change that nobody decided on. */
+export interface GitReview {
+  uid: string;
+  /** Why no pull request may be opened. */
+  refusals: Refusal[];
+  /** Why it may not be dismissed. */
+  cannotDismiss: Refusal[];
+  /** What to confirm before a pull request is opened, each once, whether or not its request is on screen. */
+  reasons: Reason[];
+  /** Approves what is shown, and confirms only what `reasons` lists. Null while there is nothing to approve. */
+  approval: ApproveRequest | null;
 }
 
 /** The words of the button beside `count`: `hide` once every row that can open is open. */
@@ -118,8 +165,19 @@ export const STEPS_TOGGLE = { show: 'Show all fields', hide: 'Hide all fields' }
 
 export type ChangeBlock =
   | { state: 'gone'; name: string; lead: 'Kaddie drafted the change '; tail: '. It is no longer stored.' }
-  /** A Git proposal, which this page has nothing to draw for. */
-  | { state: 'git'; name: string }
+  /** A change that goes through a pull request. */
+  | (Base & {
+      state: 'git';
+      stage: GitStage;
+      /** Who decided on it, or that nobody did. */
+      by: string | null;
+      risk: string | null;
+      repository: string;
+      /** Null for a change that closed before it was rendered. */
+      render: { state: 'working' } | { state: 'done' } | { state: 'problem'; lead: string; text: string } | null;
+      /** Null at any other stage. */
+      review: GitReview | null;
+    })
   | (Base & {
       state: 'open';
       /** "High risk." and these sentences. */
@@ -135,7 +193,7 @@ export type ChangeBlock =
        */
       fix: string | null;
       apply: {
-        label: 'Apply anyway' | 'Grant this access' | 'Apply this change' | 'Continue';
+        label: 'Apply anyway' | 'Grant this access' | 'Register this repository' | 'Set these deploy paths' | 'Apply this change' | 'Continue';
         primary: boolean;
         /** Execute needs the preview's hash. */
         enabled: boolean;
@@ -153,6 +211,7 @@ export type ChangeBlock =
       redo: string | null;
     });
 
+export type GitBlock = Extract<ChangeBlock, { state: 'git' }>;
 export type OpenBlock = Extract<ChangeBlock, { state: 'open' }>;
 export type ClosedBlock = Extract<ChangeBlock, { state: 'closed' }>;
 
@@ -174,14 +233,16 @@ export { headline, kindLookup, stepsOf, type DryRunLine, type KindOf, type Mark,
 
 const STEPS_OPEN = 3;
 const STEPS_CUT = 6;
+/** The most rows a conversation starts with. A render holds up to 200 requests. */
+export const STEPS_MOST = 20;
 
 /**
- * The rows of a list of requests on a Feed card, and the words of the button under it. A list longer than
- * seven rows shows six and a button for the rest: the conversation that drafted the change has the whole list.
+ * The rows of a list of requests, and the words of the button under it. A list longer than `most` + 1 rows
+ * shows `most` and a button for the rest. `most` is six on a Feed card.
  */
-export function cutSteps(count: number, all: boolean): { shown: number; toggle: string | null } {
-  if (count <= STEPS_CUT + 1) return { shown: count, toggle: null };
-  return all ? { shown: count, toggle: `Show the first ${STEPS_CUT} steps` } : { shown: STEPS_CUT, toggle: `Show all ${count} steps` };
+export function cutSteps(count: number, all: boolean, most = STEPS_CUT): { shown: number; toggle: string | null } {
+  if (count <= most + 1) return { shown: count, toggle: null };
+  return all ? { shown: count, toggle: `Show the first ${most} steps` } : { shown: most, toggle: `Show all ${count} steps` };
 }
 
 export const REDO_MESSAGE = 'Part of this change was refused. Draft a new change for the rest.';
@@ -197,11 +258,14 @@ const CLOSED = {
 
 const closedOutcome = (phase: string) => (phase === 'Executed' || phase === 'Dismissed' || phase === 'PartiallyExecuted' ? phase : 'Failed');
 
+const EXPIRED = 'Nobody acted on it in time. Ask Kaddie for a new one.';
+const dismissedBy = (who: string) => `Dismissed by ${who}. Nothing was changed.`;
+
 function actedBy(outcome: ClosedBlock['outcome'], execution: Execution | null, me: string): string {
-  if (!execution || outcome === 'Expired') return 'Nobody acted on it in time. Ask Kaddie for a new one.';
+  if (!execution || outcome === 'Expired') return EXPIRED;
   const who = execution.actedBy === me ? 'you' : execution.actedBy;
   if (outcome === 'Executed') return `Applied by ${who}.`;
-  if (outcome === 'Dismissed') return `Dismissed by ${who}. Nothing was changed.`;
+  if (outcome === 'Dismissed') return dismissedBy(who);
   const k = execution.results.findIndex((r) => r.outcome !== 'Succeeded');
   const tail = 'A change runs once, so the rest needs a new one.';
   if (outcome === 'PartiallyExecuted' && k > 0) {
@@ -211,6 +275,153 @@ function actedBy(outcome: ClosedBlock['outcome'], execution: Execution | null, m
   return `${outcome === 'Failed' ? 'Tried' : 'Partly applied'} by ${who}. ${tail}`;
 }
 
+const distinct = (sentences: readonly string[]): string[] => [...new Set(sentences)];
+const explanations = (findings: readonly Finding[]): string => distinct(findings.map((f) => f.explanation)).join(' ');
+
+function countOf(requests: readonly RequestView[]): string | null {
+  const fields = requests.reduce((t, r) => t + r.fields.length, 0);
+  return requests.length > STEPS_OPEN ? `${requests.length} steps · ${plural(fields, 'field')}` : null;
+}
+
+/* ---------- A change that goes through a pull request ---------- */
+
+export function gitEdits(raw: unknown): GitEdit[] {
+  return arr(raw).map((v) => {
+    const e = obj(v);
+    const path = str(e.path);
+    if (e.operation === 'Create') return { operation: 'Create', path, content: str(e.content) };
+    if (e.operation === 'Delete') return { operation: 'Delete', path };
+    return { operation: 'Edit', path, oldText: str(e.oldText), newText: str(e.newText) };
+  });
+}
+
+/** The checks that kept a pull request from being opened, one a line, each with the file it is about. */
+export function failedChecks({ spec, status }: LiveProposal): string {
+  const edits = gitEdits(spec.git?.edits);
+  return (status?.pushFailure?.details ?? [])
+    .map(({ edit, check = '' }) => (edit === undefined ? check : `${edits[edit]?.path ?? `edit ${edit + 1}`}: ${check}`))
+    .join('\n');
+}
+
+/** Whether a person may still decide on a Git change at this stage. */
+const isWaiting = (stage: GitStage): boolean => stage === 'rendering' || stage === 'review';
+
+/** Whether a change at this stage is drawn beside what the cluster holds now. */
+export const comparesLive = (stage: GitStage): boolean => stage === 'review' || stage === 'opening' || stage === 'open';
+
+/** Whether the preview of a change at this stage is read: for the comparison, or for who may dismiss the change. */
+export const isPreviewed = (stage: GitStage): boolean => comparesLive(stage) || isWaiting(stage);
+
+/** What each finding and note is about, with those that say the same as one reason. */
+function reasonsOf(findings: readonly StaticFinding[], views: readonly RequestView[], edits: readonly GitEdit[]): Reason[] {
+  const objects = views.map(({ object }) => `${object.kind} ${objectLabel(object)}`);
+  const said = [
+    ...findings.map(({ explanation: text, edit, request }) =>
+      edit === undefined ? { text, about: 'object' as const, index: request, name: objects[request] } : { text, about: 'file' as const, index: edit, name: edits[edit]?.path },
+    ),
+    ...views.flatMap(({ index, notes }) => notes.map((text) => ({ text, about: 'object' as const, index, name: objects[index] }))),
+  ];
+  const reasons = new Map<string, Reason>();
+  const listed = new Set<string>();
+  for (const { text, about, index, name } of said) {
+    const key = `${about}\n${text}`;
+    const reason = reasons.get(key) ?? { text, about, names: [] };
+    reasons.set(key, reason);
+    const place = `${index}\n${key}`;
+    if (name !== undefined && !listed.has(place)) reason.names.push(name);
+    listed.add(place);
+  }
+  return [...reasons.values()];
+}
+
+function gitReview(p: LiveProposal, stage: GitStage, preview: Preview | null, views: readonly RequestView[], problem: { text: string } | null): GitReview {
+  const uid = p.metadata.uid;
+  const cannotDismiss = preview?.git?.canDismiss ?? [];
+  if (stage === 'rendering') return { uid, refusals: cannotDismiss, cannotDismiss, reasons: [], approval: null };
+  const refusals = preview?.canAct ?? [];
+  const risks = preview?.reasons ?? [];
+  return {
+    uid,
+    refusals,
+    cannotDismiss,
+    reasons: [...reasonsOf(risks, views, gitEdits(p.spec.git?.edits)), ...(problem ? [{ text: problem.text, about: 'object' as const, names: [] }] : [])],
+    approval:
+      preview?.git && refusals.length === 0
+        ? {
+            uid,
+            headTreeSHA: preview.git.render?.headTreeSHA ?? '',
+            previewHash: preview.previewHash,
+            confirmHighRisk: risks.length > 0,
+            confirmUnrenderable: problem !== null,
+            confirmLiveDiffers: preview.git.liveDiffers > 0,
+          }
+        : null,
+  };
+}
+
+function gitBlock(input: ChangeInput, view: ProposalView): GitBlock {
+  const { proposal: p } = view;
+  const stage = gitStage(p, input.expirySeconds, input.now);
+  const compares = comparesLive(stage);
+  // One version of the change is drawn and approved, so the preview of another one is left out until the two agree.
+  const preview = isPreviewed(stage) && input.preview?.resourceVersion === p.metadata.resourceVersion ? input.preview : null;
+  const render = p.status?.render;
+
+  const requests = arr(render?.requests).map(changeRequest);
+  const single = requests.length === 1;
+  const views = requests.map((r, index): RequestView => {
+    const compared = preview?.git?.requests[index];
+    const now = compares && r.verb !== 'create';
+    const fields = compared ? renderedFields(r, compared) : requestFields(r, now ? input.live(index) : null);
+    const notes = compared ? liveNotes(compared) : [];
+    const hasBody = fields.length > 0 || notes.length > 0;
+    return {
+      index,
+      verbWord: VERBS[r.verb],
+      object: target(r, input.kindOf),
+      exists: r.verb === 'create' ? compared?.live.state === 'AlreadyExists' : compared?.live.state !== 'Missing',
+      now,
+      valueHeader: r.verb === 'create' ? 'Value' : 'Proposed',
+      fields,
+      notes,
+      result: null,
+      test: null,
+      mark: null,
+      toggle: single || !hasBody ? null : fields.length ? plural(fields.length, 'field') : 'Details',
+      startsOpen: single || !hasBody || requests.length <= STEPS_OPEN || notes.length > 0,
+    };
+  });
+
+  const approval = p.status?.approval;
+  const who = approval?.actedBy === input.me ? 'you' : approval?.actedBy;
+  const approved = isApproved(stage);
+  const by = stage === 'expired' ? EXPIRED : !who ? null : approved ? `Approved by ${who} for a pull request.` : stage === 'dismissed' ? dismissedBy(who) : null;
+  const waiting = isWaiting(stage);
+  const { strip, icon, tone } = approved ? ({ strip: 'Change approved', icon: 'check', tone: 'ok' } as const) : waiting ? openStrip(view) : GIT_STAGES[stage];
+  const rendered = isRendered(render);
+  // What a render waits for no longer matters once the change is decided on or expired.
+  const problem = render?.phase && (rendered || stage === 'rendering') ? renderProblem(render) : null;
+  return {
+    state: 'git',
+    stage,
+    name: input.name,
+    headline: headline(view, input.kindOf),
+    label: strip,
+    icon,
+    tone,
+    time: momentOf(approval?.actedAt || p.metadata.creationTimestamp, input.now),
+    by,
+    justification: p.spec.justification ?? '',
+    risk: (waiting && explanations(preview ? preview.reasons : view.static)) || null,
+    access: accessOf(view),
+    repository: p.spec.git?.repository ?? '',
+    render: problem ? { state: 'problem', ...problem } : rendered ? { state: 'done' } : stage === 'rendering' ? { state: 'working' } : null,
+    requests: views,
+    count: countOf(views),
+    review: waiting ? gitReview(p, stage, preview, views, problem) : null,
+  };
+}
+
 export function changeBlock(input: ChangeInput): ChangeBlock {
   const { name, view } = input;
   /* A change deleted and made again under the same name is another change: it has another metadata.uid. What
@@ -218,7 +429,7 @@ export function changeBlock(input: ChangeInput): ChangeBlock {
   const another = !!view && !!input.drafted && view.proposal.metadata.uid !== input.drafted;
   if (!view || another) return { state: 'gone', name, lead: 'Kaddie drafted the change ', tail: '. It is no longer stored.' };
   const p = view.proposal;
-  if (p.spec.type === 'Git') return { state: 'git', name };
+  if (p.spec.type === 'Git') return gitBlock(input, view);
 
   const execution = input.ran?.execution ?? executionOf(p);
   const phase = execution?.phase ?? '';
@@ -253,6 +464,7 @@ export function changeBlock(input: ChangeInput): ChangeBlock {
       now,
       valueHeader: r.verb === 'create' ? 'Value' : 'Proposed',
       fields,
+      notes: [],
       result: line,
       test,
       mark: mark(res, d, waiting),
@@ -261,20 +473,13 @@ export function changeBlock(input: ChangeInput): ChangeBlock {
     };
   });
 
-  const readType = view.readType?.resource;
-  const title = headlineOf(
-    requests.map((r, i) => ({ verb: r.verb, object: views[i]?.object ?? target(r, input.kindOf), paths: views[i]?.fields.map((f) => f.path) ?? [] })),
-    readType,
-    removedReadType(requests)?.resource,
-  );
-  const fieldCount = views.reduce((t, v) => t + v.fields.length, 0);
   const base: Omit<Base, 'label' | 'icon' | 'tone' | 'time'> = {
     name,
-    headline: title,
+    headline: headline(view, input.kindOf),
     justification: p.spec.justification ?? '',
-    access: readType ? { resource: readType, allows: 'get, list, watch', where: 'Every namespace' } : null,
+    access: accessOf(view),
     requests: views,
-    count: big && !readType ? `${requests.length} steps · ${plural(fieldCount, 'field')}` : null,
+    count: view.readType ? null : countOf(views),
   };
   const time = momentOf(execution?.actedAt || p.metadata.creationTimestamp, input.now);
 
@@ -290,12 +495,14 @@ export function changeBlock(input: ChangeInput): ChangeBlock {
       state: 'closed',
       outcome,
       by: actedBy(outcome, execution, input.me),
-      undo: outcome === 'Executed' ? `Draft a change that undoes ${name}` : null,
+      // Nothing in Kaddie removes a registered repository.
+      undo: outcome === 'Executed' && view.repository?.action !== 'Add' ? `Draft a change that undoes ${name}` : null,
       redo: stopped && !replaced(p, execution?.actedAt ?? '', input.siblings) ? REDO_MESSAGE : null,
     };
   }
 
-  const access = !!readType;
+  const access = !!view.readType;
+  const { strip, icon, tone } = openStrip(view);
   // The row it stopped before says why, in the server's words.
   const paused = input.ran?.paused ?? null;
   const stoppedAt = paused ? views[paused.before] : undefined;
@@ -310,16 +517,15 @@ export function changeBlock(input: ChangeInput): ChangeBlock {
   }
   const started = done > 0;
   const highRisk = preview ? preview.highRisk : view.highRisk;
-  const findings = preview ? preview.reasons : view.static;
-  const risk = [...new Set(findings.map((f) => f.explanation))].join(' ');
+  const risk = explanations(preview ? preview.reasons : view.static);
   const blocked = fails.some((f) => !f.waiting);
   const first = fails[0];
   const failedAt = first && !single ? ` at step ${first.index + 1}` : '';
   return {
     ...base,
-    label: access ? 'Access request' : 'Change to review',
-    icon: access ? 'key' : 'edit',
-    tone: 'ask',
+    label: strip,
+    icon,
+    tone,
     time: momentOf(p.metadata.creationTimestamp, input.now),
     state: 'open',
     risk: risk || null,
@@ -327,14 +533,14 @@ export function changeBlock(input: ChangeInput): ChangeBlock {
       ? { kind: 'checking', lead: '', text: 'Checking…', message: null }
       : refusals.length
         ? null
-        : dryRunLine(fails, requests.length, done, access),
+        : dryRunLine(fails, requests.length, done, access || !!view.repository),
     refusals,
     paused,
     started,
     dismissLabel: started ? 'Stop here' : 'Dismiss',
     fix: blocked && first ? `The dry run of ${name} failed${failedAt}: ${first.dryRun.message ?? ''}. Draft a change that works.` : null,
     apply: {
-      label: started ? 'Continue' : blocked ? 'Apply anyway' : access ? 'Grant this access' : 'Apply this change',
+      label: started ? 'Continue' : blocked ? 'Apply anyway' : access ? 'Grant this access' : applyWords(view.repository),
       primary: !blocked,
       enabled: !!preview && refusals.length === 0,
       confirm: highRisk ? { lead: 'Apply a high-risk change?', risk } : null,
@@ -342,10 +548,14 @@ export function changeBlock(input: ChangeInput): ChangeBlock {
   };
 }
 
+/** A repository request's button says what applying it does. */
+const applyWords = (r: ProposalView['repository']) => (!r ? 'Apply this change' : r.action === 'Add' ? 'Register this repository' : 'Set these deploy paths');
+
 /** One line of Details > Changes: the headline, then the first field's values and where the change stands. */
-export function changeSummary(block: OpenBlock | ClosedBlock): { name: string; headline: string; detail: string } {
+export function changeSummary(block: OpenBlock | ClosedBlock | GitBlock): { name: string; headline: string; detail: string } {
   const field = block.requests[0]?.fields[0];
   const values = field?.now?.kind === 'value' && field.proposed.kind === 'value' ? `${field.now.text} to ${field.proposed.text} · ` : '';
   const words = { Executed: 'Applied', Dismissed: 'Dismissed', Failed: 'Failed', PartiallyExecuted: 'Partly applied', Expired: 'Expired' };
-  return { name: block.name, headline: block.headline, detail: `${values}${block.state === 'open' ? 'Waiting for review' : words[block.outcome]}` };
+  const word = block.state === 'git' ? GIT_STAGES[block.stage].details : block.state === 'open' ? 'Waiting for review' : words[block.outcome];
+  return { name: block.name, headline: block.headline, detail: `${values}${word}` };
 }

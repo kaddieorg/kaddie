@@ -1,5 +1,5 @@
-// Package exec previews, executes and dismisses Api proposals as the viewer
-// (T6.5, T6.6). Every kube call carries the viewer's own bearer token and a
+// Package exec previews, executes and dismisses Api proposals, and previews,
+// approves and dismisses Git proposals, as the viewer. Every kube call carries the viewer's own bearer token and a
 // kaddie-ui User-Agent; kaddie-ui has no identity of its own and never
 // impersonates (U1, base §7.1). What the operator saw is what runs (U3): an
 // execution recomputes the preview and writes nothing unless the preview hash
@@ -38,7 +38,6 @@ type Deps struct {
 	KubeCAFile            string
 	MaxConcurrentPreviews int
 	ProposalExpirySeconds int64
-	AgentReadOwnership    string
 
 	// Transport replaces the TLS transport built from KubeCAFile; the
 	// viewer's token is still added around it.
@@ -87,6 +86,7 @@ func (e *Engine) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/proposals/{name}", e.get)
 	mux.HandleFunc("POST /api/proposals/{name}/preview", e.preview)
 	mux.HandleFunc("POST /api/proposals/{name}/execute", e.execute)
+	mux.HandleFunc("POST /api/proposals/{name}/approve", e.approve)
 	mux.HandleFunc("POST /api/proposals/{name}/dismiss", e.dismiss)
 	mux.HandleFunc("POST /api/scope/preview", e.scopePreview)
 	mux.HandleFunc("GET /api/resources/{group}/{version}/{resource}/{namespace}/{name}/graph", e.graph)
@@ -195,8 +195,6 @@ func (e *Engine) viewerSession(w http.ResponseWriter, r *http.Request) (*session
 	return s, true
 }
 
-const codeForbidden = "Forbidden"
-
 func (e *Engine) fail(w http.ResponseWriter, r *http.Request, err error, code string) {
 	switch {
 	case errors.Is(err, errUnauthenticated):
@@ -206,7 +204,7 @@ func (e *Engine) fail(w http.ResponseWriter, r *http.Request, err error, code st
 	case errors.Is(err, errBadPage):
 		server.WriteError(w, r, http.StatusBadRequest, server.CodeBadRequest, "the continue token is not valid any more; list again from the start")
 	case errors.Is(err, errForbidden):
-		server.WriteError(w, r, http.StatusForbidden, codeForbidden, "you are not allowed to read this proposal")
+		server.WriteError(w, r, http.StatusForbidden, server.CodeForbidden, "you are not allowed to read this proposal")
 	case errors.Is(err, context.Canceled):
 		server.WriteError(w, r, http.StatusServiceUnavailable, code, "the request was cancelled")
 	default:

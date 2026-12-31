@@ -9,7 +9,7 @@ import (
 
 // ProtectionsVersion names this catalogue. It changes whenever a protection,
 // a reason code or a rendering changes.
-const ProtectionsVersion = "1"
+const ProtectionsVersion = "2"
 
 // Protection is one entry of the built-in catalogue (base §6.3).
 type Protection struct {
@@ -52,14 +52,14 @@ const (
 
 // catalogue is the built-in protection table (base §6.3), in rendering order.
 // It is data: nothing reads it from Helm values or config, so no deployment
-// can weaken it. Matching code iterates it; the one exception, the
-// kaddie-agent-read role, lives in readrole.go. Protections returns copies,
+// can weaken it. Matching code iterates it; the two exceptions live
+// in exception.go. Protections returns copies,
 // so a caller can't edit it.
 var catalogue = []Protection{
 	{
 		Reason:      KaddieGroup,
 		Group:       groupIntegrity,
-		Summary:     "any request in the kaddie.org API group (SRE configuration, triggers, proposals)",
+		Summary:     "any request in the kaddie.org API group (SRE configuration, triggers, proposals), except a patch to SREConfig/default that only registers one repository or replaces one repository's deploy paths",
 		Explanation: "The request touches a Kaddie resource. That could change Kaddie's own switches, triggers or proposals, or its own record of what it did.",
 		Rules:       []Rule{{APIGroups: []string{"kaddie.org"}}},
 	},

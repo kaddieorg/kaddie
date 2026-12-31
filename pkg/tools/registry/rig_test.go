@@ -26,7 +26,8 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/tools/registry"
 )
 
-// fake is a source type. An http fake serves the config's tools; each call
+// fake is a source type. A git fake, which every config has, serves nothing
+// unless a test sets its listing. An http fake serves the config's tools; each call
 // GETs <url>/<tool> through the egress client with the credentials. An mcp
 // fake serves the listing a test sets, with live definitions.
 type fake struct {
@@ -166,7 +167,7 @@ func newRig(t *testing.T, doc string, edit ...func(*rig)) *rig {
 		t.Fatal(err)
 	}
 	if r.types == nil {
-		r.types = registry.Factories{config.TypeHTTP: r.factory, config.TypeMCP: r.factory}
+		r.types = registry.Factories{config.TypeHTTP: r.factory, config.TypeMCP: r.factory, config.TypeGit: r.factory}
 	}
 	r.rejects = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "kaddie_tools_rejected_total"}, []string{"source", "reason"})
 	m := registry.NewMetrics(r.rejects)

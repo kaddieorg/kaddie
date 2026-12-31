@@ -2,7 +2,11 @@ import type { ApiClient } from './client';
 import { ApiError } from './errors';
 import type { K8sApi } from './k8s';
 
-const seg = encodeURIComponent;
+/** One segment of a path. The browser would resolve "." and ".." to another path of the API, so neither is sent. */
+function seg(name: string): string {
+  if (name === '.' || name === '..') throw new ApiError(400, 'BadRequest', `“${name}” names no object`);
+  return encodeURIComponent(name);
+}
 
 /** A reference the viewer may or may not be able to read; the graph says which. */
 export type NodeState = 'ok' | 'no-access' | 'not-found';
@@ -109,23 +113,23 @@ export interface ResourceType {
 }
 
 export const resourcesApi = (api: ApiClient, k8s: K8sApi) => ({
-  graph: (a: ResourceAddress, signal?: AbortSignal) =>
+  graph: async (a: ResourceAddress, signal?: AbortSignal) =>
     api.get<DependentsGraph>(
       `/api/resources/${seg(a.group || 'core')}/${seg(a.version)}/${seg(a.resource)}/${seg(a.namespace || '_')}/${seg(a.name)}/graph`,
       signal ? { signal } : {},
     ),
 
   /** The viewer's own, unredacted read of the object. Never of a Secret: kaddie-ui does not forward one. */
-  get: (a: ResourceAddress, signal?: AbortSignal) =>
-    a.group === '' && a.resource === 'secrets'
-      ? Promise.reject(new ApiError(403, 'Forbidden', 'secrets are never read'))
-      : api.get<KubeObject>(objectApiPath(a), signal ? { signal } : {}),
+  get: async (a: ResourceAddress, signal?: AbortSignal): Promise<KubeObject> => {
+    if (a.group === '' && a.resource === 'secrets') throw new ApiError(403, 'Forbidden', 'secrets are never read');
+    return api.get<KubeObject>(objectApiPath(a), signal ? { signal } : {});
+  },
 
   /**
    * Events of the object, one page. A cluster-scoped object's events live in the default namespace and a
    * Namespace's in itself, so no call ever lists events across namespaces.
    */
-  events: (a: ResourceAddress, kind: string, opts: { continueToken?: string; limit?: number } = {}, signal?: AbortSignal) => {
+  events: async (a: ResourceAddress, kind: string, opts: { continueToken?: string; limit?: number } = {}, signal?: AbortSignal) => {
     const namespace = a.namespace || (kind === 'Namespace' ? a.name : 'default');
     return api.get<KubeList<KubeEvent>>(objectApiPath({ group: '', version: 'v1', resource: 'events', namespace }), {
       query: {
@@ -138,7 +142,7 @@ export const resourcesApi = (api: ApiClient, k8s: K8sApi) => ({
   },
 
   /** The viewer's pods/log, as a stream the caller reads. tailLines is clamped to MAX_TAIL_LINES. */
-  logs: (a: ResourceAddress, o: LogOptions, signal?: AbortSignal) =>
+  logs: async (a: ResourceAddress, o: LogOptions, signal?: AbortSignal) =>
     api.text(`${objectApiPath({ ...a, group: '', version: 'v1', resource: 'pods' })}/log`, {
       query: {
         container: o.container,

@@ -9,7 +9,7 @@ import { useUi } from '../state/ui';
 import { useStore } from '../state/store';
 import type { ObjectRefData } from '../api/types';
 import { useFeedActions } from './actions';
-import { faceOf, inNamespaces, type Face, type FeedItem } from './feed';
+import { faceOf, inNamespaces, type Face, type FeedItem, type FeedKind } from './feed';
 import { useFeed } from './useFeed';
 
 /** One Feed item as an object's card says it. */
@@ -32,12 +32,18 @@ export interface FeedMarks {
 
 const keyOf = (o: ObjectRefData): ObjectKey => objectKey({ group: o.apiGroup, kind: o.kind, namespace: o.namespace, name: o.name });
 
+const BUTTONS: Record<FeedKind, FeedMark['button']> = {
+  review: { words: 'Review the change', to: 'change' },
+  access: { words: 'Review request', to: 'change' },
+  repo: { words: 'Review request', to: 'change' },
+  pr: { words: 'Open change', to: 'change' },
+  failed: { words: 'Open change', to: 'change' },
+  warning: { words: 'Open in Feed', to: 'card' },
+  broken: { words: 'Open in Feed', to: 'card' },
+};
+
 function markOf(item: FeedItem): FeedMark {
-  const button: FeedMark['button'] =
-    item.kind === 'review' || item.kind === 'access' || item.kind === 'failed'
-      ? { words: item.kind === 'access' ? 'Review request' : item.kind === 'failed' ? 'Open change' : 'Review the change', to: 'change' }
-      : { words: 'Open in Feed', to: 'card' };
-  return { item: item.key, head: item.head, ...faceOf(item), button };
+  return { item: item.key, head: item.head, ...faceOf(item), button: BUTTONS[item.kind] };
 }
 
 /** Pure: the marks of the items listed under the namespace choice. */

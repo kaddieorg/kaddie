@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 
 import { PermissionError, type ApiError } from '../api/errors';
 import { ObjectRef } from '../components/ObjectRef';
+import { Text } from '../components/Text/Text';
 import type { ObjectRefData } from '../api/types';
 import { LOADING_DELAY_MS, SLOW_AFTER_MS } from '../state/resource';
 import { Icon } from '../ui/Icon';
@@ -23,6 +24,35 @@ export function When({ at }: { at: Moment }) {
     <time dateTime={at.iso} title={at.title}>
       {at.text}
     </time>
+  );
+}
+
+export function Code({ value }: { value: string }) {
+  return (
+    <code>
+      <Text value={value} />
+    </code>
+  );
+}
+
+export type Row = [string, ReactNode];
+
+/** Facts by name, and what is said under them. */
+export function Rows({ rows, children }: { rows: Row[]; children?: ReactNode }) {
+  return (
+    <div className="req">
+      <table>
+        <tbody>
+          {rows.map(([name, value]) => (
+            <tr key={name}>
+              <th scope="row">{name}</th>
+              <td>{value}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {children}
+    </div>
   );
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -14,17 +15,33 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/canonicaljson"
 )
 
-// Overlaid is a server's tool schema with an installer's overlay applied
+// Overlaid is a tool's own schema with an installer's overlay applied
 // (kaddie-tools tab §7.2, D13).
 type Overlaid struct {
 	// Schema is the effective schema the LLM sees, in the server's property
 	// order. Fixed parameters are not in it.
 	Schema json.RawMessage
-	// Fixed are the parameters the overlay sets with value: kaddie-tools
-	// merges them into every call's arguments.
+	// Fixed are the parameters the overlay sets with value: MergeFixed puts
+	// them into every call's arguments.
 	Fixed map[string]json.RawMessage
 	// Changed names the parameters the overlay touched, sorted.
 	Changed []string
+}
+
+// MergeFixed is a call's arguments, the JSON object the agent sent, with an
+// overlay's fixed values set. Empty or null args mean {}.
+func MergeFixed(args json.RawMessage, fixed map[string]json.RawMessage) (json.RawMessage, error) {
+	merged := map[string]json.RawMessage{}
+	if len(bytes.TrimSpace(args)) > 0 {
+		if err := json.Unmarshal(args, &merged); err != nil {
+			return nil, errors.New("arguments must be a JSON object")
+		}
+	}
+	if merged == nil {
+		merged = map[string]json.RawMessage{}
+	}
+	maps.Copy(merged, fixed)
+	return json.Marshal(merged)
 }
 
 // LoosensError is an overlay that would loosen the server's schema, or that
@@ -42,12 +59,13 @@ func (e *LoosensError) Error() string {
 // overlayKeys are the keys of §7.2's overlay table.
 var overlayKeys = []string{"enum", "maxItems", "maxLength", "maximum", "minimum", "pattern", "value"}
 
-// ApplyOverlay tightens server, an MCP tool's inputSchema, with inputs, a
-// tool entry's per-parameter overlay. Every tightening is at or inside the
-// server's own bound; maxItems without one is held to DefaultMaxItems, the
-// cap the server's schema gets anyway. A pattern is checked as well as the
-// server's. A value must pass the server's schema with the rest of the
-// overlay applied; the parameter then leaves the schema and goes into Fixed.
+// ApplyOverlay tightens server, the inputSchema an MCP server sends or a git
+// tool's from code, with inputs, a tool entry's per-parameter overlay. Every
+// tightening is at or inside the server's own bound; maxItems without one is
+// held to DefaultMaxItems, the cap the server's schema gets anyway. A pattern
+// is checked as well as the server's. A value must pass the server's schema
+// with the rest of the overlay applied; the parameter then leaves the schema
+// and goes into Fixed.
 // A loosening is a *LoosensError; any other error (a schema or overlay that
 // isn't the JSON it must be) makes the tool SchemaInvalid.
 func ApplyOverlay(server json.RawMessage, inputs map[string]json.RawMessage) (Overlaid, error) {

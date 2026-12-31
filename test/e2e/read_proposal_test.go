@@ -23,6 +23,7 @@ import (
 	v1 "github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	"github.com/kaddieorg/kaddie/pkg/proposal"
 	"github.com/kaddieorg/kaddie/pkg/tools/api"
+	uiexec "github.com/kaddieorg/kaddie/pkg/ui/exec"
 )
 
 const (
@@ -31,17 +32,16 @@ const (
 	gadgets       = "gadgets"
 )
 
-// TestT24_T26_T47_UT12_UT25_ReadProposals drives propose_read through the
-// chart's kaddie-tools with the agent's token and reviews the result in
-// kaddie-ui. propose_read creates the one-rule patch of kaddie-agent-read
+// TestT24_T26_T47_UT12_UT25_ReadProposals sends read requests to propose
+// through the chart's kaddie-tools with the agent's token and reviews the
+// result in kaddie-ui. propose creates the one-rule patch of kaddie-agent-read
 // (T24) and refuses a type the read-role rule forbids (T26). Executing the
 // patch through kaddie-ui as an operator adds that rule, and the type turns
 // readable with no restart (T24, UT12). Other RBAC writes, a read-role patch
 // beside another request and a write verb in the role are high risk (T26). An
 // open read proposal is returned instead of a second one, and a dismissed one
-// isn't proposed again, from any session (T47). The read-scope manager's editor
-// flags a rule on secrets (UT12), and a viewer without get on the role sees
-// what it can (UT25).
+// isn't proposed again, from any session (T47). A viewer without get on the
+// role sees what it can (UT25).
 func TestT24_T26_T47_UT12_UT25_ReadProposals(t *testing.T) {
 	st := installUIStack(t)
 	ensureEnabledSREConfig(t)
@@ -59,7 +59,14 @@ func TestT24_T26_T47_UT12_UT25_ReadProposals(t *testing.T) {
 	other := api.IDs{Session: "ses-e2e-read-b", Run: "run-e2e-read-b"}
 	proposeRead := func(t *testing.T, ids api.IDs, group, resource string) (api.ProposalCreated, *api.Error) {
 		t.Helper()
-		res, e := tools.call(t, ids, "propose_read", fmt.Sprintf(`{"group":%q,"resource":%q,"justification":"the alert names this type"}`, group, resource))
+		args, err := json.Marshal(map[string]any{"justification": "the alert names this type", "requests": []v1.RequestFields{{
+			Verb: v1.RequestVerbPatch, APIVersion: "rbac.authorization.k8s.io/v1", Resource: "clusterroles", Name: proposal.AgentReadRole, PatchType: v1.PatchTypeJSONPatch,
+			Body: fmt.Sprintf(`[{"op":"add","path":"/rules/-","value":{"apiGroups":[%q],"resources":[%q],"verbs":["get","list","watch"]}}]`, group, resource),
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, e := tools.call(t, ids, "propose", string(args))
 		if e != nil {
 			return api.ProposalCreated{}, e
 		}
@@ -77,7 +84,7 @@ func TestT24_T26_T47_UT12_UT25_ReadProposals(t *testing.T) {
 		}
 		var out []v1.SREProposal
 		for _, p := range list.Items {
-			if typ, ok := proposal.ReadProposalType(&p); ok && typ == (proposal.ReadType{Group: e2eCRDGroup, Resource: resource}) {
+			if slices.Contains(proposal.ReadProposalTypes(&p), proposal.ReadType{Group: e2eCRDGroup, Resource: resource}) {
 				out = append(out, p)
 			}
 		}
@@ -86,9 +93,9 @@ func TestT24_T26_T47_UT12_UT25_ReadProposals(t *testing.T) {
 	tools.waitStatus(t, first, widgets, "type-only")
 	tools.waitStatus(t, first, gadgets, "type-only")
 
-	t.Run("T26 propose_read refuses a type the read-role rule forbids", func(t *testing.T) {
-		if _, e := proposeRead(t, first, "", "secrets"); e == nil || e.Reason != api.ReasonInvalidArguments {
-			t.Fatalf("propose_read secrets: %v, want InvalidArguments", e)
+	t.Run("T26 a type the read-role rule forbids needs a riskExplanation", func(t *testing.T) {
+		if _, e := proposeRead(t, first, "", "secrets"); e == nil || e.Reason != api.ReasonRiskExplanationRequired {
+			t.Fatalf("read of secrets: %v, want RiskExplanationRequired", e)
 		}
 		var list v1.SREProposalList
 		if err := admin.List(ctx, &list, client.InNamespace(systemNamespace)); err != nil {
@@ -122,14 +129,14 @@ func TestT24_T26_T47_UT12_UT25_ReadProposals(t *testing.T) {
 		} {
 			p := createAPIProposal(t, c.reqs...)
 			pv := st.preview(t, operator, p.Name)
-			if !pv.HighRisk || !slices.ContainsFunc(pv.Reasons, func(f proposal.Finding) bool { return f.Reason == c.want && f.Request == 0 }) {
+			if !pv.HighRisk || !slices.ContainsFunc(pv.Reasons, func(f uiexec.StaticFinding) bool { return f.Reason == c.want && f.Request == 0 }) {
 				t.Errorf("%s: highRisk %v, reasons %+v, want %s on request 0", c.name, pv.HighRisk, pv.Reasons, c.want)
 			}
 		}
 	})
 
 	var widgetProposal string
-	t.Run("T24 T47 propose_read creates the one-rule patch and an open one is returned", func(t *testing.T) {
+	t.Run("T24 T47 a read request creates the one-rule patch and an open one is returned", func(t *testing.T) {
 		pc, e := proposeRead(t, first, e2eCRDGroup, widgets)
 		if e != nil {
 			t.Fatal(e)

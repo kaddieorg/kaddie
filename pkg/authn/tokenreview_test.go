@@ -332,6 +332,12 @@ func TestTT10_ToolsAudienceAcceptsOnlyTheAgentForThatAudience(t *testing.T) {
 			t.Errorf("token %q was accepted", tok)
 		}
 	}
+	for tok, want := range map[string]error{"ui-tools": nil, "agent-tools": ErrForbidden, "other-sa-tools": ErrUnauthenticated, "agent-sessions": ErrUnauthenticated} {
+		got, err := a.Authenticate(t.Context(), request(t, "/v1/ui/catalog", "Authorization", bearer(tok)), RouteUI)
+		if !errors.Is(err, want) || (err == nil && got.Caller != CallerUI) {
+			t.Errorf("token %q on kaddie-ui's route: %+v, %v, want %v", tok, got, err, want)
+		}
+	}
 	for _, c := range rev.Calls() {
 		if !slices.Equal(c.Audiences, []string{ToolsAudience}) {
 			t.Fatalf("TokenReview audiences = %v, want [kaddie-tools]", c.Audiences)

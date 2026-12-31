@@ -73,7 +73,7 @@ live role on upgrade to list new shipped entries. */}}
   resources: [customresourcedefinitions]
   verbs: [get, list, watch]
 - apiGroups: [kaddie.org]
-  resources: [sreproposals]
+  resources: [sreproposals, sreconfigs]
   verbs: [get, list, watch]
 {{- end -}}
 
@@ -87,13 +87,46 @@ rules. Anything the read-role rule (base §5.4.4) would flag is refused. */}}
 {{- define "kaddie.rules.agent-read-extra" -}}
 {{- range .Values.agentRead.extraResources }}
 {{- $parts := splitList "/" .resource }}
-{{- if or (has .group (list "rbac.authorization.k8s.io" "kaddie.org")) (has .resource (list "secrets" "serviceaccounts/token" "certificatesigningrequests/approval")) (and (gt (len $parts) 1) (has (last $parts) (list "exec" "attach" "portforward" "proxy"))) (contains "*" .group) (contains "*" .resource) }}
+{{- if or (eq .group "rbac.authorization.k8s.io") (and (eq .group "kaddie.org") (not (has .resource (list "sreproposals" "sreconfigs")))) (has .resource (list "secrets" "serviceaccounts/token" "certificatesigningrequests/approval")) (and (gt (len $parts) 1) (has (last $parts) (list "exec" "attach" "portforward" "proxy"))) (contains "*" .group) (contains "*" .resource) }}
 {{- fail (printf "agentRead.extraResources: %s/%s would break the read-role rule (base §5.4.4)" .group .resource) }}
 {{- end }}
 - apiGroups: [{{ .group | quote }}]
   resources: [{{ .resource | quote }}]
   verbs: [get, list, watch]
 {{- end }}
+{{- end -}}
+
+{{/* The marks a reconciler leaves on the objects it deploys (GitOps §7.4).
+test/chart checks that this is the list of pkg/ownership. */}}
+{{- define "kaddie.ownershipMarks" -}}
+- reconciler: Argo CD
+  annotation: argocd.argoproj.io/tracking-id
+- reconciler: Flux Kustomization
+  nameLabel: kustomize.toolkit.fluxcd.io/name
+  namespaceLabel: kustomize.toolkit.fluxcd.io/namespace
+- reconciler: Flux HelmRelease
+  nameLabel: helm.toolkit.fluxcd.io/name
+  namespaceLabel: helm.toolkit.fluxcd.io/namespace
+{{- end -}}
+
+{{/* The reconciler whose mark is on the live kaddie-agent-read, passed as the
+context, or nothing. The annotation counts only when its value names the role. */}}
+{{- define "kaddie.agentRead.reconciler" -}}
+{{- $annotations := .metadata.annotations | default dict -}}
+{{- $labels := .metadata.labels | default dict -}}
+{{- $found := "" -}}
+{{- range include "kaddie.ownershipMarks" . | fromYamlArray -}}
+{{- $marked := false -}}
+{{- if .annotation -}}
+{{- $marked = regexMatch "^[^:]+:rbac\\.authorization\\.k8s\\.io/ClusterRole:[^/]*/kaddie-agent-read$" (get $annotations .annotation) -}}
+{{- else -}}
+{{- $marked = and (get $labels .nameLabel) (get $labels .namespaceLabel) -}}
+{{- end -}}
+{{- if and $marked (not $found) -}}
+{{- $found = .reconciler -}}
+{{- end -}}
+{{- end -}}
+{{- $found -}}
 {{- end -}}
 
 {{- define "kaddie.rules.config-read" -}}
@@ -174,6 +207,13 @@ loses every setting (base §4.3). */}}
   resources: [clusterroles]
   resourceNames: [kaddie-agent-read]
   verbs: [get, update, patch]
+{{- end -}}
+
+{{- define "kaddie.rules.read-role-get" -}}
+- apiGroups: [rbac.authorization.k8s.io]
+  resources: [clusterroles]
+  resourceNames: [kaddie-agent-read]
+  verbs: [get]
 {{- end -}}
 
 {{/* sresessions is a virtual resource no CRD backs; kaddie-sessions checks

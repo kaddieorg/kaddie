@@ -63,6 +63,12 @@ func buildProfiles() map[schema.GroupKind]profile {
 			on("spec.postBuild.substitute", keyedValues(ClassKey)),
 		}),
 
+		// extraArgs are a helm or kubectl command line. Their keys are the names
+		// of chart values, so a key alone redacts nothing.
+		gk("kaddie.org", "SREConfig"): profileOf(rules{
+			on("spec.repositories[].deployPaths[].extraArgs", argvByShape),
+		}),
+
 		gk("tekton.dev", "PipelineRun"): profileOf(tektonParams, tektonSteps),
 		gk("tekton.dev", "TaskRun"):     profileOf(tektonParams, tektonSteps),
 
@@ -136,7 +142,12 @@ func configData(s *run, v any, _ path) error {
 }
 
 func argv(s *run, v any, _ path) error {
-	s.argv(v)
+	s.argv(v, s.keyRule)
+	return nil
+}
+
+func argvByShape(s *run, v any, _ path) error {
+	s.argv(v, s.shapeRule)
 	return nil
 }
 

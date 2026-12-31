@@ -46,6 +46,10 @@ func (e *Engine) dismiss(w http.ResponseWriter, r *http.Request) {
 		e.fail(w, r, err, server.CodeUpstreamError)
 		return
 	}
+	if p.Spec.Type != v1alpha1.ProposalTypeAPI {
+		e.dismissGit(w, r, s, p, user)
+		return
+	}
 	cfg, err := s.kube.getConfig(ctx)
 	if err != nil {
 		e.fail(w, r, err, server.CodeUpstreamError)
@@ -86,9 +90,6 @@ func dismissRefusals(cfg *v1alpha1.SREConfig, p *v1alpha1.SREProposal, expiry ti
 		if r.Reason != proposal.ExecutionPaused {
 			out = append(out, Refusal{Reason: string(r.Reason), Explanation: r.Explanation})
 		}
-	}
-	if p.Spec.Type != v1alpha1.ProposalTypeAPI {
-		out = append(out, gitRefusal())
 	}
 	return out
 }

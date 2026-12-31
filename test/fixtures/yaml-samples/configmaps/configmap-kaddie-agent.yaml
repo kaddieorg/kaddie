@@ -1,0 +1,39 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kaddie-agent
+  namespace: kaddie-system
+data:
+  config.yaml: |
+    llm:                                                # The single model every run uses.
+      provider: example-adapter                         # Adapter behind the provider-agnostic LLM interface; it streams every call and sends no temperature, top_p or top_k.
+      endpoint: https://llm.example.com/v1              # The only LLM egress the agent's NetworkPolicy allows.
+      model: example-model-id                           # Provider model ID.
+      credentialsSecret: kaddie-agent-llm               # Secret mounted into the agent only, by the kubelet.
+      contextWindowTokens: 200000                       # The model's window; minus maxOutputTokens, it is the usable window the clearing and summarization thresholds are fractions of.
+      maxOutputTokens: 32768                            # Output cap per LLM call, thinking included; room for a full Git proposal.
+      timeoutSeconds: 600                               # Whole-call timeout, first token to last.
+      promptSet: v1                                     # The shipped prompt set; the only one in v1.
+    budgets:                                            # Per-run limits; operational, not security controls. When one runs out, a final wrap-up call writes the summary.
+      maxTurns: 20                                      # LLM turns per run; the last is the wrap-up call, and summarizations don't count.
+      maxToolCalls: 50                                  # Tool calls per run. A result's size is capped by kaddie-tools' maxResultBytes, not here.
+      maxInputTokensPerRun: 3500000                     # Input tokens across every LLM call of the run, summarizations and the wrap-up included.
+      wallClock: 20m                                    # Time a run may spend running.
+      maxProposals: 3                                   # Remediation proposals per run.
+      maxReadProposals: 10                              # Read proposals per run, counted separately.
+      maxWaits: 12                                      # Runs in a row that may end with a wait before a new message or signal. 0 turns the wait tool off.
+      maxWait: 30m                                      # The longest single wait, in whole minutes.
+    context:                                            # Context handling, from the Helm value sessions.context.
+      clearAt: 0.60                                     # Fraction of the usable window at which old tool results are cleared (about 100K tokens at the defaults).
+      summarizeAt: 0.85                                 # Fraction of the usable window at which older turns are summarized (about 142K tokens).
+      keepRecentToolResults: 3                          # Tool results never cleared.
+      keepRecentTurns: 4                                # Turns never summarized.
+      tailRecords: 20                                   # Records of earlier runs sent verbatim.
+      maxCompactionsPerRun: 3                           # Summarizations before the run fails with ContextExhausted.
+      headerBytes: 73728                                # Cap on the session header; the newest message or signal always fits whole.
+      caseFileBytes: 32768                              # Cap on the case file; a larger document is rejected.
+      tailBytes: 65536                                  # Cap on the verbatim tail.
+    transcriptLogging: false                            # When true, LLM transcripts are also written to logs; their cluster data was already redacted by kaddie-tools.
+    endpoints:                                          # In-cluster services the agent calls.
+      sessions: https://kaddie-sessions.kaddie-system.svc:8443 # Where it claims runs and appends records.
+      tools: https://kaddie-tools.kaddie-system.svc:8443 # Where it makes every cluster read, proposal and external tool call.

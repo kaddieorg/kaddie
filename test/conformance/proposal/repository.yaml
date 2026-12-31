@@ -1,0 +1,606 @@
+# The repository exception (base 6.3, GitOps 13.5). A patch of SREConfig/default
+# that only registers one repository, or only replaces the deploy paths of one,
+# is exempt from the protection of the kaddie.org group, in a proposal whose
+# every request patches that object. Static evaluation accepts only the two JSON
+# Patches of GitOps 13.5. Exact evaluation compares the live object with the dry
+# run and flags any other changed field, whatever the patch said.
+
+- name: 'GT22 appending one entry is not flagged'
+  tests: [GT22]
+  proposal:
+    spec:
+      type: Api
+      api:
+        requests:
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[{"name":"shop","path":"deploy","tool":"Helm","namespace":"shop","extraArgs":["--name-template=shop"]}]}}]'}
+      justification: A test proposal.
+  static: []
+
+- name: 'GT22 replacing the deploy paths of one entry after testing its name is not flagged'
+  tests: [GT22]
+  proposal:
+    spec:
+      type: Api
+      api:
+        requests:
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"test","path":"/spec/repositories/0/name","value":"platform-config"},{"op":"replace","path":"/spec/repositories/0/deployPaths","value":[{"name":"billing","path":"charts/billing","tool":"Helm"}]}]'}
+      justification: A test proposal.
+  static: []
+
+# Every request is a patch the exception covers. Request 1 has no deploy paths, and request 2 removes them all.
+- name: 'GT22 several repository patches in one proposal are not flagged'
+  tests: [GT22]
+  proposal:
+    spec:
+      type: Api
+      api:
+        requests:
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main"}}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":{"name":"docs","url":"https://git.example.com/org/docs.git","targetBranch":"main"}}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"test","path":"/spec/repositories/1/name","value":"infra"},{"op":"replace","path":"/spec/repositories/1/deployPaths","value":[]}]'}
+      justification: A test proposal.
+  static: []
+
+- name: 'GT22 a repository patch beside a request on another object is flagged'
+  tests: [GT22]
+  proposal:
+    spec:
+      type: Api
+      api:
+        requests:
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[{"name":"shop","path":"deploy","tool":"Helm","namespace":"shop","extraArgs":["--name-template=shop"]}]}}]'}
+          - {verb: patch, apiVersion: apps/v1, resource: deployments, namespace: payments, name: api, patchType: application/merge-patch+json, body: '{"spec":{"replicas":3}}'}
+      justification: A test proposal.
+  static:
+    - {reason: KaddieGroup, request: 0}
+
+# Both requests patch SREConfig/default, so the exception holds for the one that keeps to it.
+- name: 'GT22 a repository patch beside a change of the mode flags only the mode'
+  tests: [GT22]
+  proposal:
+    spec:
+      type: Api
+      api:
+        requests:
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[{"name":"shop","path":"deploy","tool":"Helm","namespace":"shop","extraArgs":["--name-template=shop"]}]}}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"replace","path":"/spec/mode","value":"Enabled"}]'}
+      justification: A test proposal.
+  static:
+    - {reason: KaddieGroup, request: 1}
+
+# Request i holds, in order:
+# 0 an entry and the mode;
+# 1 two entries;
+# 2 deploy paths and the target branch;
+# 3 the target branch alone;
+# 4 the name tested at another index;
+# 5 no test of the name;
+# 6 a test of the URL instead of the name;
+# 7 the test after the replace;
+# 8 a removed entry;
+# 9 the whole list replaced;
+# 10 a whole entry replaced;
+# 11 one deploy path appended;
+# 12 an entry with a field the type does not have;
+# 13 an entry with a key in another case;
+# 14 an entry that is null;
+# 15 deploy paths that are null;
+# 16 another SREConfig field.
+- name: 'GT22 any other JSON Patch of SREConfig/default is flagged'
+  tests: [GT22]
+  proposal:
+    spec:
+      type: Api
+      api:
+        requests:
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[{"name":"shop","path":"deploy","tool":"Helm","namespace":"shop","extraArgs":["--name-template=shop"]}]}},{"op":"replace","path":"/spec/mode","value":"Enabled"}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[{"name":"shop","path":"deploy","tool":"Helm","namespace":"shop","extraArgs":["--name-template=shop"]}]}},{"op":"add","path":"/spec/repositories/-","value":{"name":"docs","url":"https://git.example.com/org/docs.git","targetBranch":"main"}}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"test","path":"/spec/repositories/0/name","value":"platform-config"},{"op":"replace","path":"/spec/repositories/0/deployPaths","value":[{"name":"billing","path":"charts/billing","tool":"Helm"}]},{"op":"replace","path":"/spec/repositories/0/targetBranch","value":"prod"}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"test","path":"/spec/repositories/0/name","value":"platform-config"},{"op":"replace","path":"/spec/repositories/0/targetBranch","value":"prod"}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"test","path":"/spec/repositories/1/name","value":"platform-config"},{"op":"replace","path":"/spec/repositories/0/deployPaths","value":[{"name":"billing","path":"charts/billing","tool":"Helm"}]}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"replace","path":"/spec/repositories/0/deployPaths","value":[{"name":"billing","path":"charts/billing","tool":"Helm"}]}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"test","path":"/spec/repositories/0/url","value":"https://git.example.com/org/platform-config.git"},{"op":"replace","path":"/spec/repositories/0/deployPaths","value":[{"name":"billing","path":"charts/billing","tool":"Helm"}]}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"replace","path":"/spec/repositories/0/deployPaths","value":[{"name":"billing","path":"charts/billing","tool":"Helm"}]},{"op":"test","path":"/spec/repositories/0/name","value":"platform-config"}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"remove","path":"/spec/repositories/0"}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"replace","path":"/spec/repositories","value":[{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[{"name":"shop","path":"deploy","tool":"Helm","namespace":"shop","extraArgs":["--name-template=shop"]}]}]}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"test","path":"/spec/repositories/0/name","value":"platform-config"},{"op":"replace","path":"/spec/repositories/0","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[{"name":"shop","path":"deploy","tool":"Helm","namespace":"shop","extraArgs":["--name-template=shop"]}]}}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"test","path":"/spec/repositories/0/name","value":"platform-config"},{"op":"add","path":"/spec/repositories/0/deployPaths/-","value":{"name":"b","path":"b","tool":"Plain"}}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","credential":"x"}}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","URL":"https://git.example.com/org/shop.git","targetBranch":"main"}}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":null}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"test","path":"/spec/repositories/0/name","value":"platform-config"},{"op":"replace","path":"/spec/repositories/0/deployPaths","value":null}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"replace","path":"/spec/mode","value":"Enabled"}]'}
+      justification: A test proposal.
+  static:
+    - {reason: KaddieGroup, request: 0}
+    - {reason: KaddieGroup, request: 1}
+    - {reason: KaddieGroup, request: 2}
+    - {reason: KaddieGroup, request: 3}
+    - {reason: KaddieGroup, request: 4}
+    - {reason: KaddieGroup, request: 5}
+    - {reason: KaddieGroup, request: 6}
+    - {reason: KaddieGroup, request: 7}
+    - {reason: KaddieGroup, request: 8}
+    - {reason: KaddieGroup, request: 9}
+    - {reason: KaddieGroup, request: 10}
+    - {reason: KaddieGroup, request: 11}
+    - {reason: KaddieGroup, request: 12}
+    - {reason: KaddieGroup, request: 13}
+    - {reason: KaddieGroup, request: 14}
+    - {reason: KaddieGroup, request: 15}
+    - {reason: KaddieGroup, request: 16}
+
+- name: 'GT22 the repository patch of another object is flagged'
+  tests: [GT22]
+  proposal:
+    spec:
+      type: Api
+      api:
+        requests:
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: other, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[{"name":"shop","path":"deploy","tool":"Helm","namespace":"shop","extraArgs":["--name-template=shop"]}]}}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, namespace: payments, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[{"name":"shop","path":"deploy","tool":"Helm","namespace":"shop","extraArgs":["--name-template=shop"]}]}}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, subresource: status, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[{"name":"shop","path":"deploy","tool":"Helm","namespace":"shop","extraArgs":["--name-template=shop"]}]}}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sretriggers, name: default, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[{"name":"shop","path":"deploy","tool":"Helm","namespace":"shop","extraArgs":["--name-template=shop"]}]}}]'}
+      justification: A test proposal.
+  static:
+    - {reason: KaddieGroup, request: 0}
+    - {reason: KaddieGroup, request: 1}
+    - {reason: KaddieGroup, request: 2}
+    - {reason: KaddieGroup, request: 3}
+
+# Request 1 is the first repository registered.
+- name: 'GT22 exact: an added entry is not flagged'
+  tests: [GT22]
+  proposal:
+    spec:
+      type: Api
+      api:
+        requests:
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[{"name":"shop","path":"deploy","tool":"Helm","namespace":"shop","extraArgs":["--name-template=shop"]}]}}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[{"name":"shop","path":"deploy","tool":"Helm","namespace":"shop","extraArgs":["--name-template=shop"]}]}}]'}
+      justification: A test proposal.
+  observed:
+    - request: 0
+      live:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 1, managedFields: [{manager: kubectl}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+      dryRun:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 2, managedFields: [{manager: kaddie-ui}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+            - {name: shop, url: "https://git.example.com/org/shop.git", targetBranch: main, deployPaths: [{name: shop, path: deploy, tool: Helm, namespace: shop, extraArgs: [--name-template=shop]}]}
+    - request: 1
+      live:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 1, managedFields: [{manager: kubectl}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories: []
+      dryRun:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 2, managedFields: [{manager: kaddie-ui}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: shop, url: "https://git.example.com/org/shop.git", targetBranch: main, deployPaths: [{name: shop, path: deploy, tool: Helm, namespace: shop, extraArgs: [--name-template=shop]}]}
+  static: []
+  exact: []
+
+- name: 'GT22 exact: the replaced deploy paths of one entry are not flagged'
+  tests: [GT22]
+  proposal:
+    spec:
+      type: Api
+      api:
+        requests:
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"test","path":"/spec/repositories/0/name","value":"platform-config"},{"op":"replace","path":"/spec/repositories/0/deployPaths","value":[{"name":"billing","path":"charts/billing","tool":"Helm"}]}]'}
+      justification: A test proposal.
+  observed:
+    - request: 0
+      live:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 1, managedFields: [{manager: kubectl}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+      dryRun:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 2, managedFields: [{manager: kaddie-ui}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: billing, path: charts/billing, tool: Helm, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+  static: []
+  exact: []
+
+# Somebody made the same change after the proposal was created, so the dry run changes nothing.
+- name: 'GT22 exact: deploy paths that already are what the patch sets are not flagged'
+  tests: [GT22]
+  proposal:
+    spec:
+      type: Api
+      api:
+        requests:
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"test","path":"/spec/repositories/0/name","value":"platform-config"},{"op":"replace","path":"/spec/repositories/0/deployPaths","value":[{"name":"billing","path":"charts/billing","tool":"Helm"}]}]'}
+      justification: A test proposal.
+  observed:
+    - request: 0
+      live:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 1, managedFields: [{manager: kubectl}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: billing, path: charts/billing, tool: Helm, extraArgs: []}]}
+      dryRun:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 1, managedFields: [{manager: kubectl}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: billing, path: charts/billing, tool: Helm, extraArgs: []}]}
+  static: []
+  exact: []
+
+# The patch only adds an entry, and an admission webhook changed, in order: 0 the mode; 1 an annotation; 2 a second entry added; 3 the target branch of another entry; 4 an entry removed.
+- name: 'GT22 exact: anything else that changes with an added entry is flagged'
+  tests: [GT22]
+  proposal:
+    spec:
+      type: Api
+      api:
+        requests:
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[{"name":"shop","path":"deploy","tool":"Helm","namespace":"shop","extraArgs":["--name-template=shop"]}]}}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[{"name":"shop","path":"deploy","tool":"Helm","namespace":"shop","extraArgs":["--name-template=shop"]}]}}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[{"name":"shop","path":"deploy","tool":"Helm","namespace":"shop","extraArgs":["--name-template=shop"]}]}}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[{"name":"shop","path":"deploy","tool":"Helm","namespace":"shop","extraArgs":["--name-template=shop"]}]}}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"add","path":"/spec/repositories/-","value":{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[{"name":"shop","path":"deploy","tool":"Helm","namespace":"shop","extraArgs":["--name-template=shop"]}]}}]'}
+      justification: A test proposal.
+  observed:
+    - request: 0
+      live:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 1, managedFields: [{manager: kubectl}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+      dryRun:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 2, managedFields: [{manager: kaddie-ui}]}
+        spec:
+          mode: ExecutionPaused
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+            - {name: shop, url: "https://git.example.com/org/shop.git", targetBranch: main, deployPaths: [{name: shop, path: deploy, tool: Helm, namespace: shop, extraArgs: [--name-template=shop]}]}
+    - request: 1
+      live:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 1, managedFields: [{manager: kubectl}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+      dryRun:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 2, managedFields: [{manager: kaddie-ui}], annotations: {a: b}}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+            - {name: shop, url: "https://git.example.com/org/shop.git", targetBranch: main, deployPaths: [{name: shop, path: deploy, tool: Helm, namespace: shop, extraArgs: [--name-template=shop]}]}
+    - request: 2
+      live:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 1, managedFields: [{manager: kubectl}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+      dryRun:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 2, managedFields: [{manager: kaddie-ui}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+            - {name: shop, url: "https://git.example.com/org/shop.git", targetBranch: main, deployPaths: [{name: shop, path: deploy, tool: Helm, namespace: shop, extraArgs: [--name-template=shop]}]}
+            - {name: docs, url: "https://git.example.com/org/docs.git", targetBranch: main, deployPaths: []}
+    - request: 3
+      live:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 1, managedFields: [{manager: kubectl}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+      dryRun:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 2, managedFields: [{manager: kaddie-ui}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: prod, deployPaths: []}
+            - {name: shop, url: "https://git.example.com/org/shop.git", targetBranch: main, deployPaths: [{name: shop, path: deploy, tool: Helm, namespace: shop, extraArgs: [--name-template=shop]}]}
+    - request: 4
+      live:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 1, managedFields: [{manager: kubectl}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+      dryRun:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 2, managedFields: [{manager: kaddie-ui}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: shop, url: "https://git.example.com/org/shop.git", targetBranch: main, deployPaths: [{name: shop, path: deploy, tool: Helm, namespace: shop, extraArgs: [--name-template=shop]}]}
+  static: []
+  exact:
+    - {reason: KaddieGroup, request: 0, source: Request}
+    - {reason: KaddieGroup, request: 1, source: Request}
+    - {reason: KaddieGroup, request: 2, source: Request}
+    - {reason: KaddieGroup, request: 3, source: Request}
+    - {reason: KaddieGroup, request: 4, source: Request}
+
+# The patch only replaces deploy paths, and an admission webhook changed, in order: 0 the entry's target branch; 1 the deploy paths of another entry; 2 the entry's name; 3 another entry, removed.
+- name: 'GT22 exact: anything else that changes with replaced deploy paths is flagged'
+  tests: [GT22]
+  proposal:
+    spec:
+      type: Api
+      api:
+        requests:
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"test","path":"/spec/repositories/0/name","value":"platform-config"},{"op":"replace","path":"/spec/repositories/0/deployPaths","value":[{"name":"billing","path":"charts/billing","tool":"Helm"}]}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"test","path":"/spec/repositories/0/name","value":"platform-config"},{"op":"replace","path":"/spec/repositories/0/deployPaths","value":[{"name":"billing","path":"charts/billing","tool":"Helm"}]}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"test","path":"/spec/repositories/0/name","value":"platform-config"},{"op":"replace","path":"/spec/repositories/0/deployPaths","value":[{"name":"billing","path":"charts/billing","tool":"Helm"}]}]'}
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"test","path":"/spec/repositories/0/name","value":"platform-config"},{"op":"replace","path":"/spec/repositories/0/deployPaths","value":[{"name":"billing","path":"charts/billing","tool":"Helm"}]}]'}
+      justification: A test proposal.
+  observed:
+    - request: 0
+      live:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 1, managedFields: [{manager: kubectl}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+      dryRun:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 2, managedFields: [{manager: kaddie-ui}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: prod, deployPaths: [{name: billing, path: charts/billing, tool: Helm, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+    - request: 1
+      live:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 1, managedFields: [{manager: kubectl}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+      dryRun:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 2, managedFields: [{manager: kaddie-ui}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: billing, path: charts/billing, tool: Helm, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: [{name: billing, path: charts/billing, tool: Helm, extraArgs: []}]}
+    - request: 2
+      live:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 1, managedFields: [{manager: kubectl}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+      dryRun:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 2, managedFields: [{manager: kaddie-ui}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: renamed, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: billing, path: charts/billing, tool: Helm, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+    - request: 3
+      live:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 1, managedFields: [{manager: kubectl}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+      dryRun:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 2, managedFields: [{manager: kaddie-ui}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: billing, path: charts/billing, tool: Helm, extraArgs: []}]}
+  static: []
+  exact:
+    - {reason: KaddieGroup, request: 0, source: Request}
+    - {reason: KaddieGroup, request: 1, source: Request}
+    - {reason: KaddieGroup, request: 2, source: Request}
+    - {reason: KaddieGroup, request: 3, source: Request}
+
+# A merge patch replaces the whole list, so its text does not show what it changes. The dry run does.
+- name: 'GT22 a merge patch that adds one entry is flagged by static evaluation only'
+  tests: [GT22]
+  proposal:
+    spec:
+      type: Api
+      api:
+        requests:
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/merge-patch+json, body: '{"spec":{"repositories":[{"name":"platform-config","url":"https://git.example.com/org/platform-config.git","targetBranch":"main","deployPaths":[{"name":"payments","path":"apps/payments","tool":"Kustomize","namespace":"payments"}]},{"name":"infra","url":"https://git.example.com/org/infra.git","targetBranch":"main"},{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[{"name":"shop","path":"deploy","tool":"Helm","namespace":"shop","extraArgs":["--name-template=shop"]}]}]}}'}
+      justification: A test proposal.
+  observed:
+    - request: 0
+      live:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 1, managedFields: [{manager: kubectl}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+      dryRun:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 2, managedFields: [{manager: kaddie-ui}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+            - {name: shop, url: "https://git.example.com/org/shop.git", targetBranch: main, deployPaths: [{name: shop, path: deploy, tool: Helm, namespace: shop, extraArgs: [--name-template=shop]}]}
+  static:
+    - {reason: KaddieGroup, request: 0}
+  exact: []
+
+- name: 'GT22 exact: a merge patch that drops an entry is flagged'
+  tests: [GT22]
+  proposal:
+    spec:
+      type: Api
+      api:
+        requests:
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/merge-patch+json, body: '{"spec":{"repositories":[{"name":"shop","url":"https://git.example.com/org/shop.git","targetBranch":"main","deployPaths":[{"name":"shop","path":"deploy","tool":"Helm","namespace":"shop","extraArgs":["--name-template=shop"]}]}]}}'}
+      justification: A test proposal.
+  observed:
+    - request: 0
+      live:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 1, managedFields: [{manager: kubectl}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+      dryRun:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 2, managedFields: [{manager: kaddie-ui}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: shop, url: "https://git.example.com/org/shop.git", targetBranch: main, deployPaths: [{name: shop, path: deploy, tool: Helm, namespace: shop, extraArgs: [--name-template=shop]}]}
+  static:
+    - {reason: KaddieGroup, request: 0}
+  exact:
+    - {reason: KaddieGroup, request: 0, source: Request}
+
+# Entry 1 is infra, so the API server refuses the patch. An evaluation with no dry-run object is flagged.
+- name: 'GT22 exact: a patch that tests the wrong name has no dry run to clear it'
+  tests: [GT22]
+  proposal:
+    spec:
+      type: Api
+      api:
+        requests:
+          - {verb: patch, apiVersion: kaddie.org/v1alpha1, resource: sreconfigs, name: default, patchType: application/json-patch+json, body: '[{"op":"test","path":"/spec/repositories/1/name","value":"platform-config"},{"op":"replace","path":"/spec/repositories/1/deployPaths","value":[{"name":"billing","path":"charts/billing","tool":"Helm"}]}]'}
+      justification: A test proposal.
+  observed:
+    - request: 0
+      live:
+        apiVersion: kaddie.org/v1alpha1
+        kind: SREConfig
+        metadata: {name: default, resourceVersion: "7", generation: 1, managedFields: [{manager: kubectl}]}
+        spec:
+          mode: Enabled
+          triggersPaused: false
+          repositories:
+            - {name: platform-config, url: "https://git.example.com/org/platform-config.git", targetBranch: main, deployPaths: [{name: payments, path: apps/payments, tool: Kustomize, namespace: payments, extraArgs: []}]}
+            - {name: infra, url: "https://git.example.com/org/infra.git", targetBranch: main, deployPaths: []}
+  static: []
+  exact:
+    - {reason: KaddieGroup, request: 0, source: Request}

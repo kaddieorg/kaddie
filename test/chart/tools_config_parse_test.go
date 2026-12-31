@@ -33,8 +33,13 @@ func TestToolsRenderedConfigParses(t *testing.T) {
 				t.Fatalf("kaddie-tools refuses the rendered config.yaml: %v\n%s", err, raw)
 			}
 			rendered := asSlice(toolsConfigOf(t, objs)["sources"])
-			if len(cfg.Sources) != len(rendered) || len(cfg.Invalid) != 0 {
-				t.Errorf("parsed %d valid sources and these invalid ones, the ConfigMap has %d: %+v", len(cfg.Sources), len(rendered), cfg.Invalid)
+			// kaddie-tools adds the git source where the values have no entry for it.
+			want := len(rendered)
+			if name != config.GitName {
+				want++
+			}
+			if len(cfg.Sources) != want || len(cfg.Invalid) != 0 {
+				t.Errorf("parsed %d valid sources, want %d, and these invalid ones: %+v", len(cfg.Sources), want, cfg.Invalid)
 			}
 		})
 	}

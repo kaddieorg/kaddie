@@ -6,6 +6,8 @@ import (
 	"sort"
 	"time"
 
+	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
+	"github.com/kaddieorg/kaddie/pkg/proposal"
 	"github.com/kaddieorg/kaddie/pkg/session"
 )
 
@@ -71,6 +73,12 @@ type Counters struct {
 	Compactions   int
 }
 
+// Waited is a run that ended with a wait.
+type Waited struct {
+	From    time.Time // when the run ended
+	Seconds int
+}
+
 // State is a run's state: a fold of the session's records by Apply. Slices are
 // shared by value copies, so a caller passes a State to Apply and uses only the
 // result.
@@ -86,6 +94,15 @@ type State struct {
 	Created     []Created
 	CaseFile    *CaseFile
 	Earlier     []session.Record
+
+	// LastWait is set while the session's last ended run is one that waited.
+	LastWait *Waited
+	// WaitsInARow counts the runs that waited since the newest message or
+	// signal.
+	WaitsInARow int
+	// Woken says a wait of the session queued this run, at QueuedAt.
+	Woken    bool
+	QueuedAt time.Time
 
 	Turns     []Turn
 	Summary   *Summary
@@ -108,7 +125,6 @@ type State struct {
 	bytesSince     int
 	// loadedCounted is how many of Loaded lastTurnTokens counts.
 	loadedCounted int
-	pending       string
 }
 
 func NewState(sessionID, runID string) State { return State{Session: sessionID, Run: runID} }
@@ -119,19 +135,22 @@ var tailTypes = []string{
 }
 
 const (
-	ToolPropose     = "propose"
-	ToolProposeRead = "propose_read"
-	ToolProposeGit  = "propose_git"
+	ToolPropose    = "propose"
+	ToolProposeGit = "propose_git"
 )
 
-func proposalTool(name string) (is, read bool) {
-	switch name {
-	case ToolPropose, ToolProposeGit:
-		return true, false
-	case ToolProposeRead:
-		return true, true
-	}
-	return false, false
+func proposalTool(name string) bool { return name == ToolPropose || name == ToolProposeGit }
+
+// readProposalCall reports whether a call asks for a proposal that
+// isReadProposal counts as a read proposal.
+func readProposalCall(name string, args json.RawMessage) bool {
+	var asked v1alpha1.APIProposal
+	return name == ToolPropose && json.Unmarshal(args, &asked) == nil && len(proposal.ReadRequestTypes(asked.Requests)) > 0
+}
+
+func isReadProposal(spec json.RawMessage) bool {
+	var s v1alpha1.SREProposalSpec
+	return json.Unmarshal(spec, &s) == nil && s.Type == v1alpha1.ProposalTypeAPI && s.API != nil && len(proposal.ReadRequestTypes(s.API.Requests)) > 0
 }
 
 // Apply folds one record into the state. A record whose data doesn't parse is
@@ -153,6 +172,7 @@ func Apply(st State, rec session.Record) State {
 		if len(st.Inputs) > maxInputsKept {
 			st.Inputs = slices.Clone(st.Inputs[len(st.Inputs)-maxInputsKept:])
 		}
+		st.WaitsInARow = 0
 		return st
 	case session.TypeCaseFile:
 		if d, ok := decode[session.CaseFileData](rec); ok {
@@ -166,7 +186,7 @@ func Apply(st State, rec session.Record) State {
 		}
 		st.Created = append(st.Created, Created{Seq: rec.Seq, TS: rec.TS, Run: rec.Run, ProposalCreatedData: d})
 		if mine {
-			if st.pending == ToolProposeRead || (st.pending == "" && isReadRoleProposal(d.Spec)) {
+			if isReadProposal(d.Spec) {
 				st.Counters.ReadProposals++
 			} else {
 				st.Counters.Proposals++
@@ -177,11 +197,16 @@ func Apply(st State, rec session.Record) State {
 			st = applyAttribution(st, d)
 			if mine {
 				st.Counters.ToolCalls++
-				st.pending = d.Tool
 				if ex := st.exchange(d.CallID); ex != nil {
 					ex.Call, ex.CallSeq = &d, rec.Seq
 				}
 			}
+		}
+	case session.TypeRunEnded:
+		st.LastWait = nil
+		if d, ok := decode[session.RunEnded](rec); ok && d.WaitSeconds > 0 {
+			st.LastWait = &Waited{From: ts, Seconds: d.WaitSeconds}
+			st.WaitsInARow++
 		}
 	}
 
@@ -199,6 +224,10 @@ func Apply(st State, rec session.Record) State {
 		st.attemptLast = ts
 	}
 	switch rec.Type {
+	case session.TypeRunQueued:
+		if d, ok := decode[session.RunQueued](rec); ok && d.Attempt == 1 {
+			st.Woken, st.QueuedAt = d.Reason == session.ReasonWake, ts
+		}
 	case session.TypeRunClaimed:
 		if d, ok := decode[session.RunClaimed](rec); ok && !ts.IsZero() {
 			if !st.attemptStart.IsZero() {
@@ -231,7 +260,6 @@ func Apply(st State, rec session.Record) State {
 					st.Loaded = append(slices.Clip(st.Loaded), name)
 				}
 			}
-			st.pending = ""
 			st.bytesSince += len(rec.Data)
 		}
 	case session.TypeBudgetHit:
@@ -319,21 +347,4 @@ func (s State) Elapsed(now time.Time) time.Duration {
 		d += max(0, now.Sub(s.attemptStart))
 	}
 	return d
-}
-
-func isReadRoleProposal(spec json.RawMessage) bool {
-	var p struct {
-		Type string `json:"type"`
-		API  struct {
-			Requests []struct {
-				Resource string `json:"resource"`
-				Name     string `json:"name"`
-			} `json:"requests"`
-		} `json:"api"`
-	}
-	if json.Unmarshal(spec, &p) != nil || p.Type != "Api" || len(p.API.Requests) != 1 {
-		return false
-	}
-	r := p.API.Requests[0]
-	return r.Resource == "clusterroles" && r.Name == "kaddie-agent-read"
 }

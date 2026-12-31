@@ -23,7 +23,6 @@ func chartConfig(t *testing.T) map[string]any {
 		t.Fatal(err)
 	}
 	var values struct {
-		AgentRead map[string]any `json:"agentRead"`
 		Proposals map[string]any `json:"proposals"`
 		Tools     map[string]any `json:"tools"`
 	}
@@ -33,7 +32,6 @@ func chartConfig(t *testing.T) map[string]any {
 	return map[string]any{
 		"defaults":  values.Tools["defaults"],
 		"sources":   values.Tools["sources"],
-		"agentRead": map[string]any{"ownership": values.AgentRead["ownership"]},
 		"proposals": map[string]any{"expirySeconds": values.Proposals["expirySeconds"]},
 	}
 }
@@ -77,6 +75,12 @@ func TestRun_ExitCodes(t *testing.T) {
 	t.Run("bad flag", func(t *testing.T) {
 		if code, _ := startup(t, "--nope"); code != exitBadConfig {
 			t.Errorf("exit %d", code)
+		}
+	})
+	t.Run("a git cache of no size", func(t *testing.T) {
+		code, msg := startup(t, "--config", good, "--git-cache-size", "0")
+		if code != exitBadConfig || !strings.Contains(msg, "--git-cache-size") {
+			t.Errorf("exit %d, stderr %q", code, msg)
 		}
 	})
 	t.Run("missing config", func(t *testing.T) {

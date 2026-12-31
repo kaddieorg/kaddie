@@ -19,6 +19,17 @@ kaddie-tools needs the redaction key Secret {{ .Values.tools.redactionKeySecretN
 exits at startup. Create it once, with 32 random bytes:
 
   kubectl -n kaddie-system create secret generic {{ .Values.tools.redactionKeySecretName }} --from-literal=hmacKey="$(openssl rand -base64 32)"
+{{- end }}
+{{- if or .Values.tools.enabled .Values.gitAdapter.enabled }}
+
+To let the agent read git repositories and propose changes to them, create the
+Secret {{ .Values.gitCredentialsSecretName }} with one key per git host. The key is the host
+name, without a port. The Secret is optional, and kaddie-tools and
+kaddie-git-adapter see a change to it without a restart:
+
+  kubectl -n kaddie-system create secret generic {{ .Values.gitCredentialsSecretName }} --from-literal=<git host>=<token>
+{{- end }}
+{{- if .Values.tools.enabled }}
 {{- include "kaddie.tools.sourceNotes" . }}
 {{- end }}
 {{- if and .Values.sessions.enabled (eq .Values.sessions.store.driver "custom") }}

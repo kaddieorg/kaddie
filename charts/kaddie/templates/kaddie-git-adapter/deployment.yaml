@@ -1,0 +1,96 @@
+{{- if .Values.gitAdapter.enabled }}
+{{- $g := .Values.gitAdapter -}}
+{{- $image := include "kaddie.sessions.imageRef" (dict "name" "gitAdapter.image" "image" $g.image) -}}
+{{- $socketDir := include "kaddie.gitAdapter.socketDir" . -}}
+{{- $restricted := dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")) -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kaddie-git-adapter
+  namespace: {{ include "kaddie.namespace" . }}
+  labels:
+    {{- include "kaddie.gitAdapter.labels" . | nindent 4 }}
+spec:
+  replicas: {{ $g.replicas }}
+  selector:
+    matchLabels:
+      {{- include "kaddie.gitAdapter.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "kaddie.gitAdapter.labels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/kaddie-git-adapter/configmap.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: kaddie-git-adapter
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: controller
+          image: {{ $image }}
+          imagePullPolicy: {{ $g.imagePullPolicy }}
+          args:
+            - --config=/etc/kaddie-git-adapter/config.yaml
+            - --leader-elect
+            - --lease-name=kaddie-git-adapter-leader
+            {{- with include "kaddie.gitCredentialsSecretFlag" . }}
+            {{- . | nindent 12 }}
+            {{- end }}
+          ports:
+            - { name: metrics, containerPort: {{ include "kaddie.metricsPort" . }} }
+          readinessProbe:
+            httpGet: { path: /readyz, port: metrics }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /livez, port: metrics }
+            periodSeconds: 10
+            failureThreshold: 6
+          {{- with $g.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- toYaml $restricted | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /etc/kaddie-git-adapter, readOnly: true }
+            - { name: kube-token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true }
+            - { name: git-credentials, mountPath: /var/run/secrets/kaddie/git, readOnly: true }
+            - { name: work, mountPath: /work }
+            - { name: socket, mountPath: {{ $socketDir }} }
+        # Runs Helm and Kustomize on what a proposal changes. It gets no token,
+        # no credential and no configuration.
+        - name: render-sandbox
+          image: {{ $image }}
+          imagePullPolicy: {{ $g.imagePullPolicy }}
+          args: [render-sandbox, --socket={{ $socketDir }}/sock, --no-network, --no-plugins]
+          resources:
+            limits: { cpu: "1", memory: {{ $g.limits.memory }} }
+          securityContext:
+            {{- toYaml $restricted | nindent 12 }}
+          volumeMounts:
+            - { name: work, mountPath: /work, readOnly: true }
+            - { name: socket, mountPath: {{ $socketDir }} }
+      volumes:
+        - name: config
+          configMap: { name: kaddie-git-adapter }
+        - name: kube-token
+          projected:
+            sources:
+              - serviceAccountToken: { path: token, expirationSeconds: 3600 }
+              - configMap: { name: kube-root-ca.crt, items: [{ key: ca.crt, path: ca.crt }] }
+              - downwardAPI: { items: [{ path: namespace, fieldRef: { fieldPath: metadata.namespace } }] }
+        # Optional: without it kaddie-git-adapter runs and renders nothing.
+        - name: git-credentials
+          secret:
+            secretName: {{ .Values.gitCredentialsSecretName }}
+            optional: true
+        - name: work
+          emptyDir: { sizeLimit: 1Gi }
+        - name: socket
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
+{{- end }}

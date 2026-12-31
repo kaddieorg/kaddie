@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: kaddie-sessions
+  namespace: kaddie-system
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: kaddie-sessions
+  ports:
+    - name: api
+      port: 8443
+      targetPort: api

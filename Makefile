@@ -156,9 +156,8 @@ envtest-clean: ## Stop etcd and kube-apiserver left running by interrupted envte
 .PHONY: chart-test
 # helm lint can't pass --api-versions, so it lints with tls.mode=existing; the
 # render tests cover the default cert-manager mode.
-chart-test: ## helm lint plus render tests, with GitOps on and off.
+chart-test: ## helm lint plus render tests.
 	helm lint charts/kaddie --set tls.mode=existing
-	helm lint charts/kaddie --set tls.mode=existing --set gitops.enabled=true
 	go test -count=1 ./test/chart/...
 
 .PHONY: e2e

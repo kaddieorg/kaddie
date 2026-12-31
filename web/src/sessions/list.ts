@@ -4,6 +4,8 @@
 import type { SessionFilters } from '../api/sessions';
 import type { SessionSummary } from '../api/types';
 import { plural } from '../ui/words';
+import { isUndecided, type OpenStage } from './change';
+import { GIT_STAGES } from './gitStage';
 import { dayOf, momentOf, stamp, when, type Day, type Moment } from './time';
 
 export type ListFilter = 'all' | 'mine' | 'trig';
@@ -27,6 +29,7 @@ export interface SessionRow {
   time: { iso: string; text: string };
   run: 'Queued' | 'Working' | 'Run failed' | 'Stopped' | null;
   toReview: string | null;
+  pullRequest: string | null;
 }
 
 export interface SessionList {
@@ -46,7 +49,7 @@ export interface ListInput {
   namespaces: readonly string[];
   query: string;
   me: string;
-  openChanges: ReadonlySet<string>;
+  openChanges: ReadonlyMap<string, OpenStage>;
   now: number;
 }
 
@@ -57,14 +60,16 @@ function runWord(s: SessionSummary): SessionRow['run'] {
 }
 
 function row(s: SessionSummary, input: ListInput, at: number): SessionRow {
-  const open = s.proposals.filter((p) => input.openChanges.has(p)).length;
+  const open = s.proposals.flatMap((p) => input.openChanges.get(p) ?? []);
+  const undecided = open.filter(isUndecided).length;
   return {
     id: s.id,
     title: s.title,
     startedBy: s.source === 'Trigger' ? { kind: 'trigger' } : { kind: 'person', name: s.requestedBy === input.me ? 'You' : s.requestedBy },
     time: { iso: new Date(at).toISOString(), text: when(at, input.now) },
     run: runWord(s),
-    toReview: open ? `${plural(open, 'change')} to review` : null,
+    toReview: undecided ? `${plural(undecided, 'change')} to review` : null,
+    pullRequest: open.includes('open') ? GIT_STAGES.open.strip : null,
   };
 }
 

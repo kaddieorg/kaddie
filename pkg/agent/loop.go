@@ -76,7 +76,7 @@ func New(cfg Config, d Deps) (*Agent, error) {
 		return nil, err
 	}
 	if d.Memory == nil {
-		if d.Memory, err = SessionMemory(cfg.Context); err != nil {
+		if d.Memory, err = SessionMemory(cfg); err != nil {
 			return nil, err
 		}
 	}
@@ -263,7 +263,7 @@ func (r *Run) run(ctx context.Context) error {
 		r.log.Warn("loaded tools the catalog no longer offers were dropped", "tools", strings.Join(dropped, ","))
 	}
 	source := RunSource(r.st, r.claim.SessionSource)
-	offer := Offer{Tools: r.idx.defs, Deferred: r.idx.deferredTools(), Notes: toolNotes(r.cat.Unavailable, dropped)}
+	offer := Offer{Tools: r.idx.defs, Deferred: r.idx.deferredTools(), Notes: toolNotes(r.cat.Unavailable, dropped), Repositories: r.cat.Repositories}
 	if r.static, err = NewStatic(r.a.prompts, source, offer, live, r.a.cfg); err != nil {
 		return err
 	}
@@ -428,13 +428,16 @@ func (r *Run) endHalted(ctx context.Context) error {
 }
 
 func (r *Run) end(ctx context.Context, outcome session.Outcome, reason, summary string) error {
-	summary = truncateRunes(strings.TrimSpace(summary), MaxSummaryRunes)
-	err := r.claim.Conn.EndRun(ctx, agentwire.EndRequest{Outcome: outcome, Reason: reason, Summary: summary})
-	if err != nil {
+	return r.finish(ctx, agentwire.EndRequest{Outcome: outcome, Reason: reason, Summary: summary})
+}
+
+func (r *Run) finish(ctx context.Context, req agentwire.EndRequest) error {
+	req.Summary = truncateRunes(strings.TrimSpace(req.Summary), MaxSummaryRunes)
+	if err := r.claim.Conn.EndRun(ctx, req); err != nil {
 		return r.abandon(ctx, err)
 	}
-	r.a.Metrics.session(string(outcome))
-	r.log.Info("run ended", "outcome", outcome, "reason", reason, "turns", r.st.Counters.Turns, "toolCalls", r.st.Counters.ToolCalls, "inputTokens", r.st.Counters.InputTokens)
+	r.a.Metrics.session(string(req.Outcome))
+	r.log.Info("run ended", "outcome", req.Outcome, "reason", req.Reason, "waitSeconds", req.WaitSeconds, "turns", r.st.Counters.Turns, "toolCalls", r.st.Counters.ToolCalls, "inputTokens", r.st.Counters.InputTokens)
 	return nil
 }
 
@@ -515,6 +518,12 @@ func (r *Run) endAfter(ctx context.Context, t Turn) (done bool, err error) {
 		return true, r.end(ctx, session.OutcomeCompleted, wrapReason(r.st.BudgetHit.Budget), orDefault(t.Text, "The run ended because its "+r.st.BudgetHit.Budget+" budget was spent."))
 	case len(t.Calls) == 0:
 		return true, r.end(ctx, session.OutcomeCompleted, ReasonDone, orDefault(t.Text, "The run ended without a summary."))
+	}
+	if w := t.wait(); w != nil {
+		return true, r.finish(ctx, agentwire.EndRequest{
+			Outcome: session.OutcomeCompleted, Reason: session.ReasonWaiting,
+			Summary: orDefault(t.Text, w.waitReason()), WaitSeconds: w.Result.WaitSeconds,
+		})
 	}
 	return false, nil
 }
@@ -652,9 +661,9 @@ func (r *Run) callTool(ctx context.Context, c session.ToolCallRef, wrap bool) er
 			res = refused("This call was refused: " + err.Error() + ".")
 			break
 		}
-		if is, read := proposalTool(c.Name); is && !r.a.cfg.Budgets.ProposalAllowed(r.st.Counters, read) {
+		if read := readProposalCall(c.Name, c.Arguments); proposalTool(c.Name) && !r.a.cfg.Budgets.ProposalAllowed(r.st.Counters, read) {
 			res = refused(proposalCapRefusal(r.a.cfg.Budgets, read))
-			r.a.Metrics.proposal("Refused", ProposalBudgetReason)
+			r.a.Metrics.proposal(c.Name, "Refused", ProposalBudgetReason)
 			break
 		}
 		var done bool
@@ -664,7 +673,7 @@ func (r *Run) callTool(ctx context.Context, c session.ToolCallRef, wrap bool) er
 	}
 	res.CallID, res.Tool = c.ID, call.Tool
 	res.Bytes = len(res.Content) + len(res.Error)
-	r.a.Metrics.tool(metricTool, res.Outcome)
+	r.a.Metrics.tool(entry, metricTool, res.Outcome)
 	r.log.Info("tool call", "tool", call.Tool, "outcome", res.Outcome, "bytes", res.Bytes)
 
 	recs := []Rec{{Type: session.TypeToolCall, Data: call}}
@@ -705,7 +714,7 @@ func (r *Run) execute(ctx context.Context, e *toolEntry, call *session.ToolCallD
 		if err != nil {
 			return session.ToolResultData{Outcome: session.ToolOutcomeError, Error: cutUTF8(err.Error(), maxToolErrorMessage)}, nil, true, nil
 		}
-		return session.ToolResultData{Outcome: session.ToolOutcomeOk, Content: out.Content, Loaded: out.Loaded}, out.Records, true, nil
+		return session.ToolResultData{Outcome: session.ToolOutcomeOk, Content: out.Content, Loaded: out.Loaded, WaitSeconds: out.WaitSeconds}, out.Records, true, nil
 	}
 
 	args := c.Arguments
@@ -718,15 +727,15 @@ func (r *Run) execute(ctx context.Context, e *toolEntry, call *session.ToolCallD
 	}
 	if cerr != nil {
 		halted = haltedAnswer(cerr)
-		if is, _ := proposalTool(e.def.Name); is {
+		if proposalTool(e.def.Name) {
 			if halted == nil {
 				var ok bool
 				if res, extra, ok, halted = r.reconcileProposal(ctx, cerr); ok {
-					r.a.Metrics.proposal("Created", "")
+					r.a.Metrics.proposal(e.def.Name, "Created", "")
 					return res, extra, true, nil
 				}
 			}
-			r.a.Metrics.proposalFailed(cerr)
+			r.a.Metrics.proposalFailed(e.def.Name, cerr)
 		}
 		return session.ToolResultData{Outcome: session.ToolOutcomeError, Error: toolError(cerr)}, nil, true, halted
 	}
@@ -741,7 +750,7 @@ func (r *Run) execute(ctx context.Context, e *toolEntry, call *session.ToolCallD
 	call.Objects = nonNilObjects(out.Objects)
 	if out.ContentType == api.ContentTypeProposalCreated {
 		res, extra := proposalRecords(out)
-		r.a.Metrics.proposal("Created", "")
+		r.a.Metrics.proposal(e.def.Name, "Created", "")
 		r.a.Metrics.highRisk(highRiskReason(out))
 		return res, extra, true, nil
 	}

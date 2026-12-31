@@ -1,5 +1,5 @@
 // Package metrics holds the table of v1 metrics (base §9.5, harness §11.3,
-// Session Store §16.1, kaddie-tools tab §15.1, ui §10.1) and the tests that
+// Session Store §16.1, kaddie-tools tab §15.1, ui §10.1, GitOps §12.4) and the tests that
 // hold the components, the dashboards and the detection rules to it.
 package metrics
 
@@ -9,10 +9,11 @@ import "slices"
 type Component string
 
 const (
-	Agent    Component = "kaddie-agent"
-	Sessions Component = "kaddie-sessions"
-	Tools    Component = "kaddie-tools"
-	UI       Component = "kaddie-ui"
+	Agent      Component = "kaddie-agent"
+	Sessions   Component = "kaddie-sessions"
+	Tools      Component = "kaddie-tools"
+	UI         Component = "kaddie-ui"
+	GitAdapter Component = "kaddie-git-adapter"
 )
 
 // Metric is one v1 metric: its name as a Prometheus family, its type, and its
@@ -37,6 +38,8 @@ var V1 = map[Component][]Metric{
 		m("kaddie_agent_proposals_total", "counter", "outcome"),
 		m("kaddie_agent_proposals_refused_total", "counter", "reason"),
 		m("kaddie_agent_proposals_high_risk_total", "counter", "reason"),
+		m("kaddie_agent_git_proposals_total", "counter", "outcome"),
+		m("kaddie_agent_repo_reads_total", "counter", "outcome"),
 		m("kaddie_control_mode", "gauge", "mode"),
 	},
 	Sessions: {
@@ -96,10 +99,23 @@ var V1 = map[Component][]Metric{
 		m("kaddie_ui_executions_total", "counter", "type", "outcome"),
 		m("kaddie_ui_execution_refused_total", "counter", "reason"),
 		m("kaddie_ui_execution_hash_mismatch_total", "counter"),
+		m("kaddie_ui_git_approvals_total", "counter", "decision", "risk"),
 		m("kaddie_ui_simulations_total", "counter", "outcome"),
 		m("kaddie_ui_follow_streams_active", "gauge"),
 		m("kaddie_ui_rbac_denied_total", "counter", "resource"),
 		m("kaddie_ui_build_info", "gauge", "version"),
+		m("kaddie_control_mode", "gauge", "mode"),
+	},
+	GitAdapter: {
+		m("kaddie_git_adapter_renders_total", "counter", "phase", "reason"),
+		m("kaddie_git_adapter_render_duration_seconds", "histogram", "tool"),
+		m("kaddie_git_adapter_sandbox_limit_total", "counter", "limit"),
+		m("kaddie_git_adapter_requests_per_render", "histogram"),
+		m("kaddie_git_adapter_prs_total", "counter", "action"),
+		m("kaddie_git_adapter_prs_open", "gauge"),
+		m("kaddie_git_adapter_push_failures_total", "counter", "reason"),
+		m("kaddie_git_adapter_risk_findings_total", "counter", "check"),
+		m("kaddie_git_adapter_check_duration_seconds", "histogram"),
 		m("kaddie_control_mode", "gauge", "mode"),
 	},
 }

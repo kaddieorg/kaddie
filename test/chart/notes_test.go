@@ -93,7 +93,10 @@ func TestInstallNotes_ListExactlytheSecretsTheDeploymentsMount(t *testing.T) {
 		"ui-tls-ingress":   withUI("--set", "tls.mode=existing"),
 		"webhooks":         {"--set", "sessions.webhooks.enabled=true", "--set", "sessions.webhooks.secrets={alerts,grafana}"},
 		"webhooks-off":     {"--set", "sessions.webhooks.secrets={alerts}"},
-		"names-changed":    {"--set", "agent.llmSecretName=llm", "--set", "tools.redactionKeySecretName=redact"},
+		"names-changed":    {"--set", "agent.llmSecretName=llm", "--set", "tools.redactionKeySecretName=redact", "--set", "gitCredentialsSecretName=git"},
+		"git-adapter-only": {"--set", "tools.enabled=false"},
+		"tools-only":       {"--set", "gitAdapter.enabled=false"},
+		"no-git":           {"--set", "tools.enabled=false", "--set", "gitAdapter.enabled=false"},
 		"tool-sources": {"--set-json", `tools.sources=[
 			{"name":"a","type":"mcp","url":"https://a.example.com","secret":"a-token","auth":{"type":"bearer","keys":{"token":"token"}},
 			 "tls":{"caSecret":"a-ca","clientCertSecret":"a-client"}},
@@ -105,24 +108,21 @@ func TestInstallNotes_ListExactlytheSecretsTheDeploymentsMount(t *testing.T) {
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {
-			gitopsModes(t, func(t *testing.T, _ bool, gitops []string) {
-				all := append(append([]string{}, args...), gitops...)
-				objs := render(t, probe, all...)
-				cm := find(objs, "ConfigMap", "notes-probe")
-				if cm == nil {
-					t.Fatal("the probe ConfigMap did not render")
-				}
-				text, _, _ := unstructured.NestedString(cm.Object, "data", "secrets")
-				var listed []string
-				for _, m := range createSecret.FindAllStringSubmatch(text, -1) {
-					listed = append(listed, m[1])
-				}
-				slices.Sort(listed)
-				mounted := mountedSecrets(objs)
-				if !slices.Equal(listed, mounted) {
-					t.Errorf("the notes create %v but the Deployments mount %v\n%s", listed, mounted, text)
-				}
-			})
+			objs := render(t, probe, args...)
+			cm := find(objs, "ConfigMap", "notes-probe")
+			if cm == nil {
+				t.Fatal("the probe ConfigMap did not render")
+			}
+			text, _, _ := unstructured.NestedString(cm.Object, "data", "secrets")
+			var listed []string
+			for _, m := range createSecret.FindAllStringSubmatch(text, -1) {
+				listed = append(listed, m[1])
+			}
+			slices.Sort(listed)
+			mounted := mountedSecrets(objs)
+			if !slices.Equal(listed, mounted) {
+				t.Errorf("the notes create %v but the Deployments mount %v\n%s", listed, mounted, text)
+			}
 		})
 	}
 }

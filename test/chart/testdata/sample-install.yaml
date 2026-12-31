@@ -1,0 +1,83 @@
+# The install the YAML samples describe (test/fixtures/yaml-samples).
+sessions:
+  image:
+    repository: registry.example.com/kaddie/kaddie-sessions
+    digest: sha256:2a3b4c5d6e7f80910a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677a
+  networkPolicy:
+    kubeAPIServer:
+      cidrs: [192.0.2.10/32]
+      ports: [6443]
+  store:
+    driver: custom
+    custom:
+      image:
+        repository: registry.example.com/kaddie/kaddie-store-postgres
+        digest: sha256:7c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: data
+              podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: postgres
+          ports:
+            - { protocol: TCP, port: 5432 }
+  webhooks:
+    enabled: true
+agent:
+  image:
+    repository: registry.example.com/kaddie/kaddie-agent
+    digest: sha256:1f2e3d4c5b6a79880716253443526170f9e8d7c6b5a4938271605f4e3d2c1b0a
+  llm:
+    provider: example-adapter
+    endpoint: https://llm.example.com/v1
+    model: example-model-id
+tools:
+  image:
+    repository: registry.example.com/kaddie/kaddie-tools
+    digest: sha256:3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a
+  goMemLimit: 900MiB
+  sources:
+    - name: grafana
+      type: mcp
+      url: http://grafana-mcp.monitoring.svc:8000/mcp
+      secret: tools-grafana
+      auth: { type: bearer, keys: { token: token } }
+      tools:
+        - name: query_loki_logs
+          inputs: { logql: { maxLength: 2000 }, limit: { maximum: 500 } }
+        - name: search_dashboards
+          description: Search Grafana dashboards by title. Returns titles and UIDs only.
+    - name: git
+      type: git
+      limits: { timeout: 10s }
+      options: { maxFileBytes: 65536, maxEntries: 1000 }
+gitAdapter:
+  image:
+    repository: registry.example.com/kaddie/kaddie-git-adapter
+    digest: sha256:6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d
+  networkPolicy:
+    kubeAPIServer:
+      cidrs: [192.0.2.10/32]
+      ports: [6443]
+    gitHosts:
+      cidrs: [203.0.113.20/32]
+      ports: [443]
+ui:
+  enabled: true
+  image:
+    repository: registry.example.com/kaddie/kaddie-ui
+    digest: sha256:5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c
+  oidc:
+    issuer: https://idp.example.com/realms/platform
+    clientID: kaddie-ui
+  tls:
+    terminateAt: pod
+  ingress:
+    enabled: true
+    className: nginx
+    host: sre.example.com
+    tlsSecretName: kaddie-ui-ingress-tls
+    annotations:
+      nginx.ingress.kubernetes.io/backend-protocol: HTTPS

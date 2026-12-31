@@ -1,7 +1,7 @@
 import { fireEvent, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { defaultBackend, kubeForbidden, renderApp } from '../test/harness';
+import { apiError, defaultBackend, kubeForbidden, renderApp } from '../test/harness';
 
 const ROLE = '/api/k8s/apis/rbac.authorization.k8s.io/v1/clusterroles/kaddie-agent-read';
 const kind = (name: string, kind_: string, verbs = ['get', 'list', 'watch']) => ({ name, kind: kind_, namespaced: true, verbs });
@@ -76,25 +76,13 @@ describe('Read access', () => {
 });
 
 describe('Tools', () => {
-  it('says in one line that the tools can’t be listed when kaddie-ui has no such route', async () => {
-    renderApp({ path: '/settings/tools', backend: defaultBackend().on('GET', '/api/proposals', { items: [] }) });
-    await waitFor(() => expect(pane()).toContain('This version of Kaddie can’t list its tools here yet.'));
-    expect(document.querySelector('.pane [role=alert]')).toBeNull();
+  it('says once that the tools can’t be read', async () => {
+    const backend = defaultBackend()
+      .on('GET', '/api/proposals', { items: [] })
+      .on('GET', '/api/tools', () => apiError(503, 'Unavailable', 'kaddie-tools can’t be reached'));
+    renderApp({ path: '/settings/tools', backend });
+    await waitFor(() => expect(all('.pane [role=alert]').map((a) => a.textContent)).toEqual(['Couldn’t read the tools. kaddie-tools can’t be reachedRetry']));
     expect(all('.pane h2').map((h) => h.textContent)).toEqual(['Sources']);
-  });
-
-  it('shows three steps with a Secret and two without', async () => {
-    renderApp({ path: '/settings/tools', backend: defaultBackend().on('GET', '/api/proposals', { items: [] }) });
-    await waitFor(() => expect(document.querySelector('[data-do=srcadd]')).toBeTruthy());
-    click('srcadd');
-    fireEvent.change(document.getElementById('src-name')!, { target: { value: 'loki' } });
-    fireEvent.change(document.getElementById('src-url')!, { target: { value: 'https://loki.example.com/mcp' } });
-    const steps = () => all('.todo > li b').map((b) => b.textContent);
-    expect(steps()).toEqual(['Create the Secret', 'Add this to your chart values', 'Run your helm upgrade for Kaddie']);
-    expect(document.querySelector('[data-do=srcask]')!.textContent).toBe('Have Kaddie do steps 2 and 3');
-    click('srcset:auth:none');
-    expect(steps()).toEqual(['Add this to your chart values', 'Run your helm upgrade for Kaddie']);
-    expect(document.querySelector('[data-do=srcask]')!.textContent).toBe('Have Kaddie do it');
   });
 });
 
@@ -112,7 +100,7 @@ describe('Limits', () => {
         items: [{ metadata: { name: 'kaddie-proposals' }, status: { hard: { 'count/sreproposals.kaddie.org': '1000' }, used: { 'count/sreproposals.kaddie.org': '37' } } }],
       });
     renderApp({ path: '/settings/limits', backend });
-    await waitFor(() => expect(values()).toHaveLength(12));
+    await waitFor(() => expect(values()).toHaveLength(14));
     expect(values()).toContain('Runs at the same time: 4');
     expect(values()).toContain('Turns: 25');
     expect(values()).toContain('Open changes expire after: Never');

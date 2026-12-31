@@ -57,7 +57,7 @@ func (e *Engine) scopePreview(w http.ResponseWriter, r *http.Request) {
 		code, _, msg := statusFailure(live)
 		switch code {
 		case http.StatusForbidden:
-			server.WriteError(w, r, code, codeForbidden, "you are not allowed to read kaddie-agent-read: "+cleanMessage(msg))
+			server.WriteError(w, r, code, server.CodeForbidden, "you are not allowed to read kaddie-agent-read: "+cleanMessage(msg))
 		case http.StatusNotFound:
 			server.WriteError(w, r, code, server.CodeNotFound, "the ClusterRole kaddie-agent-read does not exist")
 		default:

@@ -13,9 +13,6 @@ const (
 	defaultPageSize = 100
 	maxPageSize     = 500
 	maxContinueLen  = 4096
-
-	renderFailed       = "Failed"
-	reasonRenderFailed = "RenderFailed"
 )
 
 func (e *Engine) list(w http.ResponseWriter, r *http.Request) {
@@ -32,9 +29,14 @@ func (e *Engine) list(w http.ResponseWriter, r *http.Request) {
 		e.fail(w, r, err, server.CodeUpstreamError)
 		return
 	}
+	reg, err := s.registrationsFor(r.Context(), l.Items...)
+	if err != nil {
+		e.fail(w, r, err, server.CodeUpstreamError)
+		return
+	}
 	out := ProposalListResponse{Items: make([]ProposalView, 0, len(l.Items)), Continue: l.Continue}
 	for i := range l.Items {
-		v := s.viewOf(&l.Items[i])
+		v := s.viewOf(&l.Items[i], reg)
 		e.countListedHighRisk(v)
 		out.Items = append(out.Items, v)
 	}
@@ -51,7 +53,12 @@ func (e *Engine) get(w http.ResponseWriter, r *http.Request) {
 		e.fail(w, r, err, server.CodeUpstreamError)
 		return
 	}
-	server.WriteJSON(w, s.viewOf(p))
+	reg, err := s.registrationsFor(r.Context(), *p)
+	if err != nil {
+		e.fail(w, r, err, server.CodeUpstreamError)
+		return
+	}
+	server.WriteJSON(w, s.viewOf(p, reg))
 }
 
 func pageOf(w http.ResponseWriter, r *http.Request) (limit int, cont string, ok bool) {
@@ -72,34 +79,44 @@ func pageOf(w http.ResponseWriter, r *http.Request) (limit int, cont string, ok 
 	return limit, cont, true
 }
 
-func (s *session) viewOf(p *v1alpha1.SREProposal) ProposalView {
+func (s *session) viewOf(p *v1alpha1.SREProposal, reg registrations) ProposalView {
 	p.ManagedFields = nil
-	static := staticFindings(p, s.schemas)
+	static := s.allStaticFindings(p, reg)
 	v := ProposalView{
 		Proposal:     p,
 		Static:       static,
 		RenderFailed: hasRenderFailed(p),
-		HighRisk:     isHighRisk(p, static),
+		HighRisk:     len(static) > 0 || hasRenderFailed(p),
 	}
-	if t, ok := proposal.ReadProposalType(p); ok {
-		v.ReadType = &t
+	if types := proposal.ReadProposalTypes(p); len(types) == 1 {
+		v.ReadType = &types[0]
+	}
+	if c, ok := proposal.RepositoryOf(p); ok {
+		v.Repository = repositoryRequest(c)
 	}
 	return v
 }
 
-func hasRenderFailed(p *v1alpha1.SREProposal) bool {
-	return p.Spec.Type == v1alpha1.ProposalTypeGit && p.Status.Render != nil && string(p.Status.Render.Phase) == renderFailed
+func repositoryRequest(c proposal.RepositoryChange) *RepositoryRequest {
+	r := RepositoryRequest{Action: RepositorySet, Name: c.Name, DeployPaths: c.DeployPaths}
+	if c.Add != nil {
+		r.Action, r.URL, r.TargetBranch, r.DeployPaths = RepositoryAdd, c.Add.URL, c.Add.TargetBranch, c.Add.DeployPaths
+	}
+	if r.DeployPaths == nil {
+		r.DeployPaths = []v1alpha1.DeployPath{}
+	}
+	return &r
 }
 
-func isHighRisk(p *v1alpha1.SREProposal, findings []Finding) bool {
-	return len(findings) > 0 || hasRenderFailed(p)
+func hasRenderFailed(p *v1alpha1.SREProposal) bool {
+	return p.Spec.Type == v1alpha1.ProposalTypeGit && p.Status.Render != nil && p.Status.Render.Phase == v1alpha1.RenderPhaseFailed
 }
 
 func (e *Engine) countListedHighRisk(v ProposalView) {
 	if e.d.Metrics == nil || !v.HighRisk {
 		return
 	}
-	reason := reasonRenderFailed
+	reason := ReasonRenderFailed
 	if len(v.Static) > 0 {
 		reason = string(v.Static[0].Reason)
 	}

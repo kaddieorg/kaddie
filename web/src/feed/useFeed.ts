@@ -7,6 +7,7 @@ import { useData, useServices } from '../services';
 import { useMe } from '../sessions/useChange';
 import type { KindOf } from '../sessions/changeWords';
 import { useWaiting } from '../sessions/parts';
+import { useReadTypes } from '../sessions/useReadType';
 import { useResource, useResources } from '../state/resource';
 import { useStore } from '../state/store';
 import { useUi } from '../state/ui';
@@ -72,6 +73,8 @@ export function useFeed(): Feed {
   const shadows = (triggers.value ?? []).filter(isShadowFiring).map((t) => data.shadowInstances(t.metadata.name));
   const instances = useResources(shadows);
 
+  const { views, known: typesKnown } = useReadTypes(proposals.value ?? []);
+
   const expirySeconds = config.value?.proposalExpirySeconds ?? 0;
   const kindOf: KindOf = kinds.value ?? (() => undefined);
   const listed = pages.value?.sessions ?? [];
@@ -116,6 +119,7 @@ export function useFeed(): Feed {
     ...(short && !pages.error ? ['the sessions'] : []),
     ...(answered({ what: '', ...kinds, retry: kinds.refresh }) ? [] : ['the API types']),
     ...(answered({ what: '', ...config, retry: config.refresh }) ? [] : ['the settings']),
+    ...(typesKnown ? [] : ['what Kaddie can read']),
   ];
   const ready = memory.readOnce || pending.length === 0;
   useEffect(() => {
@@ -133,7 +137,7 @@ export function useFeed(): Feed {
   const stale = old.length ? { readAt: Math.min(...old.map((s) => s.readAt!)), retry: () => old.forEach((s) => void s.retry()) } : null;
 
   const items = feedItems({
-    proposals: proposals.value ?? [],
+    proposals: views,
     listed,
     fetched: (id) => {
       const i = outside.indexOf(id);

@@ -2,7 +2,7 @@ import { Fragment, type CSSProperties, type ReactNode } from 'react';
 
 import { Text } from '../components/Text/Text';
 import { Icon } from '../ui/Icon';
-import { cutSteps, STEPS_TOGGLE, type OpenBlock, type ClosedBlock, type RequestView } from './change';
+import { cutSteps, STEPS_MOST, STEPS_TOGGLE, type OpenBlock, type RequestView } from './change';
 import { CELL_WORDS, fieldTable, pathCell, type Cell } from './fields';
 import { ObjectName } from './parts';
 
@@ -104,11 +104,25 @@ function Fields({ request, id, folds }: { request: RequestView; id: string; fold
   );
 }
 
-function Body({ request, id, folds }: { request: RequestView; id: string; folds: Folds }) {
-  const { result, test } = request;
+/** A line that a person should read before acting. */
+export function Warned({ children }: { children: ReactNode }) {
+  return (
+    <p className="kube">
+      <Icon name="bad" />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+/** What comparing a request with the cluster found, and what became of it. */
+export function Said({ request: { notes, result } }: { request: RequestView }) {
   return (
     <>
-      <Fields request={request} id={id} folds={folds} />
+      {notes.map((note) => (
+        <Warned key={note}>
+          <Text value={note} />
+        </Warned>
+      ))}
       {result && (
         <p className={`res1 ${result.outcome}`}>
           <Icon name={result.icon} />
@@ -117,6 +131,16 @@ function Body({ request, id, folds }: { request: RequestView; id: string; folds:
           </span>
         </p>
       )}
+    </>
+  );
+}
+
+function Body({ request, id, folds }: { request: RequestView; id: string; folds: Folds }) {
+  const { test } = request;
+  return (
+    <>
+      <Fields request={request} id={id} folds={folds} />
+      <Said request={request} />
       {test && (
         <>
           <p className={`res1 ${test.tone}`}>
@@ -141,7 +165,7 @@ function Body({ request, id, folds }: { request: RequestView; id: string; folds:
   );
 }
 
-const hasBody = (r: RequestView): boolean => r.fields.length > 0 || r.result !== null || r.test !== null;
+const hasBody = (r: RequestView): boolean => r.fields.length > 0 || r.notes.length > 0 || r.result !== null || r.test !== null;
 
 function What({ request }: { request: RequestView }): ReactNode {
   return (
@@ -160,6 +184,14 @@ export function AccessTable({ access }: { access: NonNullable<OpenBlock['access'
       </p>
       <table>
         <tbody>
+          <tr>
+            <th scope="row">API group</th>
+            <td>
+              <code>
+                <Text value={access.group} />
+              </code>
+            </td>
+          </tr>
           <tr>
             <th scope="row">Resource</th>
             <td>
@@ -182,8 +214,8 @@ export function AccessTable({ access }: { access: NonNullable<OpenBlock['access'
   );
 }
 
-/** `cut` is how a Feed card draws it: no button for every row at once, and a long list stops after six. */
-export function ChangeTable({ block, folds, cut = false }: { block: OpenBlock | ClosedBlock; folds: Folds; cut?: boolean }) {
+/** `cut` is how a Feed card draws it: no button for every row at once, and a long list stops after six rows, not twenty. */
+export function ChangeTable({ block, folds, cut = false }: { block: Pick<OpenBlock, 'name' | 'requests' | 'count'>; folds: Folds; cut?: boolean | undefined }) {
   const { requests, name, count } = block;
   const isOpen = (r: RequestView) => !hasBody(r) || (folds.get(`req:${name}:${r.index}`) ?? r.startsOpen);
   const [only] = requests;
@@ -200,7 +232,7 @@ export function ChangeTable({ block, folds, cut = false }: { block: OpenBlock | 
   const allOpen = requests.every(isOpen);
   const cutKey = `steps:${name}`;
   const all = folds.get(cutKey) ?? false;
-  const list = cut ? cutSteps(requests.length, all) : { shown: requests.length, toggle: null };
+  const list = cutSteps(requests.length, all, cut ? undefined : STEPS_MOST);
   return (
     <>
       {count && (

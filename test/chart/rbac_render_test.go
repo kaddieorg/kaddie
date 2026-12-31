@@ -21,75 +21,69 @@ import (
 var ruleTemplates = []string{
 	"agent-read-allowlist", "agent-read-extra", "config-read", "proposal-read", "trigger-read",
 	"proposal-create", "proposal-prune", "proposal-status-write", "trigger-status-write",
-	"config-create", "config-update", "trigger-manage", "trigger-seed", "read-scope-edit", "session-use",
+	"config-create", "config-update", "trigger-manage", "trigger-seed", "read-scope-edit", "read-role-get", "session-use",
 	"session-delete", "token-review", "access-review",
 }
 
-var leases = []string{"kaddie-sessions-leader", "kaddie-git-writer-leader", "kaddie-renderer-leader"}
+var leases = []string{"kaddie-sessions-leader", "kaddie-git-adapter-leader"}
 
 // serviceRoles are the role objects bound to SRE service identities.
-var serviceRoles = []string{"kaddie-agent-read", "kaddie-agent-propose", "kaddie-sessions", "kaddie-tools", "kaddie-git-writer", "kaddie-renderer"}
+var serviceRoles = []string{"kaddie-agent-read", "kaddie-agent-propose", "kaddie-sessions", "kaddie-tools", "kaddie-git-adapter"}
 
-// TestT4_EveryRuleFromATemplate: rendering with GitOps on and off, every rule
-// of every Role and ClusterRole equals a rule some named template renders
-// (T4 static part, base §13).
+// TestT4_EveryRuleFromATemplate: every rule of every Role and ClusterRole
+// equals a rule some named template renders (T4 static part, base §13).
 func TestT4_EveryRuleFromATemplate(t *testing.T) {
-	gitopsModes(t, func(t *testing.T, _ bool, args []string) {
-		args = append(args, "--set", "agentRead.extraResources[0].group=cert-manager.io",
-			"--set", "agentRead.extraResources[0].resource=certificates")
-		catalog := ruleCatalog(t, args)
-		for _, role := range ofKind(render(t, chartDir, args...), "Role", "ClusterRole") {
-			for i, r := range rules(t, role) {
-				if !slices.ContainsFunc(catalog, func(c rbacv1.PolicyRule) bool { return reflect.DeepEqual(c, r) }) {
-					t.Errorf("%s %s rule %d %+v comes from no rule template", role.GetKind(), role.GetName(), i, r)
-				}
+	args := []string{"--set", "agentRead.extraResources[0].group=cert-manager.io",
+		"--set", "agentRead.extraResources[0].resource=certificates"}
+	catalog := ruleCatalog(t, args)
+	for _, role := range ofKind(render(t, chartDir, args...), "Role", "ClusterRole") {
+		for i, r := range rules(t, role) {
+			if !slices.ContainsFunc(catalog, func(c rbacv1.PolicyRule) bool { return reflect.DeepEqual(c, r) }) {
+				t.Errorf("%s %s rule %d %+v comes from no rule template", role.GetKind(), role.GetName(), i, r)
 			}
 		}
-	})
+	}
 }
 
 // TestT4_NoWildcardsOrAggregation: no role uses aggregationRule or any "*".
 func TestT4_NoWildcardsOrAggregation(t *testing.T) {
-	gitopsModes(t, func(t *testing.T, _ bool, args []string) {
-		for _, role := range ofKind(render(t, chartDir, args...), "Role", "ClusterRole") {
-			if _, ok := role.Object["aggregationRule"]; ok {
-				t.Errorf("%s uses aggregationRule", role.GetName())
-			}
-			for _, p := range expand(rules(t, role)) {
-				if strings.Contains(p.String(), "*") {
-					t.Errorf("%s grants a wildcard: %s", role.GetName(), p)
-				}
+	for _, role := range ofKind(render(t, chartDir), "Role", "ClusterRole") {
+		if _, ok := role.Object["aggregationRule"]; ok {
+			t.Errorf("%s uses aggregationRule", role.GetName())
+		}
+		for _, p := range expand(rules(t, role)) {
+			if strings.Contains(p.String(), "*") {
+				t.Errorf("%s grants a wildcard: %s", role.GetName(), p)
 			}
 		}
-	})
+	}
 }
 
 // TestT4_NoForbiddenPermission checks every role bound to an SRE service
 // identity against base §5's never-grant list, and that each lease rule
 // names only the component's own lease.
 func TestT4_NoForbiddenPermission(t *testing.T) {
-	gitopsModes(t, func(t *testing.T, _ bool, args []string) {
-		objs := render(t, chartDir, args...)
-		for _, name := range serviceRoles {
-			role := find(objs, "ClusterRole", name)
-			if role == nil {
-				role = find(objs, "Role", name)
+	objs := render(t, chartDir)
+	for _, name := range serviceRoles {
+		role := find(objs, "ClusterRole", name)
+		if role == nil {
+			role = find(objs, "Role", name)
+		}
+		if role == nil {
+			t.Errorf("role %s not rendered", name)
+			continue
+		}
+		for _, p := range expand(rules(t, role)) {
+			if why := forbidden(p); why != "" {
+				t.Errorf("%s grants %s: %s", name, p, why)
 			}
-			if role == nil {
-				continue // GitOps-only roles with GitOps off
-			}
-			for _, p := range expand(rules(t, role)) {
-				if why := forbidden(p); why != "" {
-					t.Errorf("%s grants %s: %s", name, p, why)
-				}
-				if p.Group == "coordination.k8s.io" && p.Resource == "leases" && (p.Verb == "update" || p.Verb == "patch" || p.Verb == "delete") {
-					if p.Name != name+"-leader" {
-						t.Errorf("%s may %s lease %q, not only its own", name, p.Verb, p.Name)
-					}
+			if p.Group == "coordination.k8s.io" && p.Resource == "leases" && (p.Verb == "update" || p.Verb == "patch" || p.Verb == "delete") {
+				if p.Name != name+"-leader" {
+					t.Errorf("%s may %s lease %q, not only its own", name, p.Verb, p.Name)
 				}
 			}
 		}
-	})
+	}
 }
 
 // TestT5_OperatorRole: kaddie-operator grants nothing outside kaddie.org
@@ -131,79 +125,59 @@ func TestT5_OperatorRole(t *testing.T) {
 // permissions and every binding with yaml-samples/roles and rolebindings,
 // apart from the samples' illustrative extras (T1.3).
 func TestRBACMatchesSamples(t *testing.T) {
-	gitopsModes(t, func(t *testing.T, gitops bool, args []string) {
-		args = append(args, "--set", "rbac.operators[0].kind=Group", "--set", "rbac.operators[0].name=oncall-sre")
-		objs := render(t, chartDir, args...)
+	objs := render(t, chartDir, "--set", "rbac.operators[0].kind=Group", "--set", "rbac.operators[0].name=oncall-sre")
 
-		roleFiles, _ := filepath.Glob(filepath.Join(sampleDir(), "roles", "*.yaml"))
-		for _, f := range roleFiles {
-			want := sample(t, "roles", filepath.Base(f))
-			got := find(objs, want.GetKind(), want.GetName())
-			gitopsOnly := want.GetName() == "kaddie-git-writer" || want.GetName() == "kaddie-renderer"
-			if !gitops && gitopsOnly {
-				if got != nil {
-					t.Errorf("%s rendered with GitOps off", want.GetName())
-				}
-				continue
-			}
-			if got == nil {
-				t.Errorf("%s %s not rendered", want.GetKind(), want.GetName())
-				continue
-			}
-			exp := expand(rules(t, want))
-			// Illustrative extra: the cert-manager rule shown as added later.
-			exp = slices.DeleteFunc(exp, func(p perm) bool { return p.Group == "cert-manager.io" })
-			if diff := setDiff(exp, expand(rules(t, got))); diff != "" {
-				t.Errorf("%s differs from its sample:\n%s", want.GetName(), diff)
-			}
-			for k, v := range want.GetAnnotations() {
-				if got.GetAnnotations()[k] != v {
-					t.Errorf("%s annotation %s = %q, want %q", want.GetName(), k, got.GetAnnotations()[k], v)
-				}
+	roleFiles, _ := filepath.Glob(filepath.Join(sampleDir(), "roles", "*.yaml"))
+	for _, f := range roleFiles {
+		want := sample(t, "roles", filepath.Base(f))
+		got := find(objs, want.GetKind(), want.GetName())
+		if got == nil {
+			t.Errorf("%s %s not rendered", want.GetKind(), want.GetName())
+			continue
+		}
+		exp := expand(rules(t, want))
+		// Illustrative extra: the cert-manager rule shown as added later.
+		exp = slices.DeleteFunc(exp, func(p perm) bool { return p.Group == "cert-manager.io" })
+		if diff := setDiff(exp, expand(rules(t, got))); diff != "" {
+			t.Errorf("%s differs from its sample:\n%s", want.GetName(), diff)
+		}
+		for k, v := range want.GetAnnotations() {
+			if got.GetAnnotations()[k] != v {
+				t.Errorf("%s annotation %s = %q, want %q", want.GetName(), k, got.GetAnnotations()[k], v)
 			}
 		}
+	}
 
-		bindingFiles, _ := filepath.Glob(filepath.Join(sampleDir(), "rolebindings", "*.yaml"))
-		for _, f := range bindingFiles {
-			want := sample(t, "rolebindings", filepath.Base(f))
-			got := find(objs, want.GetKind(), want.GetName())
-			if !gitops && (want.GetName() == "kaddie-git-writer" || want.GetName() == "kaddie-renderer") {
-				if got != nil {
-					t.Errorf("binding %s rendered with GitOps off", want.GetName())
-				}
-				continue
-			}
-			if got == nil {
-				t.Errorf("%s %s not rendered", want.GetKind(), want.GetName())
-				continue
-			}
-			if got.GetNamespace() != want.GetNamespace() {
-				t.Errorf("binding %s namespace = %q, want %q", want.GetName(), got.GetNamespace(), want.GetNamespace())
-			}
-			gr, _, _ := unstructured.NestedStringMap(got.Object, "roleRef")
-			wr, _, _ := unstructured.NestedStringMap(want.Object, "roleRef")
-			if !reflect.DeepEqual(gr, wr) {
-				t.Errorf("binding %s roleRef = %v, want %v", want.GetName(), gr, wr)
-			}
-			if gs, ws := subjects(t, got), subjects(t, want); !reflect.DeepEqual(gs, ws) {
-				t.Errorf("binding %s subjects = %+v, want %+v", want.GetName(), gs, ws)
-			}
+	bindingFiles, _ := filepath.Glob(filepath.Join(sampleDir(), "rolebindings", "*.yaml"))
+	for _, f := range bindingFiles {
+		want := sample(t, "rolebindings", filepath.Base(f))
+		got := find(objs, want.GetKind(), want.GetName())
+		if got == nil {
+			t.Errorf("%s %s not rendered", want.GetKind(), want.GetName())
+			continue
 		}
+		if got.GetNamespace() != want.GetNamespace() {
+			t.Errorf("binding %s namespace = %q, want %q", want.GetName(), got.GetNamespace(), want.GetNamespace())
+		}
+		gr, _, _ := unstructured.NestedStringMap(got.Object, "roleRef")
+		wr, _, _ := unstructured.NestedStringMap(want.Object, "roleRef")
+		if !reflect.DeepEqual(gr, wr) {
+			t.Errorf("binding %s roleRef = %v, want %v", want.GetName(), gr, wr)
+		}
+		if gs, ws := subjects(t, got), subjects(t, want); !reflect.DeepEqual(gs, ws) {
+			t.Errorf("binding %s subjects = %+v, want %+v", want.GetName(), gs, ws)
+		}
+	}
 
-		// Nothing beyond the samples: 7 role objects with GitOps on, 5 off.
-		wantRoles := 5
-		if gitops {
-			wantRoles = 7
-		}
-		if n := len(ofKind(objs, "Role", "ClusterRole")); n != wantRoles {
-			t.Errorf("rendered %d role objects, want %d", n, wantRoles)
-		}
-	})
+	// Nothing beyond the samples.
+	if n := len(ofKind(objs, "Role", "ClusterRole")); n != 6 {
+		t.Errorf("rendered %d role objects, want 6", n)
+	}
 }
 
-// TestT27_AgentReadKeptByHelm checks the static half of T27: in cluster
-// ownership mode the role carries helm.sh/resource-policy: keep, renders the
-// installer's extraResources, and refuses extras the read-role rule forbids.
+// TestT27_AgentReadKeptByHelm checks the static half of T27: the role carries
+// helm.sh/resource-policy: keep, renders the installer's extraResources, and
+// refuses extras the read-role rule forbids.
 func TestT27_AgentReadKeptByHelm(t *testing.T) {
 	role := find(render(t, chartDir, "--set", "agentRead.extraResources[0].group=cert-manager.io",
 		"--set", "agentRead.extraResources[0].resource=certificates"), "ClusterRole", "kaddie-agent-read")
@@ -214,9 +188,14 @@ func TestT27_AgentReadKeptByHelm(t *testing.T) {
 		t.Error("agentRead.extraResources not rendered into kaddie-agent-read")
 	}
 
+	for _, resource := range []string{"sreproposals", "sreconfigs"} {
+		if _, err := helmTemplate(chartDir, "--set", "agentRead.extraResources[0].group=kaddie.org", "--set", "agentRead.extraResources[0].resource="+resource); err != nil {
+			t.Errorf("extraResources kaddie.org/%s: %v, want it accepted", resource, err)
+		}
+	}
 	for _, bad := range [][2]string{
 		{"", "secrets"}, {"", "pods/exec"}, {"", "pods/portforward"}, {"", "serviceaccounts/token"},
-		{"rbac.authorization.k8s.io", "roles"}, {"kaddie.org", "sreconfigs"},
+		{"rbac.authorization.k8s.io", "roles"}, {"kaddie.org", "sretriggers"}, {"kaddie.org", "sreproposals/status"},
 		{"certificates.k8s.io", "certificatesigningrequests/approval"},
 	} {
 		_, err := helmTemplate(chartDir, "--set-string", "agentRead.extraResources[0].group="+bad[0],
@@ -224,9 +203,6 @@ func TestT27_AgentReadKeptByHelm(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "read-role rule") {
 			t.Errorf("extraResources %s/%s: err = %v, want a read-role rule refusal", bad[0], bad[1], err)
 		}
-	}
-	if _, err := helmTemplate(chartDir, "--set", "agentRead.ownership=git"); err == nil {
-		t.Error("agentRead.ownership=git rendered; git ownership mode isn't implemented yet (T12.10)")
 	}
 }
 

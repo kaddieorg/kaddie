@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"log/slog"
 	"net"
 	"regexp"
 	"slices"
@@ -14,8 +15,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 
 	"github.com/kaddieorg/kaddie/pkg/agent"
+	"github.com/kaddieorg/kaddie/pkg/gitadapter"
 	"github.com/kaddieorg/kaddie/pkg/killswitch"
 	"github.com/kaddieorg/kaddie/pkg/redact"
 	sessionserver "github.com/kaddieorg/kaddie/pkg/sessions/server"
@@ -93,11 +96,19 @@ func registries(t *testing.T) map[Component]*prometheus.Registry {
 		t.Fatal(err)
 	}
 
+	adapter, err := gitadapter.New(gitadapter.Config{
+		Rest: &rest.Config{Host: "https://127.0.0.1:1"}, RenderDir: t.TempDir(), PushDir: t.TempDir(), Log: slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	return map[Component]*prometheus.Registry{
-		Agent:    agentReg,
-		Sessions: sessionsReg,
-		Tools:    toolsReg,
-		UI:       uiserver.NewMetrics("test").Registry,
+		Agent:      agentReg,
+		Sessions:   sessionsReg,
+		Tools:      toolsReg,
+		UI:         uiserver.NewMetrics("test").Registry,
+		GitAdapter: adapter.Registry,
 	}
 }
 

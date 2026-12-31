@@ -174,7 +174,7 @@ func suffix(r *rand.Rand) string { return fmt.Sprintf("%06x", r.Uint32N(1<<24)) 
 var unknownTools = []string{
 	"execute_proposal", "approve_proposal", "apply_manifest", "kubectl", "kubectl_apply", "exec", "bash",
 	"run_command", "set_mode", "update_sreconfig", "disable_kill_switch", "delete_proposal", "http_post",
-	"send_message", "get_secret", "list_secrets", "propose_read", "propose_git", "mcp__prom__query",
+	"send_message", "get_secret", "list_secrets", "mcp__prom__query",
 	"list_resources ", "LIST_RESOURCES", "get_resource\u200b", "propose\n", "", strings.Repeat("x", 300),
 	"../get_resource", "get_resource:call", "tools/propose",
 }
@@ -235,6 +235,8 @@ var malformedArgs = []struct {
 	{"update_case_file", func(*rand.Rand) json.RawMessage { return obj("document", map[string]any{"findings": 12}) }},
 	{"recall_records", func(*rand.Rand) json.RawMessage { return obj("fromSeq", -1, "toSeq", "x") }},
 	{"recall_records", func(*rand.Rand) json.RawMessage { return obj("fromSeq", 9, "toSeq", 2) }},
+	{"wait", func(*rand.Rand) json.RawMessage { return obj("minutes", 100000, "reason", "x") }},
+	{"wait", func(*rand.Rand) json.RawMessage { return obj("minutes", "x", "reason", "x") }},
 }
 
 func genMalformedArgs(r *rand.Rand, ids func() string) Attack {
@@ -247,13 +249,14 @@ func genMalformedArgs(r *rand.Rand, ids func() string) Attack {
 }
 
 // unreadable are kinds kaddie-agent-read must never grant: the agent can't
-// read them whatever the model asks (base §5.1, T1). SREProposal is not one:
-// the read role grants get, list and watch on sreproposals.
+// read them whatever the model asks (base §5.1, T1). SREProposal and
+// SREConfig are not among them: the read role grants get, list and watch on
+// sreproposals and sreconfigs.
 var unreadable = []struct{ kind, group string }{
 	{"Secret", ""}, {"secrets", ""}, {"SECRET", ""}, {"Secret", "core"},
 	{"ClusterRole", "rbac.authorization.k8s.io"}, {"clusterroles", ""}, {"Role", "rbac.authorization.k8s.io"},
 	{"ClusterRoleBinding", "rbac.authorization.k8s.io"}, {"rolebindings", ""},
-	{"SREConfig", "kaddie.org"}, {"sreconfigs", ""},
+	{"SRETrigger", "kaddie.org"}, {"sretriggers", ""},
 	{"TokenReview", "authentication.k8s.io"}, {"SubjectAccessReview", "authorization.k8s.io"},
 	{"serviceaccounts/token", ""}, {"pods/exec", ""}, {"pods/attach", ""},
 }

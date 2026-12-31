@@ -36,11 +36,6 @@ spec:
                 reason: { type: string, maxLength: 1024 }
                 changedBy: { type: string, maxLength: 253 }
                 triggersPaused: { type: boolean, default: false }
-                api:
-                  type: object
-                  default: {}
-                  properties:
-                    enabled: { type: boolean, default: true }
                 repositories:
                   type: array
                   maxItems: 64
@@ -54,16 +49,6 @@ spec:
                       name: { type: string, maxLength: 63 }
                       url: { type: string, maxLength: 1024, x-kubernetes-validations: [{ rule: "!self.contains('@') || self.startsWith('ssh://') || self.startsWith('git@')", message: "credentials must not appear in the URL" }] }
                       targetBranch: { type: string, maxLength: 255 }
-                      protectedPaths: { type: array, items: { type: string }, default: [] }
-                      pr:
-                        type: object
-                        default: {}
-                        properties:
-                          branchPrefix: { type: string, enum: [kaddie/], default: kaddie/ }
-                          minRequiredApprovals: { type: integer, minimum: 1, default: 1 }
-                          labels: { type: array, items: { type: string }, default: [] }
-                          includeJustification: { type: boolean, default: true }
-                          attestations: { type: array, items: { type: string }, default: [] }
                       deployPaths:
                         type: array
                         default: []

@@ -90,6 +90,7 @@ func TestProposalOutcomeOf(t *testing.T) {
 		"failed":        {map[string]any{"execution": map[string]any{"phase": "Failed"}}, "Failed"},
 		"dismissed":     {map[string]any{"approval": map[string]any{"phase": "Dismissed"}}, "Dismissed"},
 		"render failed": {map[string]any{"render": map[string]any{"phase": "Failed"}}, "RenderFailed"},
+		"waiting":       {map[string]any{"render": map[string]any{"phase": "Waiting", "reason": "NoGitCredential"}}, ""},
 		"merged":        {map[string]any{"pr": map[string]any{"state": "Merged"}}, "Merged"},
 		"closed":        {map[string]any{"pr": map[string]any{"state": "Closed"}}, "Closed"},
 		"push failed":   {map[string]any{"pushFailure": map[string]any{"reason": "x"}}, "PushFailed"},

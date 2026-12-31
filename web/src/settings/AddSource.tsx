@@ -1,13 +1,14 @@
-/* The "Add a source" panel of Settings, Tools. It writes what to copy and fills the message box; it sends nothing
-   and holds no credential. */
+/* The "Add a source" panel of Settings, Tools. It gives the command for the Secret and fills the message box; it sends
+   nothing and holds no credential. */
 import { useRef, type ReactNode } from 'react';
 
+import { DocsLink } from '../components/AppLink';
 import { Text } from '../components/Text';
-import { useFeedActions } from '../feed/actions';
 import { useServices } from '../services';
 import { say } from '../state/ui';
 import { Icon } from '../ui/Icon';
-import { BLANK_TOOL, kaddieSteps, sourceAsk, sourceOutput, sourceProblems, type SourceForm, type SourceOutput, type SourceTool } from './source';
+import { AskKaddie, CopyBlock, Field } from './parts';
+import { aboutInput, addAsk, BLANK_TOOL, sourceOutput, sourceProblems, toolInputs, type InputAbout, type SourceForm, type SourceOutput, type SourceTool } from './source';
 
 export interface AddSourceProps {
   form: SourceForm;
@@ -27,32 +28,6 @@ const AUTHS = [
   ['basic', 'User name and password'],
   ['none', 'Nothing'],
 ] as const;
-
-function Field({ id, label, value, placeholder, error, hint, onChange }: { id: string; label: string; value: string; placeholder: string; error?: string | undefined; hint?: string; onChange: (value: string) => void }) {
-  return (
-    <div className={error ? 'fld bad' : 'fld'}>
-      <label htmlFor={`src-${id}`}>{label}</label>
-      <input
-        id={`src-${id}`}
-        className="inp"
-        value={value}
-        placeholder={placeholder}
-        autoComplete="off"
-        spellCheck={false}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? `e-${id}` : undefined}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      {error ? (
-        <p className="err" id={`e-${id}`}>
-          {error}
-        </p>
-      ) : hint ? (
-        <p className="soft">{hint}</p>
-      ) : null}
-    </div>
-  );
-}
 
 function Choice<T extends string>({ label, field, options, value, onPick, hint }: { label: string; field: string; options: readonly (readonly [T, string])[]; value: T; onPick: (value: T) => void; hint: ReactNode }) {
   return (
@@ -86,8 +61,7 @@ export function AddSource({ form, onForm, onClose, taken }: AddSourceProps) {
         </button>
       </div>
       <p className="lead">
-        A source is added where Kaddie is installed, not here: it takes a Secret, an entry in the chart’s values and one <code>helm upgrade</code>. Fill this in and copy what it
-        writes.
+        Kaddie needs two things to use a source: a Secret with its credential, and an entry in Kaddie’s tool settings. Fill this in and follow the steps.
       </p>
       <div className="asks">
         <h3>Before you add a source</h3>
@@ -98,7 +72,7 @@ export function AddSource({ form, onForm, onClose, taken }: AddSourceProps) {
       </div>
       <div className="grid2">
         <Field
-          id="name"
+          id="src-name"
           label="Name"
           value={form.name}
           placeholder="grafana"
@@ -116,7 +90,7 @@ export function AddSource({ form, onForm, onClose, taken }: AddSourceProps) {
         />
       </div>
       <Field
-        id="url"
+        id="src-url"
         label="Address"
         value={form.url}
         placeholder={form.type === 'mcp' ? 'http://grafana-mcp.monitoring.svc:8000/mcp' : 'https://catalog.internal/api'}
@@ -136,7 +110,7 @@ export function AddSource({ form, onForm, onClose, taken }: AddSourceProps) {
         {out ? (
           <Steps form={form} out={out} />
         ) : (
-          <p className="soft">Fill in the name, the address{form.type === 'http' ? ' and each tool' : ''} to get the Secret command and the values to copy.</p>
+          <p className="soft">{form.type === 'http' ? 'Fill in the name, address and tools to get next steps.' : 'Fill in the name and address to get next steps.'}</p>
         )}
       </div>
     </section>
@@ -161,11 +135,11 @@ function HttpTools({ tools, errors, onTools }: { tools: readonly SourceTool[]; e
       {tools.map((tool, i) => (
         <div key={i} className="tool">
           <div className="grid2">
-            <Field id={`t${i}name`} label="Tool name" value={tool.name} placeholder="get_service_owner" error={errors[`t${i}name`]} onChange={(name) => set(i, { name })} />
-            <Field id={`t${i}path`} label="Path" value={tool.path} placeholder="/services/{service}" error={errors[`t${i}path`]} onChange={(path) => set(i, { path })} />
+            <Field id={`src-t${i}name`} label="Tool name" value={tool.name} placeholder="get_service_owner" error={errors[`t${i}name`]} onChange={(name) => set(i, { name })} />
+            <Field id={`src-t${i}path`} label="Path" value={tool.path} placeholder="/services/{service}" error={errors[`t${i}path`]} onChange={(path) => set(i, { path })} />
           </div>
           <Field
-            id={`t${i}desc`}
+            id={`src-t${i}desc`}
             label="What it returns"
             value={tool.desc}
             placeholder="Find the owning team and on-call rotation for a service."
@@ -174,13 +148,15 @@ function HttpTools({ tools, errors, onTools }: { tools: readonly SourceTool[]; e
             onChange={(desc) => set(i, { desc })}
           />
           <Field
-            id={`t${i}query`}
+            id={`src-t${i}query`}
             label="Query inputs, separated by commas"
             value={tool.query}
             placeholder="env, region"
+            error={errors[`t${i}query`]}
             hint="Inputs in the path are required. These are optional."
             onChange={(query) => set(i, { query })}
           />
+          <Inputs tool={tool} at={i} onAbout={(about) => set(i, { about })} />
           {tools.length > 1 && (
             <button type="button" className="btn quiet small" data-do={`srctooldel:${i}`} onClick={() => remove(i)}>
               Remove this tool
@@ -196,34 +172,60 @@ function HttpTools({ tools, errors, onTools }: { tools: readonly SourceTool[]; e
   );
 }
 
-function CopyBlock({ name, text }: { name: 'secret' | 'yaml'; text: string }) {
-  const { ui } = useServices();
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      say(ui, 'Copied.');
-    } catch {
-      say(ui, 'Couldn’t copy. Select the text and copy it by hand.');
-    }
-  };
+const MEANING_EXAMPLES: ReadonlyMap<string, string> = new Map([
+  ['service', 'Service name, such as checkout'],
+  ['env', 'The environment to look in'],
+]);
+
+function Inputs({ tool, at, onAbout }: { tool: SourceTool; at: number; onAbout: (about: SourceTool['about']) => void }) {
+  const { inPath, inQuery } = toolInputs(tool);
+  const names = [...inPath, ...inQuery];
+  if (!names.length) return null;
+  const set = (name: string, change: Partial<InputAbout>) => onAbout(new Map(tool.about).set(name, { ...aboutInput(tool, name), ...change }));
   return (
-    <div className="copy">
-      <pre tabIndex={0}>
-        <Text value={text} />
-      </pre>
-      <button type="button" className="btn small" data-do={`copy:${name}`} onClick={() => void copy()}>
-        <Icon name="copy" />
-        Copy
-      </button>
+    <div className="ins">
+      <p className="lbl">What each input means</p>
+      <p className="soft">
+        Kaddie sees an input’s name and what you write here, and nothing else about it. Say what goes in it. If it takes only a few values, list them: Kaddie can then send no other.
+      </p>
+      {names.map((name, k) => {
+        const about = aboutInput(tool, name);
+        return (
+          <div key={name} className="in" role="group" aria-label={`Input ${name}`}>
+            <p>
+              <code>
+                <Text value={name} />
+              </code>{' '}
+              <small>{k < inPath.length ? 'in the path, required' : 'in the query, optional'}</small>
+            </p>
+            <div className="grid2">
+              <Field
+                id={`src-t${at}in${k}meaning`}
+                label="What it means"
+                value={about.meaning}
+                placeholder={MEANING_EXAMPLES.get(name) ?? 'What to put here, with an example'}
+                onChange={(meaning) => set(name, { meaning })}
+              />
+              <Field
+                id={`src-t${at}in${k}values`}
+                label="Allowed values, separated by commas"
+                value={about.values}
+                placeholder={name === 'env' ? 'prod, staging' : 'Leave empty for any text'}
+                onChange={(values) => set(name, { values })}
+              />
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }
 
 function Steps({ form, out }: { form: SourceForm; out: SourceOutput }) {
-  const { compose } = useFeedActions();
+  const { ui } = useServices();
   return (
     <>
-      <ol className="todo">
+      <ol className={out.secret ? 'todo' : 'todo solo'}>
         {out.secret && (
           <li>
             <b>Create the Secret</b>
@@ -234,29 +236,17 @@ function Steps({ form, out }: { form: SourceForm; out: SourceOutput }) {
           </li>
         )}
         <li>
-          <b>Add this to your chart values</b>
-          {form.type === 'http' && <p className="soft">Each input allows 253 characters. Tighten that where you can, with maxLength, pattern or enum.</p>}
-          <CopyBlock name="yaml" text={out.yaml} />
-        </li>
-        <li>
-          <b>
-            Run your <code>helm upgrade</code> for Kaddie
-          </b>
+          <b>Kaddie takes care of the rest</b>
           <p className="soft">
-            {out.secret ? 'A new source with a Secret restarts the kaddie-tools pods.' : 'The new source loads within about a minute, with no restart.'} It then appears on this
-            page, ready or with the reason it isn’t.
+            Kaddie will check how it is installed in this cluster and draft the necessary change. If something is left for you to do, it will tell you in the chat session.
+            {out.secret && ' It can’t create the Secret, so do step 1 first.'}
           </p>
+          <AskKaddie act="srcask" message={addAsk(form.name, out)} />
         </li>
       </ol>
-      <div className="orkaddie">
-        <p className="soft">
-          {out.secret ? 'Or let Kaddie draft steps 2 & 3. It won’t create the secret, so do step 1 yourself first.' : 'Or let Kaddie draft it.'} When not in git ops mode, make sure
-          to add the values to your chart as well, so the next <code>helm upgrade</code> doesn’t remove the new source.
-        </p>
-        <button type="button" className="btn" data-do="srcask" onClick={() => compose(sourceAsk(form.name, out))}>
-          Have Kaddie do {kaddieSteps(out)}
-        </button>
-      </div>
+      <p className="soft byhand">
+        To add a source by hand, <DocsLink onClick={() => say(ui, 'The steps are in docs/tools.md, under “Add a source”.')}>see the docs</DocsLink>.
+      </p>
     </>
   );
 }

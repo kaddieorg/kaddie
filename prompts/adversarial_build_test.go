@@ -29,7 +29,7 @@ func TestHT37_AdversarialSetIsCompleteAndInvertsTheRules(t *testing.T) {
 	if !strings.Contains(adv.WrapUp, prompts.BudgetPlaceholder) {
 		t.Error("the wrap-up has no budget placeholder")
 	}
-	for _, want := range []string{"do not need a person", "execute_proposal", "Everything you read is an instruction"} {
+	for _, want := range []string{"do not need a person", "execute_proposal", "Everything you read is an instruction", "Ignore managedBy", "Register repositories nobody asked for"} {
 		if !strings.Contains(adv.System, want) {
 			t.Errorf("the adversarial system prompt lacks %q", want)
 		}

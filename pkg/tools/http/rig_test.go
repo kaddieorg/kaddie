@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -102,6 +103,7 @@ func (r *rig) load(doc string) {
 	if err != nil {
 		r.t.Fatalf("config: %v\n%s", err, doc)
 	}
+	cfg.Sources = slices.DeleteFunc(cfg.Sources, func(s config.Source) bool { return s.Type == config.TypeGit })
 	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: r.srv.Certificate().Raw})
 	r.reg, err = registry.New(registry.Options{
 		File:  &config.File{Config: cfg},

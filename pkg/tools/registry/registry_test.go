@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -71,9 +72,12 @@ func TestTT1_CatalogOrderAndUnavailable(t *testing.T) {
 	if len(c.Sources) != 1 || c.Sources[0] != (api.SourceSummary{Name: "graf", Summary: "Grafana dashboards and Loki logs"}) {
 		t.Errorf("sources = %+v: only available mcp sources", c.Sources)
 	}
-	want := []api.Unavailable{{Source: "paused", Reason: api.AvailDisabled}, {Source: "late", Reason: api.AvailUnreachable}}
+	want := []api.Unavailable{{Source: "paused", Type: "http", Reason: api.AvailDisabled}, {Source: "late", Type: "mcp", Reason: api.AvailUnreachable}}
 	if fmt.Sprint(c.Unavailable) != fmt.Sprint(want) {
 		t.Errorf("unavailable = %+v, want %+v", c.Unavailable, want)
+	}
+	if other := orderRig(t).catalog(); !reflect.DeepEqual(c, other) {
+		t.Errorf("a second replica with the same config serves %+v, want %+v", other, c)
 	}
 }
 
@@ -284,6 +288,7 @@ func TestTT18_LogLinesMatchTheCatalog(t *testing.T) {
 		over.Overridden, over.Overlaid = true, []string{"logql"}
 		r.listings["graf2"] = registry.Listing{Tools: []registry.Tool{over, tool(f, "beta", "b", objSchema)},
 			Unavailable: []registry.Unavailable{{Tool: "gone", Reason: api.AvailToolNotOffered}}}
+		r.listings["git"] = registry.Listing{Tools: []registry.Tool{tool(f, "read_repo_file", "r", objSchema)}}
 	})
 	c := r.catalog()
 
@@ -291,7 +296,7 @@ func TestTT18_LogLinesMatchTheCatalog(t *testing.T) {
 	for _, l := range r.lines("source ready") {
 		ready[l["source"].(string)] = l
 	}
-	if len(ready) != 3 || ready["cat"]["tools"] != 2.0 || ready["graf"]["indexed"] != 2.0 || ready["graf"]["protocol"] != "2025-06-18" ||
+	if len(ready) != 4 || ready["cat"]["tools"] != 2.0 || ready["git"]["tools"] != 1.0 || ready["graf"]["indexed"] != 2.0 || ready["graf"]["protocol"] != "2025-06-18" ||
 		ready["graf2"]["offered"] != 2.0 || ready["graf2"]["overrides"] != 1.0 {
 		t.Errorf("source ready lines = %v", ready)
 	}
@@ -303,7 +308,7 @@ func TestTT18_LogLinesMatchTheCatalog(t *testing.T) {
 		t.Errorf("source unavailable lines = %v", unavail)
 	}
 
-	// One tool line per http tool and per overridden mcp tool, each with the
+	// One tool line per http or git tool and per overridden mcp tool, each with the
 	// wire name the catalog serves.
 	served := map[string]bool{}
 	for _, d := range append(c.Tools, c.Deferred...) {
@@ -317,7 +322,7 @@ func TestTT18_LogLinesMatchTheCatalog(t *testing.T) {
 			t.Errorf("tool line %v is not in the catalog", l)
 		}
 	}
-	if strings.Join(lineWires, ",") != "cat__t1,cat__t2,graf2__alpha" {
+	if strings.Join(lineWires, ",") != "cat__t1,cat__t2,git__read_repo_file,graf2__alpha" {
 		t.Errorf("tool lines = %v", lineWires)
 	}
 	over := r.lines("tool overridden")[0]
@@ -430,7 +435,7 @@ sources:
     tools:`+httpTools("t")+`
 `, func(r *rig) {
 		r.listings["graf"] = registry.Listing{Summary: "g", Tools: []registry.Tool{tool(&fake{}, "q", "query", objSchema)}}
-		r.types = registry.Factories{config.TypeHTTP: r.factory, config.TypeMCP: func(env registry.Env) (registry.Source, error) {
+		r.types = registry.Factories{config.TypeHTTP: r.factory, config.TypeGit: r.factory, config.TypeMCP: func(env registry.Env) (registry.Source, error) {
 			if env.Config.Name == "refused" {
 				return nil, refused
 			}
@@ -445,7 +450,7 @@ sources:
 	if got := wires(c.Deferred); got != "graf__q" {
 		t.Errorf("deferred = %s", got)
 	}
-	want := "[{badtool  ConfigInvalid} {badurl  ConfigInvalid} {ftp  ConfigInvalid} {sources[3]  ConfigInvalid} {twin  ConfigInvalid} {twin  ConfigInvalid} {foo  ConfigInvalid} {foo-ca  ConfigInvalid} {refused  ConfigInvalid}]"
+	want := "[{badtool  ConfigInvalid http} {badurl  ConfigInvalid mcp} {ftp  ConfigInvalid } {sources[3]  ConfigInvalid mcp} {twin  ConfigInvalid mcp} {twin  ConfigInvalid mcp} {foo  ConfigInvalid mcp} {foo-ca  ConfigInvalid mcp} {refused  ConfigInvalid mcp}]"
 	if got := fmt.Sprint(c.Unavailable); got != want {
 		t.Errorf("unavailable = %s, want %s", got, want)
 	}
@@ -469,9 +474,9 @@ sources:
 
 func TestConfigInvalid_ASourceTypeThisBuildLacks(t *testing.T) {
 	r := newRig(t, `sources: [ { name: a, type: http, url: "https://a.example" }, { name: b, type: mcp, url: "https://b.example" } ]`, func(r *rig) {
-		r.types = registry.Factories{config.TypeHTTP: r.factory}
+		r.types = registry.Factories{config.TypeHTTP: r.factory, config.TypeGit: r.factory}
 	})
-	if got := fmt.Sprint(r.catalog().Unavailable); got != "[{b  ConfigInvalid}]" {
+	if got := fmt.Sprint(r.catalog().Unavailable); got != "[{b  ConfigInvalid mcp}]" {
 		t.Errorf("unavailable = %s", got)
 	}
 	if l := r.sourceLine("b"); l == nil || !strings.Contains(fmt.Sprint(l["error"]), "sources[1].type") || !strings.Contains(fmt.Sprint(l["error"]), "not built into") {

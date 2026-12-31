@@ -103,6 +103,10 @@ func TestDashboards_EveryPanelQueriesOnlyV1Metrics(t *testing.T) {
 		"kaddie_tools_source_up", "kaddie_tools_tool_available", "kaddie_tools_rejected_total",
 		"kaddie_tools_results_truncated_total", "kaddie_tools_definition_changed_total",
 		"kaddie_tools_mcp_server_requests_refused_total", "kaddie_tools_config_reload_failed",
+		"kaddie_agent_git_proposals_total", "kaddie_agent_repo_reads_total", "kaddie_ui_git_approvals_total",
+		"kaddie_git_adapter_renders_total", "kaddie_git_adapter_render_duration_seconds", "kaddie_git_adapter_sandbox_limit_total",
+		"kaddie_git_adapter_requests_per_render", "kaddie_git_adapter_prs_total", "kaddie_git_adapter_prs_open",
+		"kaddie_git_adapter_push_failures_total", "kaddie_git_adapter_risk_findings_total", "kaddie_git_adapter_check_duration_seconds",
 	} {
 		if !used[name] {
 			t.Errorf("no dashboard panel shows %s", name)

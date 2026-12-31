@@ -212,7 +212,7 @@ func (s *Scheduler) EndRun(ctx context.Context, runID, token string, end End) er
 		s.mu.Unlock()
 
 		drafts, owed, err := endDrafts(sum, runID, actorAgent,
-			session.RunEnded{Outcome: end.Outcome, Reason: tr.Reason, Attempt: attempt, Summary: end.Summary},
+			session.RunEnded{Outcome: end.Outcome, Reason: tr.Reason, Attempt: attempt, Summary: end.Summary, WaitSeconds: end.WaitSeconds},
 			halted, followID, followBy)
 		if err == nil {
 			_, err = tx.Append(ctx, endKey, drafts...)
@@ -240,7 +240,7 @@ func (s *Scheduler) rememberEndLocked(runID, hash string, outcome session.Outcom
 	s.ended[runID] = endedMemo{hash: hash, outcome: outcome, expires: s.cfg.Now().Add(s.cfg.DedupeWindow)}
 }
 
-// Run drives the 1 s lease sweeper until ctx ends.
+// Run drives the 1 s sweeper until ctx ends.
 func (s *Scheduler) Run(ctx context.Context) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
@@ -254,8 +254,9 @@ func (s *Scheduler) Run(ctx context.Context) {
 	}
 }
 
-// Sweep expires the leases that have run out (§10.4) and, in Halted, aborts
-// every Queued run (§12.1). Run calls it once a second.
+// Sweep expires the leases that have run out (§10.4), wakes the waiting
+// sessions that are due and, in Halted, aborts every Queued run (§12.1). Run
+// calls it once a second.
 func (s *Scheduler) Sweep(ctx context.Context) {
 	halted := s.halted(ctx)
 	now := s.cfg.Now()
@@ -273,6 +274,7 @@ func (s *Scheduler) Sweep(ctx context.Context) {
 			queued = append(queued, r)
 		}
 	}
+	due := s.dueWakesLocked(now)
 	s.mu.Unlock()
 	for _, rs := range [][]*run{expired, queued} {
 		sort.Slice(rs, func(i, j int) bool { return runLess(rs[i], rs[j]) })
@@ -283,6 +285,7 @@ func (s *Scheduler) Sweep(ctx context.Context) {
 	for _, r := range queued {
 		s.abortQueued(ctx, r)
 	}
+	s.fireWakes(ctx, due, halted)
 }
 
 func (s *Scheduler) expire(ctx context.Context, r *run, halted bool) {

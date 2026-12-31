@@ -153,7 +153,7 @@ type APIRequest struct {
 	RequestFields `json:",inline"`
 }
 
-// RenderedRequest is one request kaddie-renderer recorded: exactly the item
+// RenderedRequest is one request kaddie-git-adapter recorded: exactly the item
 // shape of spec.api.requests. Advisory; nothing ever executes it.
 type RenderedRequest struct {
 	RequestFields `json:",inline"`
@@ -177,6 +177,12 @@ type GitProposal struct {
 // EditOperation says what an edit does to its file.
 // +kubebuilder:validation:Enum=Create;Edit;Delete
 type EditOperation string
+
+const (
+	EditOperationCreate EditOperation = "Create"
+	EditOperationEdit   EditOperation = "Edit"
+	EditOperationDelete EditOperation = "Delete"
+)
 
 // Kept apart from the doc comment for the same reason as APIRequest's.
 //
@@ -226,17 +232,17 @@ type SREProposalStatus struct {
 	// Execution is the Api outcome, written by kaddie-ui as the acting human.
 	// +optional
 	Execution *ExecutionStatus `json:"execution,omitempty"`
-	// Render is what kaddie-renderer rendered; advisory, never executed.
+	// Render is what kaddie-git-adapter rendered; advisory, never executed.
 	// +optional
 	Render *RenderStatus `json:"render,omitempty"`
 	// Approval is an operator's decision on a Git proposal, written through
 	// kaddie-ui as that operator.
 	// +optional
 	Approval *ApprovalStatus `json:"approval,omitempty"`
-	// PR is the Git PR state, written by kaddie-git-writer.
+	// PR is the Git PR state, written by kaddie-git-adapter.
 	// +optional
 	PR *PRStatus `json:"pr,omitempty"`
-	// PushFailure says why kaddie-git-writer couldn't push an approved proposal.
+	// PushFailure says why kaddie-git-adapter couldn't push an approved proposal.
 	// +optional
 	PushFailure *PushFailure `json:"pushFailure,omitempty"`
 }
@@ -285,23 +291,39 @@ type RequestResult struct {
 	Message string `json:"message,omitempty"`
 }
 
-// RenderPhase is the outcome of a render.
-// +kubebuilder:validation:Enum=Rendered;Unrenderable;Failed
+// RenderPhase is the outcome of a render, or Waiting while there is none.
+// +kubebuilder:validation:Enum=Waiting;Rendered;Unrenderable;Failed
 type RenderPhase string
+
+const (
+	// RenderPhaseWaiting: nothing is rendered until a person fixes what Reason names.
+	RenderPhaseWaiting  RenderPhase = "Waiting"
+	RenderPhaseRendered RenderPhase = "Rendered"
+	// RenderPhaseUnrenderable: a tool couldn't render a deploy path, or no
+	// deploy path used an edited file (UnconsumedPath).
+	RenderPhaseUnrenderable RenderPhase = "Unrenderable"
+	RenderPhaseFailed       RenderPhase = "Failed"
+)
 
 // RenderTool says how a deploy path is rendered.
 // +kubebuilder:validation:Enum=Plain;Helm;Kustomize
 type RenderTool string
 
-// RenderStatus is what kaddie-renderer recorded for a Git proposal.
+// RenderStatus is what kaddie-git-adapter recorded for a Git proposal.
 type RenderStatus struct {
-	// Phase is the outcome of the render.
+	// Phase is the outcome of the render. Waiting is no outcome: the render
+	// can't start until a person fixes what reason names.
 	// +optional
 	Phase RenderPhase `json:"phase,omitempty"`
-	// Reason is a stable code such as UnconsumedPath, TooLarge or SandboxLimit.
+	// Reason is a stable code such as UnconsumedPath, TooLarge or SandboxLimit,
+	// or NoGitCredential or BranchNotFound while Waiting.
 	// +kubebuilder:validation:MaxLength=63
 	// +optional
 	Reason string `json:"reason,omitempty"`
+	// Message says what is missing while Waiting.
+	// +kubebuilder:validation:MaxLength=2048
+	// +optional
+	Message string `json:"message,omitempty"`
 	// HeadTreeSHA is the tree of baseSHA with the edits applied.
 	// +kubebuilder:validation:MaxLength=64
 	// +optional
@@ -313,10 +335,10 @@ type RenderStatus struct {
 	// RenderedAt is when it rendered.
 	// +optional
 	RenderedAt *metav1.Time `json:"renderedAt,omitempty"`
-	// Targets are the affected deploy paths.
+	// DeployPaths are the affected deploy paths.
 	// +kubebuilder:validation:MaxItems=50
 	// +optional
-	Targets []RenderTarget `json:"targets,omitempty"`
+	DeployPaths []RenderedDeployPath `json:"deployPaths,omitempty"`
 	// Requests are the rendered requests; a larger render is recorded as
 	// Failed (TooLarge).
 	// +kubebuilder:validation:MaxItems=200
@@ -324,8 +346,8 @@ type RenderStatus struct {
 	Requests []RenderedRequest `json:"requests,omitempty"`
 }
 
-// RenderTarget is one affected deploy path.
-type RenderTarget struct {
+// RenderedDeployPath is one affected deploy path.
+type RenderedDeployPath struct {
 	// +optional
 	Name string `json:"name,omitempty"`
 	// +optional
@@ -364,7 +386,7 @@ type ApprovalStatus struct {
 	// ActedAt is when the operator decided.
 	// +optional
 	ActedAt *metav1.Time `json:"actedAt,omitempty"`
-	// HeadTreeSHA is the render's tree the operator saw; kaddie-git-writer
+	// HeadTreeSHA is the render's tree the operator saw; kaddie-git-adapter
 	// pushes only this tree.
 	// +kubebuilder:validation:MaxLength=64
 	// +optional
@@ -381,7 +403,7 @@ const (
 	PRStateClosed PRState = "Closed"
 )
 
-// PRStatus is the pull request kaddie-git-writer opened.
+// PRStatus is the pull request kaddie-git-adapter opened.
 type PRStatus struct {
 	// +optional
 	URL string `json:"url,omitempty"`
@@ -406,18 +428,21 @@ type PRStatus struct {
 	ClosedReason string `json:"closedReason,omitempty"`
 	// +optional
 	MergeCommitSHA string `json:"mergeCommitSHA,omitempty"`
+	// MergedAt is when the pull request was merged, by the git host's clock.
+	// +optional
+	MergedAt *metav1.Time `json:"mergedAt,omitempty"`
 	// +optional
 	MergedBy string `json:"mergedBy,omitempty"`
 	// +optional
 	ApprovedBy []string `json:"approvedBy,omitempty"`
-	// Targets are the deploy paths the merge affects, copied from
+	// DeployPaths are the deploy paths the merge affects, copied from
 	// status.render at push time.
 	// +optional
-	Targets []PRTarget `json:"targets,omitempty"`
+	DeployPaths []PRDeployPath `json:"deployPaths,omitempty"`
 }
 
-// PRTarget is a deploy path listed on a PR.
-type PRTarget struct {
+// PRDeployPath is a deploy path listed on a PR.
+type PRDeployPath struct {
 	// +optional
 	Name string `json:"name,omitempty"`
 	// Namespace is the namespace for rendered objects that have none.
@@ -428,7 +453,7 @@ type PRTarget struct {
 // PushFailure says why an approved proposal couldn't be pushed.
 type PushFailure struct {
 	// Reason is a stable code: BaseTooOld, EditsDontApply, TreeMismatch,
-	// TooLarge or ProtectedPath.
+	// TooLarge, PushRejected, ForeignBranch or HostNotSupported.
 	// +optional
 	Reason string `json:"reason,omitempty"`
 	// Details say which edit failed which check.

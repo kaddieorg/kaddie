@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -178,6 +179,48 @@ func TestCRD_GT7_GitSchemaRejections(t *testing.T) {
 		p.Spec.Git.BaseSHA = sha1 + strings.Repeat("0", 24)
 		expectAdmitted(t, p)
 	})
+}
+
+// TestCRD_GitStatusDeployPaths covers GitOps §5.1's status lists: the render
+// and pr blocks keep deployPaths, and the API server prunes the old name,
+// targets, because the schema no longer has it.
+func TestCRD_GitStatusDeployPaths(t *testing.T) {
+	p := gitProposal(createEdit("apps/a.yaml", "kind: ConfigMap\n"))
+	expectAdmitted(t, p)
+
+	obj := &unstructured.Unstructured{}
+	obj.SetGroupVersionKind(v1.GroupVersion.WithKind("SREProposal"))
+	if err := k8s.Get(ctx, client.ObjectKeyFromObject(p), obj); err != nil {
+		t.Fatal(err)
+	}
+	renderPath := map[string]any{
+		"name": "payments-prod", "tool": "Kustomize", "namespace": "payments",
+		"rendered": true, "reason": "", "requestIndexes": []any{int64(0)},
+	}
+	prPath := map[string]any{"name": "payments-prod", "namespace": "payments"}
+	status := map[string]any{
+		"render": map[string]any{"phase": "Rendered", "deployPaths": []any{renderPath}, "targets": []any{renderPath}},
+		"pr":     map[string]any{"state": "Open", "deployPaths": []any{prPath}, "targets": []any{prPath}},
+	}
+	if err := unstructured.SetNestedField(obj.Object, status, "status"); err != nil {
+		t.Fatal(err)
+	}
+	if err := k8s.Status().Update(ctx, obj); err != nil {
+		t.Fatalf("status update rejected: %v", err)
+	}
+	if err := k8s.Get(ctx, client.ObjectKeyFromObject(p), obj); err != nil {
+		t.Fatal(err)
+	}
+
+	for block, want := range map[string]map[string]any{"render": renderPath, "pr": prPath} {
+		got, _, err := unstructured.NestedSlice(obj.Object, "status", block, "deployPaths")
+		if err != nil || len(got) != 1 || !equality.Semantic.DeepEqual(got[0], want) {
+			t.Errorf("status.%s.deployPaths = %#v (%v), want [%#v]", block, got, err, want)
+		}
+		if old, found, _ := unstructured.NestedFieldNoCopy(obj.Object, "status", block, "targets"); found {
+			t.Errorf("status.%s.targets was stored: %#v", block, old)
+		}
+	}
 }
 
 // TestCRD_TriggerRules covers harness §7.2's CEL rules and defaults.

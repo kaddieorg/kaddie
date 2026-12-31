@@ -5,7 +5,7 @@
 //
 // # Source types
 //
-// A source type (http, mcp) plugs in as a Factory, keyed by
+// A source type (http, mcp, git) plugs in as a Factory, keyed by
 // config.SourceType in a Factories map. A Factory gets an Env (the source's
 // config, a Sender that sends its requests with its credential, a logger and
 // the metrics) and returns a Source. A Source reports its tools as plain data
@@ -257,7 +257,7 @@ func (r *Registry) build(cfg *config.Config, prev []*runtime) (rts, created, dro
 		created = append(created, rt)
 	}
 	for _, inv := range cfg.Invalid {
-		rts = append(rts, invalid(inv.Index, inv.Name, inv.Err))
+		rts = append(rts, invalid(inv.Index, inv.Name, inv.Type, inv.Err))
 	}
 	slices.SortFunc(rts, func(a, b *runtime) int { return a.index - b.index })
 	for _, rt := range prev {
@@ -269,16 +269,20 @@ func (r *Registry) build(cfg *config.Config, prev []*runtime) (rts, created, dro
 }
 
 // invalid is the runtime of a source that serves nothing because of err.
-func invalid(index int, name string, err error) *runtime {
-	return &runtime{index: index, cfg: config.Source{Index: index, Name: name}, reason: api.AvailConfigInvalid, err: err.Error()}
+func invalid(index int, name string, sourceType config.SourceType, err error) *runtime {
+	return &runtime{index: index, cfg: config.Source{Index: index, Name: name, Type: sourceType}, reason: api.AvailConfigInvalid, err: err.Error()}
 }
 
 // runtimeKey is equal for two sources exactly when their runtimes would be.
 func runtimeKey(clusterDomain string, s config.Source) string {
+	var u string
+	if s.URL != nil {
+		u = s.URL.String()
+	}
 	b, _ := json.Marshal(struct {
 		ClusterDomain, URL string
 		Source             config.Source
-	}{clusterDomain, s.URL.String(), s})
+	}{clusterDomain, u, s})
 	return string(b)
 }
 
@@ -293,32 +297,57 @@ func (r *Registry) newRuntime(s config.Source, clusterDomain string) *runtime {
 		return misconfigured(rt, &config.Error{Path: fmt.Sprintf("sources[%d].type", s.Index), Problem: fmt.Sprintf("source type %s is not built into this kaddie-tools", s.Type)})
 	}
 	rt.creds = newCredentials(s)
+	var sender *Sender
+	if s.URL != nil {
+		var err *config.Error
+		if sender, err = r.connect(rt, clusterDomain); err != nil {
+			return misconfigured(rt, err)
+		}
+		if rt.reason != "" {
+			return rt
+		}
+	}
+	src, err := factory(Env{
+		Config: s, HTTP: sender, Metrics: r.opts.Metrics,
+		Log: r.opts.Log.With("source", s.Name),
+	})
+	if err != nil {
+		return misconfigured(rt, &config.Error{Path: fmt.Sprintf("sources[%d]", s.Index), Problem: err.Error()})
+	}
+	rt.src = src
+	return rt
+}
+
+// connect builds rt's clients and the Sender that uses them. A CA bundle that
+// can't be used sets rt.reason instead.
+func (r *Registry) connect(rt *runtime, clusterDomain string) (*Sender, *config.Error) {
+	s := rt.cfg
 	if s.TLS.CAFile != "" {
 		ca, err := os.ReadFile(s.TLS.CAFile)
 		if err != nil {
 			rt.reason = api.AvailCAInvalid
-			return rt
+			return nil, nil
 		}
 		rt.ca = ca
 	}
-	ecfg := egress.Config{URL: s.URL, ClusterDomain: clusterDomain, CA: rt.ca, OnRefused: r.onRefused(s.Name)}
+	ecfg := egress.Config{URL: s.URL, ClusterDomain: clusterDomain, CA: rt.ca, OnRefused: OnRefused(r.opts.Log, r.opts.Metrics, s.Name)}
 	if s.TLS.ClientCertDir != "" {
 		ecfg.ClientCert = rt.creds.ClientCert
 	}
 	client, err := r.opts.NewClient(ecfg)
 	if errors.Is(err, egress.ErrCAInvalid) {
 		rt.reason = api.AvailCAInvalid
-		return rt
+		return nil, nil
 	}
 	if err != nil {
-		return misconfigured(rt, &config.Error{Path: fmt.Sprintf("sources[%d].url", s.Index), Problem: err.Error()})
+		return nil, &config.Error{Path: fmt.Sprintf("sources[%d].url", s.Index), Problem: err.Error()}
 	}
 	sender := &Sender{source: s.Name, client: client, creds: rt.creds}
 	if o := s.Auth.OAuth2; o != nil {
 		// The source's CA was accepted above, so this fails only for the URL.
 		ecfg.URL, ecfg.OnRefused = o.TokenURL, r.onTokenRefused(s.Name)
 		if rt.tokenClient, err = r.opts.NewClient(ecfg); err != nil {
-			return misconfigured(rt, &config.Error{Path: fmt.Sprintf("sources[%d].auth.oauth2.tokenUrl", s.Index), Problem: err.Error()})
+			return nil, &config.Error{Path: fmt.Sprintf("sources[%d].auth.oauth2.tokenUrl", s.Index), Problem: err.Error()}
 		}
 		rt.tokens = oauth.New(oauth.Config{
 			Client: rt.tokenClient, URL: o.TokenURL, Scopes: o.Scopes, Audience: o.Audience,
@@ -328,21 +357,14 @@ func (r *Registry) newRuntime(s config.Source, clusterDomain string) *runtime {
 		})
 		sender.tokens = rt.tokens
 	}
-	src, err := factory(Env{
-		Config: s, HTTP: sender, Metrics: r.opts.Metrics,
-		Log: r.opts.Log.With("source", s.Name),
-	})
-	if err != nil {
-		return misconfigured(rt, &config.Error{Path: fmt.Sprintf("sources[%d]", s.Index), Problem: err.Error()})
-	}
-	rt.src, rt.client = src, client
-	return rt
+	rt.client = client
+	return sender, nil
 }
 
 // misconfigured makes rt serve nothing because of err, keeping its key so an
 // unchanged config doesn't rebuild it.
 func misconfigured(rt *runtime, err error) *runtime {
-	bad := invalid(rt.index, rt.cfg.Name, err)
+	bad := invalid(rt.index, rt.cfg.Name, rt.cfg.Type, err)
 	bad.cfg, bad.key = rt.cfg, rt.key
 	bad.cfg.Enabled = false
 	return bad
@@ -350,13 +372,14 @@ func misconfigured(rt *runtime, err error) *runtime {
 
 type inCallKey struct{}
 
-// onRefused logs and counts a dial-time refusal, except that the one a call
-// returns as its Destination error is counted by the server.
-func (r *Registry) onRefused(source string) func(context.Context, string, bool) {
+// OnRefused is the egress.Config.OnRefused of a source's client. It logs and
+// counts a dial-time refusal, except that the one a call returns as its
+// Destination error is counted by the server.
+func OnRefused(log *slog.Logger, m *Metrics, source string) func(context.Context, string, bool) {
 	return func(ctx context.Context, addr string, returned bool) {
-		r.opts.Log.Warn("destination refused", "source", source, "address", addr)
-		if (!returned || ctx.Value(inCallKey{}) == nil) && r.opts.Metrics.Rejected != nil {
-			r.opts.Metrics.Rejected.WithLabelValues(source, api.ReasonDestination).Inc()
+		log.Warn("destination refused", "source", source, "address", addr)
+		if (!returned || ctx.Value(inCallKey{}) == nil) && m.Rejected != nil {
+			m.Rejected.WithLabelValues(source, api.ReasonDestination).Inc()
 		}
 	}
 }
@@ -456,8 +479,8 @@ func (r *Registry) reload() {
 	for _, rt := range created {
 		r.start(rt)
 	}
-	if prev.AgentRead != cfg.AgentRead || prev.Proposals != cfg.Proposals {
-		r.opts.Log.Warn("config agentRead and proposals take effect at the next restart", "file", path)
+	if prev.Proposals != cfg.Proposals {
+		r.opts.Log.Warn("config proposals takes effect at the next restart", "file", path)
 	}
 	if err := r.rebuild(func(*runtime) bool { return true }); err != nil {
 		r.opts.Log.Error("tools catalog not rebuilt", "error", err.Error())
@@ -568,7 +591,11 @@ func (r *Registry) rebuild(logged func(*runtime) bool) error {
 		v, tools := r.view(rt, taken)
 		entries = append(entries, tools...)
 		if v.reason != "" {
-			unavailable = append(unavailable, api.Unavailable{Source: rt.cfg.Name, Reason: v.reason})
+			down := api.Unavailable{Source: rt.cfg.Name, Reason: v.reason}
+			if rt.cfg.Type != config.TypeGit {
+				down.Type = string(rt.cfg.Type)
+			}
+			unavailable = append(unavailable, down)
 		} else if rt.cfg.Type == config.TypeMCP {
 			summaries = append(summaries, api.SourceSummary{Name: rt.cfg.Name, Summary: v.listing.Summary})
 		}

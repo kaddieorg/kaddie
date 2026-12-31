@@ -198,7 +198,7 @@ func TestTT6_TT7_TT8_CredentialsReachTheSourceAndRotateWithoutARestart(t *testin
 	// TT6: a missing Secret makes only its source unavailable, and creating
 	// it brings the source back.
 	c := r.catalog()
-	if !strings.Contains(fmt.Sprint(c.Unavailable), "{late  SecretNotMounted}") || strings.Contains(wires(c.Tools), "late__") {
+	if !strings.Contains(fmt.Sprint(c.Unavailable), "{late  SecretNotMounted http}") || strings.Contains(wires(c.Tools), "late__") {
 		t.Fatalf("catalog = %+v", c)
 	}
 	mountSecret(t, filepath.Join(dir, "late"), map[string][]byte{"token": []byte("canary-late")})
@@ -234,7 +234,7 @@ func TestTT6_TT7_TT8_CredentialsReachTheSourceAndRotateWithoutARestart(t *testin
 	}
 	mountSecret(t, filepath.Join(dir, "cat"), map[string][]byte{"token": []byte("canary-tok-2")})
 	eventually(t, "cat is SecretKeyMissing", func() error {
-		if !strings.Contains(fmt.Sprint(r.catalog().Unavailable), "{cat  SecretKeyMissing}") {
+		if !strings.Contains(fmt.Sprint(r.catalog().Unavailable), "{cat  SecretKeyMissing http}") {
 			return errors.New("not yet")
 		}
 		return nil
@@ -276,7 +276,7 @@ sources:
     tools:%s
 `, mock.URL, httpTools("t")))
 	r.run()
-	if !strings.Contains(fmt.Sprint(r.catalog().Unavailable), "{cat  CAInvalid}") {
+	if !strings.Contains(fmt.Sprint(r.catalog().Unavailable), "{cat  CAInvalid http}") {
 		t.Fatalf("catalog = %+v", r.catalog())
 	}
 	writeFile(t, caFile, caPEM(mock.Server))
@@ -300,7 +300,7 @@ sources:
   - { name: half, type: mcp, url: "https://b.example", tls: { clientCertSecret: half-pair } }
 `)
 	got := fmt.Sprint(r.catalog().Unavailable)
-	if got != "[{absent  SecretNotMounted} {half  SecretKeyMissing}]" {
+	if got != "[{absent  SecretNotMounted mcp} {half  SecretKeyMissing mcp}]" {
 		t.Errorf("unavailable = %s", got)
 	}
 }

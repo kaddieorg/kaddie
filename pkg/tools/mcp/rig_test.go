@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -119,6 +120,7 @@ sources:
 	if err != nil {
 		t.Fatalf("config: %v\n%s", err, doc)
 	}
+	cfgFile.Sources = slices.DeleteFunc(cfgFile.Sources, func(s config.Source) bool { return s.Type == config.TypeGit })
 	m := registry.NewMetrics(prometheus.NewCounterVec(prometheus.CounterOpts{Name: "kaddie_tools_rejected_total"}, []string{"source", "reason"}))
 	if err := m.Register(r.prom); err != nil {
 		t.Fatal(err)

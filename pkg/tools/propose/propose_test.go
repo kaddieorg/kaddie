@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -46,19 +47,22 @@ type rig struct {
 	c     client.Client
 	d     propose.Deps
 	tools map[string]catalog.Builtin
+	dyn   *dynamicfake.FakeDynamicClient
 }
 
 type option func(*rigConfig)
 
 type rigConfig struct {
-	objs      []client.Object
-	funcs     interceptor.Funcs
-	noConfig  bool
-	expiry    time.Duration
-	now       time.Time
-	apiConfig *v1alpha1.APISettings
-	mode      v1alpha1.Mode
-	types     propose.Types
+	objs     []client.Object
+	funcs    interceptor.Funcs
+	noConfig bool
+	expiry   time.Duration
+	now      time.Time
+	mode     v1alpha1.Mode
+	types    propose.Types
+	repos    []v1alpha1.Repository
+	live     []runtime.Object
+	mark     map[string]string
 }
 
 func withObjects(o ...client.Object) option {
@@ -69,8 +73,13 @@ func withoutConfig() option           { return func(c *rigConfig) { c.noConfig =
 func withInterceptor(f interceptor.Funcs) option {
 	return func(c *rigConfig) { c.funcs = f }
 }
-func withAPIEnabled(b bool) option {
-	return func(c *rigConfig) { c.apiConfig = &v1alpha1.APISettings{Enabled: &b} }
+
+// withLive sets the objects that propose looks for ownership marks on.
+func withLive(o ...runtime.Object) option { return func(c *rigConfig) { c.live = o } }
+
+// withConfigMark puts an Argo CD tracking id on the SREConfig.
+func withConfigMark(id string) option {
+	return func(c *rigConfig) { c.mark = map[string]string{"argocd.argoproj.io/tracking-id": id} }
 }
 func withTypes(t propose.Types) option { return func(c *rigConfig) { c.types = t } }
 func withExpiry(d time.Duration, now time.Time) option {
@@ -89,18 +98,16 @@ func newRig(t *testing.T, opts ...option) *rig {
 	}
 	objs := rc.objs
 	if !rc.noConfig {
-		cfg := &v1alpha1.SREConfig{ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.SREConfigName}, Spec: v1alpha1.SREConfigSpec{Mode: rc.mode}}
-		if rc.apiConfig != nil {
-			cfg.Spec.API = *rc.apiConfig
-		}
+		cfg := &v1alpha1.SREConfig{ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.SREConfigName, Annotations: rc.mark}, Spec: v1alpha1.SREConfigSpec{Mode: rc.mode, Repositories: rc.repos}}
 		objs = append(objs, cfg)
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).WithInterceptorFuncs(rc.funcs).Build()
-	d := propose.Deps{Cluster: c, Namespace: ns, Redactor: redactor{}, Schemas: proposalschema.Vendored(), Types: rc.types, Expiry: rc.expiry}
+	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), rc.live...)
+	d := propose.Deps{Cluster: c, Namespace: ns, Redactor: redactor{}, Schemas: proposalschema.Vendored(), Types: rc.types, Dynamic: dyn, Git: fakeGit{}, GitCredentialsSecret: "kaddie-git-credentials", Expiry: rc.expiry}
 	if !rc.now.IsZero() {
 		d.Now = func() time.Time { return rc.now }
 	}
-	r := &rig{t: t, c: c, d: d, tools: map[string]catalog.Builtin{}}
+	r := &rig{t: t, c: c, d: d, dyn: dyn, tools: map[string]catalog.Builtin{}}
 	for _, b := range propose.Tools(d) {
 		r.tools[b.Def.WireName] = b
 	}
@@ -656,59 +663,6 @@ func TestPreCheckIsALiveReadEveryCall(t *testing.T) {
 func TestExecutionPausedStillAcceptsProposals(t *testing.T) {
 	r := newRig(t, withMode(v1alpha1.ModeExecutionPaused))
 	r.mustPropose(scaleArgs)
-}
-
-// T44, kaddie-tools part: with api.enabled false no Api proposal is created
-// except the single kaddie-agent-read patch.
-func TestT44_APIDisabledRefusesApiProposalsExceptTheReadRolePatch(t *testing.T) {
-	readPatch := func(extra string) string {
-		return `{"requests":[{"verb":"patch","apiVersion":"rbac.authorization.k8s.io/v1","resource":"clusterroles","name":"kaddie-agent-read","patchType":"application/json-patch+json",` +
-			`"body":"[{\"op\":\"add\",\"path\":\"/rules/-\",\"value\":{\"apiGroups\":[\"cert-manager.io\"],\"resources\":[\"certificates\"],\"verbs\":[\"get\",\"list\",\"watch\"]}}]"}` + extra + `],"justification":"I need to read certificates"}`
-	}
-	t.Run("an ordinary proposal is refused", func(t *testing.T) {
-		r := newRig(t, withAPIEnabled(false))
-		_, e := r.propose(scaleArgs)
-		if e == nil || e.Reason != api.ReasonAPIProposalsDisabled {
-			t.Fatalf("got %v, want ApiProposalsDisabled", e)
-		}
-		r.wantNothingCreated()
-	})
-	t.Run("the single read-role patch is created", func(t *testing.T) {
-		r := newRig(t, withAPIEnabled(false))
-		pc := r.mustPropose(readPatch(""))
-		if len(r.stored()) != 1 || r.stored()[0].Name != pc.Name {
-			t.Errorf("stored %d", len(r.stored()))
-		}
-	})
-	t.Run("the read-role patch plus another request is refused", func(t *testing.T) {
-		r := newRig(t, withAPIEnabled(false))
-		_, e := r.propose(readPatch(`,{"verb":"delete","apiVersion":"v1","resource":"pods","namespace":"a","name":"x"}`))
-		if e == nil || e.Reason != api.ReasonAPIProposalsDisabled {
-			t.Fatalf("got %v", e)
-		}
-	})
-	t.Run("a patch of any other ClusterRole is refused", func(t *testing.T) {
-		r := newRig(t, withAPIEnabled(false))
-		_, e := r.propose(strings.Replace(readPatch(""), "kaddie-agent-read", "cluster-admin", 1))
-		if e == nil || e.Reason != api.ReasonAPIProposalsDisabled {
-			t.Fatalf("got %v", e)
-		}
-	})
-	t.Run("the exception skips only that check: a read patch that breaks the read-role rule still needs an explanation", func(t *testing.T) {
-		r := newRig(t, withAPIEnabled(false))
-		bad := strings.Replace(readPatch(""), `[\"get\",\"list\",\"watch\"]`, `[\"*\"]`, 1)
-		_, e := r.propose(bad)
-		if e == nil || e.Reason != api.ReasonRiskExplanationRequired {
-			t.Fatalf("got %v", e)
-		}
-		if got := reasons(findingsOf(t, e)); len(got) != 1 || got[0] != "ReadRoleRule@0" {
-			t.Errorf("findings = %v", got)
-		}
-	})
-	t.Run("api.enabled true or unset accepts an ordinary proposal", func(t *testing.T) {
-		newRig(t, withAPIEnabled(true)).mustPropose(scaleArgs)
-		newRig(t).mustPropose(scaleArgs)
-	})
 }
 
 func TestAPIServerRejectionsComeBackAtOnce(t *testing.T) {

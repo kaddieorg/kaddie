@@ -247,7 +247,7 @@ func (r *adapterRig) waitRender(t *testing.T, p *v1.SREProposal, accept func(*v1
 	return got
 }
 
-func anyRender(*v1.RenderStatus) bool { return true }
+func anyRender(s *v1.RenderStatus) bool { return s.Phase != v1.RenderPhaseWaiting }
 
 // renders counts the renders this process finished.
 func (r *adapterRig) renders(t *testing.T) (n float64) {
@@ -541,9 +541,25 @@ func TestGT23_ARenderWaitsForTheGitCredential(t *testing.T) {
 		}
 		return nil
 	})
-	if got := stored(t, p).Status.Render; got != nil {
-		t.Fatalf("status.render is %+v without a credential", got)
+	waiting := r.waitRender(t, p, func(s *v1.RenderStatus) bool { return s.Phase == v1.RenderPhaseWaiting })
+	want := &v1.RenderStatus{Phase: v1.RenderPhaseWaiting, Reason: "NoGitCredential", Message: "The Secret kaddie-git-credentials has no key 127.0.0.1."}
+	if diff := cmp.Diff(want, waiting.Status.Render); diff != "" {
+		t.Fatalf("status.render without a credential (-want +got):\n%s", diff)
+	}
+	attempts := strings.Count(r.logs.String(), `"reason":"NoGitCredential"`)
+	eventually(t, "two more attempts", func() error {
+		if n := strings.Count(r.logs.String(), `"reason":"NoGitCredential"`); n < attempts+2 {
+			return fmt.Errorf("%d attempts, had %d", n, attempts)
+		}
+		return nil
+	})
+	if now := stored(t, p); now.ResourceVersion != waiting.ResourceVersion {
+		t.Errorf("the proposal was written again:\n%s", cmp.Diff(waiting, now))
 	}
 	r.setCredential(t)
-	expectRender(t, r.waitRender(t, p, anyRender), v1.RenderPhaseRendered, "")
+	got := r.waitRender(t, p, anyRender)
+	expectRender(t, got, v1.RenderPhaseRendered, "")
+	if got.Status.Render.Message != "" {
+		t.Errorf("status.render keeps the message %q", got.Status.Render.Message)
+	}
 }

@@ -356,6 +356,7 @@ describe('a change that goes through a pull request', () => {
     ['not rendered yet', {}, undefined, ['Review change', 'Dismiss']],
     ['not rendered yet while changes are paused', {}, 'ExecutionPaused', ['Review change', 'Dismiss (off)']],
     ['not rendered yet while Kaddie is halted', {}, 'Halted', ['Review change']],
+    ['waiting for a person', { render: { phase: 'Waiting', reason: 'NoGitCredential' } }, undefined, ['Review change', 'Dismiss']],
     ['in review', { render }, undefined, ['Review change', 'Dismiss']],
     ['in review while changes are paused', { render }, 'ExecutionPaused', ['Review change', 'Dismiss (off)']],
     ['in review while Kaddie is halted', { render }, 'Halted', ['Review change']],
@@ -386,6 +387,10 @@ describe('a change that goes through a pull request', () => {
   it.each([
     [{ phase: 'Unrenderable', requests: [PATCH], deployPaths: [{ name: 'eu', rendered: false, reason: 'no such chart' }] }, 'Kaddie couldn’t render this change. eu: no such chart'],
     [{ phase: 'Failed', reason: 'TooLarge' }, 'TooLarge The rendered result is too large to show.'],
+    [
+      { phase: 'Waiting', reason: 'BranchNotFound', message: 'The repository platform has no branch main.' },
+      'BranchNotFound Kaddie can’t render this change yet. The repository platform has no branch main. Create the branch, or correct the target branch in SREConfig.',
+    ],
   ])('says why there is no full render: %o', async (partly, line) => {
     renderApp({ backend: serving({ render: partly }) });
     await read();

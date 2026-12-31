@@ -1,8 +1,11 @@
 /* The stage of a change that goes through a pull request, from the live SREProposal alone. */
-import type { LiveProposal } from '../api/k8s';
+import type { LiveProposal, RenderStatus } from '../api/k8s';
 import type { IconName } from '../ui/icons';
 
 export type GitStage = 'rendering' | 'review' | 'opening' | 'notopened' | 'open' | 'merged' | 'closed' | 'dismissed' | 'expired';
+
+/** Whether a render has an outcome. One that waits has none until a person fixes what its reason names. */
+export const isRendered = (render: RenderStatus | undefined): boolean => !!render?.phase && render.phase !== 'Waiting';
 
 /** The stage of `p`, a proposal of type Git. */
 export function gitStage(p: LiveProposal, expirySeconds: number, now: number): GitStage {
@@ -15,7 +18,7 @@ export function gitStage(p: LiveProposal, expirySeconds: number, now: number): G
   // A pull request in no known state may not be acted on or linked to.
   if (approval?.phase || pr) return 'opening';
   if (expirySeconds > 0 && now >= Date.parse(p.metadata.creationTimestamp ?? '') + expirySeconds * 1000) return 'expired';
-  return render?.phase ? 'review' : 'rendering';
+  return isRendered(render) ? 'review' : 'rendering';
 }
 
 const PULL_REQUEST_STAGES = ['opening', 'notopened', 'open', 'merged', 'closed'] as const;

@@ -535,6 +535,7 @@ func TestGT11_GT40_GT41_UT30_ApproveAndDismissRefusals(t *testing.T) {
 		approve, dismiss []string
 	}{
 		"no render yet":       {nil, unchanged, []string{ReasonNotRendered}, nil},
+		"a waiting render":    {rendered(v1alpha1.RenderPhaseWaiting, treeA), unchanged, []string{ReasonNotRendered}, nil},
 		"a failed render":     {unconsumed, unchanged, []string{ReasonRenderFailed}, nil},
 		"a paused system":     {ready(), func(f *reviewKube) { f.mode = v1alpha1.ModeExecutionPaused }, []string{"ExecutionPaused"}, []string{"ExecutionPaused"}},
 		"a halted system":     {ready(), func(f *reviewKube) { f.mode = v1alpha1.ModeHalted }, []string{"Halted"}, []string{"Halted"}},
@@ -553,6 +554,9 @@ func TestGT11_GT40_GT41_UT30_ApproveAndDismissRefusals(t *testing.T) {
 			pv := answered[Preview](t, h, "preview", nil)
 			if !slices.Equal(reasons(pv.CanAct), tc.approve) || !slices.Equal(reasons(pv.Git.CanDismiss), append([]string{}, tc.dismiss...)) {
 				t.Errorf("canAct %v, canDismiss %v, want %v and %v", reasons(pv.CanAct), reasons(pv.Git.CanDismiss), tc.approve, tc.dismiss)
+			}
+			if tc.render != nil && tc.render.Phase == v1alpha1.RenderPhaseWaiting && pv.HighRisk {
+				t.Error("a waiting render is high risk")
 			}
 			if tc.render == unconsumed && (!pv.HighRisk || !strings.Contains(pv.CanAct[0].Explanation, "UnconsumedPath")) {
 				t.Errorf("highRisk %v, canAct %+v, want the failed render flagged with its reason", pv.HighRisk, pv.CanAct)

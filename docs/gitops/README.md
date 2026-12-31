@@ -84,6 +84,31 @@ A change can also edit a file outside every deploy path, such as a Kustomize
 base. Kaddie then renders the deploy paths that can read such a file, and shows
 those that do. If none reads it, the change is high risk and can't be approved.
 
+### When a render waits
+
+Some problems stop a render until a person fixes them. The proposal then shows
+`Waiting` with a reason, in kaddie-ui and in `status.render`. It can be
+dismissed but not approved. kaddie-git-adapter tries again at most a minute
+later each time, and renders the change once the problem is gone. The agent
+isn't told.
+
+| Reason | What to do |
+|---|---|
+| `NoGitCredential` | Add a key for the host to the git credentials Secret. |
+| `GitCredentialRefused` | Check the token's scopes and its user's access. |
+| `RepositoryNotFound` | Correct `url` in `SREConfig`, or give the token's user access to the repository. |
+| `BranchNotFound` | Create the branch, or correct `targetBranch` in `SREConfig`. |
+| `RepositoryURLNotSupported` | Set an `https://` address in `SREConfig`. `ssh://` isn't supported. |
+| `HostNotSupported` | Use a repository on Gitea or Forgejo. |
+| `UnregisteredRepository` | Register the repository again, or dismiss the proposal. |
+
+A proposal that already has a render keeps it. After any other failure, such as
+a git host that doesn't answer, `status.render` doesn't change. The log line
+`render not recorded, will try again` and the metric
+`kaddie_git_adapter_renders_total` with the phase `Retried` give the reason.
+
+### What a sync leaves
+
 A sync also leaves most fields that someone added by hand. See
 [What a sync does to a field added by hand](../deployment.md#what-a-sync-does-to-a-field-added-by-hand).
 

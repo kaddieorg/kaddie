@@ -2,7 +2,7 @@ package renderstep
 
 import "github.com/prometheus/client_golang/prometheus"
 
-// phaseRetried is the phase label of an attempt that recorded nothing.
+// phaseRetried is the phase label of an attempt that ended without a render.
 const phaseRetried = "Retried"
 
 // Metrics are the render step's collectors (GitOps §12.4).
@@ -17,7 +17,7 @@ func NewMetrics() *Metrics {
 	return &Metrics{
 		renders: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "kaddie_git_adapter_renders_total",
-			Help: "Renders of Git proposals by phase and reason. Retried is an attempt that recorded nothing and is repeated.",
+			Help: "Renders of Git proposals by phase and reason. Retried is an attempt that ended without a render and is repeated.",
 		}, []string{"phase", "reason"}),
 		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "kaddie_git_adapter_render_duration_seconds",

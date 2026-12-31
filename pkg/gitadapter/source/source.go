@@ -55,6 +55,9 @@ func (h *Hosts) Credential(repositoryURL string) error {
 	return nil
 }
 
+// Secret is the name of the git credentials Secret, for a message to a person.
+func (h *Hosts) Secret() string { return h.credentials.Secret() }
+
 // Open returns the git host of repo with the credential its Secret holds now.
 // It sends nothing.
 func (h *Hosts) Open(repo v1alpha1.Repository) (*gitea.Repository, error) {
@@ -63,10 +66,6 @@ func (h *Hosts) Open(repo v1alpha1.Repository) (*gitea.Repository, error) {
 	if err != nil || u.Hostname() == "" {
 		return nil, unsupported
 	}
-	credential, err := h.credentials.For(u.Hostname())
-	if err != nil {
-		return nil, HostError(err)
-	}
 	origin := strings.ToLower(u.Scheme + "://" + u.Host)
 	c := h.clients[origin]
 	if c == nil {
@@ -74,6 +73,10 @@ func (h *Hosts) Open(repo v1alpha1.Repository) (*gitea.Repository, error) {
 			return nil, unsupported
 		}
 		h.clients[origin] = c
+	}
+	credential, err := h.credentials.For(u.Hostname())
+	if err != nil {
+		return nil, HostError(err)
 	}
 	host, err := gitea.New(gitrepo.Remote{URL: u, HTTP: c.HTTPClient(h.maxBytes), Credential: credential})
 	if err != nil {

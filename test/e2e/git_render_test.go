@@ -73,20 +73,25 @@ func proposeEdits(t *testing.T, repository, base string, edits ...v1.GitEdit) *v
 	return p
 }
 
+// hasRender reports whether a render is recorded, and not only why it waits.
+func hasRender(p *v1.SREProposal) bool {
+	return p.Status.Render != nil && p.Status.Render.Phase != v1.RenderPhaseWaiting
+}
+
 func waitRender(t *testing.T, p *v1.SREProposal) *v1.RenderStatus {
 	t.Helper()
-	var got *v1.RenderStatus
 	deadline := time.Now().Add(2 * time.Minute)
-	for got == nil {
-		if got = storedProposal(t, p.Name).Status.Render; got == nil {
-			if time.Now().After(deadline) {
-				logs, _ := kubectlE("-n", systemNamespace, "logs", "-l", "app.kubernetes.io/name="+gitAdapter, "--all-containers", "--prefix", "--tail=40")
-				t.Fatalf("%s has no status.render\n%s", p.Name, logs)
-			}
-			time.Sleep(500 * time.Millisecond)
+	for {
+		got := storedProposal(t, p.Name)
+		if hasRender(got) {
+			return got.Status.Render
 		}
+		if time.Now().After(deadline) {
+			logs, _ := kubectlE("-n", systemNamespace, "logs", "-l", "app.kubernetes.io/name="+gitAdapter, "--all-containers", "--prefix", "--tail=40")
+			t.Fatalf("status.render of %s is %+v\n%s", p.Name, got.Status.Render, logs)
+		}
+		time.Sleep(500 * time.Millisecond)
 	}
-	return got
 }
 
 func expectRender(t *testing.T, got *v1.RenderStatus, phase v1.RenderPhase, reason string) {
@@ -174,13 +179,15 @@ func TestGT11_GT12_GT13_GT23_GT35_GT37_GitProposalsRenderFromARealGitHost(t *tes
 			logs, _ := kubectlE("-n", systemNamespace, "logs", "-l", "app.kubernetes.io/name="+gitAdapter, "-c", gitAdapterContainer, "--tail=-1")
 			return strings.Contains(logs, "the Secret "+gitCredentials+" has no key "+g.host)
 		})
-		if got := storedProposal(t, plain.Name).Status.Render; got != nil {
-			t.Fatalf("status.render is %+v without a credential", got)
-		}
+		waitFor(t, time.Minute, "status.render to say what is missing", func() bool {
+			got := storedProposal(t, plain.Name).Status.Render
+			return got != nil && got.Phase == v1.RenderPhaseWaiting && got.Reason == "NoGitCredential" &&
+				got.Message == "The Secret "+gitCredentials+" has no key "+g.host+"."
+		})
 	})
 	g.giveCredentials(t)
 	waitFor(t, 4*time.Minute, "the new key to make the repository renderable", func() bool {
-		return storedProposal(t, plain.Name).Status.Render != nil
+		return hasRender(storedProposal(t, plain.Name))
 	})
 
 	t.Run("requests of every tool", func(t *testing.T) {

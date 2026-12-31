@@ -234,7 +234,7 @@ func TestGT8_GT10_GT13_GT16_GT17_GT18_GT23_GT26_GT42_ApprovedGitProposalsBecomeP
 		// The kubelet takes a while to empty the mounted directory.
 		gone := proposeEdits(t, repo, base, toNodePort)
 		waitFor(t, 4*time.Minute, "a proposal that isn't rendered for lack of a credential", func() bool {
-			if storedProposal(t, gone.Name).Status.Render == nil {
+			if !hasRender(storedProposal(t, gone.Name)) {
 				logs, _ := kubectlE("-n", systemNamespace, "logs", "-l", "app.kubernetes.io/name="+gitAdapter, "-c", gitAdapterContainer, "--tail=-1")
 				return logged(logs, gone.Name, "NoGitCredential")
 			}

@@ -291,11 +291,13 @@ type RequestResult struct {
 	Message string `json:"message,omitempty"`
 }
 
-// RenderPhase is the outcome of a render.
-// +kubebuilder:validation:Enum=Rendered;Unrenderable;Failed
+// RenderPhase is the outcome of a render, or Waiting while there is none.
+// +kubebuilder:validation:Enum=Waiting;Rendered;Unrenderable;Failed
 type RenderPhase string
 
 const (
+	// RenderPhaseWaiting: nothing is rendered until a person fixes what Reason names.
+	RenderPhaseWaiting  RenderPhase = "Waiting"
 	RenderPhaseRendered RenderPhase = "Rendered"
 	// RenderPhaseUnrenderable: a tool couldn't render a deploy path.
 	RenderPhaseUnrenderable RenderPhase = "Unrenderable"
@@ -308,13 +310,19 @@ type RenderTool string
 
 // RenderStatus is what kaddie-git-adapter recorded for a Git proposal.
 type RenderStatus struct {
-	// Phase is the outcome of the render.
+	// Phase is the outcome of the render. Waiting is no outcome: the render
+	// can't start until a person fixes what reason names.
 	// +optional
 	Phase RenderPhase `json:"phase,omitempty"`
-	// Reason is a stable code such as UnconsumedPath, TooLarge or SandboxLimit.
+	// Reason is a stable code such as UnconsumedPath, TooLarge or SandboxLimit,
+	// or NoGitCredential or BranchNotFound while Waiting.
 	// +kubebuilder:validation:MaxLength=63
 	// +optional
 	Reason string `json:"reason,omitempty"`
+	// Message says what is missing while Waiting.
+	// +kubebuilder:validation:MaxLength=2048
+	// +optional
+	Message string `json:"message,omitempty"`
 	// HeadTreeSHA is the tree of baseSHA with the edits applied.
 	// +kubebuilder:validation:MaxLength=64
 	// +optional

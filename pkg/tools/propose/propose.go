@@ -126,6 +126,7 @@ const (
 		"some requests already applied, listed in its status. " +
 		"For a Git proposal `status` comes before the proposal, and a part that is missing hasn't happened yet. " +
 		"`render` is what the edits change in the cluster: its phase and reason, and how many requests each deploy path rendered. " +
+		"A Waiting render can't start until a person fixes what its message says about kaddie's setup, so don't redraft for it. " +
 		"A Failed render leaves the proposal open and high risk, and a person can't approve it: " +
 		"read its reason and the reason of each deploy path, then redraft or stop. " +
 		"`approval` is an operator's decision: ReadyForPR, or Dismissed when they declined it, and then don't propose the same edits again. " +

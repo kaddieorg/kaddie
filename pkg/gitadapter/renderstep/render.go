@@ -16,6 +16,7 @@ import (
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	"github.com/kaddieorg/kaddie/pkg/gitadapter/source"
+	"github.com/kaddieorg/kaddie/pkg/githost"
 	"github.com/kaddieorg/kaddie/pkg/gitproposal"
 	"github.com/kaddieorg/kaddie/pkg/gitproposal/gitbase"
 	"github.com/kaddieorg/kaddie/pkg/gitrepo"
@@ -195,10 +196,16 @@ func (s *Step) fetch(ctx context.Context, repo v1alpha1.Repository, baseSHA stri
 		return nil, treeError(source.HostError(err))
 	}
 	tree, err := source.FetchBase(ctx, host, tip, baseSHA, s.path(objectsDir), s.RepoBytes)
-	if err != nil {
-		return nil, treeError(err)
+	if err == nil {
+		return tree, nil
 	}
-	return tree, nil
+	// A host without Gitea's API still serves git, and answers only the
+	// question about the commit's age with an error.
+	var retry *source.Retry
+	if errors.As(err, &retry) && retry.Reason == source.GitHost && errors.Is(host.Recognize(ctx), githost.ErrOtherHost) {
+		return nil, &source.Retry{Reason: reasonHostNotSupported, Detail: githost.ErrOtherHost.Error()}
+	}
+	return nil, treeError(err)
 }
 
 // writeChanges applies changes to a checkout of the tree they were made from.

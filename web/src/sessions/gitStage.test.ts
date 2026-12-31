@@ -25,6 +25,8 @@ const cases: [what: string, status: LiveProposal['status'], stage: GitStage, age
   ['old, with no expiry configured', { render: { phase: 'Rendered' } }, 'review', 1000 * HOUR, 0],
   ['unrenderable', { render: { phase: 'Unrenderable' } }, 'review'],
   ['render failed', { render: { phase: 'Failed' } }, 'review'],
+  ['waiting for a person', { render: { phase: 'Waiting', reason: 'NoGitCredential' } }, 'rendering'],
+  ['waiting, at its expiry', { render: { phase: 'Waiting', reason: 'NoGitCredential' } }, 'expired', HOUR],
   ['unknown render phase', { render: { phase: 'Partial' } }, 'review'],
   ['render without a phase', { render: {} }, 'rendering'],
   ['no status', undefined, 'rendering'],

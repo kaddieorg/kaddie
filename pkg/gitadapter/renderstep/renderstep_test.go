@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -94,6 +95,8 @@ type rig struct {
 	mode    fixedMode
 	sandbox inProcess
 	logs    bytes.Buffer
+	// credential is the file that holds the git host's token.
+	credential string
 }
 
 // newRig is a step whose SREConfig registers the repository infra with the
@@ -105,9 +108,8 @@ func newRig(t *testing.T) *rig {
 	r.repo = r.host.Repo(t, "acme/infra.git")
 	r.repo.ServeAnyCommit()
 	credentials := t.TempDir()
-	if err := os.WriteFile(filepath.Join(credentials, "127.0.0.1"), []byte(githost.Token), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	r.credential = filepath.Join(credentials, "127.0.0.1")
+	r.setCredential(githost.Token)
 	scheme := runtime.NewScheme()
 	if err := v1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -131,6 +133,13 @@ func newRig(t *testing.T) *rig {
 		WorkDir: filepath.Join(t.TempDir(), "render"), Metrics: NewMetrics(), Log: slog.New(slog.NewJSONHandler(&r.logs, nil)),
 	})
 	return r
+}
+
+func (r *rig) setCredential(content string) {
+	r.t.Helper()
+	if err := os.WriteFile(r.credential, []byte(content), 0o600); err != nil {
+		r.t.Fatal(err)
+	}
 }
 
 const configMap = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: a}\ndata: {a: one}\n"
@@ -206,6 +215,166 @@ func expect(t *testing.T, got *v1alpha1.RenderStatus, phase v1alpha1.RenderPhase
 	t.Helper()
 	if got == nil || got.Phase != phase || got.Reason != reason {
 		t.Fatalf("recorded %+v, want %s %q", got, phase, reason)
+	}
+}
+
+// setup is a cause that only a person can fix: what breaks the setup of infra,
+// what repairs it, and what is recorded in between.
+type setup struct {
+	breaks, repairs func(*rig)
+	reason, message string
+}
+
+func brokenSetups() map[string]setup {
+	config := func(mutate func(*v1alpha1.Repository)) func(*rig) {
+		return func(r *rig) { r.configure(func(c *v1alpha1.SREConfigSpec) { mutate(&c.Repositories[0]) }) }
+	}
+	token := func(content string) func(*rig) { return func(r *rig) { r.setCredential(content) } }
+	url := func(path string) func(*rig) {
+		return func(r *rig) { config(func(e *v1alpha1.Repository) { e.URL = r.host.URL + path })(r) }
+	}
+	branch := func(name string) func(*rig) { return config(func(e *v1alpha1.Repository) { e.TargetBranch = name }) }
+	name := func(name string) func(*rig) { return config(func(e *v1alpha1.Repository) { e.Name = name }) }
+	return map[string]setup{
+		"no credential": {token(""), token(githost.Token),
+			"NoGitCredential", "The Secret kaddie-git-credentials has no key 127.0.0.1."},
+		"a wrong token": {token("wrong"), token(githost.Token),
+			"GitCredentialRefused", "The key 127.0.0.1 of the Secret kaddie-git-credentials can't be used: the git host refused the credential."},
+		"app credentials": {token(`{"appID": 1}`), token(githost.Token),
+			"GitCredentialRefused", "The key 127.0.0.1 of the Secret kaddie-git-credentials can't be used: app credentials are not supported yet."},
+		"no repository": {url("/acme/gone.git"), url("/acme/infra.git"),
+			"RepositoryNotFound", "The git host shows no repository at the url of infra in SREConfig."},
+		"no branch": {branch("gone"), branch("main"),
+			"BranchNotFound", "The repository infra has no branch gone."},
+		"an ssh URL without a credential": {config(func(e *v1alpha1.Repository) { e.URL = "ssh://git@git.example.com/acme/infra.git" }), url("/acme/infra.git"),
+			"RepositoryURLNotSupported", "The url of infra in SREConfig can't be used."},
+		"a host with another API": {func(r *rig) { r.host.Gitea = false }, func(r *rig) { r.host.Gitea = true },
+			"HostNotSupported", "The git host of infra doesn't have Gitea's API."},
+		"no entry": {name("other"), name("infra"),
+			"UnregisteredRepository", "SREConfig has no repository infra."},
+	}
+}
+
+func TestGT23_ARenderWaitsForWhatAPersonMustFix(t *testing.T) {
+	for name, tc := range brokenSetups() {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			base := r.repo.Commit("app/a.yaml", configMap)
+			r.repo.Commit("b.yaml", "b: 1\n")
+			r.propose(base, toTwo)
+			tc.breaks(r)
+			// An error makes the worker try again. A change of SREConfig does so
+			// for a missing entry.
+			attempt := func() *v1alpha1.SREProposal {
+				t.Helper()
+				if err := r.Reconcile(t.Context(), key); (err == nil) != (tc.reason == "UnregisteredRepository") {
+					t.Fatalf("Reconcile: %v", err)
+				}
+				return r.stored()
+			}
+			first := attempt()
+			want := &v1alpha1.RenderStatus{Phase: v1alpha1.RenderPhaseWaiting, Reason: tc.reason, Message: tc.message}
+			if !reflect.DeepEqual(first.Status.Render, want) {
+				t.Fatalf("recorded %+v, want %+v", first.Status.Render, want)
+			}
+			if again := attempt(); again.ResourceVersion != first.ResourceVersion {
+				t.Error("the same status was written again")
+			}
+			tc.repairs(r)
+			got := r.rendered()
+			expect(t, got, v1alpha1.RenderPhaseRendered, "")
+			if got.Message != "" || len(got.Requests) != 1 {
+				t.Errorf("recorded %+v, want a render without the message", got)
+			}
+		})
+	}
+}
+
+func TestAnotherCauseReplacesTheReasonOfAWaitingRender(t *testing.T) {
+	r := newRig(t)
+	r.RerenderOnConfigChange = false
+	r.propose(r.repo.Commit("app/a.yaml", configMap), toTwo)
+	setups := brokenSetups()
+	for _, name := range []string{"no branch", "no credential"} {
+		setups[name].breaks(r)
+		if err := r.Reconcile(t.Context(), key); err == nil {
+			t.Fatal("nothing is tried again")
+		}
+		expect(t, r.stored().Status.Render, v1alpha1.RenderPhaseWaiting, setups[name].reason)
+	}
+	// A cause that can pass by itself says nothing about the recorded one.
+	before := r.stored()
+	setups["no credential"].repairs(r)
+	r.host.Intercept = func(w http.ResponseWriter, _ *http.Request) bool {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return true
+	}
+	if err := r.Reconcile(t.Context(), key); err == nil || r.stored().ResourceVersion != before.ResourceVersion {
+		t.Errorf("Reconcile: %v, recorded %+v", err, r.stored().Status.Render)
+	}
+}
+
+func TestAWaitingRenderReplacesNoOutcome(t *testing.T) {
+	for name, tc := range brokenSetups() {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			base := r.repo.Commit("app/a.yaml", configMap)
+			r.repo.Commit("b.yaml", "b: 1\n")
+			r.propose(base, toTwo)
+			r.rendered()
+			before := r.stored()
+			tc.breaks(r)
+			// A new process renders each open proposal once more.
+			r.Step = New(r.Config)
+			_ = r.Reconcile(t.Context(), key)
+			if after := r.stored(); after.ResourceVersion != before.ResourceVersion {
+				t.Errorf("recorded %+v over a render", after.Status.Render)
+			}
+		})
+	}
+}
+
+func TestACauseThatCanPassIsNotRecorded(t *testing.T) {
+	unavailable := func(under string) func(*rig) {
+		return func(r *rig) {
+			r.host.Intercept = func(w http.ResponseWriter, req *http.Request) bool {
+				if !strings.HasPrefix(req.URL.Path, under) {
+					return false
+				}
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return true
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		breaks func(*rig)
+		reason string
+	}{
+		"a git host that answers 503": {unavailable("/"), source.GitHost},
+		"an API that answers 503":     {unavailable("/api/"), source.GitHost},
+		"no connection":               {func(r *rig) { r.host.Close() }, source.GitHost},
+		"no discovery":                {func(r *rig) { r.Discovery = fakeDiscovery{errors.New("down")} }, reasonDiscovery},
+		"no sandbox":                  {func(r *rig) { r.sandbox.before = func() error { return errors.New("down") } }, reasonSandbox},
+		"an interrupted sandbox":      {func(r *rig) { r.sandbox.before = func() error { return sandbox.ErrInterrupted } }, reasonInterrupted},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			base := r.repo.Commit("app/a.yaml", configMap)
+			r.repo.Commit("b.yaml", "b: 1\n")
+			r.propose(base, toTwo)
+			tc.breaks(r)
+			r.retries(tc.reason)
+		})
+	}
+}
+
+func TestNothingIsRecordedWhileHalted(t *testing.T) {
+	r := newRig(t)
+	r.propose(r.repo.Commit("app/a.yaml", configMap), toTwo)
+	r.mode = fixedMode(v1alpha1.ModeHalted)
+	brokenSetups()["no entry"].breaks(r)
+	if got := r.rendered(); got != nil {
+		t.Errorf("recorded %+v", got)
 	}
 }
 
@@ -319,17 +488,23 @@ func TestAnUnreadAPIGroupIsNotAnUnservedKind(t *testing.T) {
 	expect(t, r.rendered(), v1alpha1.RenderPhaseUnrenderable, "")
 }
 
-// registerPaths replaces the deploy paths of infra.
-func (r *rig) registerPaths(paths ...v1alpha1.DeployPath) {
+// configure changes the spec of SREConfig.
+func (r *rig) configure(mutate func(*v1alpha1.SREConfigSpec)) {
 	r.t.Helper()
 	var cfg v1alpha1.SREConfig
 	if err := r.Live.Get(r.t.Context(), client.ObjectKey{Name: v1alpha1.SREConfigName}, &cfg); err != nil {
 		r.t.Fatal(err)
 	}
-	cfg.Spec.Repositories[0].DeployPaths = paths
+	mutate(&cfg.Spec)
 	if err := r.Live.Update(r.t.Context(), &cfg); err != nil {
 		r.t.Fatal(err)
 	}
+}
+
+// registerPaths replaces the deploy paths of infra.
+func (r *rig) registerPaths(paths ...v1alpha1.DeployPath) {
+	r.t.Helper()
+	r.configure(func(c *v1alpha1.SREConfigSpec) { c.Repositories[0].DeployPaths = paths })
 }
 
 var app = v1alpha1.DeployPath{Name: "app", Path: "app", Tool: "Plain", Namespace: "shop"}
@@ -582,14 +757,7 @@ func (r *rig) label() {
 
 func (r *rig) setNamespace(namespace string) {
 	r.t.Helper()
-	var cfg v1alpha1.SREConfig
-	if err := r.Live.Get(r.t.Context(), client.ObjectKey{Name: v1alpha1.SREConfigName}, &cfg); err != nil {
-		r.t.Fatal(err)
-	}
-	cfg.Spec.Repositories[0].DeployPaths[0].Namespace = namespace
-	if err := r.Live.Update(r.t.Context(), &cfg); err != nil {
-		r.t.Fatal(err)
-	}
+	r.configure(func(c *v1alpha1.SREConfigSpec) { c.Repositories[0].DeployPaths[0].Namespace = namespace })
 }
 
 func TestRerenderOnConfigChangeCanBeOff(t *testing.T) {
@@ -614,11 +782,10 @@ func TestProposalsThatAreNotRendered(t *testing.T) {
 		"dismissed": func(p *v1alpha1.SREProposal) {
 			p.Status.Approval = &v1alpha1.ApprovalStatus{Phase: v1alpha1.ApprovalPhaseDismissed}
 		},
-		"with a PR":   func(p *v1alpha1.SREProposal) { p.Status.PR = &v1alpha1.PRStatus{Number: &number} },
-		"not pushed":  func(p *v1alpha1.SREProposal) { p.Status.PushFailure = &v1alpha1.PushFailure{} },
-		"expired":     func(p *v1alpha1.SREProposal) { p.CreationTimestamp = metav1.NewTime(time.Now().Add(-2 * time.Hour)) },
-		"an Api one":  func(p *v1alpha1.SREProposal) { p.Spec.Type, p.Spec.Git = v1alpha1.ProposalTypeAPI, nil },
-		"other entry": func(p *v1alpha1.SREProposal) { p.Spec.Git.Repository = "gone" },
+		"with a PR":  func(p *v1alpha1.SREProposal) { p.Status.PR = &v1alpha1.PRStatus{Number: &number} },
+		"not pushed": func(p *v1alpha1.SREProposal) { p.Status.PushFailure = &v1alpha1.PushFailure{} },
+		"expired":    func(p *v1alpha1.SREProposal) { p.CreationTimestamp = metav1.NewTime(time.Now().Add(-2 * time.Hour)) },
+		"an Api one": func(p *v1alpha1.SREProposal) { p.Spec.Type, p.Spec.Git = v1alpha1.ProposalTypeAPI, nil },
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)

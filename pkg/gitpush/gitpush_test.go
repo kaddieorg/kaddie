@@ -708,6 +708,11 @@ func TestAProposalThatWillNotBePushedDoesntWaitForTheCredential(t *testing.T) {
 		"expired": func(r *rig) { r.config.Expiry = time.Nanosecond },
 		"halted":  func(r *rig) { r.setConfig(func(s *v1alpha1.SREConfigSpec) { s.Mode = v1alpha1.ModeHalted }) },
 		"paused":  func(r *rig) { r.setConfig(func(s *v1alpha1.SREConfigSpec) { s.Mode = v1alpha1.ModeExecutionPaused }) },
+		"paused, at an ssh URL": func(r *rig) {
+			r.setConfig(func(s *v1alpha1.SREConfigSpec) {
+				s.Mode, s.Repositories[0].URL = v1alpha1.ModeExecutionPaused, "ssh://git@git.example.com/acme/infra.git"
+			})
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)

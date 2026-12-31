@@ -11,6 +11,8 @@ const SYSTEM_NAMESPACE = 'kaddie-system';
 export interface RenderStatus {
   phase?: string;
   reason?: string;
+  /** What is missing while the phase is Waiting. */
+  message?: string;
   headTreeSHA?: string;
   renderedAt?: string;
   deployPaths?: RenderedDeployPath[];

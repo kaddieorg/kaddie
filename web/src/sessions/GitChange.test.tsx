@@ -120,6 +120,23 @@ it('waits for the render with nothing to approve', async () => {
   expect(within(card).getAllByRole('button').map((b) => b.textContent)).toEqual(['Dismiss']);
 });
 
+it.each<[string, string | undefined, string]>([
+  ['NoGitCredential', 'The Secret git-tokens has no key git.example.com.', 'The Secret git-tokens has no key git.example.com. Add a token for the git host to the git credentials Secret.'],
+  ['GitCredentialRefused', undefined, 'Check the token’s scopes and its user’s access.'],
+  ['RepositoryNotFound', undefined, 'Correct the address in SREConfig, or give the token’s user access to the repository.'],
+  ['BranchNotFound', undefined, 'Create the branch, or correct the target branch in SREConfig.'],
+  ['RepositoryURLNotSupported', undefined, 'Set an https address in SREConfig.'],
+  ['HostNotSupported', undefined, 'Kaddie works with Gitea and Forgejo. Move the repository to such a host.'],
+  ['UnregisteredRepository', undefined, 'Register the repository again, or dismiss this change.'],
+  ['Later', 'Something is missing.', 'Something is missing.'],
+])('says what a render waits for, with nothing to approve: %s', async (reason, message, line) => {
+  const { card } = await review({ status: { render: { phase: 'Waiting', reason, ...(message ? { message } : {}) } } });
+  expect(card.querySelector('.kube')?.textContent).toBe(`${reason} Kaddie can’t render this change yet. ${line}`);
+  expect(within(card).queryByRole('status')).toBeNull();
+  expect(card.textContent).not.toContain('Nothing changes in the cluster.');
+  expect(within(card).getAllByRole('button').map((b) => b.textContent)).toEqual(['Dismiss']);
+});
+
 it('is no access request when part of it was not rendered', async () => {
   const pods = { apiGroups: [''], resources: ['pods'], verbs: ['get', 'list', 'watch'] };
   const role = request({

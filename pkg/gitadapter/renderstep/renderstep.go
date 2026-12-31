@@ -140,15 +140,17 @@ func (s *Step) Reconcile(ctx context.Context, key types.NamespacedName) (err err
 		return err
 	}
 	if repo == nil {
+		// A change of SREConfig brings the proposal here again.
 		log.Info("not rendered", "reason", string(gitproposal.UnregisteredRepository))
-		return nil
+		_, err := s.record(ctx, &p, unregistered(p.Spec.Git.Repository), inputsOf(nil, p.Spec.Git))
+		return err
 	}
 	known := s.known[key]
 	if inputs := inputsOf(repo, p.Spec.Git); known == nil || known.uid != p.UID || known.inputs != inputs {
 		known = &progress{uid: p.UID, inputs: inputs}
 		s.known[key] = known
 	}
-	if p.Status.Render != nil && (known.done || !s.RerenderOnConfigChange) {
+	if hasRender(&p) && (known.done || !s.RerenderOnConfigChange) {
 		return nil
 	}
 
@@ -157,6 +159,14 @@ func (s *Step) Reconcile(ctx context.Context, key types.NamespacedName) (err err
 		return nil
 	}
 	if err != nil {
+		var retry *source.Retry
+		if errors.As(err, &retry) {
+			if waiting := waitingFor(retry, *repo, s.Hosts.Secret()); waiting != nil {
+				if _, err := s.record(ctx, &p, *waiting, known.inputs); err != nil {
+					return err
+				}
+			}
+		}
 		return err
 	}
 	known.interruptions = 0
@@ -189,8 +199,11 @@ func (s *Step) repository(ctx context.Context, g *v1alpha1.GitProposal) (*v1alph
 }
 
 // inputsOf identifies what a render depends on besides the proposal's spec,
-// which can't change.
+// which can't change. It is zero without a registered repository.
 func inputsOf(repo *v1alpha1.Repository, g *v1alpha1.GitProposal) [sha256.Size]byte {
+	if repo == nil {
+		return [sha256.Size]byte{}
+	}
 	paths, _ := toRender(repo.DeployPaths, g.Edits)
 	used := v1alpha1.Repository{URL: repo.URL, TargetBranch: repo.TargetBranch, DeployPaths: paths}
 	encoded, _ := json.Marshal(used) // Strings only, so it can't fail.
@@ -218,8 +231,14 @@ const (
 	outcomeDropped = "dropped"
 )
 
+// hasRender reports whether status.render of p holds the outcome of a render.
+func hasRender(p *v1alpha1.SREProposal) bool {
+	return p.Status.Render != nil && p.Status.Render.Phase != v1alpha1.RenderPhaseWaiting
+}
+
 // record writes status to status.render of p, as it was read before the
-// render, unless p has been decided on since.
+// render, unless p has been decided on since. Waiting replaces no outcome: an
+// operator can still review the last render while the next one can't start.
 func (s *Step) record(ctx context.Context, p *v1alpha1.SREProposal, status v1alpha1.RenderStatus, inputs [sha256.Size]byte) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()
@@ -232,7 +251,10 @@ func (s *Step) record(ctx context.Context, p *v1alpha1.SREProposal, status v1alp
 		if err != nil {
 			return "", err
 		}
-		if repo == nil || inputsOf(repo, p.Spec.Git) != inputs {
+		if inputsOf(repo, p.Spec.Git) != inputs {
+			return outcomeDropped, nil
+		}
+		if status.Phase == v1alpha1.RenderPhaseWaiting && hasRender(p) {
 			return outcomeDropped, nil
 		}
 		if sameRender(p.Status.Render, status) {

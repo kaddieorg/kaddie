@@ -28,7 +28,7 @@ import {
 } from './changeWords';
 import { changeRequest, renderedFields, requestFields, type LiveRead } from './fields';
 import type { GitEdit } from './GitEdits';
-import { GIT_STAGES, gitStage, isApproved, type GitStage } from './gitStage';
+import { GIT_STAGES, gitStage, isApproved, isRendered, type GitStage } from './gitStage';
 import { momentOf, type Moment } from './time';
 
 /* ---------- What happened to a change ---------- */
@@ -398,7 +398,9 @@ function gitBlock(input: ChangeInput, view: ProposalView): GitBlock {
   const by = stage === 'expired' ? EXPIRED : !who ? null : approved ? `Approved by ${who} for a pull request.` : stage === 'dismissed' ? dismissedBy(who) : null;
   const waiting = isWaiting(stage);
   const { strip, icon, tone } = approved ? ({ strip: 'Change approved', icon: 'check', tone: 'ok' } as const) : waiting ? openStrip(view) : GIT_STAGES[stage];
-  const problem = render?.phase ? renderProblem(render) : null;
+  const rendered = isRendered(render);
+  // What a render waits for no longer matters once the change is decided on or expired.
+  const problem = render?.phase && (rendered || stage === 'rendering') ? renderProblem(render) : null;
   return {
     state: 'git',
     stage,
@@ -413,7 +415,7 @@ function gitBlock(input: ChangeInput, view: ProposalView): GitBlock {
     risk: (waiting && explanations(preview ? preview.reasons : view.static)) || null,
     access: accessOf(view),
     repository: p.spec.git?.repository ?? '',
-    render: problem ? { state: 'problem', ...problem } : render?.phase ? { state: 'done' } : stage === 'rendering' ? { state: 'working' } : null,
+    render: problem ? { state: 'problem', ...problem } : rendered ? { state: 'done' } : stage === 'rendering' ? { state: 'working' } : null,
     requests: views,
     count: countOf(views),
     review: waiting ? gitReview(p, stage, preview, views, problem) : null,

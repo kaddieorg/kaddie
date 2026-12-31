@@ -168,9 +168,21 @@ const RENDER_FAILED: Record<string, string> = {
   SandboxLimit: 'Rendering hit a limit of its sandbox.',
 };
 
+/** What to do about each reason of a render that waits (pkg/gitadapter/renderstep). */
+const RENDER_WAITS: ReadonlyMap<string, string> = new Map([
+  ['NoGitCredential', 'Add a token for the git host to the git credentials Secret.'],
+  ['GitCredentialRefused', 'Check the token’s scopes and its user’s access.'],
+  ['RepositoryNotFound', 'Correct the address in SREConfig, or give the token’s user access to the repository.'],
+  ['BranchNotFound', 'Create the branch, or correct the target branch in SREConfig.'],
+  ['RepositoryURLNotSupported', 'Set an https address in SREConfig.'],
+  ['HostNotSupported', 'Kaddie works with Gitea and Forgejo. Move the repository to such a host.'],
+  ['UnregisteredRepository', 'Register the repository again, or dismiss this change.'],
+]);
+
 /** Why a render does not say everything the change does. `lead` is a reason code, drawn bold, or empty. */
-export function renderProblem({ phase, reason = '', deployPaths = [] }: RenderStatus): { lead: string; text: string } | null {
+export function renderProblem({ phase, reason = '', message, deployPaths = [] }: RenderStatus): { lead: string; text: string } | null {
   if (phase === 'Rendered') return null;
+  if (phase === 'Waiting') return { lead: reason, text: ['Kaddie can’t render this change yet.', message, RENDER_WAITS.get(reason)].filter(Boolean).join(' ') };
   const errors = deployPaths.filter((d) => d.rendered === false).map((d) => `${d.name ?? ''}: ${(d.reason ?? '').replace(/\.$/, '')}`);
   const [lead, text] = phase === 'Unrenderable' ? ['', 'Kaddie couldn’t render this change.'] : [reason, RENDER_FAILED[reason] ?? 'Rendering this change failed.'];
   return { lead, text: [text, errors.join('. ')].filter(Boolean).join(' ') };

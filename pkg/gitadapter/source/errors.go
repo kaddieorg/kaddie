@@ -27,8 +27,8 @@ const (
 	Internal           = "Internal"
 )
 
-// Retry ends an attempt that is worth repeating. Nothing is recorded for it:
-// it says nothing about the proposal, and goes away without it.
+// Retry ends an attempt that is worth repeating. It says nothing about the
+// proposal, and goes away without it.
 type Retry struct {
 	Reason string
 	// Detail goes to the log, so it never holds text that a repository, a

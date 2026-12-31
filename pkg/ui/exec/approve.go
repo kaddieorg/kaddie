@@ -240,7 +240,7 @@ func renderRefusals(render *v1alpha1.RenderStatus) []Refusal {
 	switch {
 	case render != nil && render.Phase == v1alpha1.RenderPhaseFailed:
 		return []Refusal{{ReasonRenderFailed, "The change could not be rendered (" + render.Reason + "), so what it does to the cluster is unknown and it can't be approved."}}
-	case render == nil || render.Phase == "" || render.HeadTreeSHA == "":
+	case render == nil || render.Phase == "" || render.Phase == v1alpha1.RenderPhaseWaiting || render.HeadTreeSHA == "":
 		return []Refusal{{ReasonNotRendered, "The change is not rendered yet. It can be approved once kaddie-git-adapter has rendered it."}}
 	}
 	return nil

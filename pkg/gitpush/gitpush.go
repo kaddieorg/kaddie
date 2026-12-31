@@ -259,7 +259,7 @@ func (s *Step) attempt(ctx context.Context, in *inputs, k *progress, log *slog.L
 			return false, err
 		}
 		switch {
-		case retry.Reason == reasonHostNotSupported && refusal != "":
+		case (retry.Reason == reasonHostNotSupported || retry.Reason == source.URLNotSupported) && refusal != "":
 			// No pull request was opened there.
 			return true, nil
 		case retry.Reason == reasonHostNotSupported:

@@ -484,16 +484,24 @@ spec:
                       applied.
                     maxLength: 64
                     type: string
+                  message:
+                    description: Message says what is missing while Waiting.
+                    maxLength: 2048
+                    type: string
                   phase:
-                    description: Phase is the outcome of the render.
+                    description: |-
+                      Phase is the outcome of the render. Waiting is no outcome: the render
+                      can't start until a person fixes what reason names.
                     enum:
+                    - Waiting
                     - Rendered
                     - Unrenderable
                     - Failed
                     type: string
                   reason:
-                    description: Reason is a stable code such as UnconsumedPath, TooLarge
-                      or SandboxLimit.
+                    description: |-
+                      Reason is a stable code such as UnconsumedPath, TooLarge or SandboxLimit,
+                      or NoGitCredential or BranchNotFound while Waiting.
                     maxLength: 63
                     type: string
                   renderedAt:

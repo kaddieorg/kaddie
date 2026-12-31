@@ -283,7 +283,8 @@ Secret: a copy of the token would still work.
 
 **Effect:** Nothing can push or open a pull request with the token. kaddie-tools
 uses the same token, so the agent can no longer read the repositories, and new
-Git proposals aren't rendered. Pull requests that are open stay open, because
+Git proposals aren't rendered: they show `Waiting` with the reason
+`GitCredentialRefused`. Pull requests that are open stay open, because
 kaddie-git-adapter can't close them. Close them by hand.
 
 **Check:** The kaddie-git-adapter log shows `GitCredentialRefused`.

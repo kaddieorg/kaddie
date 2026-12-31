@@ -135,8 +135,9 @@ spec:
                 render:
                   type: object
                   properties:
-                    phase: { type: string, enum: [Rendered, Unrenderable, Failed] }
+                    phase: { type: string, enum: [Waiting, Rendered, Unrenderable, Failed] }
                     reason: { type: string, maxLength: 63 }
+                    message: { type: string, maxLength: 2048 }
                     headTreeSHA: { type: string, maxLength: 64 }
                     rendererVersion: { type: string, maxLength: 63 }
                     renderedAt: { type: string, format: date-time }

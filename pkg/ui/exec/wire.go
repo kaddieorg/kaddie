@@ -124,7 +124,7 @@ type Preview struct {
 // It comes from status.render and the viewer's reads: nothing built from a
 // rendered request is sent, not even a dry run (GitOps §8.4).
 type GitPreview struct {
-	// Render is status.render as evaluated, absent before the first render.
+	// Render is status.render as evaluated, absent before the first attempt.
 	Render *v1alpha1.RenderStatus `json:"render,omitempty"`
 	// Requests has one entry for each of Render.Requests.
 	Requests []RenderedPreview `json:"requests"`

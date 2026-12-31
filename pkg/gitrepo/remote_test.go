@@ -446,7 +446,7 @@ func TestDo_SendsTheCredentialToTheRepositorysHostOnly(t *testing.T) {
 		}
 		return nil
 	}
-	if err := do(h.URL + "/api/v1/version"); err != nil {
+	if err := do(h.URL + "/api/v1/user"); err != nil {
 		t.Error(err)
 	}
 	var hits atomic.Int32

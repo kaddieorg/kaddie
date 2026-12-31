@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -330,12 +331,14 @@ func TestGT10_GT16_GT17_AnApprovedProposalBecomesOneCommitAndOnePullRequest(t *t
 	if got := r.branches(); len(got) != 1 || r.repo.Git("rev-parse", "main") != tip {
 		t.Errorf("branches %q, want one new branch, and main where it was", got)
 	}
+	// Raw dates, because git versions differ in how they write a UTC ISO date.
+	at := strconv.FormatInt(approvedAt.Unix(), 10) + " +0000"
 	want := strings.Join([]string{
-		base, tree, "2026-12-01T10:30:00+00:00", "2026-12-01T10:30:00+00:00",
+		base, tree, at, at,
 		"[kaddie-agent] infra: 3 file(s) (proposal 0b5c2c9e)", "",
 		"Kaddie-Proposal: " + uid, "Kaddie-Session: ses-1", "Kaddie-Base: " + base, "Kaddie-Approved-By: alice@example.com",
 	}, "\n")
-	if diff := cmp.Diff(want, r.repo.Git("show", "-s", "--date=iso-strict", "--format=%P%n%T%n%aI%n%cI%n%B", head)); diff != "" {
+	if diff := cmp.Diff(want, r.repo.Git("show", "-s", "--date=raw", "--format=%P%n%T%n%ad%n%cd%n%B", head)); diff != "" {
 		t.Errorf("the commit (-want +got):\n%s", diff)
 	}
 	if got := strings.Fields(r.repo.Git("show", "-s", "--format=%(trailers:key=Kaddie-Approved-By,valueonly)", head)); len(got) != 1 || got[0] != "alice@example.com" {

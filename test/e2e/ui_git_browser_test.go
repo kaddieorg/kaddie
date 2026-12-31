@@ -30,7 +30,7 @@ func TestUT29_UT30_GT39_GT40_GT41_ReviewOfAGitChangeInTheBrowser(t *testing.T) {
 		newFile("chart/Chart.yaml", "apiVersion: v2\nname: shop\nversion: 0.1.0\n"),
 		newFile(values, tag+"\n"),
 		newFile("chart/templates/web.yaml", "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web}\nspec:\n  replicas: 0\n  selector: {matchLabels: {app: web}}\n"+
-			"  template:\n    metadata: {labels: {app: web}}\n    spec:\n      containers:\n        - {name: web, image: \"busybox:{{ .Values.tag }}\"}\n"))
+			"  template:\n    metadata: {labels: {app: web}}\n    spec:\n      containers:\n        - {name: web, image: \"busybox:{{ .Values.tag }}\", args: [sleep, \"3600\"]}\n"))
 	g.token = g.bot(t, repo)
 	g.giveCredentials(t)
 	st := installUIStack(t, stackOption{helm: gitAdapterValues(t, g), rollouts: []string{gitAdapter}})
@@ -42,7 +42,7 @@ func TestUT29_UT30_GT39_GT40_GT41_ReviewOfAGitChangeInTheBrowser(t *testing.T) {
 	if err := admin.Create(ctx, &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: ns}, Spec: appsv1.DeploymentSpec{
 		Replicas: ptrOf(int32(0)), Selector: &metav1.LabelSelector{MatchLabels: labels},
 		Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}, Spec: corev1.PodSpec{Containers: []corev1.Container{
-			{Name: "web", Image: "busybox:1.36", Env: []corev1.EnvVar{{Name: "HOTFIX", Value: "on"}}}}}}}}); err != nil {
+			{Name: "web", Image: "busybox:1.36", Args: []string{"sleep", "3600", "--hotfix"}}}}}}}); err != nil {
 		t.Fatal(err)
 	}
 

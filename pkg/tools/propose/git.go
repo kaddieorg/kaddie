@@ -26,8 +26,8 @@ func proposeGitDescription() string {
 		"`baseSHA` is the commit you read the files at: the tipSHA of list_repo_files. If the target branch has moved since, the call is refused and names the new tip. " +
 		"`edits` is 1 to 20 file changes, one per path. Edit replaces `oldText`, which must occur exactly once in the file, with `newText`. " +
 		"Create writes a new file with `content`. Delete removes a file. Each text is at most 64 KiB. The call is refused when an edit doesn't apply. " +
-		"A file outside every deploy path can be reviewed only if rendering a deploy path reads it, such as a Kustomize base or a values file that extraArgs names. " +
-		"Otherwise the render is Failed with UnconsumedPath, and a person can't approve the proposal. " +
+		"The review shows what an edit outside every deploy path does only if rendering a deploy path reads the file, such as a Kustomize base or a values file that extraArgs names. " +
+		"Otherwise the render is Unrenderable with UnconsumedPath and the proposal is high risk: a person can approve it, but without seeing what that edit does. " +
 		"Some edits are flagged high risk: a change to a chart dependency or a remote Kustomize source, an encrypted file, a symlink or a submodule, " +
 		"text with a `<redacted:` placeholder or an invisible character, created content that is not valid YAML or JSON in a file other than `.md`, " +
 		"a manifest that declares a change get_protections lists, and any edit to these paths: " + strings.Join(gitproposal.HighRiskPaths(), ", ") + ". " +

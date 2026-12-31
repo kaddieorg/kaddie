@@ -218,7 +218,7 @@ func decideApprove(req ApproveRequest, fresh *Preview) (verdict, []Refusal) {
 	}
 	if render.Phase == v1alpha1.RenderPhaseUnrenderable && !req.ConfirmUnrenderable {
 		missing = append(missing, Refusal{ReasonNeedsUnrenderableConfirmation,
-			"At least one deploy path could not be rendered, so part of what the change does is unknown. Confirm that before a pull request is opened."})
+			"The render doesn't show everything the change does. Confirm that before a pull request is opened."})
 	}
 	if fresh.Git.LiveDiffers > 0 && !req.ConfirmLiveDiffers {
 		missing = append(missing, Refusal{ReasonNeedsLiveConfirmation,

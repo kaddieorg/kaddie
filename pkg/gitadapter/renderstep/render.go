@@ -82,7 +82,7 @@ func (s *Step) render(ctx context.Context, p *v1alpha1.SREProposal, repo v1alpha
 		return v1alpha1.RenderStatus{}, &source.Retry{Reason: source.Internal}
 	}
 	if status.Phase != v1alpha1.RenderPhaseFailed && slices.ContainsFunc(outside, func(e v1alpha1.GitEdit) bool { return !consumed(e, results) }) {
-		status = preview.Fail(status, string(gitproposal.UnconsumedPath))
+		status.Phase, status.Reason = v1alpha1.RenderPhaseUnrenderable, string(gitproposal.UnconsumedPath)
 	}
 	if status.Reason == "" {
 		status.Reason = finding

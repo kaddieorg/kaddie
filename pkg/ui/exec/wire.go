@@ -47,7 +47,7 @@ const (
 	// ReasonNotRendered: kaddie-git-adapter has recorded no render yet.
 	ReasonNotRendered  = "NotRendered"
 	ReasonRenderFailed = "RenderFailed"
-	// ReasonNeedsUnrenderableConfirmation: a deploy path is Unrenderable.
+	// ReasonNeedsUnrenderableConfirmation: the render is Unrenderable.
 	ReasonNeedsUnrenderableConfirmation = "NeedsUnrenderableConfirmation"
 	// ReasonNeedsLiveConfirmation: a rendered request differs from the live
 	// object in a way LiveComparison.Differs reports.

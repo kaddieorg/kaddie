@@ -248,9 +248,9 @@ func TestGT11_GT12_GT13_GT23_GT35_GT37_GitProposalsRenderFromARealGitHost(t *tes
 
 	t.Run("an edit no deploy path consumes", func(t *testing.T) {
 		got := waitRender(t, proposeEdits(t, "helm", bases["helm"], fileCreate("docs/notes.md", "notes\n"), fileEdit("chart/values-prod.yaml", "replicas: 3", "replicas: 7")))
-		expectRender(t, got, v1.RenderPhaseFailed, "UnconsumedPath")
-		if got.HeadTreeSHA == "" || len(got.Requests) != 0 {
-			t.Errorf("status.render is %+v, want a headTreeSHA and no requests", got)
+		expectRender(t, got, v1.RenderPhaseUnrenderable, "UnconsumedPath")
+		if want := []string{`0 chart patch apps/v1 deployments shop/web {"spec":{"replicas":7}}`}; got.HeadTreeSHA == "" || !slices.Equal(renderedRequests(got), want) {
+			t.Errorf("headTreeSHA %q, requests %q, want %q", got.HeadTreeSHA, renderedRequests(got), want)
 		}
 	})
 

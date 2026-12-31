@@ -524,8 +524,8 @@ func TestGT41_UT30_ApproveRecordsTheViewerAndTheTreeTheySaw(t *testing.T) {
 func TestGT11_GT40_GT41_UT30_ApproveAndDismissRefusals(t *testing.T) {
 	ready := func() *v1alpha1.RenderStatus { return rendered(v1alpha1.RenderPhaseRendered, treeA) }
 	unchanged := func(*reviewKube) {}
-	unconsumed := rendered(v1alpha1.RenderPhaseFailed, treeA)
-	unconsumed.Reason = "UnconsumedPath"
+	failed := rendered(v1alpha1.RenderPhaseFailed, treeA)
+	failed.Reason = "TooLarge"
 	status := func(change func(*v1alpha1.SREProposalStatus)) func(*reviewKube) {
 		return func(f *reviewKube) { change(&f.p.Status) }
 	}
@@ -536,7 +536,7 @@ func TestGT11_GT40_GT41_UT30_ApproveAndDismissRefusals(t *testing.T) {
 	}{
 		"no render yet":       {nil, unchanged, []string{ReasonNotRendered}, nil},
 		"a waiting render":    {rendered(v1alpha1.RenderPhaseWaiting, treeA), unchanged, []string{ReasonNotRendered}, nil},
-		"a failed render":     {unconsumed, unchanged, []string{ReasonRenderFailed}, nil},
+		"a failed render":     {failed, unchanged, []string{ReasonRenderFailed}, nil},
 		"a paused system":     {ready(), func(f *reviewKube) { f.mode = v1alpha1.ModeExecutionPaused }, []string{"ExecutionPaused"}, []string{"ExecutionPaused"}},
 		"a halted system":     {ready(), func(f *reviewKube) { f.mode = v1alpha1.ModeHalted }, []string{"Halted"}, []string{"Halted"}},
 		"no permission":       {ready(), func(f *reviewKube) { f.mayDecide = false }, []string{ReasonNotPermitted}, []string{ReasonNotPermitted}},
@@ -558,7 +558,7 @@ func TestGT11_GT40_GT41_UT30_ApproveAndDismissRefusals(t *testing.T) {
 			if tc.render != nil && tc.render.Phase == v1alpha1.RenderPhaseWaiting && pv.HighRisk {
 				t.Error("a waiting render is high risk")
 			}
-			if tc.render == unconsumed && (!pv.HighRisk || !strings.Contains(pv.CanAct[0].Explanation, "UnconsumedPath")) {
+			if tc.render == failed && (!pv.HighRisk || !strings.Contains(pv.CanAct[0].Explanation, "TooLarge")) {
 				t.Errorf("highRisk %v, canAct %+v, want the failed render flagged with its reason", pv.HighRisk, pv.CanAct)
 			}
 			got := answered[ApproveResponse](t, h, "approve", confirmingAll(ApproveRequest{UID: pv.UID, PreviewHash: pv.PreviewHash, HeadTreeSHA: treeA}))
@@ -606,6 +606,31 @@ func TestGT37_GT41_UT30_WhatNeedsAConfirmation(t *testing.T) {
 	}
 	if testutil.ToFloat64(m.GitApprovals.WithLabelValues("ReadyForPR", "high")) != 1 || testutil.ToFloat64(m.HighRiskConfirmation.WithLabelValues("Git", "ReadyForPR")) != 1 {
 		t.Error("the confirmed high-risk approval was not counted")
+	}
+}
+
+func TestGT11_GT41_AnUnconsumedEditIsApprovedAsHighRisk(t *testing.T) {
+	render := rendered(v1alpha1.RenderPhaseUnrenderable, treeA, configMapPatch)
+	f, m, h := reviewing(render)
+	f.live[configMapPath] = liveConfigMap
+	if pv := answered[Preview](t, h, "preview", nil); pv.HighRisk || len(pv.Reasons) != 0 {
+		t.Errorf("without the reason: highRisk %v, reasons %+v, want no risk of its own", pv.HighRisk, pv.Reasons)
+	}
+
+	render.Reason = "UnconsumedPath"
+	pv := answered[Preview](t, h, "preview", nil)
+	if len(pv.CanAct) != 0 || !pv.HighRisk || len(pv.Reasons) != 1 || pv.Reasons[0].Reason != "UnconsumedPath" || pv.Reasons[0].Explanation == "" || len(pv.Git.Requests) != 1 {
+		t.Fatalf("canAct %+v, highRisk %v, reasons %+v, %d requests", pv.CanAct, pv.HighRisk, pv.Reasons, len(pv.Git.Requests))
+	}
+	if got := answered[ApproveResponse](t, h, "approve", approvalOf(pv)); got.Result != ResultRefused ||
+		!slices.Equal(reasons(got.Refusals), []string{ReasonNeedsConfirmation, ReasonNeedsUnrenderableConfirmation}) || f.p.Status.Approval != nil {
+		t.Errorf("without a confirmation: %+v", got)
+	}
+	if got := answered[ApproveResponse](t, h, "approve", confirmingAll(approvalOf(pv))); got.Result != ResultApproved {
+		t.Errorf("with both confirmations: %+v", got)
+	}
+	if n := testutil.ToFloat64(m.GitApprovals.WithLabelValues("ReadyForPR", "high")); n != 1 {
+		t.Errorf("kaddie_ui_git_approvals_total{ReadyForPR,high} = %v, want 1", n)
 	}
 }
 

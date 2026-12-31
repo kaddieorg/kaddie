@@ -299,7 +299,8 @@ const (
 	// RenderPhaseWaiting: nothing is rendered until a person fixes what Reason names.
 	RenderPhaseWaiting  RenderPhase = "Waiting"
 	RenderPhaseRendered RenderPhase = "Rendered"
-	// RenderPhaseUnrenderable: a tool couldn't render a deploy path.
+	// RenderPhaseUnrenderable: a tool couldn't render a deploy path, or no
+	// deploy path used an edited file (UnconsumedPath).
 	RenderPhaseUnrenderable RenderPhase = "Unrenderable"
 	RenderPhaseFailed       RenderPhase = "Failed"
 )

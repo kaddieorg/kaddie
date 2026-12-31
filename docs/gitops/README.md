@@ -82,7 +82,9 @@ reconciler will do, and it can be wrong. See
 
 A change can also edit a file outside every deploy path, such as a Kustomize
 base. Kaddie then renders the deploy paths that can read such a file, and shows
-those that do. If none reads it, the change is high risk and can't be approved.
+those that do. If none reads it, what that edit does is unknown. The proposal
+shows `Unrenderable` with the reason `UnconsumedPath` and is high risk. An
+operator can approve it after confirming that.
 
 ### When a render waits
 

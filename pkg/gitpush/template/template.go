@@ -81,6 +81,9 @@ func writeRender(b *strings.Builder, r *v1alpha1.RenderStatus, baseSHA string) {
 	}
 	fmt.Fprintf(b, "\n## Render preview\n\nA preview against the base commit %s, not what a merge will do.\n\n", code(baseSHA))
 	fmt.Fprintf(b, "- Phase: %s\n- Renderer: %s\n", code(string(r.Phase)), code(r.RendererVersion))
+	if r.Reason == string(gitproposal.UnconsumedPath) {
+		fmt.Fprintf(b, "- High risk (%s): at least one edited file was used by no deploy path that rendered, so what it does to the cluster is unknown.\n", gitproposal.UnconsumedPath)
+	}
 	for _, d := range r.DeployPaths {
 		if d.Rendered == nil || !*d.Rendered {
 			fmt.Fprintf(b, "- Deploy path %s: not rendered\n", code(d.Name))

@@ -72,12 +72,12 @@ func Status(status v1alpha1.RenderStatus, outcomes []Outcome, limits Limits) (v1
 	if failed == "" {
 		return status, nil
 	}
-	return Fail(status, failed), nil
+	return fail(status, failed), nil
 }
 
-// Fail makes a completed status Failed for reason. The deploy paths stay, with
+// fail makes a completed status Failed for reason. The deploy paths stay, with
 // the error of each that has one.
-func Fail(status v1alpha1.RenderStatus, reason string) v1alpha1.RenderStatus {
+func fail(status v1alpha1.RenderStatus, reason string) v1alpha1.RenderStatus {
 	status.Phase, status.Reason, status.Requests = v1alpha1.RenderPhaseFailed, reason, nil
 	status.DeployPaths = slices.Clone(status.DeployPaths[:min(len(status.DeployPaths), MaxDeployPaths)])
 	for i := range status.DeployPaths {

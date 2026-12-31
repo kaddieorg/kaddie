@@ -65,6 +65,18 @@ func TestGT18_ThePullRequestReadsAsSpecified(t *testing.T) {
 	}
 }
 
+func TestThePullRequestSaysThatAnEditWasUnconsumed(t *testing.T) {
+	const line = "- High risk (UnconsumedPath): at least one edited file was used by no deploy path"
+	p := proposal()
+	if _, body := template.PullRequest(p, nil); strings.Contains(body, line) {
+		t.Errorf("a deploy path that didn't render is called an unconsumed edit:\n%s", body)
+	}
+	p.Status.Render.Reason = string(gitproposal.UnconsumedPath)
+	if _, body := template.PullRequest(p, nil); !strings.Contains(body, line) {
+		t.Errorf("the pull request doesn't say %q:\n%s", line, body)
+	}
+}
+
 var (
 	lineEnd  = regexp.MustCompile(`\r\n|\r|\n`)
 	fenceRun = regexp.MustCompile("^`{3,}$")

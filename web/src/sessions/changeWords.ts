@@ -163,7 +163,6 @@ export function liveNotes({ live, valuesWithheld }: RenderedPreview): string[] {
 /* ---------- Words for the whole change ---------- */
 
 const RENDER_FAILED: Record<string, string> = {
-  UnconsumedPath: 'Rendering the deploy paths didn’t use an edited file, so what it does to the cluster is unknown.',
   TooLarge: 'The rendered result is too large to show.',
   SandboxLimit: 'Rendering hit a limit of its sandbox.',
 };
@@ -184,7 +183,12 @@ export function renderProblem({ phase, reason = '', message, deployPaths = [] }:
   if (phase === 'Rendered') return null;
   if (phase === 'Waiting') return { lead: reason, text: ['Kaddie can’t render this change yet.', message, RENDER_WAITS.get(reason)].filter(Boolean).join(' ') };
   const errors = deployPaths.filter((d) => d.rendered === false).map((d) => `${d.name ?? ''}: ${(d.reason ?? '').replace(/\.$/, '')}`);
-  const [lead, text] = phase === 'Unrenderable' ? ['', 'Kaddie couldn’t render this change.'] : [reason, RENDER_FAILED[reason] ?? 'Rendering this change failed.'];
+  const [lead, text] =
+    phase !== 'Unrenderable'
+      ? [reason, RENDER_FAILED[reason] ?? 'Rendering this change failed.']
+      : reason === 'UnconsumedPath'
+        ? [reason, 'Kaddie can’t show what every edited file does.']
+        : ['', 'Kaddie couldn’t render this change.'];
   return { lead, text: [text, errors.join('. ')].filter(Boolean).join(' ') };
 }
 

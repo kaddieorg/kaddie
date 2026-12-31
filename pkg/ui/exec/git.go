@@ -64,12 +64,24 @@ func gitFindings(p *v1alpha1.SREProposal, reg registrations, schemas schema.Prov
 }
 
 // allStaticFindings are EvaluateStatic's findings, then those of a Git
-// proposal's edits and of its rendered requests. A render adds findings and
+// proposal's edits, its render and its rendered requests. A render adds findings and
 // removes none, so it can't hide what an edit declares.
 func (s *session) allStaticFindings(p *v1alpha1.SREProposal, reg registrations) []StaticFinding {
 	out := withoutPlace(staticFindings(p, s.schemas))
 	out = append(out, gitFindings(p, reg, s.schemas)...)
+	out = append(out, unconsumedFinding(p)...)
 	return append(out, withoutPlace(renderedFindings(p, s.schemas))...)
+}
+
+// unconsumedFinding is item 9 of GitOps §7.1.2, as the render found it. The
+// status doesn't say which edit it is about.
+func unconsumedFinding(p *v1alpha1.SREProposal) []StaticFinding {
+	r := p.Status.Render
+	if p.Spec.Type != v1alpha1.ProposalTypeGit || r == nil || r.Phase != v1alpha1.RenderPhaseUnrenderable || r.Reason != string(gitproposal.UnconsumedPath) {
+		return nil
+	}
+	return withoutPlace([]Finding{{Reason: proposal.Reason(gitproposal.UnconsumedPath), Request: proposal.NoRequest,
+		Explanation: "At least one edited file was used by no deploy path that rendered, so what it does to the cluster is unknown."}})
 }
 
 // renderedFindings are item 10 of GitOps §7.1.2: the rendered requests

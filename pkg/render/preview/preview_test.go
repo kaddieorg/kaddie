@@ -260,6 +260,10 @@ func TestStatus(t *testing.T) {
 			[]preview.Outcome{outcome("a", nil, "x"), outcome("b", &render.LimitError{Limit: render.LimitMemory}), outcome("c", nil)}, caps, "Failed", "SandboxLimit",
 			[]v1alpha1.RenderedDeployPath{path("a", nil, ""), path("b", new(false), "the render went over the sandbox's memory limit"), path("c", nil, "")}, nil,
 		},
+		"a failure keeps the error of a deploy path": {
+			[]preview.Outcome{outcome("a", noFile), outcome("b", preview.ErrTooLarge), outcome("c", nil, "x")}, caps, "Failed", "TooLarge",
+			[]v1alpha1.RenderedDeployPath{path("a", new(false), "no such file"), path("b", nil, ""), path("c", nil, "")}, nil,
+		},
 		"one deploy path has too many requests": {
 			[]preview.Outcome{outcome("a", preview.ErrTooLarge), outcome("b", nil)}, caps, "Failed", "TooLarge",
 			[]v1alpha1.RenderedDeployPath{path("a", nil, ""), path("b", nil, "")}, nil,
@@ -294,21 +298,6 @@ func TestStatus(t *testing.T) {
 	down := errors.New("connection refused")
 	if _, err := preview.Status(head, []preview.Outcome{outcome("a", down)}, caps); !errors.Is(err, down) {
 		t.Errorf("an error about the sandbox: got %v", err)
-	}
-}
-
-func TestFailKeepsTheErrorsOfTheDeployPaths(t *testing.T) {
-	status, err := preview.Status(v1alpha1.RenderStatus{HeadTreeSHA: "e2f0"},
-		[]preview.Outcome{outcome("a", &render.UnrenderableError{Message: "no such file"}), outcome("b", nil, "x")}, caps)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := v1alpha1.RenderStatus{HeadTreeSHA: "e2f0", Phase: v1alpha1.RenderPhaseFailed, Reason: "UnconsumedPath", DeployPaths: []v1alpha1.RenderedDeployPath{
-		{Name: "a", Tool: "Helm", Namespace: "shop", Rendered: new(false), Reason: "no such file"},
-		{Name: "b", Tool: "Helm", Namespace: "shop"},
-	}}
-	if got := preview.Fail(status, "UnconsumedPath"); !reflect.DeepEqual(got, want) {
-		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
 

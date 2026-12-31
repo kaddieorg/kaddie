@@ -346,15 +346,19 @@ func TestGT35_GitProposalsOfEveryToolGetTheirRequests(t *testing.T) {
 	}
 }
 
-func TestGT11_AnEditNoDeployPathConsumesFails(t *testing.T) {
+func TestGT11_AnEditNoDeployPathConsumesIsUnrenderable(t *testing.T) {
 	r := newAdapterRig(t)
 	base := r.repo.Commit(infraFiles()...).String()
 	p := r.propose(t, base, fileEdit("README.md", "infra", "Infra"), fileEdit("helm/values-prod.yaml", "3", "7"))
 	r.start(t)
 	got := r.waitRender(t, p, anyRender)
-	expectRender(t, got, v1.RenderPhaseFailed, "UnconsumedPath")
-	if s := got.Status.Render; s.HeadTreeSHA == "" || len(s.Requests) != 0 || len(s.DeployPaths) != 1 || s.DeployPaths[0].Rendered != nil {
-		t.Errorf("status.render is %+v, want a headTreeSHA, no requests and the affected deploy path as not rendered", s)
+	expectRender(t, got, v1.RenderPhaseUnrenderable, "UnconsumedPath")
+	s := got.Status.Render
+	if want := []string{`0 helm patch apps/v1 deployments shop/web {"spec":{"replicas":7}}`}; !slices.Equal(describe(s), want) {
+		t.Errorf("requests %q, want %q", describe(s), want)
+	}
+	if s.HeadTreeSHA == "" || len(s.DeployPaths) != 1 || s.DeployPaths[0].Rendered == nil || !*s.DeployPaths[0].Rendered {
+		t.Errorf("status.render is %+v, want a headTreeSHA and the affected deploy path as rendered", s)
 	}
 }
 

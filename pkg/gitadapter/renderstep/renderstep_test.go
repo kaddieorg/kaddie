@@ -558,9 +558,13 @@ func TestGT11_AnOutsideEditCountsInTheTreeWhereItMatters(t *testing.T) {
 			r.propose(r.repo.Commit("base/a.yaml", configMap), tc.edit)
 			got := r.rendered()
 			if !tc.want {
-				expect(t, got, v1alpha1.RenderPhaseFailed, string(gitproposal.UnconsumedPath))
-				if len(got.Requests) != 0 {
-					t.Errorf("requests %+v", got.Requests)
+				expect(t, got, v1alpha1.RenderPhaseUnrenderable, string(gitproposal.UnconsumedPath))
+				shown := 0
+				if tc.base || tc.head {
+					shown = 1
+				}
+				if len(got.DeployPaths) != shown || len(got.Requests) != shown {
+					t.Errorf("recorded %+v, want %d deploy path(s) with a request", got, shown)
 				}
 				return
 			}
@@ -580,7 +584,11 @@ func TestGT11_EveryOutsideEditMustBeRead(t *testing.T) {
 		"base dev": answered("one"), "head dev": answered("one"),
 	}
 	r.propose(r.repo.Commit("base/a.yaml", configMap, "README.md", "one\n"), change("base/a.yaml", "one", "two"), change("README.md", "one", "two"))
-	expect(t, r.rendered(), v1alpha1.RenderPhaseFailed, string(gitproposal.UnconsumedPath))
+	got := r.rendered()
+	expect(t, got, v1alpha1.RenderPhaseUnrenderable, string(gitproposal.UnconsumedPath))
+	if len(got.Requests) != 1 || !slices.Equal(pathNames(got), []string{"prod"}) || got.DeployPaths[0].Rendered == nil || !*got.DeployPaths[0].Rendered {
+		t.Errorf("recorded %+v, want the change of prod, which read the other file", got)
+	}
 }
 
 func TestEditsUnderDeployPathsRenderOnlyThose(t *testing.T) {
@@ -619,7 +627,7 @@ func TestADeployPathThatCannotRenderMayReadTheEditedFile(t *testing.T) {
 		reason string
 	}{
 		"beside one that read it": {[]v1alpha1.DeployPath{overlay("broken"), overlay("prod")}, v1alpha1.RenderPhaseUnrenderable, ""},
-		"alone":                   {[]v1alpha1.DeployPath{overlay("broken")}, v1alpha1.RenderPhaseFailed, string(gitproposal.UnconsumedPath)},
+		"alone":                   {[]v1alpha1.DeployPath{overlay("broken")}, v1alpha1.RenderPhaseUnrenderable, string(gitproposal.UnconsumedPath)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
@@ -670,7 +678,7 @@ func TestAChangedReaderRendersTheProposalAgain(t *testing.T) {
 	r.registerPaths(prod, app)
 	r.sandbox.scripted = map[string]answer{"base prod": answered("one"), "head prod": answered("one")}
 	r.propose(r.repo.Commit("base/a.yaml", configMap), change("base/a.yaml", "one", "two"))
-	expect(t, r.rendered(), v1alpha1.RenderPhaseFailed, string(gitproposal.UnconsumedPath))
+	expect(t, r.rendered(), v1alpha1.RenderPhaseUnrenderable, string(gitproposal.UnconsumedPath))
 
 	// A path that can't read the file changes nothing.
 	other := app

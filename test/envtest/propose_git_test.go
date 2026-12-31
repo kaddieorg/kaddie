@@ -282,8 +282,8 @@ func TestProposeGit_DuplicatesAndGetProposal(t *testing.T) {
 		t.Errorf("a new proposal: %+v", v)
 	}
 
-	r.setStatus(t, first, v1.SREProposalStatus{Render: &v1.RenderStatus{Phase: "Failed", Reason: "UnconsumedPath"}})
-	if v := get(first); v.Outcome != "Open" || v.Status.Render == nil || v.Status.Render.Phase != "Failed" || v.Status.Render.Reason != "UnconsumedPath" {
+	r.setStatus(t, first, v1.SREProposalStatus{Render: &v1.RenderStatus{Phase: "Failed", Reason: "TooLarge"}})
+	if v := get(first); v.Outcome != "Open" || v.Status.Render == nil || v.Status.Render.Phase != "Failed" || v.Status.Render.Reason != "TooLarge" {
 		t.Errorf("a failed render: %+v", v)
 	}
 	duplicateOf(first, "Open")

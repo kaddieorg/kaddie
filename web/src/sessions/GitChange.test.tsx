@@ -163,14 +163,14 @@ it.each<[string, Status['render'], string]>([
   ['Unrenderable', { phase: 'Unrenderable', deployPaths }, 'Kaddie couldn’t render this change. eu: values.yaml: bad indent. asia: no such chart'],
   ['Failed for a known reason', { phase: 'Failed', reason: 'TooLarge' }, 'TooLarge The rendered result is too large to show.'],
   [
-    'Failed for a file that nothing read',
-    { phase: 'Failed', reason: 'UnconsumedPath' },
-    'UnconsumedPath Rendering the deploy paths didn’t use an edited file, so what it does to the cluster is unknown.',
+    'a file that nothing read',
+    { phase: 'Unrenderable', reason: 'UnconsumedPath' },
+    'UnconsumedPath Kaddie can’t show what every edited file does.',
   ],
   [
-    'Failed with the error of a deploy path',
-    { phase: 'Failed', reason: 'UnconsumedPath', deployPaths: [{ name: 'eu', rendered: false, reason: 'web.yaml: bad indent.' }, { name: 'us' }] },
-    'UnconsumedPath Rendering the deploy paths didn’t use an edited file, so what it does to the cluster is unknown. eu: web.yaml: bad indent',
+    'a file that nothing read, with the error of a deploy path',
+    { phase: 'Unrenderable', reason: 'UnconsumedPath', deployPaths: [{ name: 'eu', rendered: false, reason: 'web.yaml: bad indent.' }, { name: 'us' }] },
+    'UnconsumedPath Kaddie can’t show what every edited file does. eu: web.yaml: bad indent',
   ],
   ['Failed for another reason', { phase: 'Failed', reason: 'BaseTooOld' }, 'BaseTooOld Rendering this change failed.'],
 ])('says why there is no full render: %s', async (_, render, line) => {
@@ -342,6 +342,12 @@ describe('deciding on a change', () => {
   it.each<[string, Served, string[], Partial<ApproveRequest>]>([
     ['a risk', { status: ready(), reasons: [riskOf('It replaces every pod.'), riskOf('It replaces every pod.')] }, [`It replaces every pod. ${API}`], { confirmHighRisk: true }],
     ['a deploy path not rendered', { status: ready(bad) }, [BAD], { confirmUnrenderable: true }],
+    [
+      'a file that no deploy path used',
+      { status: ready({ phase: 'Unrenderable', reason: 'UnconsumedPath' }), reasons: [{ reason: 'UnconsumedPath', request: -1, explanation: 'No deploy path used one of the edited files.' }] },
+      ['No deploy path used one of the edited files.', 'Kaddie can’t show what every edited file does.'],
+      { confirmHighRisk: true, confirmUnrenderable: true },
+    ],
     ['a difference from the cluster', { status: ready(), requests: [compared({ noEffect: true })], liveDiffers: 1 }, [`${NO_EFFECT} ${API}`], { confirmLiveDiffers: true }],
     ['an object not compared', { status: ready(), requests: [compared({ state: 'NotCompared', reason: 'Forbidden' })] }, [`Not compared: you can’t read this object. ${API}`], {}],
     [

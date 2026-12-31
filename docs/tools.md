@@ -352,7 +352,8 @@ The agent can read a repository when all of these are true:
 ### Create the credentials Secret
 
 The Secret has one key per git host. The key is the host name in lower case,
-without a port. The value is a token for that host:
+without a port. The value is a token for that host, or
+[the credential of a GitHub App](#use-a-github-app):
 
 ```sh
 kubectl -n kaddie-system create secret generic kaddie-git-credentials \
@@ -367,8 +368,44 @@ minutes, with no restart.
 Limit each token on the git host to the repositories you register.
 kaddie-tools only fetches, so a token that can only read is enough. It sends
 the token over HTTP basic authentication, as the password of the user
-`x-access-token`. The JSON credentials of an app, such as a GitHub App, are
-not supported yet.
+`x-access-token`.
+
+kaddie-git-adapter uses the same Secret, and it needs write access. Read
+[Create the credential](deployment.md#create-the-credential) before you make a
+token for both.
+
+### Use a GitHub App
+
+On GitHub, the value of a host's key can be the credential of a GitHub App
+instead of a token. kaddie-tools and kaddie-git-adapter trade it for a token of
+the app's installation, which lasts an hour. They get a new one before it
+expires.
+
+1. Create the app with the permissions in
+   [Create the credential](deployment.md#create-the-credential). Install it on
+   the repositories you register.
+2. Generate a private key for the app, and note the app's ID.
+3. Write the credential as a JSON document, and put it in the Secret:
+
+   ```sh
+   jq -n --arg id "$APP_ID" --rawfile key app.private-key.pem \
+     '{appID: $id, privateKey: $key}' > github-app.json
+   kubectl -n kaddie-system create secret generic kaddie-git-credentials \
+     --from-file=github.com=github-app.json
+   ```
+
+4. Delete `github-app.json`.
+
+The private key stays in kaddie-tools and kaddie-git-adapter. GitHub gets a
+short-lived proof that is signed with it, and then the token.
+
+`appID` is the app's ID or its client ID, as a string or a number.
+
+*Only a host of the kind `github` takes this credential.* On any other host,
+kaddie-git-adapter reports `GitCredentialRefused`.
+
+kaddie-tools asks GitHub's API for the token. If you apply your own egress
+NetworkPolicy, allow `api.github.com` as well as `github.com`.
 
 ### What the tools return
 

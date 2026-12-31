@@ -20,13 +20,12 @@ import (
 
 // Reasons of status.pushFailure.
 const (
-	reasonBaseTooOld       = "BaseTooOld"
-	reasonEditsDontApply   = "EditsDontApply"
-	reasonTreeMismatch     = "TreeMismatch"
-	reasonTooLarge         = "TooLarge"
-	reasonPushRejected     = "PushRejected"
-	reasonForeignBranch    = "ForeignBranch"
-	reasonHostNotSupported = "HostNotSupported"
+	reasonBaseTooOld     = "BaseTooOld"
+	reasonEditsDontApply = "EditsDontApply"
+	reasonTreeMismatch   = "TreeMismatch"
+	reasonTooLarge       = "TooLarge"
+	reasonPushRejected   = "PushRejected"
+	reasonForeignBranch  = "ForeignBranch"
 )
 
 // checkMalformedTree is a detail's check for a base whose tree can't be read.
@@ -81,7 +80,7 @@ func pushError(err error) error {
 		err    error
 		reason string
 	}{
-		{githost.ErrOtherHost, reasonHostNotSupported},
+		{githost.ErrOtherHost, source.HostNotSupported},
 		{githost.ErrBranchNotMade, reasonBranchNotMade},
 		{githost.ErrPullRequestExists, reasonPullRequestExists},
 		{githost.ErrNoPullRequest, reasonNoPullRequest},

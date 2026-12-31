@@ -30,6 +30,7 @@ toYaml would print 268435456 as 2.68435456e+08.
   "rerenderOnConfigChange" $g.rerenderOnConfigChange
   "sandboxSocket" (printf "%s/sock" (include "kaddie.gitAdapter.socketDir" .))
   "recheckIntervalMinutes" (int64 $g.recheckIntervalMinutes)
-  "proposals" (dict "expirySeconds" (int64 .Values.proposals.expirySeconds)) -}}
+  "proposals" (dict "expirySeconds" (int64 .Values.proposals.expirySeconds))
+  "hostKinds" $g.hostKinds -}}
 {{- toYaml $cfg -}}
 {{- end -}}

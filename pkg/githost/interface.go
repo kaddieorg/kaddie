@@ -16,6 +16,9 @@ import (
 
 // Repository is one repository on a git host.
 type Repository interface {
+	// Recognize fails with ErrOtherHost unless the host answers the API of its
+	// kind.
+	Recognize(ctx context.Context) error
 	// Tip returns the commit at the tip of branch.
 	Tip(ctx context.Context, branch string) (plumbing.Hash, error)
 	// Fetch writes the tree of commit sha to dir, for gitrepo.Open to read.

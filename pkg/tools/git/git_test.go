@@ -2,15 +2,21 @@ package git_test
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -520,4 +526,43 @@ func TestReadAt_OnlyTheTipIsRead(t *testing.T) {
 	r.unregisterAll()
 	_, _, err := readAt(tip)
 	refused(t, "unregistered", catalog.Result{}, err, api.ReasonRepositoryNotRegistered)
+}
+
+func TestService_ReadsARepositoryWithAGitHubAppCredential(t *testing.T) {
+	r := newRig(t, options{})
+	r.repo("acme/app").Commit("a.txt", "a")
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := json.Marshal(map[string]string{"appID": "1", "privateKey": string(pem.EncodeToMemory(
+		&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.setCredential(string(document))
+
+	var minted atomic.Int32
+	inner := r.host.Config.Handler
+	r.host.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		switch q.URL.Path {
+		case "/api/v3/repos/acme/app/installation":
+			_, _ = io.WriteString(w, `{"id": 7}`)
+		case "/api/v3/app/installations/7/access_tokens":
+			minted.Add(1)
+			r.mu.Lock()
+			expires := r.now.Add(time.Hour).UTC().Format(time.RFC3339)
+			r.mu.Unlock()
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"token": "`+githost.Token+`", "expires_at": "`+expires+`"}`)
+		default:
+			inner.ServeHTTP(w, q)
+		}
+	})
+	r.reads("acme/app", "a.txt", "a")
+	r.advance(time.Hour)
+	r.reads("acme/app", "a.txt", "a")
+	if minted.Load() != 2 || r.packs("acme/app") != 1 {
+		t.Errorf("%d tokens and %d packs over two hours, want 2 and 1", minted.Load(), r.packs("acme/app"))
+	}
 }

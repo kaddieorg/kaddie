@@ -75,7 +75,7 @@ func (r *rig) change(t *testing.T, content string) (*object.Commit, []plumbing.E
 }
 
 func (r *rig) push(branch string) (plumbing.Hash, error) {
-	return githost.Push(context.Background(), r.remote, branch, r.commit, r.objects)
+	return githost.Push(context.Background(), r.remote, branch, r.commit, r.objects, githost.HookDeclined)
 }
 
 func (r *rig) branches() string {

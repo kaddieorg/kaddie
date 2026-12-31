@@ -54,6 +54,7 @@ func gitAdapterValues(t *testing.T, g *gitea) []string {
 		"--set", "gitAdapter.imagePullPolicy=Never",
 		"--set", "gitAdapter.image.repository=" + repo,
 		"--set", "gitAdapter.image.digest=" + digest,
+		"--set-json", fmt.Sprintf(`gitAdapter.hostKinds={%q:"gitea"}`, g.host),
 		"--set", policy + "kubeAPIServer.cidrs={" + apiServer.Subsets[0].Addresses[0].IP + "/32}",
 		"--set", fmt.Sprintf("%skubeAPIServer.ports={%d}", policy, apiServer.Subsets[0].Ports[0].Port),
 		"--set", policy + "gitHosts.cidrs={" + pods.Items[0].Status.PodIP + "/32}",

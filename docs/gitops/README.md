@@ -5,6 +5,10 @@ the cluster doesn't last. Kaddie changes the git repository instead. The agent
 drafts file edits, an operator approves them in kaddie-ui, and
 kaddie-git-adapter opens a pull request. A person merges it on the git host.
 
+Kaddie works with GitHub, GitLab, Gitea and Forgejo. See
+[Access to the git host](../deployment.md#access-to-the-git-host) for what each
+one needs.
+
 ## The risk you accept
 
 **Kaddie's built-in protections don't stop a change.** They look for changes
@@ -97,11 +101,11 @@ isn't told.
 | Reason | What to do |
 |---|---|
 | `NoGitCredential` | Add a key for the host to the git credentials Secret. |
-| `GitCredentialRefused` | Check the token's scopes and its user's access. |
-| `RepositoryNotFound` | Correct `url` in `SREConfig`, or give the token's user access to the repository. |
+| `GitCredentialRefused` | Check the token's scopes and its user's access. A GitHub App works only on a host of the kind `github`. |
+| `RepositoryNotFound` | Correct `url` in `SREConfig`, or give the token's user access to the repository. With a GitHub App, install the app on the repository. |
 | `BranchNotFound` | Create the branch, or correct `targetBranch` in `SREConfig`. |
 | `RepositoryURLNotSupported` | Set an `https://` address in `SREConfig`. `ssh://` isn't supported. |
-| `HostNotSupported` | Use a repository on Gitea or Forgejo. |
+| `HostNotSupported` | Add the host to `gitAdapter.hostKinds`. See [Declare the kind of a private host](../deployment.md#declare-the-kind-of-a-private-host). |
 | `UnregisteredRepository` | Register the repository again, or dismiss the proposal. |
 
 A proposal that already has a render keeps it. After any other failure, such as

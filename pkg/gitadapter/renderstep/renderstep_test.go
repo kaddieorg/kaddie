@@ -31,6 +31,7 @@ import (
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	"github.com/kaddieorg/kaddie/pkg/gitadapter/source"
+	hostapi "github.com/kaddieorg/kaddie/pkg/githost"
 	"github.com/kaddieorg/kaddie/pkg/gitproposal"
 	"github.com/kaddieorg/kaddie/pkg/gitrepo"
 	"github.com/kaddieorg/kaddie/pkg/render"
@@ -127,12 +128,21 @@ func newRig(t *testing.T) *rig {
 			RepoBytes: 1 << 20, RepoFiles: 100, Status: preview.Limits{Requests: 200, Bytes: 512 << 10}, RerenderOnConfigChange: true,
 		},
 		Cached: kube, Live: kube, Mode: &r.mode, Discovery: fakeDiscovery{}, Sandbox: &r.sandbox,
-		Hosts: source.NewHosts(gitrepo.NewCredentials(credentials, "kaddie-git-credentials"), func(u *url.URL) (*egress.Client, error) {
-			return egress.New(egress.Config{URL: u, CA: r.host.CA(), AllowLoopback: true})
-		}, 1<<20),
+		Hosts:   r.hosts(map[string]string{"127.0.0.1": "gitea"}),
 		WorkDir: filepath.Join(t.TempDir(), "render"), Metrics: NewMetrics(), Log: slog.New(slog.NewJSONHandler(&r.logs, nil)),
 	})
 	return r
+}
+
+func (r *rig) hosts(declared map[string]string) *source.Hosts {
+	r.t.Helper()
+	kinds, err := hostapi.NewKinds(declared)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return source.NewHosts(gitrepo.NewCredentials(filepath.Dir(r.credential), "kaddie-git-credentials"), kinds, func(u *url.URL) (*egress.Client, error) {
+		return egress.New(egress.Config{URL: u, CA: r.host.CA(), AllowLoopback: true})
+	}, 1<<20)
 }
 
 func (r *rig) setCredential(content string) {
@@ -240,8 +250,8 @@ func brokenSetups() map[string]setup {
 			"NoGitCredential", "The Secret kaddie-git-credentials has no key 127.0.0.1."},
 		"a wrong token": {token("wrong"), token(githost.Token),
 			"GitCredentialRefused", "The key 127.0.0.1 of the Secret kaddie-git-credentials can't be used: the git host refused the credential."},
-		"app credentials": {token(`{"appID": 1}`), token(githost.Token),
-			"GitCredentialRefused", "The key 127.0.0.1 of the Secret kaddie-git-credentials can't be used: app credentials are not supported yet."},
+		"a broken app document": {token(`{"appID": 1}`), token(githost.Token),
+			"GitCredentialRefused", "The key 127.0.0.1 of the Secret kaddie-git-credentials can't be used: it is not a GitHub App's appID and PEM private key."},
 		"no repository": {url("/acme/gone.git"), url("/acme/infra.git"),
 			"RepositoryNotFound", "The git host shows no repository at the url of infra in SREConfig."},
 		"no branch": {branch("gone"), branch("main"),
@@ -249,7 +259,9 @@ func brokenSetups() map[string]setup {
 		"an ssh URL without a credential": {config(func(e *v1alpha1.Repository) { e.URL = "ssh://git@git.example.com/acme/infra.git" }), url("/acme/infra.git"),
 			"RepositoryURLNotSupported", "The url of infra in SREConfig can't be used."},
 		"a host with another API": {func(r *rig) { r.host.Gitea = false }, func(r *rig) { r.host.Gitea = true },
-			"HostNotSupported", "The git host of infra doesn't have Gitea's API."},
+			"HostNotSupported", "The git host of infra doesn't answer the API of its kind, gitea."},
+		"a host with no kind": {func(r *rig) { r.Hosts = r.hosts(nil) }, func(r *rig) { r.Hosts = r.hosts(map[string]string{"127.0.0.1": "gitea"}) },
+			"HostNotSupported", "The git host of infra has no kind. Add 127.0.0.1 to gitAdapter.hostKinds."},
 		"no entry": {name("other"), name("infra"),
 			"UnregisteredRepository", "SREConfig has no repository infra."},
 	}

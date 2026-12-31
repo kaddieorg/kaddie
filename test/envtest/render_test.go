@@ -30,6 +30,7 @@ import (
 	v1 "github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	"github.com/kaddieorg/kaddie/pkg/gitadapter"
 	"github.com/kaddieorg/kaddie/pkg/gitadapter/renderstep"
+	hostapi "github.com/kaddieorg/kaddie/pkg/githost"
 	"github.com/kaddieorg/kaddie/pkg/render"
 	"github.com/kaddieorg/kaddie/pkg/render/preview"
 	"github.com/kaddieorg/kaddie/pkg/render/sandbox"
@@ -88,14 +89,18 @@ func newAdapterRig(t *testing.T) *adapterRig {
 		UserName: "system:serviceaccount:" + systemNamespace + ":" + gitAdapter,
 		Groups:   []string{"system:serviceaccounts", "system:serviceaccounts:" + systemNamespace, "system:authenticated"},
 	}
+	kinds, err := hostapi.NewKinds(map[string]string{"127.0.0.1": "gitea"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	r.config = gitadapter.Config{
 		Rest: rc,
 		Render: renderstep.Settings{
 			Limits:    sandbox.Limits{Timeout: time.Minute, MemoryBytes: 512 << 20, OutputBytes: 10 << 20, Objects: 5000},
 			RepoBytes: 16 << 20, RepoFiles: 1000, Status: preview.Limits{Requests: 200, Bytes: 512 << 10}, RerenderOnConfigChange: true,
 		},
-		RecheckInterval: time.Hour,
-		SandboxSocket:   serveSandbox(t), GitCredentialsDir: r.credentials, GitCredentialsSecret: "kaddie-git-credentials",
+		RecheckInterval: time.Hour, HostKinds: kinds,
+		SandboxSocket: serveSandbox(t), GitCredentialsDir: r.credentials, GitCredentialsSecret: "kaddie-git-credentials",
 		RenderDir: filepath.Join(t.TempDir(), "render"), PushDir: filepath.Join(t.TempDir(), "push"),
 		GitClient: func(u *url.URL) (*egress.Client, error) {
 			return egress.New(egress.Config{URL: u, CA: r.host.CA(), AllowLoopback: true})

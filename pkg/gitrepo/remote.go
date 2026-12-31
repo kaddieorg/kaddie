@@ -22,11 +22,32 @@ import (
 // Remote is one repository on a git host.
 type Remote struct {
 	URL *url.URL
-	// HTTP sends every request. It is required: go-git would fall back to
-	// net/http's default transport, which has no destination rules.
+	// HTTP sends every request to the repository's origin. It is required:
+	// go-git would fall back to net/http's default transport, which has no
+	// destination rules.
 	HTTP       *http.Client
 	Credential Credential
+	// API is how the host's REST API is reached. The zero value is the
+	// repository's origin, HTTP, and HTTP basic authentication.
+	API API
 }
+
+// API is how Remote.Do reaches a host's REST API.
+type API struct {
+	// Origin is the scheme and host of the API, or nil for the repository's.
+	Origin *url.URL
+	// HTTP sends the API's requests. It is required with Origin.
+	HTTP *http.Client
+	Auth APIAuth
+}
+
+// APIAuth is how the credential is put on a request to the API.
+type APIAuth int
+
+const (
+	APIBasic APIAuth = iota
+	APIBearer
+)
 
 // Tip returns the commit the host advertises for branch.
 func (r Remote) Tip(ctx context.Context, branch string) (plumbing.Hash, error) {
@@ -136,7 +157,7 @@ func (r Remote) connect(ctx context.Context) (transport.UploadPackSession, *pack
 // Transport returns what a go-git session with the repository is opened with.
 // Map the session's errors with RequestError.
 func (r Remote) Transport() (transport.Transport, *transport.Endpoint, transport.AuthMethod, error) {
-	auth, err := r.auth()
+	auth, err := r.auth(r.HTTP)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -151,23 +172,34 @@ func (r Remote) Transport() (transport.Transport, *transport.Endpoint, transport
 	return githttp.NewClient(&hc), ep, auth, nil
 }
 
-// Do sends req, a request to the API of the repository's host, with the
-// credential. It refuses a request to any other origin.
+// Do sends req to the host's API with the credential. It refuses a request to
+// any other origin than the API's.
 func (r Remote) Do(req *http.Request) (*http.Response, error) {
-	auth, err := r.auth()
+	origin, client := r.URL, r.HTTP
+	if r.API.Origin != nil {
+		origin, client = r.API.Origin, r.API.HTTP
+	}
+	auth, err := r.auth(client)
 	if err != nil {
 		return nil, err
 	}
-	if req.URL.Scheme != r.URL.Scheme || req.URL.Host != r.URL.Host {
-		return nil, errors.New("gitrepo: the request is not for the repository's host")
+	if req.URL.Scheme != origin.Scheme || req.URL.Host != origin.Host {
+		return nil, errors.New("gitrepo: the request is not for the origin of the host's API")
 	}
-	auth.SetAuth(req)
-	return r.HTTP.Do(req) //nolint:gosec // G704: the origin is checked above, and redirects are the client's to refuse.
+	if r.API.Auth == APIBearer {
+		req.Header.Set("Authorization", "Bearer "+auth.Password)
+	} else {
+		auth.SetAuth(req)
+	}
+	return client.Do(req) //nolint:gosec // G704: the origin is checked above, and redirects are the client's to refuse.
 }
 
-func (r Remote) auth() (*githttp.BasicAuth, error) {
-	if r.HTTP == nil || r.HTTP.Transport == nil {
-		return nil, errors.New("gitrepo: Remote.HTTP has no transport")
+func (r Remote) auth(client *http.Client) (*githttp.BasicAuth, error) {
+	if client == nil || client.Transport == nil {
+		return nil, errors.New("gitrepo: a Remote's HTTP client has no transport")
+	}
+	if r.Credential.IsGitHubApp() {
+		return nil, errors.New("gitrepo: an app's credential is sent only as the token AppTokens trades it for")
 	}
 	if r.Credential.token == "" {
 		return nil, ErrNoCredential

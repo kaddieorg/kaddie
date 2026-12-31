@@ -31,6 +31,7 @@ import (
 
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	"github.com/kaddieorg/kaddie/pkg/gitadapter/source"
+	hostapi "github.com/kaddieorg/kaddie/pkg/githost"
 	"github.com/kaddieorg/kaddie/pkg/gitpush"
 	"github.com/kaddieorg/kaddie/pkg/gitrepo"
 	"github.com/kaddieorg/kaddie/pkg/tools/egress"
@@ -91,13 +92,17 @@ func newRig(t *testing.T) *rig {
 			return c.SubResource(sub).Patch(ctx, o, p, opts...)
 		},
 	}).Build()
+	kinds, err := hostapi.NewKinds(map[string]string{"127.0.0.1": "gitea"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	metrics := gitpush.NewMetrics()
 	if err := metrics.Register(r.registry); err != nil {
 		t.Fatal(err)
 	}
 	r.config = gitpush.Config{
 		RepoBytes: 1 << 20, RepoFiles: 100, RecheckInterval: time.Hour, Cached: r.kube, Live: r.kube,
-		Hosts: source.NewHosts(gitrepo.NewCredentials(r.credentials, "kaddie-git-credentials"), func(u *url.URL) (*egress.Client, error) {
+		Hosts: source.NewHosts(gitrepo.NewCredentials(r.credentials, "kaddie-git-credentials"), kinds, func(u *url.URL) (*egress.Client, error) {
 			return egress.New(egress.Config{URL: u, CA: r.host.CA(), AllowLoopback: true})
 		}, 1<<20),
 		WorkDir: filepath.Join(t.TempDir(), "push"), Metrics: metrics, Log: slog.New(slog.NewJSONHandler(&r.logs, nil)),
@@ -748,6 +753,18 @@ func TestAHostWithAnotherAPIGetsNoPushAndNoCredential(t *testing.T) {
 		if q.Authenticated {
 			t.Errorf("%s %s carried the credential", q.Method, q.URI)
 		}
+	}
+}
+
+func TestAHostWithNoKindIsSentNothing(t *testing.T) {
+	r := newRig(t)
+	r.config.Hosts = source.NewHosts(gitrepo.NewCredentials(r.credentials, "kaddie-git-credentials"), hostapi.Kinds{}, func(u *url.URL) (*egress.Client, error) {
+		return egress.New(egress.Config{URL: u, CA: r.host.CA(), AllowLoopback: true})
+	}, 1<<20)
+	r.approveScale()
+	r.fails("HostNotSupported")
+	if got := r.host.Requests(); len(got) != 0 {
+		t.Errorf("%d requests went to the git host", len(got))
 	}
 }
 

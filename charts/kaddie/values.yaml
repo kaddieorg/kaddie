@@ -365,6 +365,11 @@ gitAdapter:
   rerenderOnConfigChange: true
   # How often open pull requests are checked again, 1-60.
   recheckIntervalMinutes: 15
+  # Which API each git host speaks: gitea (Gitea and Forgejo), github or
+  # gitlab. Keys are host names in lower case, without a port, such as
+  # git.example.com: gitea. github.com and gitlab.com are built in. No pull
+  # request is opened on a host that isn't listed (HostNotSupported).
+  hostKinds: {}
 
 ui:
   # Renders the kaddie-ui Deployment and its Service, ConfigMap and (with

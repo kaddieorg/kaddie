@@ -26,6 +26,7 @@ import (
 	"github.com/kaddieorg/kaddie/pkg/apis/v1alpha1"
 	"github.com/kaddieorg/kaddie/pkg/gitadapter/renderstep"
 	"github.com/kaddieorg/kaddie/pkg/gitadapter/source"
+	"github.com/kaddieorg/kaddie/pkg/githost"
 	"github.com/kaddieorg/kaddie/pkg/gitpush"
 	"github.com/kaddieorg/kaddie/pkg/gitrepo"
 	"github.com/kaddieorg/kaddie/pkg/killswitch"
@@ -59,6 +60,7 @@ type Config struct {
 	RenderDir, PushDir string
 	// RecheckInterval is how often an open pull request is looked at.
 	RecheckInterval time.Duration
+	HostKinds       githost.Kinds
 	// GitClient builds the client of a git host's origin. nil means one with
 	// kaddie-tools' address rules.
 	GitClient func(*url.URL) (*egress.Client, error)
@@ -120,7 +122,7 @@ func New(cfg Config) (*App, error) {
 			}})
 		}
 	}
-	hosts := source.NewHosts(gitrepo.NewCredentials(cfg.GitCredentialsDir, cfg.GitCredentialsSecret), gitClient, cfg.Render.RepoBytes)
+	hosts := source.NewHosts(gitrepo.NewCredentials(cfg.GitCredentialsDir, cfg.GitCredentialsSecret), cfg.HostKinds, gitClient, cfg.Render.RepoBytes)
 	a.worker = newWorker(a.cache, cfg.Log,
 		renderstep.New(renderstep.Config{
 			Settings: cfg.Render,

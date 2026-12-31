@@ -161,7 +161,7 @@ func (s *Step) Reconcile(ctx context.Context, key types.NamespacedName) (err err
 	if err != nil {
 		var retry *source.Retry
 		if errors.As(err, &retry) {
-			if waiting := waitingFor(retry, *repo, s.Hosts.Secret()); waiting != nil {
+			if waiting := waitingFor(retry, *repo, s.Hosts); waiting != nil {
 				if _, err := s.record(ctx, &p, *waiting, known.inputs); err != nil {
 					return err
 				}

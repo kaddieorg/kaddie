@@ -18,3 +18,4 @@ data:
     sandboxSocket: /run/render/sock                     # Render step. Unix socket to the render-sandbox container.
     recheckIntervalMinutes: 15                          # Push step. How often open PRs are re-checked (paths and edit application); at most 60.
     proposals: { expirySeconds: 0 }                     # From the chart-wide Helm value; 0 means no proposal expires, so no PR is closed for expiry.
+    hostKinds: {}                                       # Git host name -> gitea, github or gitlab; github.com and gitlab.com are built in. A host with no kind is HostNotSupported.

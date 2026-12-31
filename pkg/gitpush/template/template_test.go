@@ -59,7 +59,7 @@ func TestGT18_ThePullRequestReadsAsSpecified(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if diff := cmp.Diff(string(want), body); diff != "" {
+		if diff := cmp.Diff(strings.TrimSuffix(string(want), "\n"), body); diff != "" {
 			t.Errorf("%s (-want +got):\n%s", file, diff)
 		}
 	}

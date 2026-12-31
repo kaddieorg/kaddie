@@ -4,13 +4,19 @@ Kaddie reads a git repository and proposes changes to it once two things exist:
 a credential for its git host, and an entry in `SREConfig/default`. Read
 [what you must set up](README.md#what-you-must-set-up) on the git host first.
 
+**A host other than `github.com` and `gitlab.com` also needs a kind.** Without
+one, Kaddie reads the repository but opens no pull request. See
+[Declare the kind of a private host](../deployment.md#declare-the-kind-of-a-private-host).
+
 ## Add a repository from kaddie-ui
 
 1. Open **Settings**, then **Repositories**, and select **Add a repository**.
 2. Fill in the address, the name and the target branch. The address starts with
    `https://`. `http://` is allowed only for a host in the cluster.
 3. Create a token on the git host. See
-   [Access to the git host](../deployment.md#access-to-the-git-host).
+   [Create the credential](../deployment.md#create-the-credential). To use a
+   GitHub App instead, follow
+   [Use a GitHub App](../tools.md#use-a-github-app) and skip step 4.
 4. Add the token to the git credentials Secret with the command that the page
    shows. When a registered repository's host has a key, the Secret exists, and
    the page shows the command that adds a key. Otherwise it shows the command

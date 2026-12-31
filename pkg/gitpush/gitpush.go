@@ -259,14 +259,14 @@ func (s *Step) attempt(ctx context.Context, in *inputs, k *progress, log *slog.L
 			return false, err
 		}
 		switch {
-		case (retry.Reason == reasonHostNotSupported || retry.Reason == source.URLNotSupported) && refusal != "":
+		case (retry.Reason == source.HostNotSupported || retry.Reason == source.URLNotSupported) && refusal != "":
 			// No pull request was opened there.
 			return true, nil
-		case retry.Reason == reasonHostNotSupported:
+		case retry.Reason == source.HostNotSupported:
 			if same, err := s.unchanged(ctx, in); err != nil || !same {
 				return false, err
 			}
-			return s.recordFailure(ctx, p, &failure{reason: reasonHostNotSupported}, log)
+			return s.recordFailure(ctx, p, &failure{reason: source.HostNotSupported}, log)
 		case retry.Reason == source.NoCredential && refusal != "":
 			log.Warn("not pushed, and not known whether an earlier attempt opened a pull request", "reason", string(refusal), "detail", retry.Detail)
 			return true, nil
@@ -370,7 +370,11 @@ func (s *Step) mayPush(in *inputs, k *progress) (gitproposal.Refusal, error) {
 // open returns the git host of repo once it is known to have the API that the
 // credential is for.
 func (s *Step) open(ctx context.Context, repo v1alpha1.Repository) (githost.Repository, error) {
-	host, err := s.Hosts.Open(repo)
+	var host githost.Repository
+	err := within(ctx, func(ctx context.Context) (err error) {
+		host, err = s.Hosts.Open(ctx, repo)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}

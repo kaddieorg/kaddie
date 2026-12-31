@@ -189,3 +189,9 @@ func anyString(v any, matches func(string) bool) bool {
 func isYAMLFile(p string) bool {
 	return slices.Contains([]string{".yaml", ".yml", ".json"}, strings.ToLower(path.Ext(p)))
 }
+
+// isMarkdownFile reports whether p is a file that is prose by its name, so
+// that created content need not parse.
+func isMarkdownFile(p string) bool {
+	return strings.EqualFold(path.Ext(p), ".md")
+}

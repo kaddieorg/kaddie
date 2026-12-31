@@ -44,7 +44,8 @@ const (
 	InvalidUTF8         Reason = "InvalidUTF8"
 	RedactedPlaceholder Reason = "RedactedPlaceholder"
 	InvisibleCharacter  Reason = "InvisibleCharacter"
-	// InvalidYAML: created content parses neither as YAML nor as JSON.
+	// InvalidYAML: created content parses neither as YAML nor as JSON, in a
+	// file that isn't Markdown.
 	InvalidYAML Reason = "InvalidYAML"
 	// ParserLimit: the content nests too deeply or its aliases expand too far.
 	ParserLimit Reason = "ParserLimit"

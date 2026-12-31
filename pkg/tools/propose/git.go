@@ -29,7 +29,7 @@ func proposeGitDescription() string {
 		"A file outside every deploy path can be reviewed only if rendering a deploy path reads it, such as a Kustomize base or a values file that extraArgs names. " +
 		"Otherwise the render is Failed with UnconsumedPath, and a person can't approve the proposal. " +
 		"Some edits are flagged high risk: a change to a chart dependency or a remote Kustomize source, an encrypted file, a symlink or a submodule, " +
-		"text with a `<redacted:` placeholder or an invisible character, created content that is not valid YAML or JSON, " +
+		"text with a `<redacted:` placeholder or an invisible character, created content that is not valid YAML or JSON in a file other than `.md`, " +
 		"a manifest that declares a change get_protections lists, and any edit to these paths: " + strings.Join(gitproposal.HighRiskPaths(), ", ") + ". " +
 		"A proposal is not refused for that, but the call is refused until `riskExplanation` names each flagged reason code " +
 		"and says, for each, why the change can't be avoided and which lower-risk alternatives you ruled out. " +

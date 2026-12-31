@@ -148,7 +148,7 @@ func Evaluate(edits []v1alpha1.GitEdit) []Finding {
 		switch {
 		case errors.Is(parseErr, errLimit):
 			add(ParserLimit, limitExplanation)
-		case parseErr != nil:
+		case parseErr != nil && !isMarkdownFile(p):
 			add(InvalidYAML, "The created content is not valid YAML or JSON, so what it declares was not checked.")
 		}
 	}
